@@ -2,7 +2,6 @@ package io.github.potjerodekool.nabu.backend.nativeimage;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.net.URI;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -128,7 +127,7 @@ public final class NativeImageResources {
         if (Files.isDirectory(root)) {
             walk(root, visitor);
         } else if (Files.isRegularFile(root) && root.getFileName().toString().endsWith(".jar")) {
-            try (FileSystem zip = FileSystems.newFileSystem(URI.create("jar:" + root.toUri()), Map.of())) {
+            try (FileSystem zip = FileSystems.newFileSystem(root)) {
                 walk(zip.getPath("/"), visitor);
             } catch (final IOException | RuntimeException e) {
                 // An unreadable jar: skipped, as by NativeImageConfigScanner.

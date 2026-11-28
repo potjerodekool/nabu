@@ -233,10 +233,13 @@ static void nabu_prof_dump(void) {
         char wide[256];
         int n = snprintf(wide, sizeof wide, "R");
         for (int k = 0; k < NABU_RPROF_FRAMES; k++) {
+            if ((size_t) n >= sizeof wide) break; /* snprintf returns what it would have written */
             n += snprintf(wide + n, sizeof wide - (size_t) n, " %llx",
                     (unsigned long long) (e->frames[k] != 0 ? e->frames[k] - base : 0));
         }
+        if ((size_t) n >= sizeof wide) n = (int) sizeof wide - 1;
         n += snprintf(wide + n, sizeof wide - (size_t) n, " %llu %llu\n", (unsigned long long) e->bytes, (unsigned long long) e->count);
+        if ((size_t) n >= sizeof wide) n = (int) sizeof wide - 1;
 #ifdef _WIN32
         DWORD written;
         WriteFile(f, wide, (DWORD) n, &written, NULL);

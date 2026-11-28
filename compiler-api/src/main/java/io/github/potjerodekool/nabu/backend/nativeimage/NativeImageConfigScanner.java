@@ -2,7 +2,6 @@ package io.github.potjerodekool.nabu.backend.nativeimage;
 
 import java.io.IOException;
 import java.io.StringReader;
-import java.net.URI;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -53,7 +52,7 @@ public final class NativeImageConfigScanner {
     }
 
     private static void scanJar(final Path jar, final List<GraalVMNativeImageConfig> configs) {
-        try (FileSystem zip = FileSystems.newFileSystem(URI.create("jar:" + jar.toUri()), Map.of())) {
+        try (FileSystem zip = FileSystems.newFileSystem(jar)) {
             scanRoot(zip.getPath("/"), configs);
         } catch (IOException | RuntimeException e) {
             // Onleesbare jar: overslaan

@@ -38,6 +38,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
         elif path.startswith('/releases/download/' + tag + '/'):
             name = path.rsplit('/', 1)[1]
+            if name in ('', '.', '..') or os.path.basename(name) != name:
+                self.send_error(400)
+                return
             if name == 'SHA256SUMS':
                 body = SUMS
                 self.send_response(200)

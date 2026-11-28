@@ -13,6 +13,9 @@ import java.util.Map;
 
 public class Optimizer {
 
+    /** -Dnabu.nullness.returnNull=false: a "return null" does not count in the return nullness of a function. */
+    private static final boolean RETURN_NULL = !"false".equalsIgnoreCase(System.getProperty("nabu.nullness.returnNull"));
+
     /**
      * Cross-module optimalisatie: bouwt een globale callee-map over alle modules en
      * inlint triviale callees over module-grenzen heen, gevolgd door de per-functie passes.
@@ -152,7 +155,7 @@ public class Optimizer {
                                         }
                                     }
                                 }
-                                else if (r.value() instanceof io.github.potjerodekool.nabu.backend.ir.values.IRValue.ConstNull) {
+                                else if (RETURN_NULL && r.value() instanceof io.github.potjerodekool.nabu.backend.ir.values.IRValue.ConstNull) {
                                     // a "return null" counts: without it a function with "return t" under "t != null" and "return null" was NON_NULL
                                     if (!any) { rn = io.github.potjerodekool.nabu.backend.ir.dataflow.analysis.Nullness.NULL; any = true; }
                                     else if (rn != io.github.potjerodekool.nabu.backend.ir.dataflow.analysis.Nullness.NULL) rn = io.github.potjerodekool.nabu.backend.ir.dataflow.analysis.Nullness.UNKNOWN;
@@ -250,7 +253,7 @@ public class Optimizer {
                                     }
                                 }
                             }
-                            else if (r.value() instanceof io.github.potjerodekool.nabu.backend.ir.values.IRValue.ConstNull) {
+                            else if (RETURN_NULL && r.value() instanceof io.github.potjerodekool.nabu.backend.ir.values.IRValue.ConstNull) {
                                 // a "return null" counts: without it a function with "return t" under "t != null" and "return null" was NON_NULL
                                 if (!any) { rn = io.github.potjerodekool.nabu.backend.ir.dataflow.analysis.Nullness.NULL; any = true; }
                                 else if (rn != io.github.potjerodekool.nabu.backend.ir.dataflow.analysis.Nullness.NULL) rn = io.github.potjerodekool.nabu.backend.ir.dataflow.analysis.Nullness.UNKNOWN;

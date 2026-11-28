@@ -15,6 +15,9 @@ import java.util.*;
  */
 public final class DataFlowEngine {
 
+    /** -Dnabu.nullness.sameLabelGuard=false: refine also a branch whose two targets are the same block. */
+    private static final boolean SAME_LABEL_GUARD = !"false".equalsIgnoreCase(System.getProperty("nabu.nullness.sameLabelGuard"));
+
     private DataFlowEngine() {}
 
     /**
@@ -100,7 +103,7 @@ public final class DataFlowEngine {
                         if (pb != null) {
                             final var t = pb.getTerminator();
                             if (t instanceof io.github.potjerodekool.nabu.backend.ir.instructions.IRInstruction.CondBranch cb
-                                    && !cb.trueLabel().equals(cb.falseLabel())) {
+                                    && (!SAME_LABEL_GUARD || !cb.trueLabel().equals(cb.falseLabel()))) {
                                 final boolean truthValue = cb.trueLabel().equals(label);
                                 pv = analysis.refine(pv, pb, cb.condition(), truthValue);
                             }

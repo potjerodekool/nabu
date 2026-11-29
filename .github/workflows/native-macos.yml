@@ -22,6 +22,9 @@ on:
       hanghunt:
         description: 'Names of programs (separated by spaces) to run 8 at a time; one that is still running after 30 s gets a backtrace of all threads'
         default: ''
+      coredump:
+        description: 'Allow core dumps (ulimit -c unlimited) and print the backtraces of the cores of a crashed JVM'
+        default: 'false'
       crashhunt:
         description: 'Run the kept executable many times in parallel under lldb and show the crashes'
         default: 'false'
@@ -61,13 +64,28 @@ jobs:
 
       - name: Run the native tests
         timeout-minutes: 120
-        run: >
-          mvn -B verify -pl native-backend -am -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
-          ${{ inputs.mavenargs }} -Dfailsafe.failIfNoSpecifiedTests=false -Dtest='${{ inputs.unit }}' -Dit.test='${{ inputs.tests }}' -Djavacpp.platform=macosx-arm64 -Dit.forks=${{ inputs.forks }}
-          -DargLine="-Xmx3g ${{ inputs.jvmargs }} -Dnabu.keepExe=$RUNNER_TEMP/keep/threads.exe"
+        run: |
+          if [ "${{ inputs.coredump }}" = "true" ]; then
+            sudo chmod 1777 /cores
+            ulimit -c unlimited
+            echo "core limit: $(ulimit -c), kern.corefile: $(sysctl -n kern.corefile), kern.coredump: $(sysctl -n kern.coredump)"
+          fi
+          mvn -B verify -pl native-backend -am -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false             ${{ inputs.mavenargs }} -Dfailsafe.failIfNoSpecifiedTests=false -Dtest='${{ inputs.unit }}' -Dit.test='${{ inputs.tests }}' -Djavacpp.platform=macosx-arm64 -Dit.forks=${{ inputs.forks }}             -DargLine="-Xmx3g ${{ inputs.jvmargs }} -Dnabu.keepExe=$RUNNER_TEMP/keep/threads.exe"
         env:
           C_INCLUDE_PATH: /opt/homebrew/include
           LIBRARY_PATH: /opt/homebrew/lib
+
+      - name: Backtraces of core dumps
+        if: always() && inputs.coredump == 'true'
+        timeout-minutes: 15
+        run: |
+          set +e
+          ls -la /cores | head -20
+          for core in $(ls -t /cores/core.* 2>/dev/null | head -3); do
+            echo "=== $core"
+            lldb -b -c "$core" -o "thread backtrace all" -o "register read" 2>&1 | grep -v '^$' | cut -c1-220 | head -300
+          done
+          exit 0
 
       - name: Crash reports of the test JVM
         if: always()

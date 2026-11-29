@@ -70,7 +70,10 @@ jobs:
             ulimit -c unlimited
             echo "core limit: $(ulimit -c), kern.corefile: $(sysctl -n kern.corefile), kern.coredump: $(sysctl -n kern.coredump)"
           fi
-          mvn -B verify -pl native-backend -am -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false             ${{ inputs.mavenargs }} -Dfailsafe.failIfNoSpecifiedTests=false -Dtest='${{ inputs.unit }}' -Dit.test='${{ inputs.tests }}' -Djavacpp.platform=macosx-arm64 -Dit.forks=${{ inputs.forks }}             -DargLine="-Xmx3g ${{ inputs.jvmargs }} -Dnabu.keepExe=$RUNNER_TEMP/keep/threads.exe"
+          # With several forks the tests copy to the same keepExe file (FileSystemException); keep it only for one fork.
+          KEEP=""
+          if [ "${{ inputs.forks }}" = "1" ]; then KEEP="-Dnabu.keepExe=$RUNNER_TEMP/keep/threads.exe"; fi
+          mvn -B verify -pl native-backend -am -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false             ${{ inputs.mavenargs }} -Dfailsafe.failIfNoSpecifiedTests=false -Dtest='${{ inputs.unit }}' -Dit.test='${{ inputs.tests }}' -Djavacpp.platform=macosx-arm64 -Dit.forks=${{ inputs.forks }}             -DargLine="-Xmx3g ${{ inputs.jvmargs }} $KEEP"
         env:
           C_INCLUDE_PATH: /opt/homebrew/include
           LIBRARY_PATH: /opt/homebrew/lib

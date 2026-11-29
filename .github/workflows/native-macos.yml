@@ -80,25 +80,9 @@ jobs:
           cp native-backend/hs_err_pid*.log "$RUNNER_TEMP/crash/" 2>/dev/null || true
           ls -la "$RUNNER_TEMP/crash"
           for f in "$RUNNER_TEMP"/crash/*.ips; do
-            [ -f "$f" ] && { echo "=== $f"; python3 - "$f" <<'PY' || head -c 6000 "$f"
-import json, sys
-text = open(sys.argv[1]).read()
-body = text.split("
-", 1)[1] if text.startswith("{") and "
-" in text else text
-try:
-    data = json.loads(body)
-except Exception:
-    print(text[:6000]); raise SystemExit
-for t in data.get("threads", []):
-    if t.get("triggered"):
-        images = data.get("usedImages", [])
-        for fr in t.get("frames", [])[:40]:
-            img = images[fr["imageIndex"]] if fr.get("imageIndex") is not None and fr["imageIndex"] < len(images) else {}
-            print(img.get("name", "?"), fr.get("symbol", "?"), fr.get("imageOffset", ""))
-print("exception:", data.get("exception"), "termination:", data.get("termination"))
-PY
-            }
+            [ -f "$f" ] || continue
+            echo "=== $f"
+            python3 .github/scripts/ips-summary.py "$f" || head -c 6000 "$f"
           done
 
       - name: Upload crash reports

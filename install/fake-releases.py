@@ -19,7 +19,7 @@ def sums():
         if name == 'SHA256SUMS':
             continue
         digest = hashlib.sha256()
-        with open(target, 'rb') as f:
+        with open(os.path.join(directory, name), 'rb') as f:
             for block in iter(lambda: f.read(1 << 20), b''):
                 digest.update(block)
         lines.append(digest.hexdigest() + '  ' + name)

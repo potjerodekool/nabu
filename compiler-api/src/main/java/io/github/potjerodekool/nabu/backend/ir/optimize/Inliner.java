@@ -94,12 +94,13 @@ public class Inliner implements OptimizationPass {
                 // HeapAlloc before it. Its arguments do not line up with the parameters, and inlined the HeapAlloc
                 // would stay unpaired, so that the next constructor call took it ('new Thread(() -> ...)' got the
                 // lambda as its Thread).
-                if (call.args().size() != callee.params.size()) continue;
+                if (call.args().size() != callee.params.size()) { refuse(caller, callee, "args do not line up"); continue; }
                 // Recursie-detectie: inline niet als callee (transitief) caller kan bereiken.
-                if (!eligible(callee, inLoop)) continue;
-                if (!argsSimple(call.args())) continue;
+                why = null;
+                if (!eligible(callee, inLoop)) { refuse(caller, callee, why); continue; }
+                if (!argsSimple(call.args())) { refuse(caller, callee, "argument is not simple"); continue; }
                 // last: it walks the call graph below the callee
-                if (wouldRecurse(call.function(), caller.name)) continue;
+                if (wouldRecurse(call.function(), caller.name)) { refuse(caller, callee, "recursion"); continue; }
 
                 // Inline.
                 if (doInline(caller, block, i, call, callee)) {
@@ -110,6 +111,33 @@ public class Inliner implements OptimizationPass {
         return false;
     }
 
+    /** -Dnabu.inlineStats.file=<file>: why a call of a function that allocates is not inlined (callee, reason, caller). */
+    private static final String STATS = System.getProperty("nabu.inlineStats.file");
+    private static final Set<String> REFUSED = new java.util.HashSet<>();
+    private String why;
+
+    private boolean no(final String reason) {
+        why = reason;
+        return false;
+    }
+
+    private static synchronized void refuse(final IRFunction caller, final IRFunction callee, final String reason) {
+        if (STATS == null || reason == null) return;
+        boolean allocates = false;
+        for (final IRBasicBlock b : callee.blocks()) {
+            for (final IRInstruction in : b.instructions()) {
+                if (in instanceof IRInstruction.HeapAlloc) allocates = true;
+            }
+        }
+        if (!allocates || !REFUSED.add(callee.name + "\t" + reason + "\t" + caller.name)) return;
+        try {
+            java.nio.file.Files.writeString(java.nio.file.Path.of(STATS), callee.name + "\t" + reason + "\t" + caller.name + "\n",
+                    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
     private boolean eligible(final IRFunction callee, final boolean inLoop) {
         if (callee.isExternal()) return false;
         final List<IRBasicBlock> blocks = callee.blocks();
@@ -117,36 +145,36 @@ public class Inliner implements OptimizationPass {
         // The backend starts a static method or constructor with the guard that runs the static initializer of its
         // class (JLS 12.4). Inlined, the guard would be lost: Lazy.touch() never initialized Lazy.
         for (int i = callee.name.indexOf('_'); i > 0; i = callee.name.indexOf('_', i + 1)) {
-            if (ownersWithClassInit.contains(callee.name.substring(0, i))) return false;
+            if (ownersWithClassInit.contains(callee.name.substring(0, i))) return no("class initializer");
         }
-        if (blocks.size() > 10) return false; // multi-blok: beperkt tot kleine callees
+        if (blocks.size() > 10) return no("more than 10 blocks"); // multi-blok: beperkt tot kleine callees
         // A function of the program itself must stay a frame of a stack trace. The IR has no inline scope, so
         // after inlining here its lines would be attributed to the caller; LLVM inlines it with inline info.
         for (final IRBasicBlock b : blocks) {
             for (final IRInstruction in : b.instructions()) {
-                if (in.location() != null && in.location().isKnown()) return false;
+                if (in.location() != null && in.location().isKnown()) return no("frame of the program");
             }
         }
         // Tel Returns: precies één.
         int returns = 0;
         int calls = 0;
         for (final IRBasicBlock b : blocks) {
-            if (b.instructions().isEmpty()) return false;
+            if (b.instructions().isEmpty()) return no("empty block");
             final IRInstruction term = b.getTerminator();
             if (term instanceof IRInstruction.Return) returns++;
             else if (term instanceof IRInstruction.Branch || term instanceof IRInstruction.CondBranch) {
                 // ok
             } else {
-                return false; // onbekende terminator
+                return no("terminator"); // onbekende terminator
             }
             for (final IRInstruction in : b.instructions()) {
                 if (in == term) continue;
-                if (!isSafe(in)) return false;
+                if (!isSafe(in)) return no("unsafe instruction " + in.getClass().getSimpleName());
                 if (in instanceof IRInstruction.Call) calls++;
             }
         }
-        if (returns != 1) return false;
-        if (calls > MAX_CALLS_IN_CALLEE) return false;
+        if (returns != 1) return no("returns " + returns);
+        if (calls > MAX_CALLS_IN_CALLEE) return no("more than 3 calls");
 
         // Grootte-drempel over alle blokken. In een loop inlinen we agressiever.
         int totalSize = 0;
@@ -154,7 +182,7 @@ public class Inliner implements OptimizationPass {
         final int uses = callCounts.getOrDefault(callee.name, 1);
         int threshold = (uses <= 1) ? (THRESHOLD_SINGLE_USE * 2) : THRESHOLD_MULTI_USE;
         if (inLoop) threshold *= 2;
-        if (totalSize > threshold) return false;
+        if (totalSize > threshold) return no("too big (" + totalSize + " > " + threshold + ")");
         return true;
     }
 

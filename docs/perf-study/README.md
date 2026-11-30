@@ -588,6 +588,27 @@ With all three the result is still **34 of 84568**. What is left, by count: `Thr
 
 So the allocation work is not one change: it needs (a) an inliner that may copy allocations, constructor calls and stores (today it only copies single-block leaf bodies of loads and arithmetic), (b) calls on a receiver of known exact class resolved to the implementation, then (c) the analysis above. Each step is only measurable together with the others; the first two are large (the inliner changes stack traces of inlined JDK frames, class-initialization guards and exception semantics). Not started beyond the analysis.
 
+### Would type-flow help? Allocations per request by escape reason (2026-11-30)
+
+`-Dnabu.escapeStats=true -Dnabu.escapeStats.file=<file>` now writes one line (function, class, first reason or `ok`) per
+`HeapAlloc` of the pass before the inliner; joined by function name with the per-request table of `allocwin.py` (a build
+with `-Dnabu.allocProfile=true`; 2316 objects per request, 66% of them in functions that are in the dump, the rest were
+inlined into another function). Objects per request by the reason that keeps them on the heap:
+
+| reason | objects/request | share |
+|---|---|---|
+| stored in memory (fields, collections, `Throwable.cause`) | 662 | 43% |
+| returned (factories: `ArrayList.iterator`, `HashMap.newNode`, ...) | 451 | 29% |
+| virtual/interface call on the new object | 302 | 19.5% |
+| callee unknown | 61 | 4% |
+| in a loop | 59 | 4% |
+
+Type-flow (the exact class from the allocation reaches a virtual call, so the callee can be resolved) addresses only the
+virtual/interface and unknown-callee rows: at most 363 of 2355 objects per request (15%), mostly `HashSet`, `ArrayList`,
+`LinkedHashSet`, `HeapByteBuffer`, and only when the resolved callee does not leak the object itself. Allocation is 5-14%
+of the time, so the expected gain is below 1%. Not built. The two big rows need other work: an inliner that copies
+allocations (returned) and a store/field-sensitive analysis (stored).
+
 ### Result of the escape-analysis work (merged 2026-11-28)
 
 With exact-class devirtualization for the analysis, plain local slots, loops instead of the entry block only, and three soundness fixes, **400 of 84568** petstore allocations (-O2) are on the stack (was 0). 15 of 15 probe requests work. `findByStatus` 1128-1160 -> 1202-1221 req/s (p50 0.76 -> 0.71 ms); `/pet/2` and `/store/inventory` unchanged (within the ~5% noise of the bench).

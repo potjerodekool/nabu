@@ -70,6 +70,7 @@ public class Optimizer {
         // Escape-analyse (analyse-only): rapporteer niet-ontsnappende allocaties.
         if (Boolean.getBoolean("nabu.escapeStats")) {
             int total = 0, nonEsc = 0;
+            EscapeAnalysis.DUMPING = true;
             for (final IRModule m : modules) {
                 for (final IRFunction f : m.functions()) {
                     if (f.isExternal()) continue;
@@ -78,6 +79,7 @@ public class Optimizer {
                     nonEsc += r.nonEscaping.size();
                 }
             }
+            EscapeAnalysis.DUMPING = false;
             System.err.println("[nabu/IR] escape analysis: " + nonEsc + " of " + total
                     + " HeapAllocs do not escape their method");
             EscapeAnalysis.REASONS.entrySet().stream()

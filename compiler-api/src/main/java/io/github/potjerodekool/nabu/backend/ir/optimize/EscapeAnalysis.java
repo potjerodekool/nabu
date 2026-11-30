@@ -29,6 +29,21 @@ public class EscapeAnalysis {
     /** Why allocations escape (first reason found), counted when -Dnabu.escapeStats is set. */
     public static final java.util.Map<String, Integer> REASONS = new java.util.concurrent.ConcurrentHashMap<>();
     private static final ThreadLocal<String> LAST = new ThreadLocal<>();
+    /** -Dnabu.escapeStats.file=<file>: one line (function, class, reason or ok) per allocation, to join with an allocation profile. */
+    private static java.io.PrintWriter dump;
+    /** Set by the Optimizer around its statistics pass only (the later passes analyse the same allocations again). */
+    public static volatile boolean DUMPING;
+
+    private static synchronized void dump(final String function, final String type, final String reason) {
+        final String file = System.getProperty("nabu.escapeStats.file");
+        if (file == null || !DUMPING) return;
+        try {
+            if (dump == null) dump = new java.io.PrintWriter(new java.io.FileWriter(file, false), true);
+            dump.println(function + "	" + type + "	" + reason);
+        } catch (final java.io.IOException ignored) {
+            // statistics only
+        }
+    }
     /** Allocations of other blocks than the entry block, which never qualify. */
     public static int notInEntry;
 
@@ -74,14 +89,19 @@ public class EscapeAnalysis {
         final boolean stats = Boolean.getBoolean("nabu.escapeStats");
         for (final String a : allocTemps) {
             if (!inEntry.contains(a)) {
-                if (stats) REASONS.merge("(in a loop)", 1, Integer::sum);
+                if (stats) {
+                    REASONS.merge("(in a loop)", 1, Integer::sum);
+                    dump(function.name, String.valueOf(exactOf.get(a)), "(in a loop)");
+                }
                 continue;
             }
             LAST.remove();
             if (!valueEscapes(function, a, callees, 0, new HashSet<>(), exactOf.get(a))) {
                 result.nonEscaping.add(a);
+                if (stats) dump(function.name, String.valueOf(exactOf.get(a)), "ok");
             } else if (stats) {
                 REASONS.merge(String.valueOf(LAST.get()), 1, Integer::sum);
+                dump(function.name, String.valueOf(exactOf.get(a)), String.valueOf(LAST.get()));
             }
         }
         return result;

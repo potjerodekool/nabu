@@ -37,6 +37,23 @@ class NativeImageArgumentsTest {
     }
 
     @Test
+    void pgoTakesInstrumentOrAnExistingProfile() throws Exception {
+        assertEquals("instrument", NativeImageArguments.parse(List.of("--pgo=instrument", "a.Main")).pgo());
+        final Path profile = Files.writeString(temp.resolve("x.profdata"), "x");
+        assertEquals(profile.toString(), NativeImageArguments.parse(List.of("--pgo", profile.toString(), "a.Main")).pgo());
+        assertThrows(UsageException.class, () -> NativeImageArguments.parse(List.of("--pgo=missing.profdata", "a.Main")));
+        assertEquals(null, NativeImageArguments.parse(List.of("a.Main")).pgo());
+    }
+
+    @Test
+    void pgoTrainIsTheWholeCycleAndExcludesPgo() throws Exception {
+        assertEquals("python train.py", NativeImageArguments.parse(List.of("--pgo-train", "python train.py", "a.Main")).pgoTrain());
+        assertThrows(UsageException.class,
+                () -> NativeImageArguments.parse(List.of("--pgo=instrument", "--pgo-train=x", "a.Main")));
+        assertThrows(UsageException.class, () -> NativeImageArguments.parse(List.of("--pgo-train= ", "a.Main")));
+    }
+
+    @Test
     void anImageNameCanFollowTheClassOrComeFromOutputOption() throws Exception {
         assertEquals("one", NativeImageArguments.parse(List.of("a.Main", "one")).imageName());
         assertEquals("two", NativeImageArguments.parse(List.of("-o", "two", "a.Main")).imageName());

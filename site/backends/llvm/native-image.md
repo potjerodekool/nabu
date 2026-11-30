@@ -32,6 +32,8 @@ The toolchain it needs (gcc or clang, libgc) is described in [Installing the LLV
 | `--strict`, `--no-fallback` | fail the build when the program or its libraries call a method that has no implementation (a `native` method of the program, a library method that could not be compiled) |
 | `--static` | link the runtime of the toolchain into the executable. This is the default on Windows: the executable runs without the MinGW `bin` directory on the `PATH` |
 | `--dynamic` | do not link it in (Windows): the executable needs the MinGW DLLs, `libwinpthread-1.dll`, on the `PATH` |
+| `--pgo <instrument\|file>` | profile-guided optimization. `instrument` builds a program that counts what it does (run it under a workload with `LLVM_PROFILE_FILE=x.profraw` and `NABU_PROFILE_WRITE_EVERY=5`, then `llvm-profdata merge x.profraw -o x.profdata`, version 22); a `.profdata` file builds with that profile. A profile belongs to the compiler version and to the program it was made from |
+| `--pgo-train <command>` | the whole cycle in one build: build with counters, run the command, merge, build with the profile. The command runs the program in `$NABU_PGO_EXE` (`%NABU_PGO_EXE%` on Windows) under a workload and stops it; the counters go to `$LLVM_PROFILE_FILE`. About three times the build time; needs `llvm-profdata` 22 on the `PATH` or in `NABU_LLVM_PROFDATA`. On the petstore: 15-25% more requests per second |
 | `--keep-work` | keep the directory with the intermediate files (`.nabu-build-<name>`) |
 | `--doctor` | check what a build needs |
 

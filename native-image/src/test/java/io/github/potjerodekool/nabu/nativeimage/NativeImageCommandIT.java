@@ -56,6 +56,31 @@ class NativeImageCommandIT {
     }
 
     @Test
+    void pgoTrainRunsTheWholeCycleAndTheProgramStillWorks() throws Exception {
+        Assumptions.assumeTrue(NativeImage.findProfdata() != null, "needs llvm-profdata (PATH or NABU_LLVM_PROFDATA)");
+        final Path jar = jar("app.Main", Map.of("app/Main.java", """
+                package app;
+
+                public class Main {
+                    public static void main(String[] args) {
+                        long sum = 0;
+                        for (int i = 0; i < 1000; i++) {
+                            sum += i % 7;
+                        }
+                        System.out.println("pgo " + sum + " " + args.length);
+                    }
+                }
+                """), Map.of());
+        final String train = NativeImage.executableSuffix().isEmpty() ? "\"$NABU_PGO_EXE\" a" : "%NABU_PGO_EXE% a";
+
+        final Path exe = build(0, "--pgo-train", train, "-d", temp.resolve("bin").toString(), "-jar", jar.toString());
+
+        assertEquals("pgo 2997 1\n", run(exe, "x"));
+        assertTrue(out.toString(StandardCharsets.UTF_8).contains("PGO 4/4"), out.toString(StandardCharsets.UTF_8));
+        assertTrue(!Files.exists(temp.resolve("bin/.nabu-pgo-hello")), "the profile directory is removed");
+    }
+
+    @Test
     void aStaticExecutableRunsWithoutTheToolchainOnThePath() throws Exception {
         final Path jar = jar("app.Main", Map.of("app/Main.java", """
                 package app;

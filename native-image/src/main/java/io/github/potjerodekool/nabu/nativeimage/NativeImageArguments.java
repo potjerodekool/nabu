@@ -31,6 +31,10 @@ import java.util.jar.JarFile;
  * @param action    what to do
  * @param warnings  options that are accepted but have no effect
  * @param excludes  prefixes of class names (dots or slashes) that are treated as not on the class path
+ * @param pgo       profile-guided optimization: {@code instrument} (build a program that counts) or the {@code .profdata}
+ *                  file to build with; null for none
+ * @param pgoTrain  a command that runs the instrumented program under a workload: the whole cycle (instrumented
+ *                  build, training, merge, final build) in one build; null for none
  */
 public record NativeImageArguments(List<Path> classPath,
                                    String mainClass,
@@ -45,9 +49,17 @@ public record NativeImageArguments(List<Path> classPath,
                                    boolean strip,
                                    Action action,
                                    List<String> warnings,
-                                   List<String> excludes) {
+                                   List<String> excludes,
+                                   String pgo,
+                                   String pgoTrain) {
 
     public enum Action { BUILD, HELP, VERSION, DOCTOR }
+
+    /** The same arguments with another output directory. */
+    NativeImageArguments withOutputDir(final Path dir) {
+        return new NativeImageArguments(classPath, mainClass, imageName, dir, gc, opt, debug, strict, keepWork,
+                staticLink, strip, action, warnings, excludes, pgo, pgoTrain);
+    }
 
     /** A command line that cannot be used; the message is meant for the user. */
     public static final class UsageException extends Exception {
@@ -80,6 +92,8 @@ public record NativeImageArguments(List<Path> classPath,
         boolean keepWork = false;
         boolean staticLink = windows;
         boolean strip = false;
+        String pgo = null;
+        String pgoTrain = null;
         Action action = Action.BUILD;
 
         for (int i = 0; i < args.size(); i++) {
@@ -132,6 +146,14 @@ public record NativeImageArguments(List<Path> classPath,
                 staticLink = false;
             } else if (arg.equals("--strip")) {
                 strip = true;
+            } else if (arg.equals("--pgo")) {
+                pgo = value(args, ++i, arg);
+            } else if (arg.startsWith("--pgo=")) {
+                pgo = arg.substring("--pgo=".length());
+            } else if (arg.equals("--pgo-train")) {
+                pgoTrain = value(args, ++i, arg);
+            } else if (arg.startsWith("--pgo-train=")) {
+                pgoTrain = arg.substring("--pgo-train=".length());
             } else if (arg.equals("--verbose") || arg.equals("--install-exit-handlers")) {
                 warnings.add(arg + " has no effect");
             } else if (arg.startsWith("-H:") || arg.startsWith("-R:") || arg.startsWith("-J")
@@ -148,7 +170,7 @@ public record NativeImageArguments(List<Path> classPath,
 
         if (action != Action.BUILD) {
             return new NativeImageArguments(classPath, null, imageName, outputDir, gc, opt, debug, strict, keepWork,
-                    staticLink, strip, action, warnings, List.copyOf(excludes));
+                    staticLink, strip, action, warnings, List.copyOf(excludes), pgo, pgoTrain);
         }
 
         String mainClass;
@@ -195,9 +217,18 @@ public record NativeImageArguments(List<Path> classPath,
         if (!List.of("NONE", "DEFAULT", "AGGRESSIVE", "SIZE", "SIZE_AGGRESSIVE").contains(opt)) {
             throw new UsageException("unknown --opt value " + opt + ", use NONE, DEFAULT, AGGRESSIVE, SIZE or SIZE_AGGRESSIVE");
         }
+        if (pgo != null && pgoTrain != null) {
+            throw new UsageException("--pgo and --pgo-train exclude each other: --pgo-train does the whole cycle");
+        }
+        if (pgo != null && !pgo.equals("instrument") && !Files.isRegularFile(Path.of(pgo))) {
+            throw new UsageException("--pgo takes 'instrument' or the .profdata file of a training run; not found: " + pgo);
+        }
+        if (pgoTrain != null && pgoTrain.isBlank()) {
+            throw new UsageException("--pgo-train needs the command that runs the program");
+        }
         return new NativeImageArguments(List.copyOf(classPath), mainClass, imageName,
                 outputDir != null ? outputDir : Path.of("."), gc, opt, debug, strict, keepWork, staticLink, strip,
-                action, List.copyOf(warnings), List.copyOf(excludes));
+                action, List.copyOf(warnings), List.copyOf(excludes), pgo, pgoTrain);
     }
 
     private static String value(final List<String> args, final int index, final String option)

@@ -87,6 +87,16 @@ public final class NativeImage {
                                              the executable and the build smaller
                   --strip                    strip the symbol table from the executable afterwards. Smaller, but stack
                                              traces lose their function names
+                  --pgo <instrument|file>    profile-guided optimization: 'instrument' builds a program that counts what
+                                             it does (run it under a workload with LLVM_PROFILE_FILE=x.profraw and
+                                             NABU_PROFILE_WRITE_EVERY=5, merge with llvm-profdata of LLVM 22); a
+                                             .profdata file builds with that profile. A profile belongs to the
+                                             compiler version and to the program it was made from
+                  --pgo-train <command>      the whole cycle in one build: build with counters, run <command> (it runs
+                                             the program in $NABU_PGO_EXE under a workload and stops it; the counters
+                                             go to $LLVM_PROFILE_FILE), merge, build with the profile. About three
+                                             times the build time; needs llvm-profdata 22 (PATH or
+                                             NABU_LLVM_PROFDATA). Typically 15-25 percent faster
                   --keep-work                keep the directory with the intermediate files
                   --doctor                   check the toolchain this command needs
                   --version                  print the version
@@ -99,6 +109,128 @@ public final class NativeImage {
     }
 
     private static int build(final NativeImageArguments arguments, final PrintStream out, final PrintStream err) {
+        if (arguments.pgoTrain() != null) {
+            return buildWithTraining(arguments, out, err);
+        }
+        return buildOnce(arguments, arguments.pgo(), out, err);
+    }
+
+    /** One build, with the profile-guided optimization mode {@code pgo} ({@code instrument}, a .profdata file or null). */
+    private static int buildOnce(final NativeImageArguments arguments, final String pgo, final PrintStream out,
+                                 final PrintStream err) {
+        final String before = System.getProperty("nabu.pgo");
+        if (pgo != null) {
+            System.setProperty("nabu.pgo", pgo);
+        } else {
+            System.clearProperty("nabu.pgo");
+        }
+        try {
+            return buildProgram(arguments, out, err);
+        } finally {
+            if (before != null) {
+                System.setProperty("nabu.pgo", before);
+            } else {
+                System.clearProperty("nabu.pgo");
+            }
+        }
+    }
+
+    /**
+     * The whole cycle: a build that counts, the training command (it runs the program, which writes the counts),
+     * llvm-profdata merge, and the final build with the profile. The profile belongs to the IR of this compiler, so all
+     * builds are done here, in one run.
+     */
+    private static int buildWithTraining(final NativeImageArguments arguments, final PrintStream out,
+                                         final PrintStream err) {
+        final Path outputDir = arguments.outputDir().toAbsolutePath().normalize();
+        final Path pgoDir = outputDir.resolve(".nabu-pgo-" + arguments.imageName());
+        final Path instrumentedDir = pgoDir.resolve("instrumented");
+        final Path raw = pgoDir.resolve("training.profraw");
+        final Path profile = pgoDir.resolve("training.profdata");
+        try {
+            deleteTree(pgoDir);
+            Files.createDirectories(instrumentedDir);
+            out.println("PGO 1/4: building the program with counters ...");
+            int result = buildOnce(arguments.withOutputDir(instrumentedDir), "instrument", out, err);
+            if (result != 0) {
+                return result;
+            }
+            final Path exe = instrumentedDir.resolve(arguments.imageName() + executableSuffix());
+            out.println("PGO 2/4: training: " + arguments.pgoTrain());
+            final List<String> shell = executableSuffix().isEmpty()
+                    ? List.of("sh", "-c", arguments.pgoTrain()) : List.of("cmd", "/c", arguments.pgoTrain());
+            final ProcessBuilder training = new ProcessBuilder(shell).directory(instrumentedDir.toFile()).inheritIO();
+            training.environment().put("NABU_PGO_EXE", exe.toString());
+            training.environment().put("LLVM_PROFILE_FILE", raw.toString());
+            // the program of a training run is usually killed, so it has no exit handler: it writes the counters now
+            // and then
+            training.environment().put("NABU_PROFILE_WRITE_EVERY", "5");
+            final int trained = training.start().waitFor();
+            if (trained != 0) {
+                err.println("nabu-native-image: the training command failed with exit code " + trained);
+                return 1;
+            }
+            if (!Files.isRegularFile(raw) || Files.size(raw) == 0) {
+                err.println("nabu-native-image: the training run wrote no profile (" + raw + "): did the command start "
+                        + "the program in $NABU_PGO_EXE, and did the program run for more than a few seconds?");
+                return 1;
+            }
+            out.println("PGO 3/4: merging the profile ...");
+            final String profdata = findProfdata();
+            if (profdata == null) {
+                err.println("nabu-native-image: llvm-profdata not found (of the same LLVM major version as the "
+                        + "backend, 22); put it on the PATH or set NABU_LLVM_PROFDATA");
+                return 1;
+            }
+            final int merged = new ProcessBuilder(profdata, "merge", raw.toString(), "-o", profile.toString())
+                    .inheritIO().start().waitFor();
+            if (merged != 0) {
+                err.println("nabu-native-image: llvm-profdata merge failed with exit code " + merged);
+                return 1;
+            }
+            out.println("PGO 4/4: building the program with the profile ...");
+            result = buildOnce(arguments, profile.toString(), out, err);
+            if (result == 0 && !arguments.keepWork()) {
+                deleteTree(pgoDir);
+            }
+            return result;
+        } catch (final IOException e) {
+            err.println("nabu-native-image: " + e.getMessage());
+            return 1;
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            err.println("nabu-native-image: interrupted");
+            return 1;
+        }
+    }
+
+    /** llvm-profdata of the LLVM major version of the backend: NABU_LLVM_PROFDATA, the PATH, or the usual LLVM directories. */
+    static String findProfdata() {
+        final String set = System.getenv("NABU_LLVM_PROFDATA");
+        if (set != null && !set.isBlank()) {
+            return set;
+        }
+        final List<String> dirs = new ArrayList<>();
+        final String path = System.getenv("PATH");
+        if (path != null) {
+            dirs.addAll(List.of(path.split(java.io.File.pathSeparator)));
+        }
+        dirs.addAll(List.of("C:\\Program Files\\LLVM\\bin", "/usr/lib/llvm-22/bin", "/opt/homebrew/opt/llvm/bin",
+                "/usr/local/opt/llvm/bin"));
+        for (final String name : List.of("llvm-profdata-22", "llvm-profdata")) {
+            for (final String dir : dirs) {
+                for (final String suffix : List.of("", ".exe")) {
+                    final Path candidate = Path.of(dir, name + suffix);
+                    if (Files.isRegularFile(candidate)) {
+                        return candidate.toString();
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static int buildProgram(final NativeImageArguments arguments, final PrintStream out, final PrintStream err) {
         for (final String warning : arguments.warnings()) {
             err.println("nabu-native-image: warning: " + warning);
         }

@@ -636,3 +636,19 @@ Bugs that the first attempts hit (segfaults, a `NullBean` read as a `String`), a
 | `NabuCFileManager.list`: a class path entry is classified (directory/jar) once instead of `Files.isDirectory`/`isRegularFile` (GetFileAttributesEx) at every package lookup of every entry (1256 of 1444 native samples) | 10.9 s |
 
 Same 28064 classes and 195824 methods. A `-Opt NONE` petstore build takes 2:29 instead of about 3 min. With lowering at 3.3 s of 10.9 s, parallel lowering could win 2 s of a 6.5 min -O2 build and would need the lowering state (`shapeBuilders`, worklists) to be thread safe: not worth the risk.
+
+## Why the inliner does not copy allocating factories (2026-11-30)
+
+`-Dnabu.inlineStats.file=<file>` writes one line (callee, reason, caller) for every call of a function that contains a HeapAlloc and is not inlined. Petstore, -O2, 40730 distinct (callee, caller) pairs:
+
+| Reason | pairs |
+|---|---|
+| class initializer guard | 20107 |
+| callee has an Alloca (local slot), refused unless `-Dnabu.inline.alloc` | 16807 |
+| more than 10 blocks | 2814 |
+| other terminator | 481 |
+| callee has a HeapAlloc itself | 440 |
+
+`ArrayList.iterator` is refused by the class-initializer guard in every one of its 194 callers, although the guard exists only for static methods and constructors (`FunctionEmitter`). Letting instance methods pass that check was measured separately (same build, `guardAll` against relaxed): /pet/2 1509-1520 against 1454-1500, findByStatus 1229-1243 against 1234-1245, inventory 1063-1106 against 1059-1117 req/s. No difference outside the noise, because the callee is also refused for its Alloca; reverted.
+
+With `-Dnabu.inline.alloc=true` the Alloca refusal goes away, but the petstore then dies at startup (NullPointerException in `SortedOps$SizedRefSortingSink.accept`, from log4j `PropertiesUtil$Environment.get`), as in the earlier attempts. An inliner that copies allocations therefore first needs that unsoundness found; the allocation numbers behind it (451 returned objects per request) stay out of reach until then.

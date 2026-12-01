@@ -97,7 +97,9 @@ public class EscapeAnalysis {
             }
             LAST.remove();
             final boolean escapes = valueEscapes(function, a, callees, 0, new HashSet<>(), exactOf.get(a));
-            if (TRACE_ALLOC != null && function.name.startsWith(TRACE_ALLOC)) {
+            if (TRACE_ALLOC != null && function.name.startsWith(TRACE_ALLOC)
+                    && (System.getProperty("nabu.escapeTraceAlloc.type") == null
+                    || String.valueOf(exactOf.get(a)).contains(System.getProperty("nabu.escapeTraceAlloc.type")))) {
                 final String line = "[nabu/IR] ESCAPE " + function.name + " " + a + " " + exactOf.get(a) + " -> "
                         + (escapes ? "escapes: " + LAST.get() : "stays in the function");
                 final String file = System.getProperty("nabu.escapeTraceAlloc.file");

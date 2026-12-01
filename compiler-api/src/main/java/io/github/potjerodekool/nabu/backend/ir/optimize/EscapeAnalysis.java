@@ -98,8 +98,21 @@ public class EscapeAnalysis {
             LAST.remove();
             final boolean escapes = valueEscapes(function, a, callees, 0, new HashSet<>(), exactOf.get(a));
             if (TRACE_ALLOC != null && function.name.startsWith(TRACE_ALLOC)) {
-                System.err.println("[nabu/IR] ESCAPE " + function.name + " " + a + " " + exactOf.get(a) + " -> "
-                        + (escapes ? "escapes: " + LAST.get() : "stays in the function"));
+                final String line = "[nabu/IR] ESCAPE " + function.name + " " + a + " " + exactOf.get(a) + " -> "
+                        + (escapes ? "escapes: " + LAST.get() : "stays in the function");
+                final String file = System.getProperty("nabu.escapeTraceAlloc.file");
+                if (file == null) {
+                    System.err.println(line);
+                } else {
+                    synchronized (EscapeAnalysis.class) {
+                        try {
+                            java.nio.file.Files.writeString(java.nio.file.Path.of(file), line + "\n",
+                                    java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+                        } catch (java.io.IOException e) {
+                            throw new java.io.UncheckedIOException(e);
+                        }
+                    }
+                }
             }
             if (!escapes) {
                 result.nonEscaping.add(a);

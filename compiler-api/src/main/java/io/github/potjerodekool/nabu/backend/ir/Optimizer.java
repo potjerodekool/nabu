@@ -99,6 +99,31 @@ public class Optimizer {
             }
         }
 
+        // -Dnabu.callStats.file=<file> -Dnabu.callStats=<suffix>: the calls that remain after inlining, by callee and kind.
+        if (System.getProperty("nabu.callStats.file") != null) {
+            final String suffix = System.getProperty("nabu.callStats", "_iterator");
+            final Map<String, Integer> counts = new java.util.TreeMap<>();
+            for (final IRModule m : modules) {
+                for (final IRFunction f : m.functions()) {
+                    if (f.isExternal()) continue;
+                    for (final IRBasicBlock b : f.blocks()) {
+                        for (final IRInstruction in : b.instructions()) {
+                            if (in instanceof IRInstruction.Call c && c.function().endsWith(suffix)) {
+                                counts.merge(c.function() + "\t" + c.callKind() + "\t"
+                                        + (globalCallees.get(c.function()) != null ? "body" : "no body"), 1, Integer::sum);
+                            }
+                        }
+                    }
+                }
+            }
+            final StringBuilder out = new StringBuilder();
+            counts.forEach((k, v) -> out.append(v).append('\t').append(k).append('\n'));
+            try {
+                java.nio.file.Files.writeString(java.nio.file.Path.of(System.getProperty("nabu.callStats.file")), out.toString());
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
         if (timing) { mark = phase("inliner", mark); }
         // Stack-allocation van niet-ontsnappende allocs (opt-in).
         final List<IRModule> stackModules = new ArrayList<>();

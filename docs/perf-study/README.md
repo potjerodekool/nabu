@@ -688,3 +688,24 @@ Never collecting is not faster and takes as many or more cycles per request: the
 **Prototype: what could a perfect nursery win? (2026-12-01)** A nursery that reuses a small area is the one thing `-Gc NONE` cannot show (it pays page faults for fresh memory). Boehm is conservative and cannot move objects, so a real generational collector is not a change to it; instead `runtime/gc_none.c` got an experiment (commit marked "do not merge", behind `NABU_RING_MB` and `NABU_RING_TRIGGER=<file>`): once the trigger file exists, every small allocation comes from a ring of that many MB that wraps around, committed beforehand, with no collector. It is unsafe by construction: what lives longer than a lap is overwritten. `nabu_gc_free`, `nabu_gc_discard` and `nabu_gc_realloc` ignore or copy pointers into the ring.
 
 Result: with one keep-alive connection the server drops the connection right after the trigger (not found why: state of a connection that was allocated before the trigger and is reused?); with a new connection per request it survives about 2900 requests with a 256 MB ring and then fails after the first lap (something that was first allocated after the trigger lives longer than a lap). So the measurement is limited to a window inside one lap (`docs/perf-study/ringcpu.py`: warm up all endpoints, trigger, then W requests per endpoint, cycles of the whole process per request with `QueryProcessCycleTime`). New connection per request makes a request cost 3.2-4.7 Mcycles instead of 1.7 (the connection setup is about half), and the noise between equal runs is 15% (3.3 against 4.3 Mcycles for the same executable). Means of 2 rounds x 3 endpoints, Mcycles per request: Boehm 3.98, NONE 4.25, ring 256 MB 3.65, ring 64 MB 4.28, ring 16 MB 3.91. The ring is at best 8% under Boehm, does not improve as it gets smaller (so not cache-driven), and lies inside the noise. The experiment does not show a win for a nursery on this benchmark; it also does not exclude one smaller than the noise (about 10%). A real answer needs a harness without the connection setup and a ring that survives a lap (a precise heap or a write barrier), which is the whole project. Not pursued.
+
+### Per-field analysis: where do the stored objects go? (2026-12-02)
+
+`-Dnabu.escapeStats` now splits "stored in memory" by what the pointer of the store derives from (`EscapeAnalysis.targetKind`;
+field stores have the pointer `(receiver, field)`). Petstore -O2, 44284 allocations (52% of 84568) whose first reason is a store:
+
+| target of the store | allocations | note |
+|---|---|---|
+| a local allocation of the same function | **0** | this is the case a per-field analysis would turn into "stays in the function" |
+| a loaded pointer (nearly always `this` spilled and reloaded in a constructor) | 28628 | 19744 of them `Throwable.cause = this` (an exception, which is thrown anyway) |
+| something else (static fields, call results, phi) | 15048 | |
+| a parameter | 608 | |
+
+Without `Throwable_init`, 7380 allocations (8.7%) reach a constructor that stores them in a field of its receiver
+(`AbstractStringBuilder.value`, `Reader.lock`, `Lazy.supplier`, `Reference`, Hibernate nodes, ...). Those are the only candidates for a
+per-field analysis with parameter summaries ("parameter j is stored in a field of parameter i"), and each of them wins only when the
+receiver itself stays on the stack: of 84568 allocations only 1095 qualify at all today.
+
+Decision (numbers, not an estimate): the ceiling of a per-field analysis is below 8.7% of the allocations, realistically a fraction of
+that, and removing allocations has not shown any speed effect here (iterators -88% objects: no difference; `-Gc NONE` and the ring
+prototype: no difference). Not built; the instrumentation stays.

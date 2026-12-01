@@ -223,7 +223,7 @@ public class EscapeAnalysis {
                 }
                 if (in instanceof IRInstruction.Store st) {
                     if (slots.contains(nameOf(st.ptr()))) continue;
-                    if (namesAny(st.value(), alias)) return e.apply("stored in memory");
+                    if (namesAny(st.value(), alias)) return e.apply(Boolean.getBoolean("nabu.escapeStats") ? "stored in memory -> " + targetKind(f, st.ptr()) : "stored in memory");
                     continue;
                 }
                 if (in instanceof IRInstruction.ArrayStore as) {
@@ -285,6 +285,52 @@ public class EscapeAnalysis {
             }
         }
         return false;
+    }
+
+    /** Statistics only: what the pointer of a store into memory derives from (a local allocation, a parameter, ...). */
+    private static String targetKind(final IRFunction f, final IRValue ptr) {
+        final Map<String, IRInstruction> defs = new HashMap<>();
+        for (final IRBasicBlock b : f.blocks()) {
+            for (final IRInstruction in : b.instructions()) {
+                final IRValue r = switch (in) {
+                    case IRInstruction.HeapAlloc x -> x.result();
+                    case IRInstruction.StackAlloc x -> x.result();
+                    case IRInstruction.BinaryOp x -> x.result();
+                    case IRInstruction.Cast x -> x.result();
+                    case IRInstruction.Move x -> x.result();
+                    case IRInstruction.Load x -> x.result();
+                    case IRInstruction.Call x -> x.result();
+                    default -> null;
+                };
+                if (r != null && nameOf(r) != null) defs.putIfAbsent(nameOf(r), in);
+            }
+        }
+        IRValue cur = ptr;
+        String field = "";
+        if (ptr instanceof IRValue.Values vs && vs.values().size() == 2) {
+            cur = vs.values().get(0);
+            if (vs.values().get(1) instanceof IRValue.Named fn) field = " ." + fn.name();
+        }
+        return classify(f, defs, cur) + field;
+    }
+
+    private static String classify(final IRFunction f, final Map<String, IRInstruction> defs, final IRValue start) {
+        IRValue cur = start;
+        for (int i = 0; i < 20; i++) {
+            final String n = nameOf(cur);
+            if (n == null) return "other";
+            for (final IRValue p : f.params) if (n.equals(nameOf(p))) return "param";
+            final IRInstruction d = defs.get(n);
+            if (d == null) return "other";
+            if (d instanceof IRInstruction.HeapAlloc || d instanceof IRInstruction.StackAlloc) return "local-alloc";
+            if (d instanceof IRInstruction.BinaryOp bo) cur = bo.left();
+            else if (d instanceof IRInstruction.Cast c) cur = c.source();
+            else if (d instanceof IRInstruction.Move m) cur = m.value();
+            else if (d instanceof IRInstruction.Load) return "loaded";
+            else if (d instanceof IRInstruction.Call) return "call-result";
+            else return "other";
+        }
+        return "other";
     }
 
     /** Alloca slots of {@code f} that are used only as the pointer of a Load or Store (their address is never taken). */

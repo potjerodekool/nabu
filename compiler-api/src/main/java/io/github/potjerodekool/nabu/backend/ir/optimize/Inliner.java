@@ -28,7 +28,12 @@ public class Inliner implements OptimizationPass {
      * (Alloca, hoisted into the entry block of the caller), store, and call. This is what lets the escape analysis
      * see the allocation of a factory such as ArrayList.iterator() in its caller.
      */
+    private static final boolean NO_VIRTUAL = Boolean.getBoolean("nabu.inline.noVirtual");
     private static final boolean ALLOC = Boolean.getBoolean("nabu.inline.alloc");
+    /** Bisect aid: with nabu.inline.alloc only the first N callees that need it (in the order the inliner first accepts them) may be inlined; the order goes to -Dnabu.inline.alloc.report. */
+    private static final int ALLOC_LIMIT = Integer.getInteger("nabu.inline.alloc.limit", Integer.MAX_VALUE);
+    private Hierarchy hierarchy;
+    private final Map<String, Integer> allocApproved = new java.util.LinkedHashMap<>();
     private static final int MAX_CALLS_IN_CALLEE = 3;
 
     // Drempels (instructies per callee-blok).
@@ -97,6 +102,12 @@ public class Inliner implements OptimizationPass {
                 if (call.args().size() != callee.params.size()) { refuse(caller, callee, "args do not line up"); continue; }
                 // Recursie-detectie: inline niet als callee (transitief) caller kan bereiken.
                 why = null;
+                if (ALLOC && needsAlloc(callee) && (call.callKind() == io.github.potjerodekool.nabu.backend.ir.CallKind.VIRTUAL
+                        || call.callKind() == io.github.potjerodekool.nabu.backend.ir.CallKind.INTERFACE)
+                        && (NO_VIRTUAL || hierarchy == null || hierarchy.mayBeOverridden(callee.name))) {
+                    refuse(caller, callee, "virtual call");
+                    continue;
+                }
                 if (!eligible(callee, inLoop)) { refuse(caller, callee, why); continue; }
                 if (!argsSimple(call.args())) { refuse(caller, callee, "argument is not simple"); continue; }
                 // last: it walks the call graph below the callee
@@ -138,8 +149,23 @@ public class Inliner implements OptimizationPass {
         }
     }
 
+    /** The class hierarchy: with {@code nabu.inline.alloc} a virtual call is only inlined when nothing overrides its target. */
+    public Inliner hierarchy(final Hierarchy hierarchy) {
+        this.hierarchy = hierarchy;
+        return this;
+    }
+
+    private static boolean needsAlloc(final IRFunction f) {
+        for (final IRBasicBlock b : f.blocks()) {
+            for (final IRInstruction in : b.instructions()) {
+                if (in instanceof IRInstruction.Alloca || in instanceof IRInstruction.HeapAlloc
+                        || in instanceof IRInstruction.Store || in instanceof IRInstruction.Call) return true;
+            }
+        }
+        return false;
+    }
+
     private boolean eligible(final IRFunction callee, final boolean inLoop) {
-        if (callee.isExternal()) return false;
         final List<IRBasicBlock> blocks = callee.blocks();
         if (blocks.isEmpty()) return false;
         // The backend starts a static method or constructor with the guard that runs the static initializer of its
@@ -183,6 +209,23 @@ public class Inliner implements OptimizationPass {
         int threshold = (uses <= 1) ? (THRESHOLD_SINGLE_USE * 2) : THRESHOLD_MULTI_USE;
         if (inLoop) threshold *= 2;
         if (totalSize > threshold) return no("too big (" + totalSize + " > " + threshold + ")");
+        if (ALLOC && needsAlloc(callee)) {
+            Integer index = allocApproved.get(callee.name);
+            if (index == null) {
+                index = allocApproved.size();
+                allocApproved.put(callee.name, index);
+                final String file = System.getProperty("nabu.inline.alloc.report");
+                if (file != null) {
+                    try {
+                        java.nio.file.Files.writeString(java.nio.file.Path.of(file), callee.name + "\n",
+                                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+                    } catch (java.io.IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                }
+            }
+            if (index >= ALLOC_LIMIT) return no("alloc limit");
+        }
         return true;
     }
 

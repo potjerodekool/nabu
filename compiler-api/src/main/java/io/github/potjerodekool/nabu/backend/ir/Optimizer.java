@@ -88,7 +88,8 @@ public class Optimizer {
                     .forEach(e -> System.err.println("[nabu/IR]   " + e.getValue() + " x " + e.getKey()));
         }
 
-        final Inliner globalInliner = new Inliner(globalCallees, globalCallCounts);
+        final Inliner globalInliner = new Inliner(globalCallees, globalCallCounts)
+                .hierarchy(new io.github.potjerodekool.nabu.backend.ir.optimize.Hierarchy(modules));
 
         // Inline in elke functie van elke module (mutates in place).
         for (final IRModule m : modules) {

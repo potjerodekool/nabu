@@ -170,7 +170,11 @@ public class Inliner implements OptimizationPass {
         if (blocks.isEmpty()) return false;
         // The backend starts a static method or constructor with the guard that runs the static initializer of its
         // class (JLS 12.4). Inlined, the guard would be lost: Lazy.touch() never initialized Lazy.
-        for (int i = callee.name.indexOf('_'); i > 0; i = callee.name.indexOf('_', i + 1)) {
+        // Only a static method or a constructor has the guard (FunctionEmitter): an instance method runs on an object,
+        // so its class is initialized already. With nabu.inline.alloc only, to keep the default as it was.
+        final boolean guarded = !ALLOC || callee.isConstructor()
+                || (callee.getFlags() & io.github.potjerodekool.nabu.lang.Flags.STATIC) != 0;
+        for (int i = guarded ? callee.name.indexOf('_') : -1; i > 0; i = callee.name.indexOf('_', i + 1)) {
             if (ownersWithClassInit.contains(callee.name.substring(0, i))) return no("class initializer");
         }
         if (blocks.size() > 10) return no("more than 10 blocks"); // multi-blok: beperkt tot kleine callees

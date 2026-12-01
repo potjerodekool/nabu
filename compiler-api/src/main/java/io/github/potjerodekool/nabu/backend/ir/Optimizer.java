@@ -88,6 +88,23 @@ public class Optimizer {
                     .forEach(e -> System.err.println("[nabu/IR]   " + e.getValue() + " x " + e.getKey()));
         }
 
+        if (Boolean.getBoolean("nabu.speculate")) {
+            final var specHierarchy = new io.github.potjerodekool.nabu.backend.ir.optimize.Hierarchy(modules);
+            final var speculation = new io.github.potjerodekool.nabu.backend.ir.optimize.Speculation(specHierarchy, globalCallees);
+            for (final IRModule m : modules) {
+                for (final IRFunction f : m.functions()) {
+                    speculation.run(f);
+                }
+            }
+            if (System.getProperty("nabu.speculate.report") != null) {
+                try {
+                    java.nio.file.Files.writeString(java.nio.file.Path.of(System.getProperty("nabu.speculate.report")),
+                            "speculated: " + io.github.potjerodekool.nabu.backend.ir.optimize.Speculation.DONE[0] + "\n");
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
+        }
         final Inliner globalInliner = new Inliner(globalCallees, globalCallCounts)
                 .hierarchy(new io.github.potjerodekool.nabu.backend.ir.optimize.Hierarchy(modules));
 

@@ -96,7 +96,12 @@ public class EscapeAnalysis {
                 continue;
             }
             LAST.remove();
-            if (!valueEscapes(function, a, callees, 0, new HashSet<>(), exactOf.get(a))) {
+            final boolean escapes = valueEscapes(function, a, callees, 0, new HashSet<>(), exactOf.get(a));
+            if (TRACE_ALLOC != null && function.name.startsWith(TRACE_ALLOC)) {
+                System.err.println("[nabu/IR] ESCAPE " + function.name + " " + a + " " + exactOf.get(a) + " -> "
+                        + (escapes ? "escapes: " + LAST.get() : "stays in the function"));
+            }
+            if (!escapes) {
                 result.nonEscaping.add(a);
                 if (stats) dump(function.name, String.valueOf(exactOf.get(a)), "ok");
             } else if (stats) {
@@ -334,6 +339,8 @@ public class EscapeAnalysis {
         return ACCESSORS.get(type);
     }
 
+    /** -Dnabu.escapeTraceAlloc=<function prefix>: the verdict for every allocation of those functions. */
+    private static final String TRACE_ALLOC = System.getProperty("nabu.escapeTraceAlloc");
     private static final String TRACE_FN = System.getProperty("nabu.escapeTraceFn");
     private static final ThreadLocal<String> TOP = new ThreadLocal<>();
 

@@ -23,6 +23,8 @@ public final class Hierarchy {
     private final Map<String, List<String>> subtypes = new HashMap<>();
     private final Map<String, String> ownerOf = new HashMap<>();
     private final Map<String, Set<String>> membersOf = new HashMap<>();
+    private final Map<String, String> superOf = new HashMap<>();
+    private final Set<String> instantiated = new HashSet<>();
     private boolean unknown;
 
     public Hierarchy(final Iterable<IRModule> modules) {
@@ -34,6 +36,15 @@ public final class Hierarchy {
                     members.add(f.name.substring(m.name.length()));
                 }
             }
+            for (final var b : m.functions().stream().filter(f -> !f.isExternal()).flatMap(f -> f.blocks().stream()).toList()) {
+                for (final var in : b.instructions()) {
+                    if (in instanceof io.github.potjerodekool.nabu.backend.ir.instructions.IRInstruction.HeapAlloc ha) {
+                        final String c = nameOf(ha.allocType());
+                        if (c != null) instantiated.add(c);
+                    }
+                }
+            }
+            if (m.superType() != null && nameOf(m.superType()) != null) superOf.put(m.name, nameOf(m.superType()));
             link(m.superType(), m.name);
             if (m.interfaces() != null) {
                 for (final IRType i : m.interfaces()) {
@@ -89,5 +100,40 @@ public final class Hierarchy {
             todo.addAll(subtypes.getOrDefault(sub, List.of()));
         }
         return false;
+    }
+
+    /**
+     * The functions that a call of {@code function} can reach when only the classes that the program instantiates
+     * (some HeapAlloc names them) can be the receiver: for each such subtype the function of the member in the class
+     * or its nearest superclass, or {@code "?"} when it has none (inherited from an interface, or the C runtime).
+     * Classes that only the runtime creates (reflection) are not seen: a lower bound.
+     */
+    public Set<String> instantiatedTargets(final String function) {
+        final String owner = ownerOf.get(function);
+        final Set<String> targets = new java.util.TreeSet<>();
+        if (owner == null || !function.startsWith(owner + "_")) {
+            targets.add("?");
+            return targets;
+        }
+        final String member = function.substring(owner.length());
+        final Set<String> seen = new HashSet<>();
+        final ArrayDeque<String> todo = new ArrayDeque<>();
+        todo.add(owner);
+        while (!todo.isEmpty()) {
+            final String sub = todo.poll();
+            if (!seen.add(sub)) continue;
+            if (instantiated.contains(sub)) {
+                String c = sub;
+                String found = null;
+                while (c != null && found == null) {
+                    final Set<String> members = membersOf.get(c);
+                    if (members != null && members.contains(member)) found = c + member;
+                    c = superOf.get(c);
+                }
+                targets.add(found == null ? "?" : found);
+            }
+            todo.addAll(subtypes.getOrDefault(sub, List.of()));
+        }
+        return targets;
     }
 }

@@ -103,6 +103,8 @@ public class Optimizer {
         if (System.getProperty("nabu.callStats.file") != null) {
             final String suffix = System.getProperty("nabu.callStats", "_iterator");
             final Map<String, Integer> counts = new java.util.TreeMap<>();
+            final io.github.potjerodekool.nabu.backend.ir.optimize.Hierarchy hierarchy =
+                    new io.github.potjerodekool.nabu.backend.ir.optimize.Hierarchy(modules);
             for (final IRModule m : modules) {
                 for (final IRFunction f : m.functions()) {
                     if (f.isExternal()) continue;
@@ -110,7 +112,8 @@ public class Optimizer {
                         for (final IRInstruction in : b.instructions()) {
                             if (in instanceof IRInstruction.Call c && c.function().endsWith(suffix)) {
                                 counts.merge(c.function() + "\t" + c.callKind() + "\t"
-                                        + (globalCallees.get(c.function()) != null ? "body" : "no body"), 1, Integer::sum);
+                                        + (globalCallees.get(c.function()) != null ? "body" : "no body") + "\t"
+                                        + Math.min(hierarchy.instantiatedTargets(c.function()).size(), 9), 1, Integer::sum);
                             }
                         }
                     }

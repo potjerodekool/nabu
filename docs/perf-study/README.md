@@ -775,3 +775,15 @@ Two findings on the way, both in the demo's inputs and not in the compiler: the 
 without a final newline, and the JDK 25.0.5 `SimpleDateFormat` (Tomcat's cookie processor) asks for the CLDR locale adapter and its root
 bundles by type, which the tracing agent had recorded as query-only: `manual/reachability-metadata.json` registers their constructors.
 (JDK 25.0.4, which the Windows builds use, does not have `TimeZoneNameUtility.explicitDstOffset`, so it never hits this.)
+
+### The petstore on Linux in CI: GC settings and PGO (2026-12-02)
+
+Same runner kind (GitHub ubuntu-latest, 4 cores, JDK 25.0.5, -O2), `petstore-linux.yml`.
+
+- GC settings (`GC_INITIAL_HEAP_SIZE=256M GC_FREE_SPACE_DIVISOR=2`): 2532 / 1814 / 1586 req/s against 2606 / 1732 / 1621 without:
+  inside the noise of a shared runner, RSS 276 -> 417 MB. Not a lever.
+- PGO (`pgo=true`: instrumented build, 40 rounds of training, `llvm-profdata merge`, rebuild), plain and PGO in the same run:
+  1625 / 1211 / 1066 plain against 2203 / 1565 / 1573 with the profile (+36% / +29% / +48%), exe 254 -> 185 MB, RSS 275 -> 258 MB.
+  The plain numbers of this run are far below the first measurement (2606 / 1732 / 1621) on another runner: compare only within a run.
+- Pitfall: `NativeImage` clears `-Dnabu.pgo` (since 2fd8070c); use `--pgo instrument|<file>`. A build with the property had no counters
+  and no profile sections, silently.

@@ -801,3 +801,8 @@ Between runners the absolute numbers differ by 2.5x (shared machines); within a 
 about 30%, RSS 275 -> 258 MB, exe 254 -> 185 MB. The monitor fast path was not built: the path is one CAS (enter) and
 one xchg (exit), the atomics are the cost and inlining cannot remove them, and the contended monitors are shared objects
 (selector, ConcurrentHashMap), so lock elision does not apply; only biased locking would help, for ~3% at high risk.
+
+The whole cycle in one command (`NABU_PGO_TRAIN=1 bash petstore-demo/ci/build.sh train`, which runs
+`nabu-native-image --pgo-train "python3 ci/train.py"`; run 46939589072, `pgotrain=true`): plain 2333 / 1827 / 1730 req/s against
+3504 / 2664 / 2568 with the profile (+50% / +46% / +48%), the same gain as the three separate steps. `ci/train.py` without
+arguments is the training command: it takes the program from `$NABU_PGO_EXE` and the profile file from `$LLVM_PROFILE_FILE`.

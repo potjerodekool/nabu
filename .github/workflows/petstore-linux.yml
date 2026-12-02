@@ -18,6 +18,10 @@ on:
       runenv:
         description: 'Environment of the measured run, e.g. GC_INITIAL_HEAP_SIZE=512M GC_FREE_SPACE_DIVISOR=2'
         default: ''
+      plain:
+        description: 'Build and measure the plain variant (switch off to only iterate on the PGO cycle)'
+        type: boolean
+        default: true
       pgo:
         description: 'Also build with profile-guided optimization (instrumented build, training, rebuild: about an hour more)'
         type: boolean
@@ -59,12 +63,14 @@ jobs:
         mvn -B -ntp -q -DskipTests -Dmaven.javadoc.skip=true package -pl native-image -am
 
     - name: Build the petstore
+      if: inputs.plain
       working-directory: petstore-demo
       env:
         NABU_OPT: ${{ inputs.opt }}
       run: bash ci/build.sh plain ${{ inputs.jvmargs }}
 
     - name: Measure
+      if: inputs.plain
       working-directory: petstore-demo
       run: |
         set -o pipefail
@@ -82,6 +88,8 @@ jobs:
       if: inputs.pgo
       working-directory: petstore-demo
       run: |
+        readelf -S target/nabu-native/instr/petstore | grep -i -E "prf|llvm" || echo "no prf sections"
+        nm target/nabu-native/instr/petstore | grep -i -E "llvm_prof|nabu_profile|prf_" | head -20 || true
         python3 ci/train.py $PWD/target/nabu-native/instr/petstore target/nabu-native/instr $PWD/target/petstore.profraw 40
         /usr/lib/llvm-22/bin/llvm-profdata merge target/petstore.profraw -o target/petstore.profdata
         ls -l target/petstore.profraw target/petstore.profdata
@@ -129,6 +137,7 @@ jobs:
           petstore-demo/target/nabu-native/*/build.log
           petstore-demo/target/nabu-native/*/build.err
           petstore-demo/target/measure*.txt
+          petstore-demo/target/nabu-native/instr/train.log
           petstore-demo/target/nabu-native/*/run.log
           petstore-demo/target/perf-*.txt
         if-no-files-found: ignore

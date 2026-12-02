@@ -6,7 +6,8 @@ import http.client, json, os, signal, subprocess, sys, time
 exe, cwd, raw = sys.argv[1], sys.argv[2], sys.argv[3]
 rounds = int(sys.argv[4]) if len(sys.argv) > 4 else 40
 env = dict(os.environ, LLVM_PROFILE_FILE=raw, NABU_PROFILE_WRITE_EVERY='5', NABU_PROFILE_VERBOSE='1')
-p = subprocess.Popen([exe], cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+tlog = open(os.path.join(cwd, 'train.log'), 'wb')
+p = subprocess.Popen([exe], cwd=cwd, env=env, stdout=tlog, stderr=subprocess.STDOUT)
 c = None
 t0 = time.time()
 while time.time() - t0 < 300:

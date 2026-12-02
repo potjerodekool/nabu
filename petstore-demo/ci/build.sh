@@ -20,7 +20,7 @@ cp -r src/main/resources/META-INF target/classes/
 # Hibernate 7.4 picks ByteBuddy through ServiceLoader, which cannot define classes in a native image: use a copy without it.
 mkdir -p target/native/patched
 cp_list=""
-IFS=':' read -ra jars < target/cp-runtime.txt
+IFS=':' read -ra jars < target/cp-runtime.txt || true   # no trailing newline: read returns 1
 for j in "${jars[@]}"; do
   case "$j" in
     *hibernate-core-*.jar)

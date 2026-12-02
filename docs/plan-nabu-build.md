@@ -100,7 +100,7 @@ nabu deps [module]       the resolved tree with the scopes and where each versio
 | 1 | Model: defaults, unknown keys, module dependencies, cycle check, JDK check | unit tests next to `ParserTest` **(done, branch `build-tool`: 16 tests)** |
 | 2 | Version syntax and ranges | unit tests (table of inputs) **(done, branch `build-tool`: 42 tests)** |
 | 3 | Repository client and cache, checksums, offline | a local `file:` repository and a loopback HTTP server in the tests; no network in unit tests **(done, branch `build-tool`: 62 tests in the module)** |
-| 4 | POM reading and mediation | fixture poms: parent, BOM, exclusion, optional, a conflict |
+| 4 | POM reading and mediation | fixture poms: parent, BOM, exclusion, optional, a conflict **(done, branch `build-tool`: 92 tests in the module, and the same 41 artifacts in the same order as Maven for six real dependencies)** |
 | 5 | Compile one module with a fixed class path, jar | build the `tools` module itself |
 | 6 | Several modules, order, incremental skip, `nabu.lock` | the workspace of `tools/src/test/resources` extended with sources |
 | 7 | CLI commands, `doctor`, documentation page on the site | CLI tests, a smoke test in `install/smoke-test.sh` |
@@ -168,3 +168,20 @@ publishing to a repository, a daemon to keep the compiler warm between builds.
   replace the copy. Versions that cannot be parsed are skipped.
 - Checked once against the real Maven Central (not part of the tests): guava pom and jar, `jackson-core` has 32 versions, `>=3.0.0, <4.0.0` picks 3.3.0.
 - Windows: `java -cp a;b`, not `a:b` (a source-file run of a smoke test failed on that, not on the code).
+
+## Step 4: what was decided while building it
+
+- `RawPom` reads one pom (XML without doctype); `PomModels` makes the effective model: parent chain (properties of a child override
+  its parent, `${project.version}` is the version of the child even when it is written in the parent), management and dependencies inherited,
+  `import` BOMs merged (what the pom manages itself wins over what it imports, an earlier import over a later one), the management giving
+  version, scope and exclusions to dependencies that leave them out; a dependency that names a version keeps it.
+- `DependencyResolver`: breadth first, nearest wins, the first declared at the same distance; the subtree of a losing version is not
+  followed. Scopes follow Maven's table; an artifact reached in several scopes gets the widest and what hangs under it with it (a fixed point over
+  all paths). The result is ordered depth first in the order of declaration, which is Maven's class path order.
+- Supported dependency types: jar, bundle, ejb, maven-plugin, test-jar (classifier `tests`), pom. `system` scope and other types are errors.
+- **Checked against Maven**: `mvn dependency:build-classpath` (runtime scope) for guava 32.1.3-jre, jackson-databind 2.17.0, spring-webmvc 6.1.5,
+  hibernate-core 6.4.4.Final, httpclient5 5.3.1 and slf4j-api 2.0.12 gives 41 artifacts; the resolver gives the same 41, versions and order.
+- Known gaps, for step 8 (the petstore) to show: the `dependencyManagement` of the *module* (a BOM such as Spring Boot's, which the petstore
+  needs: a `[dependency-management]` table with `import` in `module.toml` is the likely answer) is not there yet; profiles are reported as not used
+  (guava has some, so that warning appears often); no parallel downloads: the first resolution of those 41 artifacts took 43 s (3 requests per
+  file), later ones come from the cache.

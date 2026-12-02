@@ -1,0 +1,141 @@
+# Plan: `nabu build` (building a project without Maven or Gradle)
+
+Status: plan, nothing built yet. Written 2026-12-02. Decisions of the owner are marked **[decided]**.
+
+## Goal
+
+`nabu build` reads `project.toml` and `module.toml` (the format that `tools/` already parses), fetches the dependencies,
+compiles every module with the Nabu compiler and packages one jar per module. The JDK itself builds without a build tool
+(`javac` + `jar`); Nabu should do the same, plus the three things the JDK does not do: dependency resolution, the order of
+the modules and not compiling what did not change.
+
+## Decisions
+
+| Question | Decision |
+|---|---|
+| First result | **[decided]** classes + one jar per module. `run`, `test` and `native` come later. |
+| Dependencies | **[decided]** own light resolver (reads the `.pom` files of the repositories, caches in `~/.nabu`). |
+| Tests | **[decided]** later, as a separate command (`nabu test`, JUnit Platform Launcher). Test-scope dependencies are parsed and ignored for now. |
+| File format | **[decided]** keep `project.toml` (workspace) and `module.toml` per module, extend them. |
+
+## What exists
+
+- `tools/`: `Parser` (night-config TOML) gives `Project` (modules, JDK range, repositories) and `Module` (name, version, JDK,
+  dependencies with scope, repositories). `Tool.findJdkRange` collects the JDK ranges. No build logic, no resolver. Two tests.
+- `compiler`: the compiler takes a source path, a class path and an output directory (`CompilerOptionBuilder`); the Maven plugin
+  and the daemon use it. The `nabu` command (`cli/`) only knows `version`, `doctor`, `self-update`, `native-image`; the native
+  image tool is started by reflection from the distribution, which is the pattern to follow.
+
+## Design
+
+New Maven module `build` (depends on `tools` and the compiler), started by `nabu build` through the same reflective hook as
+`native-image`, so the small `cli` launcher stays small.
+
+### 1. The model (`tools/`)
+
+Extend `module.toml`, all keys optional with a default:
+
+```toml
+[module]
+name = "com.example.core"
+version = "1.4.2"
+main = "com.example.core.Main"            # Main-Class of the jar
+
+[sources]
+main = ["src/main/java", "src/main/nabu"] # defaults
+resources = ["src/main/resources"]
+
+[dependencies]
+"com.google.guava:guava" = { version = "32.1.3" }           # scope defaults to compile
+"module:com.example.api" = {}                               # another module of the workspace
+```
+
+- Unknown keys are an error with the file name (night-config has no line numbers: the key path is enough).
+- The existing parser reads `version` and `scope` of every dependency without a default: fix (scope `compile`).
+- Validation: names unique, a cycle between the modules is an error naming the cycle, the JDK range of the module must
+  contain the running JDK (`Tool.findJdkRange` becomes a check with a clear message; `preferred-distribution` is only
+  information for now).
+
+### 2. The resolver (`build/resolve`)
+
+Smallest set that builds real projects, strict about the rest (fail with a message instead of guessing):
+
+1. Repository client on `java.net.http`, layout `groupId/artifactId/version/artifactId-version.{pom,jar}`, cache in
+   `~/.nabu/repository` in the same layout, SHA-256/SHA-1 checked against the `.sha1`/`.sha256` files, `--offline` uses the cache only.
+2. POM reading: parent chain, `${property}` interpolation, `dependencyManagement`, `import` of BOMs, `optional`, `exclusions`.
+3. Mediation as Maven does it: nearest definition wins, first one on a tie; scopes `compile` and `runtime` transitively, `provided`
+   and `test` not transitively.
+4. Version ranges: the `">=2.15.0, <3.0.0"` of the example file is read as an interval and resolves to the highest
+   version in `maven-metadata.xml` that fits. Plain `1.2.3` is that version.
+5. `nabu.lock` next to `project.toml`: every resolved artifact with its SHA-256. With a lock file the build uses exactly those
+   versions; `nabu build --update` writes it again. (This is also what makes a build reproducible.)
+
+Not in the first version: snapshots, classifiers other than `sources`, relocation, profiles in poms, repository
+authentication.
+
+### 3. The build (`build/`)
+
+- Order the modules by their `module:` dependencies; compile one by one with the class path = resolved compile jars + the
+  `target/classes` of the modules they depend on.
+- Incremental on module level: a hash of the sources, the class path and the compiler version in
+  `target/<module>/.nabu-state`; the same hash skips the module.
+- Package `target/<module>/<name>-<version>.jar` with `java.util.jar`: classes, resources, a manifest with `Main-Class`,
+  fixed entry times so the jar is the same on every run.
+- Compiler messages as the compiler writes them now; a failing module stops the build and names the module.
+
+### 4. Commands
+
+```
+nabu build [module...]   [--offline] [--update] [--release N]
+nabu clean
+nabu deps [module]       the resolved tree with the scopes and where each version came from
+```
+
+`nabu doctor` also reports the JDK against the range in `project.toml`.
+
+## Steps (each is a commit that stands on its own, with tests)
+
+| # | Step | Test |
+|---|---|---|
+| 1 | Model: defaults, unknown keys, module dependencies, cycle check, JDK check | unit tests next to `ParserTest` **(done, branch `build-tool`: 16 tests)** |
+| 2 | Version syntax and ranges | unit tests (table of inputs) |
+| 3 | Repository client and cache, checksums, offline | a local `file:` repository in the test resources; no network in unit tests |
+| 4 | POM reading and mediation | fixture poms: parent, BOM, exclusion, optional, a conflict |
+| 5 | Compile one module with a fixed class path, jar | build the `tools` module itself |
+| 6 | Several modules, order, incremental skip, `nabu.lock` | the workspace of `tools/src/test/resources` extended with sources |
+| 7 | CLI commands, `doctor`, documentation page on the site | CLI tests, a smoke test in `install/smoke-test.sh` |
+| 8 | Check on real input | resolve the dependencies of the petstore demo and compare the class path with Maven's (`mvn dependency:build-classpath`); build `tools` with Nabu and compare its jar contents with Maven's |
+
+Step 8 is the one that shows whether the resolver is good enough: the petstore has several hundred transitive artifacts
+with BOMs and exclusions, which is where a light resolver breaks.
+
+## Later (not decided)
+
+`nabu test` (JUnit Launcher, test scope), `nabu run`, `nabu native` (hand the jars to `nabu-native-image`), annotation
+processors from dependencies (the JPA plugin uses them; Lombok is the hard case), a JDK download from `preferred-distribution`,
+publishing to a repository, a daemon to keep the compiler warm between builds.
+
+## Risks
+
+- **Poms in the wild**: Maven's behaviour has many corners (profiles, activation, `<scope>import</scope>` inside imports).
+  Mitigation: fail loudly on what is not supported, and use step 8 as the measure.
+- **Annotation processors** of dependencies are not available through the Nabu compiler in the same way as in `javac`;
+  a project that needs Lombok will not build in the first version.
+- **Windows paths and long class paths**: pass the class path through an argument file when it gets long.
+- The `tools` module is a prototype (`Tool.main` parses and drops the result): it may change shape; it has two tests only.
+
+## Open points for the owner
+
+1. The name of the lock file and whether it is committed by default (`nabu.lock`, committed).
+2. Default source directories: also `src/main/nabu` for Nabu sources, or only what `[sources]` names?
+3. The group of the artifact of a module (`module:` dependencies and the jar name need one): add `group` to `[module]`?
+
+## Step 1: what was decided while building it
+
+- `[sources] main` defaults to `src/main/java` and `src/main/nabu`, `resources` to `src/main/resources` (open point 2: change it by
+  editing `MutableModule`; the build of step 5 skips a directory that does not exist).
+- Module dependencies are written `"module:<name>" = {}` and name the module by its `[module] name`; no `group` was needed yet (open point 3).
+- night-config keeps keys in a `HashMap`: the parser now reads the files into a `LinkedHashMap` tree, because the order of the
+  dependencies is the order of the class path.
+- `Checks.check(project, jdkFeature)` returns the problems (duplicate names, unknown or self dependencies, cycles, JDK outside the
+  range of the module or, without one, of the project); `Checks.order(project)` is the build order. `Tool.main [project.toml]` prints them.

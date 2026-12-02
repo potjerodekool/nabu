@@ -1,5 +1,6 @@
 package io.github.potjerodekool.tools.model;
 
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
 
@@ -7,7 +8,12 @@ public class MutableModule implements Module {
 
     private String name;
     private String version;
+    private String mainClass;
+    private Path directory;
     private JDK jdk;
+    private List<String> sources;
+    private List<String> resources;
+    private List<String> moduleDependencies;
     private List<? extends Dependency> dependencies;
     private List<Repository> repositories;
 
@@ -54,5 +60,50 @@ public class MutableModule implements Module {
 
     public void repositories(final List<Repository> repositories) {
         this.repositories = repositories;
+    }
+
+    @Override
+    public String mainClass() {
+        return mainClass;
+    }
+
+    public void mainClass(final String mainClass) {
+        this.mainClass = mainClass;
+    }
+
+    @Override
+    public Path directory() {
+        return directory;
+    }
+
+    public void directory(final Path directory) {
+        this.directory = directory;
+    }
+
+    @Override
+    public List<String> sources() {
+        return sources != null ? sources : List.of("src/main/java", "src/main/nabu");
+    }
+
+    public void sources(final List<String> sources) {
+        this.sources = sources;
+    }
+
+    @Override
+    public List<String> resources() {
+        return resources != null ? resources : List.of("src/main/resources");
+    }
+
+    public void resources(final List<String> resources) {
+        this.resources = resources;
+    }
+
+    @Override
+    public List<String> moduleDependencies() {
+        return moduleDependencies != null ? moduleDependencies : Collections.emptyList();
+    }
+
+    public void moduleDependencies(final List<String> moduleDependencies) {
+        this.moduleDependencies = moduleDependencies;
     }
 }

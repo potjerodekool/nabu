@@ -1,122 +1,263 @@
 package io.github.potjerodekool.tools;
 
 import com.electronwill.nightconfig.core.Config;
-import com.electronwill.nightconfig.core.file.FileConfig;
+import com.electronwill.nightconfig.core.io.ParsingMode;
+import com.electronwill.nightconfig.toml.TomlFormat;
+import com.electronwill.nightconfig.toml.TomlParser;
 import io.github.potjerodekool.tools.model.*;
 import io.github.potjerodekool.tools.model.Module;
-import io.github.potjerodekool.tools.model.MutableModule;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
 
+/**
+ * Reads project.toml and module.toml. A key that is not known, a value of the wrong type and a missing required value are
+ * errors ({@link ProjectException}) that name the file and the key, so a typo does not silently build something else.
+ */
 public final class Parser {
+
+    /** The prefix of a dependency key that names another module of the workspace instead of an artifact. */
+    public static final String MODULE_PREFIX = "module:";
+
+    public static final String DEFAULT_SCOPE = "compile";
+
+    private static final Set<String> SCOPES = Set.of("compile", "runtime", "provided", "test");
 
     private Parser() {
     }
 
     public static Project parseProject(final Path path) {
-        try (var config = FileConfig.of(path)) {
+        try {
+            final var config = read(path);
+            checkKeys(path, "", config, Set.of("workspace", "java", "repositories"));
+
             final var project = new MutableProject();
-
-            config.load();
-            config.entrySet().forEach(entry -> {
-                var key = entry.getKey();
-                var value = entry.getValue();
-
-                switch (key) {
-                    case "workspace" -> project.modules(parseModules((Config) value, path));
-                    case "java" -> project.jdk(parseJdk((Config) value));
-                    case "repositories" -> project.repositories(parseRepositories((Config) value));
-                }
-            });
-
+            if (config.contains("workspace")) {
+                project.modules(parseModules(table(path, "workspace", config.get("workspace")), path));
+            }
+            if (config.contains("java")) {
+                project.jdk(parseJdk(table(path, "java", config.get("java")), path));
+            }
+            if (config.contains("repositories")) {
+                project.repositories(parseRepositories(table(path, "repositories", config.get("repositories")), path));
+            }
             return project;
+        } catch (final com.electronwill.nightconfig.core.io.ParsingException e) {
+            throw new ProjectException(path, "not valid TOML: " + e.getMessage());
         }
     }
 
-    private static List<Module> parseModules(final Config value,
-                                             final Path path) {
-        final var members = (List<String>) value.get("members");
+    /** The file as a tree of tables that keeps the order of the keys: the order of the dependencies is the order of the class path. */
+    private static Config read(final Path path) {
+        final Config config = Config.of(LinkedHashMap::new, TomlFormat.instance());
+        try (var reader = Files.newBufferedReader(path)) {
+            new TomlParser().parse(reader, config, ParsingMode.REPLACE);
+        } catch (final java.nio.file.NoSuchFileException e) {
+            throw new ProjectException(path, "does not exist");
+        } catch (final IOException e) {
+            throw new ProjectException(path, "cannot be read: " + e.getMessage());
+        }
+        return config;
+    }
+
+    private static List<Module> parseModules(final Config value, final Path path) {
+        checkKeys(path, "workspace", value, Set.of("members"));
+        final var members = strings(path, "workspace.members", value.get("members"));
+        if (members == null) {
+            throw new ProjectException(path, "workspace.members is required");
+        }
 
         return members.stream()
-                .map(moduleName -> {
-                    final var modulePath = path.resolveSibling(moduleName + "/module.toml").toAbsolutePath();
-                    return parseModule(modulePath);
-                })
+                .map(moduleName -> parseModule(path.resolveSibling(moduleName + "/module.toml").toAbsolutePath()))
                 .toList();
     }
 
     //Module
 
     public static Module parseModule(final Path path) {
-        try (var config = FileConfig.of(path)) {
-            config.load();
+        try {
+            final var config = read(path);
+            checkKeys(path, "", config, Set.of("module", "java", "sources", "dependencies", "repositories"));
 
             final var module = new MutableModule();
+            module.directory(path.toAbsolutePath().getParent());
 
-            config.entrySet().forEach(entry -> {
-                var key = entry.getKey();
-                var value = entry.getValue();
+            if (!config.contains("module")) {
+                throw new ProjectException(path, "the table [module] is required");
+            }
+            parseModule(table(path, "module", config.get("module")), module, path);
 
-                switch (key) {
-                    case "module" -> parseModule((Config) value, module);
-                    case "java" -> module.jdk(parseJdk((Config) value));
-                    case "dependencies" -> module.dependencies(parseDependencies((Config) value));
-                    case "repositories" -> {
-                        final var repositories = parseRepositories((Config) value);
-                        module.repositories(repositories);
-                    }
-                }
-
-            });
-
+            if (config.contains("java")) {
+                module.jdk(parseJdk(table(path, "java", config.get("java")), path));
+            }
+            if (config.contains("sources")) {
+                parseSources(table(path, "sources", config.get("sources")), module, path);
+            }
+            if (config.contains("dependencies")) {
+                parseDependencies(table(path, "dependencies", config.get("dependencies")), module, path);
+            }
+            if (config.contains("repositories")) {
+                module.repositories(parseRepositories(table(path, "repositories", config.get("repositories")), path));
+            }
             return module;
+        } catch (final com.electronwill.nightconfig.core.io.ParsingException e) {
+            throw new ProjectException(path, "not valid TOML: " + e.getMessage());
         }
     }
 
-    private static List<? extends Dependency> parseDependencies(final Config config) {
-        return config.entrySet().stream()
-                .map(entry -> {
-                    final var groupAndArtifact = entry.getKey().split(":");
-                    final var dependencyConfig = (Config) entry.getValue();
-                    final String version = dependencyConfig.get("version");
-                    final String scope = dependencyConfig.get("scope");
-                    return new MutableDependency(
-                            groupAndArtifact[0],
-                            groupAndArtifact[1],
-                            version,
-                            scope
-                    );
-                }).toList();
+    private static void parseModule(final Config config, final MutableModule module, final Path path) {
+        checkKeys(path, "module", config, Set.of("name", "version", "main"));
+        module.name(requiredString(path, "module.name", config.get("name")));
+        module.version(requiredString(path, "module.version", config.get("version")));
+        module.mainClass(optionalString(path, "module.main", config.get("main")));
     }
 
-    private static void parseModule(final Config config, final MutableModule module) {
-        final String name = config.get("name");
-        final String version = config.get("version");
-
-        module.name(name);
-        module.version(version);
+    private static void parseSources(final Config config, final MutableModule module, final Path path) {
+        checkKeys(path, "sources", config, Set.of("main", "resources"));
+        final var main = strings(path, "sources.main", config.get("main"));
+        if (main != null) {
+            module.sources(main);
+        }
+        final var resources = strings(path, "sources.resources", config.get("resources"));
+        if (resources != null) {
+            module.resources(resources);
+        }
     }
 
-    static JDK parseJdk(final Config value) {
-        final var preferredDistribution = (String) value.get("preferred-distribution");
-        final int minimalVersion = value.get("min");
-        final Integer maximalVersion = value.get("max");
-        final Integer recommendedVersion = value.get("recommended");
+    private static void parseDependencies(final Config config, final MutableModule module, final Path path) {
+        final var artifacts = new ArrayList<Dependency>();
+        final var modules = new ArrayList<String>();
 
-        return new JDK(
-                preferredDistribution,
-                minimalVersion,
-                maximalVersion,
-                recommendedVersion
-        );
+        for (final var entry : config.entrySet()) {
+            final String key = entry.getKey();
+            final String where = "dependencies.\"" + key + "\"";
+            final var dependencyConfig = table(path, where, entry.getValue());
+
+            if (key.startsWith(MODULE_PREFIX)) {
+                checkKeys(path, where, dependencyConfig, Set.of());
+                final String name = key.substring(MODULE_PREFIX.length());
+                if (name.isBlank()) {
+                    throw new ProjectException(path, where + ": the name of the module is missing");
+                }
+                modules.add(name);
+                continue;
+            }
+
+            final var groupAndArtifact = key.split(":");
+            if (groupAndArtifact.length != 2 || groupAndArtifact[0].isBlank() || groupAndArtifact[1].isBlank()) {
+                throw new ProjectException(path, where + ": expected \"groupId:artifactId\" or \"" + MODULE_PREFIX + "name\"");
+            }
+            checkKeys(path, where, dependencyConfig, Set.of("version", "scope"));
+            final String version = requiredString(path, where + ".version", dependencyConfig.get("version"));
+            final String scope = optionalString(path, where + ".scope", dependencyConfig.get("scope"));
+            if (scope != null && !SCOPES.contains(scope)) {
+                throw new ProjectException(path, where + ".scope: \"" + scope + "\" is not one of " + new java.util.TreeSet<>(SCOPES));
+            }
+            artifacts.add(new MutableDependency(
+                    groupAndArtifact[0],
+                    groupAndArtifact[1],
+                    version,
+                    scope != null ? scope : DEFAULT_SCOPE
+            ));
+        }
+        module.dependencies(artifacts);
+        module.moduleDependencies(modules);
     }
 
-    static List<Repository> parseRepositories(final Config config) {
+    static JDK parseJdk(final Config value, final Path path) {
+        checkKeys(path, "java", value, Set.of("preferred-distribution", "min", "max", "recommended"));
+        final var preferredDistribution = optionalString(path, "java.preferred-distribution", value.get("preferred-distribution"));
+        final Integer minimalVersion = optionalInt(path, "java.min", value.get("min"));
+        if (minimalVersion == null) {
+            throw new ProjectException(path, "java.min is required");
+        }
+        final Integer maximalVersion = optionalInt(path, "java.max", value.get("max"));
+        final Integer recommendedVersion = optionalInt(path, "java.recommended", value.get("recommended"));
+
+        if (maximalVersion != null && maximalVersion < minimalVersion) {
+            throw new ProjectException(path, "java.max (" + maximalVersion + ") is lower than java.min (" + minimalVersion + ")");
+        }
+        return new JDK(preferredDistribution, minimalVersion, maximalVersion, recommendedVersion);
+    }
+
+    static List<Repository> parseRepositories(final Config config, final Path path) {
         return config.entrySet().stream().map(entry -> {
             final var name = entry.getKey();
-            final var url = (String) entry.getValue();
+            final var url = requiredString(path, "repositories." + name, entry.getValue());
             return new Repository(name, url);
         }).toList();
+    }
+
+    // Reading values
+
+    private static void checkKeys(final Path path, final String table, final Config config, final Set<String> allowed) {
+        for (final var entry : config.entrySet()) {
+            if (!allowed.contains(entry.getKey())) {
+                final String where = table.isEmpty() ? entry.getKey() : table + "." + entry.getKey();
+                throw new ProjectException(path, "unknown key " + where
+                        + (allowed.isEmpty() ? " (nothing is allowed here)" : " (allowed here: " + new java.util.TreeSet<>(allowed) + ")"));
+            }
+        }
+    }
+
+    private static Config table(final Path path, final String where, final Object value) {
+        if (value instanceof Config config) {
+            return config;
+        }
+        throw new ProjectException(path, where + " must be a table, not " + describe(value));
+    }
+
+    private static String requiredString(final Path path, final String where, final Object value) {
+        final String result = optionalString(path, where, value);
+        if (result == null) {
+            throw new ProjectException(path, where + " is required");
+        }
+        return result;
+    }
+
+    private static String optionalString(final Path path, final String where, final Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof String string && !string.isBlank()) {
+            return string;
+        }
+        throw new ProjectException(path, where + " must be a non-empty string, not " + describe(value));
+    }
+
+    private static Integer optionalInt(final Path path, final String where, final Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Integer || value instanceof Long) {
+            return ((Number) value).intValue();
+        }
+        throw new ProjectException(path, where + " must be a whole number, not " + describe(value));
+    }
+
+    private static List<String> strings(final Path path, final String where, final Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof List<?> list) {
+            final var result = new ArrayList<String>();
+            for (final Object item : list) {
+                if (!(item instanceof String string) || string.isBlank()) {
+                    throw new ProjectException(path, where + " must be a list of non-empty strings, found " + describe(item));
+                }
+                result.add(string);
+            }
+            return List.copyOf(result);
+        }
+        throw new ProjectException(path, where + " must be a list of strings, not " + describe(value));
+    }
+
+    private static String describe(final Object value) {
+        return value == null ? "nothing" : value instanceof String s ? "\"" + s + "\"" : value.getClass().getSimpleName().toLowerCase() + " " + value;
     }
 }

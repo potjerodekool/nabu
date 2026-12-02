@@ -1,6 +1,36 @@
 {
  "reflection": [
   {
+   "type": "sun.util.cldr.CLDRLocaleProviderAdapter",
+   "allPublicConstructors": true,
+   "allDeclaredConstructors": true
+  },
+  {
+   "type": "sun.util.resources.cldr.CalendarData",
+   "allPublicConstructors": true,
+   "allDeclaredConstructors": true
+  },
+  {
+   "type": "sun.util.resources.cldr.CurrencyNames",
+   "allPublicConstructors": true,
+   "allDeclaredConstructors": true
+  },
+  {
+   "type": "sun.util.resources.cldr.LocaleNames",
+   "allPublicConstructors": true,
+   "allDeclaredConstructors": true
+  },
+  {
+   "type": "sun.util.resources.cldr.TimeZoneNames",
+   "allPublicConstructors": true,
+   "allDeclaredConstructors": true
+  },
+  {
+   "type": "sun.text.resources.cldr.FormatData",
+   "allPublicConstructors": true,
+   "allDeclaredConstructors": true
+  },
+  {
    "type": "org.eclipse.angus.activation.MailcapRegistryProviderImpl",
    "allPublicConstructors": true,
    "allDeclaredConstructors": true

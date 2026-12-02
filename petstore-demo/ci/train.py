@@ -1,10 +1,16 @@
 """Training run for profile-guided optimization: starts the instrumented petstore, sends a mixed workload and leaves the profile.
-usage: train.py <exe> <cwd> <out.profraw> [rounds]
+usage: train.py [<exe> <cwd> <out.profraw> [rounds]]
+Without arguments it is a command for `nabu-native-image --pgo-train`: the program is $NABU_PGO_EXE, it runs in the directory
+of that executable and the profile goes to $LLVM_PROFILE_FILE (the rounds: $TRAIN_ROUNDS, default 40).
 The server is killed, so there is no atexit: the profile runtime writes it every NABU_PROFILE_WRITE_EVERY seconds."""
 import http.client, json, os, signal, subprocess, sys, time
 
-exe, cwd, raw = sys.argv[1], sys.argv[2], sys.argv[3]
-rounds = int(sys.argv[4]) if len(sys.argv) > 4 else 40
+if len(sys.argv) > 3:
+    exe, cwd, raw = sys.argv[1], sys.argv[2], sys.argv[3]
+else:
+    exe, raw = os.environ['NABU_PGO_EXE'], os.environ['LLVM_PROFILE_FILE']
+    cwd = os.path.dirname(exe)
+rounds = int(sys.argv[4]) if len(sys.argv) > 4 else int(os.environ.get('TRAIN_ROUNDS', '40'))
 env = dict(os.environ, LLVM_PROFILE_FILE=raw, NABU_PROFILE_WRITE_EVERY='5', NABU_PROFILE_VERBOSE='1')
 tlog = open(os.path.join(cwd, 'train.log'), 'wb')
 p = subprocess.Popen([exe], cwd=cwd, env=env, stdout=tlog, stderr=subprocess.STDOUT)

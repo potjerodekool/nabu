@@ -22,6 +22,10 @@ on:
         description: 'Build and measure the plain variant (switch off to only iterate on the PGO cycle)'
         type: boolean
         default: true
+      pgotrain:
+        description: 'Build with nabu-native-image --pgo-train (the whole PGO cycle in one command) and measure that'
+        type: boolean
+        default: false
       pgo:
         description: 'Also build with profile-guided optimization (instrumented build, training, rebuild: about an hour more)'
         type: boolean
@@ -110,6 +114,23 @@ jobs:
         set -o pipefail
         env ${{ inputs.runenv }} python3 ci/load.py $PWD/target/nabu-native/pgo/petstore target/nabu-native/pgo ${{ inputs.requests }} | tee target/measure-pgo.txt
         { echo '### Petstore on Linux (profile-guided)'; echo '```'; cat target/measure-pgo.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Build with --pgo-train (one command)
+      if: inputs.pgotrain
+      working-directory: petstore-demo
+      env:
+        NABU_OPT: ${{ inputs.opt }}
+        NABU_PGO_TRAIN: '1'
+        NABU_LLVM_PROFDATA: /usr/lib/llvm-22/bin/llvm-profdata
+      run: bash ci/build.sh train ${{ inputs.jvmargs }}
+
+    - name: Measure the --pgo-train build
+      if: inputs.pgotrain
+      working-directory: petstore-demo
+      run: |
+        set -o pipefail
+        env ${{ inputs.runenv }} python3 ci/load.py $PWD/target/nabu-native/train/petstore target/nabu-native/train ${{ inputs.requests }} | tee target/measure-train.txt
+        { echo '### Petstore on Linux (--pgo-train)'; echo '```'; cat target/measure-train.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
     - name: Install perf
       continue-on-error: true

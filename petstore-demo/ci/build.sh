@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Builds the petstore with nabu-native-image on Linux: Spring AOT, Nabu compiles every source, then the native backend.
 #   ci/build.sh <variant> [extra JVM args of the compiler...]     output: target/nabu-native/<variant>/petstore
+#   NABU_PGO=instrument|<file.profdata>  profile-guided build (see below); NABU_PGO_TRAIN=1  the whole cycle in this one build:
+#   counters, ci/train.py as the training command, llvm-profdata merge (NABU_LLVM_PROFDATA or the PATH), rebuild.
 # Needs: JDK 25 and Maven on the PATH, nabu-maven-plugin 0.1.0-SNAPSHOT in the local repository, the dist of
 # native-image (../native-image/target/dist), gcc, libgc-dev, LLVM 22.
 set -euo pipefail
@@ -36,6 +38,6 @@ out=target/nabu-native/$variant; mkdir -p "$out"
 exclude=org.hibernate.dialect.AbstractTransactSQLDialect,org.hibernate.dialect.AzureSQLServerDialect,org.hibernate.dialect.CockroachDialect,org.hibernate.dialect.DB2Dialect,org.hibernate.dialect.DB2iDialect,org.hibernate.dialect.DB2zDialect,org.hibernate.dialect.HANADialect,org.hibernate.dialect.HSQLDialect,org.hibernate.dialect.MariaDBDialect,org.hibernate.dialect.MySQLDialect,org.hibernate.dialect.OracleDialect,org.hibernate.dialect.PostgreSQLDialect,org.hibernate.dialect.PostgresPlusDialect,org.hibernate.dialect.SQLServerDialect,org.hibernate.dialect.SpannerDialect,org.hibernate.dialect.SpannerPostgreSQLDialect,org.hibernate.dialect.SybaseASEDialect,org.hibernate.dialect.SybaseDialect,java.awt.Desktop,java.awt.SystemTray,java.awt.TrayIcon,javax.imageio.
 java -Xmx${NABU_XMX:-10g} -Dnabu.llvm.partitions=2 -Dnabu.inlineInfo=false -Dnabu.link.pie=false "$@" \
   --enable-native-access=ALL-UNNAMED -cp "$dist/lib/*" io.github.potjerodekool.nabu.nativeimage.NativeImage \
-  -cp "$cp" -o petstore -d "$out" ${NABU_PGO:+--pgo "$NABU_PGO"} --gc BOEHM --opt "${NABU_OPT:-DEFAULT}" --exclude "$exclude" petstore.Main \
+  -cp "$cp" -o petstore -d "$out" ${NABU_PGO:+--pgo "$NABU_PGO"} ${NABU_PGO_TRAIN:+--pgo-train "python3 $PWD/ci/train.py"} --gc BOEHM --opt "${NABU_OPT:-DEFAULT}" --exclude "$exclude" petstore.Main \
   > "$out/build.log" 2> "$out/build.err" || { tail -40 "$out/build.log" "$out/build.err"; exit 1; }
 ls -l "$out/petstore"

@@ -45,7 +45,8 @@ jobs:
         free -m; nproc
 
     - name: Build and install nabu
-      run: mvn -B -q -DskipTests -Dmaven.javadoc.skip=true install -pl maven-plugin,native-image -am
+      timeout-minutes: 25
+      run: mvn -B -ntp -DskipTests -Dmaven.javadoc.skip=true install -pl maven-plugin,native-image -am
 
     - name: Build the petstore
       working-directory: petstore-demo

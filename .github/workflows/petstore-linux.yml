@@ -1,0 +1,90 @@
+name: Petstore (Linux)
+
+# Builds the petstore demo (petstore-demo/, Spring Boot + JPA + Tomcat, written in Nabu) with nabu-native-image on Linux x64,
+# measures keep-alive requests per second per endpoint and, when perf works on the runner, profiles the run.
+# By hand (Actions, Run workflow); about 40 minutes.
+on:
+  workflow_dispatch:
+    inputs:
+      opt:
+        description: 'Optimization level (NONE, DEFAULT, AGGRESSIVE)'
+        default: 'DEFAULT'
+      requests:
+        description: 'Requests per endpoint'
+        default: '8000'
+      jvmargs:
+        description: 'Extra JVM arguments of the compiler, e.g. -Dnabu.inline.alloc=true'
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  petstore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v5
+
+    - name: Setup Java
+      uses: actions/setup-java@v5
+      with:
+        distribution: 'temurin'
+        java-version: '25'
+        cache: 'maven'
+
+    - name: Install native toolchain and LLVM 22
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y gcc libgc-dev unzip zip lsb-release wget gnupg
+        wget -q https://apt.llvm.org/llvm.sh
+        sudo bash llvm.sh 22
+        sudo apt-get install -y llvm-22
+        free -m; nproc
+
+    - name: Build and install nabu
+      run: mvn -B -q -DskipTests -Dmaven.javadoc.skip=true install -pl maven-plugin,native-image -am
+
+    - name: Build the petstore
+      working-directory: petstore-demo
+      env:
+        NABU_OPT: ${{ inputs.opt }}
+      run: bash ci/build.sh plain ${{ inputs.jvmargs }}
+
+    - name: Measure
+      working-directory: petstore-demo
+      run: |
+        python3 ci/load.py $PWD/target/nabu-native/plain/petstore target/nabu-native/plain ${{ inputs.requests }} | tee target/measure.txt
+        { echo '### Petstore on Linux'; echo '```'; cat target/measure.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Install perf
+      continue-on-error: true
+      run: |
+        sudo apt-get install -y linux-tools-common linux-tools-$(uname -r) || sudo apt-get install -y linux-tools-generic
+        sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+        perf --version
+
+    - name: Profile
+      continue-on-error: true
+      working-directory: petstore-demo
+      run: |
+        PERF=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1); PERF=${PERF:-perf}
+        mkdir -p $HOME/bin && ln -sf "$PERF" $HOME/bin/perf && export PATH=$HOME/bin:$PATH
+        python3 ci/load.py $PWD/target/nabu-native/plain/petstore target/nabu-native/plain 6000 --perf $PWD/target/perf.data
+        perf report -i target/perf.data --stdio --no-children --sort symbol -g none 2>/dev/null | head -150 > target/perf-flat.txt
+        perf report -i target/perf.data --stdio --no-children --sort dso -g none 2>/dev/null | head -30 > target/perf-dso.txt
+        { echo '### Profile (self time)'; echo '```'; head -60 target/perf-flat.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Keep the logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: petstore-logs
+        path: |
+          petstore-demo/target/nabu-native/plain/build.log
+          petstore-demo/target/nabu-native/plain/build.err
+          petstore-demo/target/measure.txt
+          petstore-demo/target/perf-*.txt
+        if-no-files-found: ignore

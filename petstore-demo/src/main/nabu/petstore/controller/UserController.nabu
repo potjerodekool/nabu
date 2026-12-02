@@ -1,0 +1,126 @@
+package petstore.controller;
+
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.RestController;
+import petstore.api.UserApi;
+import petstore.error.ApiException;
+import petstore.api.model.User;
+import petstore.entity.UserEntity;
+import petstore.repository.UserRepository;
+
+@RestController
+public class UserController implements UserApi {
+
+    private userRepository : UserRepository;
+
+    public UserController(final userRepository : UserRepository) {
+        this.userRepository = userRepository;
+    }
+
+    public fun createUser(body: User, request: HttpServletRequest): ResponseEntity<Void> {
+        this.save(body);
+        return new ResponseEntity<Void>(HttpStatus.OK);
+    }
+
+    public fun createUsersWithArrayInput(body: List<User>, request: HttpServletRequest): ResponseEntity<Void> {
+        for (var user in body) {
+            this.save(user);
+        }
+        return new ResponseEntity<Void>(HttpStatus.OK);
+    }
+
+    public fun createUsersWithListInput(body: List<User>, request: HttpServletRequest): ResponseEntity<Void> {
+        for (var user in body) {
+            this.save(user);
+        }
+        return new ResponseEntity<Void>(HttpStatus.OK);
+    }
+
+    public fun getUserByName(username: String, request: HttpServletRequest): ResponseEntity<User> {
+        final var found = this.userRepository.findByUsername(username);
+        if (found.isPresent()) {
+            return new ResponseEntity<User>(this.toDto(found.get()), HttpStatus.OK);
+        }
+        throw new ApiException(404, "User not found");
+    }
+
+    public fun updateUser(username: String, body: User, request: HttpServletRequest): ResponseEntity<Void> {
+        final var found = this.userRepository.findByUsername(username);
+        if (!found.isPresent()) {
+            throw new ApiException(404, "User not found");
+        }
+        final var entity = this.toEntity(body);
+        entity.setId(found.get().getId());
+        this.userRepository.save(entity);
+        return new ResponseEntity<Void>(HttpStatus.OK);
+    }
+
+    public fun deleteUser(username: String, request: HttpServletRequest): ResponseEntity<Void> {
+        final var found = this.userRepository.findByUsername(username);
+        if (!found.isPresent()) {
+            throw new ApiException(404, "User not found");
+        }
+        this.userRepository.delete(found.get());
+        return new ResponseEntity<Void>(HttpStatus.OK);
+    }
+
+    public fun loginUser(username: String, password: String, request: HttpServletRequest): ResponseEntity<String> {
+        final var found = this.userRepository.findByUsername(username);
+        if (!found.isPresent() || !found.get().getPassword().equals(password)) {
+            throw new ApiException(400, "Invalid username/password supplied");
+        }
+        final var token = "logged in user session:" + System.currentTimeMillis();
+        return new ResponseEntity<String>(token, HttpStatus.OK);
+    }
+
+    public fun logoutUser(request: HttpServletRequest): ResponseEntity<Void> {
+        return new ResponseEntity<Void>(HttpStatus.OK);
+    }
+
+    private fun save(dto: User): void {
+        final var entity = this.toEntity(dto);
+        if (entity.getId() == 0L) {
+            entity.setId(this.nextId());
+        }
+        this.userRepository.save(entity);
+    }
+
+    private fun nextId(): long {
+        var max = 0L;
+        for (var user in this.userRepository.findAll()) {
+            if (user.getId() > max) {
+                max = user.getId();
+            }
+        }
+        return max + 1L;
+    }
+
+    private fun toEntity(dto: User): UserEntity {
+        final var entity = new UserEntity();
+        entity.setId(dto.getId());
+        entity.setUsername(dto.getUsername());
+        entity.setFirstName(dto.getFirstName());
+        entity.setLastName(dto.getLastName());
+        entity.setEmail(dto.getEmail());
+        entity.setPassword(dto.getPassword());
+        entity.setPhone(dto.getPhone());
+        entity.setUserStatus(dto.getUserStatus());
+        return entity;
+    }
+
+    private fun toDto(entity: UserEntity): User {
+        final var dto = new User();
+        dto.setId(entity.getId());
+        dto.setUsername(entity.getUsername());
+        dto.setFirstName(entity.getFirstName());
+        dto.setLastName(entity.getLastName());
+        dto.setEmail(entity.getEmail());
+        dto.setPassword(entity.getPassword());
+        dto.setPhone(entity.getPhone());
+        dto.setUserStatus(entity.getUserStatus());
+        return dto;
+    }
+}

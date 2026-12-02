@@ -1,0 +1,173 @@
+package petstore;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+@SpringBootTest
+public class PetstoreApiTest {
+
+    @Autowired
+    private context : WebApplicationContext;
+
+    private mvc : MockMvc;
+
+    @BeforeEach
+    public fun setUp(): void {
+        this.mvc = MockMvcBuilders.webAppContextSetup(this.context).build();
+    }
+
+    private fun json(body: String): org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder {
+        return MockMvcRequestBuilders.post("/pet")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body);
+    }
+
+    @Test
+    public fun petLifecycle(): void {
+        this.mvc.perform(this.json("{\"id\":1001,\"name\":\"Rex\",\"status\":\"available\",\"photoUrls\":[\"http://x/1.png\"],\"category\":{\"id\":101,\"name\":\"dogs\"},\"tags\":[{\"id\":107,\"name\":\"friendly\"}]}"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+
+        this.mvc.perform(MockMvcRequestBuilders.get("/pet/1001"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.name").value("Rex"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.category.name").value("dogs"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.tags[0].name").value("friendly"));
+
+        this.mvc.perform(MockMvcRequestBuilders.get("/pet/findByStatus").param("status", "available"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$[?(@.id==1001)].name").value("Rex"));
+
+        this.mvc.perform(MockMvcRequestBuilders.get("/pet/findByTags").param("tags", "friendly"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$[?(@.id==1001)].name").value("Rex"));
+
+        this.mvc.perform(MockMvcRequestBuilders.post("/pet/1001")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("name", "Rexy")
+                        .param("status", "pending"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+
+        this.mvc.perform(MockMvcRequestBuilders.get("/pet/1001"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.name").value("Rexy"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.status").value("pending"));
+
+        this.mvc.perform(MockMvcRequestBuilders.delete("/pet/1001"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+        this.mvc.perform(MockMvcRequestBuilders.get("/pet/1001"))
+                .andExpect(MockMvcResultMatchers.status().isNotFound());
+    }
+
+    @Test
+    public fun unknownPetIsNotFound(): void {
+        this.mvc.perform(MockMvcRequestBuilders.get("/pet/987654"))
+                .andExpect(MockMvcResultMatchers.status().isNotFound());
+        this.mvc.perform(MockMvcRequestBuilders.put("/pet")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"id\":987654,\"name\":\"Ghost\",\"photoUrls\":[]}"))
+                .andExpect(MockMvcResultMatchers.status().isNotFound());
+    }
+
+    @Test
+    public fun uploadImageUsesRealNewline(): void {
+        this.mvc.perform(this.json("{\"id\":1002,\"name\":\"Up\",\"photoUrls\":[]}"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+        this.mvc.perform(MockMvcRequestBuilders.multipart("/pet/1002/uploadImage")
+                        .file(new MockMultipartFile("file", "pic.png", "image/png", "abc".getBytes()))
+                        .file(new MockMultipartFile("additionalMetadata", "", "text/plain", "meta".getBytes())))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.message").value("additionalMetadata: meta\nFile uploaded to ./pic.png, 3 bytes"));
+    }
+
+    @Test
+    public fun orderLifecycle(): void {
+        this.mvc.perform(MockMvcRequestBuilders.post("/store/order")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"id\":2001,\"petId\":1,\"quantity\":2,\"status\":\"placed\",\"complete\":false}"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+        this.mvc.perform(MockMvcRequestBuilders.get("/store/order/2001"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.quantity").value(2));
+        this.mvc.perform(MockMvcRequestBuilders.get("/store/inventory"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+        this.mvc.perform(MockMvcRequestBuilders.delete("/store/order/2001"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+        this.mvc.perform(MockMvcRequestBuilders.get("/store/order/2001"))
+                .andExpect(MockMvcResultMatchers.status().isNotFound());
+    }
+
+    @Test
+    public fun userLifecycle(): void {
+        this.mvc.perform(MockMvcRequestBuilders.post("/user")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"id\":3001,\"username\":\"alice\",\"password\":\"pw\",\"email\":\"a@x.nl\"}"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+        this.mvc.perform(MockMvcRequestBuilders.get("/user/alice"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.email").value("a@x.nl"));
+        this.mvc.perform(MockMvcRequestBuilders.get("/user/login").param("username", "alice").param("password", "pw"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+        this.mvc.perform(MockMvcRequestBuilders.get("/user/login").param("username", "alice").param("password", "bad"))
+                .andExpect(MockMvcResultMatchers.status().isBadRequest());
+        this.mvc.perform(MockMvcRequestBuilders.get("/user/logout"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+        this.mvc.perform(MockMvcRequestBuilders.delete("/user/alice"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+        this.mvc.perform(MockMvcRequestBuilders.get("/user/alice"))
+                .andExpect(MockMvcResultMatchers.status().isNotFound());
+    }
+
+    @Test
+    public fun errorsHaveApiResponseBody(): void {
+        this.mvc.perform(MockMvcRequestBuilders.get("/pet/987654"))
+                .andExpect(MockMvcResultMatchers.status().isNotFound())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.code").value(404))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.type").value("error"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.message").value("Pet not found"));
+        this.mvc.perform(MockMvcRequestBuilders.get("/store/order/987654"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.message").value("Order not found"));
+        this.mvc.perform(MockMvcRequestBuilders.get("/user/nobody"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.message").value("User not found"));
+        this.mvc.perform(MockMvcRequestBuilders.get("/user/login").param("username", "user1").param("password", "wrong"))
+                .andExpect(MockMvcResultMatchers.status().isBadRequest())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.message").value("Invalid username/password supplied"));
+    }
+
+    @Test
+    public fun malformedJsonIsBadRequest(): void {
+        this.mvc.perform(this.json("{not json"))
+                .andExpect(MockMvcResultMatchers.status().isBadRequest())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.code").value(400))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.type").value("error"));
+    }
+
+    @Test
+    public fun nonNumericPetIdIsBadRequest(): void {
+        this.mvc.perform(MockMvcRequestBuilders.get("/pet/abc"))
+                .andExpect(MockMvcResultMatchers.status().isBadRequest())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.type").value("error"));
+    }
+
+    @Test
+    public fun seedDataIsPresent(): void {
+        this.mvc.perform(MockMvcRequestBuilders.get("/pet/1"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.name").value("Rex"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.category.name").value("Dogs"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.tags[0].name").value("friendly"));
+        this.mvc.perform(MockMvcRequestBuilders.get("/store/order/1"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.petId").value(3));
+        this.mvc.perform(MockMvcRequestBuilders.get("/user/user1"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.email").value("user1@example.com"));
+    }
+}

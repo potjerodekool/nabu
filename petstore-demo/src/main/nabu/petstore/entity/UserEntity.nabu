@@ -1,0 +1,91 @@
+package petstore.entity;
+
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+
+@Entity
+@Table(name = "users")
+public class UserEntity {
+
+    @Id
+    private id : long;
+
+    private username : String;
+
+    private firstName : String;
+
+    private lastName : String;
+
+    private email : String;
+
+    private password : String;
+
+    private phone : String;
+
+    private userStatus : int;
+
+    public fun getId(): long {
+        return this.id;
+    }
+
+    public fun setId(id: long): void {
+        this.id = id;
+    }
+
+    public fun getUsername(): String {
+        return this.username;
+    }
+
+    public fun setUsername(username: String): void {
+        this.username = username;
+    }
+
+    public fun getFirstName(): String {
+        return this.firstName;
+    }
+
+    public fun setFirstName(firstName: String): void {
+        this.firstName = firstName;
+    }
+
+    public fun getLastName(): String {
+        return this.lastName;
+    }
+
+    public fun setLastName(lastName: String): void {
+        this.lastName = lastName;
+    }
+
+    public fun getEmail(): String {
+        return this.email;
+    }
+
+    public fun setEmail(email: String): void {
+        this.email = email;
+    }
+
+    public fun getPassword(): String {
+        return this.password;
+    }
+
+    public fun setPassword(password: String): void {
+        this.password = password;
+    }
+
+    public fun getPhone(): String {
+        return this.phone;
+    }
+
+    public fun setPhone(phone: String): void {
+        this.phone = phone;
+    }
+
+    public fun getUserStatus(): int {
+        return this.userStatus;
+    }
+
+    public fun setUserStatus(userStatus: int): void {
+        this.userStatus = userStatus;
+    }
+}

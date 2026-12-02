@@ -1,0 +1,72 @@
+package petstore.entity;
+
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import java.time.OffsetDateTime;
+
+@Entity
+@Table(name = "orders")
+public class OrderEntity {
+
+    @Id
+    private id : long;
+
+    private petId : long;
+
+    private quantity : int;
+
+    private shipDate : OffsetDateTime;
+
+    private status : String;
+
+    private complete : boolean;
+
+    public fun getId(): long {
+        return this.id;
+    }
+
+    public fun setId(id: long): void {
+        this.id = id;
+    }
+
+    public fun getPetId(): long {
+        return this.petId;
+    }
+
+    public fun setPetId(petId: long): void {
+        this.petId = petId;
+    }
+
+    public fun getQuantity(): int {
+        return this.quantity;
+    }
+
+    public fun setQuantity(quantity: int): void {
+        this.quantity = quantity;
+    }
+
+    public fun getShipDate(): OffsetDateTime {
+        return this.shipDate;
+    }
+
+    public fun setShipDate(shipDate: OffsetDateTime): void {
+        this.shipDate = shipDate;
+    }
+
+    public fun getStatus(): String {
+        return this.status;
+    }
+
+    public fun setStatus(status: String): void {
+        this.status = status;
+    }
+
+    public fun isComplete(): boolean {
+        return this.complete;
+    }
+
+    public fun setComplete(complete: boolean): void {
+        this.complete = complete;
+    }
+}

@@ -1,0 +1,107 @@
+package petstore.controller;
+
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.HashMap;
+import java.util.Map;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.RestController;
+import petstore.api.StoreApi;
+import petstore.error.ApiException;
+import petstore.api.model.Order;
+import petstore.entity.OrderEntity;
+import petstore.repository.OrderRepository;
+import petstore.repository.PetRepository;
+
+@RestController
+public class StoreController implements StoreApi {
+
+    private orderRepository : OrderRepository;
+    private petRepository : PetRepository;
+
+    public StoreController(final orderRepository : OrderRepository,
+                           final petRepository : PetRepository) {
+        this.orderRepository = orderRepository;
+        this.petRepository = petRepository;
+    }
+
+    public fun getInventory(request: HttpServletRequest): ResponseEntity<Map<String, Integer>> {
+        final var counts = new HashMap<String, Integer>();
+        for (var pet in this.petRepository.findAll()) {
+            var key = pet.getStatus();
+            if (key == null) {
+                key = "unknown";
+            }
+            final var current = counts.get(key);
+            if (current == null) {
+                counts.put(key, 1);
+            } else {
+                counts.put(key, current + 1);
+            }
+        }
+        return new ResponseEntity<Map<String, Integer>>(counts, HttpStatus.OK);
+    }
+
+    public fun placeOrder(body: Order, request: HttpServletRequest): ResponseEntity<Order> {
+        final var entity = this.toEntity(body);
+        if (entity.getId() == 0L) {
+            entity.setId(this.nextId());
+        }
+        final var saved = this.orderRepository.save(entity);
+        return new ResponseEntity<Order>(this.toDto(saved), HttpStatus.OK);
+    }
+
+    public fun getOrderById(orderId: long, request: HttpServletRequest): ResponseEntity<Order> {
+        final var found = this.orderRepository.findById(orderId);
+        if (found.isPresent()) {
+            return new ResponseEntity<Order>(this.toDto(found.get()), HttpStatus.OK);
+        }
+        throw new ApiException(404, "Order not found");
+    }
+
+    public fun deleteOrder(orderId: long, request: HttpServletRequest): ResponseEntity<Void> {
+        if (!this.orderRepository.existsById(orderId)) {
+            throw new ApiException(404, "Order not found");
+        }
+        this.orderRepository.deleteById(orderId);
+        return new ResponseEntity<Void>(HttpStatus.OK);
+    }
+
+    private fun nextId(): long {
+        var max = 0L;
+        for (var order in this.orderRepository.findAll()) {
+            if (order.getId() > max) {
+                max = order.getId();
+            }
+        }
+        return max + 1L;
+    }
+
+    private fun toEntity(dto: Order): OrderEntity {
+        final var entity = new OrderEntity();
+        entity.setId(dto.getId());
+        entity.setPetId(dto.getPetId());
+        entity.setQuantity(dto.getQuantity());
+        entity.setShipDate(dto.getShipDate());
+        if (dto.getStatus() != null) {
+            entity.setStatus(dto.getStatus().name());
+        }
+        if (dto.getComplete() != null) {
+            entity.setComplete(dto.getComplete());
+        }
+        return entity;
+    }
+
+    private fun toDto(entity: OrderEntity): Order {
+        final var dto = new Order();
+        dto.setId(entity.getId());
+        dto.setPetId(entity.getPetId());
+        dto.setQuantity(entity.getQuantity());
+        dto.setShipDate(entity.getShipDate());
+        if (entity.getStatus() != null) {
+            dto.setStatus(Order.Status.valueOf(entity.getStatus()));
+        }
+        dto.setComplete(entity.isComplete());
+        return dto;
+    }
+}

@@ -1,0 +1,102 @@
+package petstore.seed;
+
+import java.util.ArrayList;
+import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.stereotype.Component;
+import petstore.entity.CategoryEntity;
+import petstore.entity.OrderEntity;
+import petstore.entity.PetEntity;
+import petstore.entity.TagEntity;
+import petstore.entity.UserEntity;
+import petstore.repository.CategoryRepository;
+import petstore.repository.OrderRepository;
+import petstore.repository.PetRepository;
+import petstore.repository.TagRepository;
+import petstore.repository.UserRepository;
+
+/**
+ * Fills an empty database with a few pets, a user and an order, so the API returns something on first start.
+ * Runs when the singletons are created, before the web server accepts connections (a CommandLineRunner runs after that,
+ * and a request in between got 404 for a pet that was about to be saved).
+ */
+@Component
+public class DataSeeder implements SmartInitializingSingleton {
+
+    private pets : PetRepository;
+    private categories : CategoryRepository;
+    private tags : TagRepository;
+    private orders : OrderRepository;
+    private users : UserRepository;
+
+    public DataSeeder(final pets : PetRepository,
+                      final categories : CategoryRepository,
+                      final tags : TagRepository,
+                      final orders : OrderRepository,
+                      final users : UserRepository) {
+        this.pets = pets;
+        this.categories = categories;
+        this.tags = tags;
+        this.orders = orders;
+        this.users = users;
+    }
+
+    public fun afterSingletonsInstantiated(): void {
+        if (this.pets.count() > 0L) {
+            return;
+        }
+
+        final var dogs = new CategoryEntity();
+        dogs.setId(1L);
+        dogs.setName("Dogs");
+        this.categories.save(dogs);
+
+        final var cats = new CategoryEntity();
+        cats.setId(2L);
+        cats.setName("Cats");
+        this.categories.save(cats);
+
+        final var friendly = new TagEntity();
+        friendly.setId(1L);
+        friendly.setName("friendly");
+        this.tags.save(friendly);
+
+        this.pets.save(this.pet(1L, "Rex", "available", dogs, friendly));
+        this.pets.save(this.pet(2L, "Tom", "pending", cats, friendly));
+        this.pets.save(this.pet(3L, "Fido", "sold", dogs, null));
+
+        final var order = new OrderEntity();
+        order.setId(1L);
+        order.setPetId(3L);
+        order.setQuantity(1);
+        order.setStatus("placed");
+        order.setComplete(false);
+        this.orders.save(order);
+
+        final var user = new UserEntity();
+        user.setId(1L);
+        user.setUsername("user1");
+        user.setFirstName("First");
+        user.setLastName("User");
+        user.setEmail("user1@example.com");
+        user.setPassword("secret");
+        user.setUserStatus(1);
+        this.users.save(user);
+    }
+
+    private fun pet(id: long, name: String, status: String, category: CategoryEntity, tag: TagEntity): PetEntity {
+        final var pet = new PetEntity();
+        pet.setId(id);
+        pet.setName(name);
+        pet.setStatus(status);
+        pet.setCategory(category);
+        final var photos = new ArrayList<String>();
+        photos.add("https://example.com/" + name.toLowerCase() + ".png");
+        pet.setPhotoUrls(photos);
+        final var petTags = new ArrayList<TagEntity>();
+        if (tag != null) {
+            petTags.add(tag);
+        }
+        pet.setTags(petTags);
+        return pet;
+    }
+}

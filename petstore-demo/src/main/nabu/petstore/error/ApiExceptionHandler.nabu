@@ -1,0 +1,39 @@
+package petstore.error;
+
+import org.springframework.beans.TypeMismatchException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import petstore.api.model.ApiResponse;
+
+/**
+ * Maps errors to the ApiResponse body of the original petstore: {"code": 404, "type": "error", "message": "..."}.
+ */
+@RestControllerAdvice
+public class ApiExceptionHandler {
+
+    @ExceptionHandler(ApiException.class)
+    public fun handleApi(e: ApiException): ResponseEntity<ApiResponse> {
+        return this.error(e.getStatus(), e.getMessage());
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public fun handleUnreadable(e: HttpMessageNotReadableException): ResponseEntity<ApiResponse> {
+        return this.error(400, "Invalid input");
+    }
+
+    @ExceptionHandler(TypeMismatchException.class)
+    public fun handleMismatch(e: TypeMismatchException): ResponseEntity<ApiResponse> {
+        return this.error(400, "Invalid value for " + e.getPropertyName());
+    }
+
+    private fun error(status: int, message: String): ResponseEntity<ApiResponse> {
+        final var body = new ApiResponse();
+        body.setCode(status);
+        body.setType("error");
+        body.setMessage(message);
+        return new ResponseEntity<ApiResponse>(body, HttpStatus.valueOf(status));
+    }
+}

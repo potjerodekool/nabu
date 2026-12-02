@@ -1,0 +1,12 @@
+package petstore.repository;
+
+import java.util.List;
+import org.springframework.data.jpa.repository.JpaRepository;
+import petstore.entity.PetEntity;
+
+public interface PetRepository extends JpaRepository<PetEntity, Long> {
+
+    fun findByStatusIn(statuses: List<String>): List<PetEntity>;
+
+    fun findDistinctByTagsNameIn(names: List<String>): List<PetEntity>;
+}

@@ -1,0 +1,62 @@
+package petstore;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+
+/**
+ * The OpenAPI documentation that springdoc builds from the controllers: /v3/api-docs, and the Swagger UI.
+ */
+@SpringBootTest
+public class OpenApiDocsTest {
+
+    @Autowired
+    private context : WebApplicationContext;
+
+    private mvc : MockMvc;
+
+    @BeforeEach
+    public fun setUp(): void {
+        this.mvc = MockMvcBuilders.webAppContextSetup(this.context).build();
+    }
+
+    @Test
+    public fun apiDocsDescribeThePetstore(): void {
+        /* The info comes from the OpenAPI bean of the generated OpenApiConfiguration. */
+        this.mvc.perform(MockMvcRequestBuilders.get("/v3/api-docs"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.info.title").value("Swagger Petstore"))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.paths.length()").value(14))
+                .andExpect(MockMvcResultMatchers.jsonPath("$.paths['/pet'].post").exists())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.paths['/pet'].put").exists())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.paths['/pet/{petId}'].get").exists())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.paths['/pet/{petId}'].delete").exists())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.paths['/pet/findByStatus'].get").exists())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.paths['/store/inventory'].get").exists())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.paths['/user/login'].get").exists())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.components.schemas.Pet").exists())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.components.schemas.Order").exists())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.components.schemas.User").exists());
+    }
+
+    @Test
+    public fun apiDocsAreAlsoServedAsYaml(): void {
+        this.mvc.perform(MockMvcRequestBuilders.get("/v3/api-docs.yaml"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+    }
+
+    @Test
+    public fun swaggerUiIsServed(): void {
+        this.mvc.perform(MockMvcRequestBuilders.get("/swagger-ui.html"))
+                .andExpect(MockMvcResultMatchers.status().is3xxRedirection());
+        this.mvc.perform(MockMvcRequestBuilders.get("/swagger-ui/index.html"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+    }
+
+}

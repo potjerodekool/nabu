@@ -1,0 +1,33 @@
+package petstore.api;
+
+@javax.annotation.processing.Generated(date = "2026-11-02T16:43:32.1810862", value = "io.github.potjerodekool.openapi.spring.web.generate.api.SpringApiGenerator")
+public interface StoreApi {
+	@io.swagger.v3.oas.annotations.Operation(summary = "Find purchase order by ID", operationId = "getOrderById", tags = {"store"})
+@io.swagger.v3.oas.annotations.responses.ApiResponses(value = {@io.swagger.v3.oas.annotations.responses.ApiResponse(description = "successful operation", content = {@io.swagger.v3.oas.annotations.media.Content(schema = @io.swagger.v3.oas.annotations.media.Schema(implementation = petstore.api.model.Order.class, requiredMode = io.swagger.v3.oas.annotations.media.Schema.RequiredMode.NOT_REQUIRED, accessMode = io.swagger.v3.oas.annotations.media.Schema.AccessMode.AUTO), mediaType = "application/json")}, responseCode = "200"), @io.swagger.v3.oas.annotations.responses.ApiResponse(description = "Invalid ID supplied", content = {@io.swagger.v3.oas.annotations.media.Content(schema = @io.swagger.v3.oas.annotations.media.Schema(implementation = java.lang.Void.class))}, responseCode = "400"), @io.swagger.v3.oas.annotations.responses.ApiResponse(description = "Order not found", content = {@io.swagger.v3.oas.annotations.media.Content(schema = @io.swagger.v3.oas.annotations.media.Schema(implementation = java.lang.Void.class))}, responseCode = "404")})
+@org.springframework.web.bind.annotation.GetMapping(produces = {"application/json", "application/xml"}, value = {"/store/order/{orderId}"})default org.springframework.http.ResponseEntity<petstore.api.model.Order> getOrderById(@io.swagger.v3.oas.annotations.Parameter(schema = @io.swagger.v3.oas.annotations.media.Schema(), in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH, name = "orderId", description = "ID of pet that needs to be fetched", required = true)
+@org.springframework.web.bind.annotation.PathVariable(name = "orderId", required = false)final long orderId, final jakarta.servlet.http.HttpServletRequest request) {
+		return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.NOT_IMPLEMENTED).build();
+	}
+
+	@io.swagger.v3.oas.annotations.Operation(summary = "Delete purchase order by ID", operationId = "deleteOrder", tags = {"store"})
+@io.swagger.v3.oas.annotations.responses.ApiResponses(value = {@io.swagger.v3.oas.annotations.responses.ApiResponse(description = "Invalid ID supplied", content = {@io.swagger.v3.oas.annotations.media.Content(schema = @io.swagger.v3.oas.annotations.media.Schema(implementation = java.lang.Void.class))}, responseCode = "400"), @io.swagger.v3.oas.annotations.responses.ApiResponse(description = "Order not found", content = {@io.swagger.v3.oas.annotations.media.Content(schema = @io.swagger.v3.oas.annotations.media.Schema(implementation = java.lang.Void.class))}, responseCode = "404")})
+@org.springframework.web.bind.annotation.DeleteMapping(value = {"/store/order/{orderId}"})default org.springframework.http.ResponseEntity<java.lang.Void> deleteOrder(@io.swagger.v3.oas.annotations.Parameter(schema = @io.swagger.v3.oas.annotations.media.Schema(), in = io.swagger.v3.oas.annotations.enums.ParameterIn.PATH, name = "orderId", description = "ID of the order that needs to be deleted", required = true)
+@org.springframework.web.bind.annotation.PathVariable(name = "orderId", required = false)final long orderId, final jakarta.servlet.http.HttpServletRequest request) {
+		return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.NOT_IMPLEMENTED).build();
+	}
+
+	@io.swagger.v3.oas.annotations.Operation(summary = "Returns pet inventories by status", operationId = "getInventory", tags = {"store"})
+@io.swagger.v3.oas.annotations.security.SecurityRequirements(value = {@io.swagger.v3.oas.annotations.security.SecurityRequirement(name = "api_key")})
+@io.swagger.v3.oas.annotations.responses.ApiResponses(value = {@io.swagger.v3.oas.annotations.responses.ApiResponse(description = "successful operation", content = {@io.swagger.v3.oas.annotations.media.Content(schema = @io.swagger.v3.oas.annotations.media.Schema(implementation = java.util.Map.class, requiredMode = io.swagger.v3.oas.annotations.media.Schema.RequiredMode.NOT_REQUIRED, accessMode = io.swagger.v3.oas.annotations.media.Schema.AccessMode.AUTO), mediaType = "application/json")}, responseCode = "200")})
+@org.springframework.web.bind.annotation.GetMapping(produces = {"application/json"}, value = {"/store/inventory"})default org.springframework.http.ResponseEntity<java.util.Map<java.lang.String, java.lang.Integer>> getInventory(final jakarta.servlet.http.HttpServletRequest request) {
+		return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.NOT_IMPLEMENTED).build();
+	}
+
+	@io.swagger.v3.oas.annotations.Operation(summary = "Place an order for a pet", requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(content = {@io.swagger.v3.oas.annotations.media.Content(schema = @io.swagger.v3.oas.annotations.media.Schema(implementation = petstore.api.model.Order.class, requiredMode = io.swagger.v3.oas.annotations.media.Schema.RequiredMode.NOT_REQUIRED, accessMode = io.swagger.v3.oas.annotations.media.Schema.AccessMode.AUTO), mediaType = "application/json")}), operationId = "placeOrder", tags = {"store"})
+@io.swagger.v3.oas.annotations.responses.ApiResponses(value = {@io.swagger.v3.oas.annotations.responses.ApiResponse(description = "successful operation", content = {@io.swagger.v3.oas.annotations.media.Content(schema = @io.swagger.v3.oas.annotations.media.Schema(implementation = petstore.api.model.Order.class, requiredMode = io.swagger.v3.oas.annotations.media.Schema.RequiredMode.NOT_REQUIRED, accessMode = io.swagger.v3.oas.annotations.media.Schema.AccessMode.AUTO), mediaType = "application/json")}, responseCode = "200"), @io.swagger.v3.oas.annotations.responses.ApiResponse(description = "Invalid Order", content = {@io.swagger.v3.oas.annotations.media.Content(schema = @io.swagger.v3.oas.annotations.media.Schema(implementation = java.lang.Void.class))}, responseCode = "400")})
+@org.springframework.web.bind.annotation.PostMapping(produces = {"application/json", "application/xml"}, value = {"/store/order"}, consumes = {"application/json"})default org.springframework.http.ResponseEntity<petstore.api.model.Order> placeOrder(@org.springframework.web.bind.annotation.RequestBody(required = true)
+@jakarta.validation.Valid()final petstore.api.model.Order body, final jakarta.servlet.http.HttpServletRequest request) {
+		return org.springframework.http.ResponseEntity.status(org.springframework.http.HttpStatus.NOT_IMPLEMENTED).build();
+	}
+
+}

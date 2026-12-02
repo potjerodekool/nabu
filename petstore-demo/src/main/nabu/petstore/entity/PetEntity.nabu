@@ -1,0 +1,80 @@
+package petstore.entity;
+
+import jakarta.persistence.ElementCollection;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.Id;
+import jakarta.persistence.ManyToMany;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+import java.util.ArrayList;
+import java.util.List;
+
+@Entity
+@Table(name = "pet")
+public class PetEntity {
+
+    @Id
+    private id : long;
+
+    @ManyToOne(fetch = FetchType.EAGER)
+    private category : CategoryEntity;
+
+    private name : String;
+
+    @ElementCollection(fetch = FetchType.EAGER)
+    private photoUrls : List<String> = new ArrayList<String>();
+
+    @ManyToMany(fetch = FetchType.EAGER)
+    private tags : List<TagEntity> = new ArrayList<TagEntity>();
+
+    private status : String;
+
+    public fun getId(): long {
+        return this.id;
+    }
+
+    public fun setId(id: long): void {
+        this.id = id;
+    }
+
+    public fun getCategory(): CategoryEntity {
+        return this.category;
+    }
+
+    public fun setCategory(category: CategoryEntity): void {
+        this.category = category;
+    }
+
+    public fun getName(): String {
+        return this.name;
+    }
+
+    public fun setName(name: String): void {
+        this.name = name;
+    }
+
+    public fun getPhotoUrls(): List<String> {
+        return this.photoUrls;
+    }
+
+    public fun setPhotoUrls(photoUrls: List<String>): void {
+        this.photoUrls = photoUrls;
+    }
+
+    public fun getTags(): List<TagEntity> {
+        return this.tags;
+    }
+
+    public fun setTags(tags: List<TagEntity>): void {
+        this.tags = tags;
+    }
+
+    public fun getStatus(): String {
+        return this.status;
+    }
+
+    public fun setStatus(status: String): void {
+        this.status = status;
+    }
+}

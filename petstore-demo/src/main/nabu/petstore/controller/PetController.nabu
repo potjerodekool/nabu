@@ -1,0 +1,190 @@
+package petstore.controller;
+
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+import petstore.api.PetApi;
+import petstore.error.ApiException;
+import petstore.api.model.ApiResponse;
+import petstore.api.model.Category;
+import petstore.api.model.Pet;
+import petstore.api.model.Tag;
+import petstore.api.model.UpdatePetWithFormForm;
+import petstore.entity.CategoryEntity;
+import petstore.entity.PetEntity;
+import petstore.entity.TagEntity;
+import petstore.repository.CategoryRepository;
+import petstore.repository.PetRepository;
+import petstore.repository.TagRepository;
+
+@RestController
+public class PetController implements PetApi {
+
+    private petRepository : PetRepository;
+    private categoryRepository : CategoryRepository;
+    private tagRepository : TagRepository;
+
+    public PetController(final petRepository : PetRepository,
+                         final categoryRepository : CategoryRepository,
+                         final tagRepository : TagRepository) {
+        this.petRepository = petRepository;
+        this.categoryRepository = categoryRepository;
+        this.tagRepository = tagRepository;
+    }
+
+    public fun addPet(body: Pet, request: HttpServletRequest): ResponseEntity<Void> {
+        this.petRepository.save(this.toEntity(body));
+        return new ResponseEntity<Void>(HttpStatus.OK);
+    }
+
+    public fun updatePet(body: Pet, request: HttpServletRequest): ResponseEntity<Void> {
+        if (!this.petRepository.existsById(body.getId())) {
+            throw new ApiException(404, "Pet not found");
+        }
+        this.petRepository.save(this.toEntity(body));
+        return new ResponseEntity<Void>(HttpStatus.OK);
+    }
+
+    public fun getPetById(petId: long, request: HttpServletRequest): ResponseEntity<Pet> {
+        final var found = this.petRepository.findById(petId);
+        if (found.isPresent()) {
+            return new ResponseEntity<Pet>(this.toDto(found.get()), HttpStatus.OK);
+        }
+        throw new ApiException(404, "Pet not found");
+    }
+
+    public fun deletePet(api_key: String, petId: long, request: HttpServletRequest): ResponseEntity<Void> {
+        if (!this.petRepository.existsById(petId)) {
+            throw new ApiException(404, "Pet not found");
+        }
+        this.petRepository.deleteById(petId);
+        return new ResponseEntity<Void>(HttpStatus.OK);
+    }
+
+    public fun findPetsByStatus(status: List<String>, request: HttpServletRequest): ResponseEntity<List<Pet>> {
+        final var result = new ArrayList<Pet>();
+        for (var pet in this.petRepository.findByStatusIn(status)) {
+            result.add(this.toDto(pet));
+        }
+        return new ResponseEntity<List<Pet>>(result, HttpStatus.OK);
+    }
+
+    public fun findPetsByTags(tags: List<String>, request: HttpServletRequest): ResponseEntity<List<Pet>> {
+        final var result = new ArrayList<Pet>();
+        for (var pet in this.petRepository.findDistinctByTagsNameIn(tags)) {
+            result.add(this.toDto(pet));
+        }
+        return new ResponseEntity<List<Pet>>(result, HttpStatus.OK);
+    }
+
+    public fun updatePetWithForm(petId: long,
+                                 @ModelAttribute body: UpdatePetWithFormForm,
+                                 request: HttpServletRequest): ResponseEntity<Void> {
+        final var found = this.petRepository.findById(petId);
+        if (!found.isPresent()) {
+            throw new ApiException(404, "Pet not found");
+        }
+        final var pet = found.get();
+        if (body != null) {
+            if (body.getName() != null) {
+                pet.setName(body.getName());
+            }
+            if (body.getStatus() != null) {
+                pet.setStatus(body.getStatus());
+            }
+        }
+        this.petRepository.save(pet);
+        return new ResponseEntity<Void>(HttpStatus.OK);
+    }
+
+    public fun uploadFile(petId: long,
+                          additionalMetadata: String,
+                          file: MultipartFile,
+                          request: HttpServletRequest): ResponseEntity<ApiResponse> {
+        final var response = new ApiResponse();
+        response.setCode(200);
+        response.setType("unknown");
+        var message = "";
+        if (additionalMetadata != null) {
+            message = "additionalMetadata: " + additionalMetadata + "\n";
+        }
+        if (file != null) {
+            message = message + "File uploaded to ./" + file.getOriginalFilename() + ", " + file.getSize() + " bytes";
+        }
+        response.setMessage(message);
+        return new ResponseEntity<ApiResponse>(response, HttpStatus.OK);
+    }
+
+    private fun nextId(): long {
+        var max = 0L;
+        for (var pet in this.petRepository.findAll()) {
+            if (pet.getId() > max) {
+                max = pet.getId();
+            }
+        }
+        return max + 1L;
+    }
+
+    private fun toEntity(dto: Pet): PetEntity {
+        final var entity = new PetEntity();
+        if (dto.getId() == 0L) {
+            entity.setId(this.nextId());
+        } else {
+            entity.setId(dto.getId());
+        }
+        entity.setName(dto.getName());
+        if (dto.getStatus() != null) {
+            entity.setStatus(dto.getStatus().name());
+        }
+        if (dto.getCategory() != null) {
+            final var category = new CategoryEntity();
+            category.setId(dto.getCategory().getId());
+            category.setName(dto.getCategory().getName());
+            entity.setCategory(this.categoryRepository.save(category));
+        }
+        if (dto.getPhotoUrls() != null) {
+            entity.setPhotoUrls(new ArrayList<String>(dto.getPhotoUrls()));
+        }
+        if (dto.getTags() != null) {
+            final var tags = new ArrayList<TagEntity>();
+            for (var tagDto in dto.getTags()) {
+                final var tag = new TagEntity();
+                tag.setId(tagDto.getId());
+                tag.setName(tagDto.getName());
+                tags.add(this.tagRepository.save(tag));
+            }
+            entity.setTags(tags);
+        }
+        return entity;
+    }
+
+    private fun toDto(entity: PetEntity): Pet {
+        final var dto = new Pet();
+        dto.setId(entity.getId());
+        dto.setName(entity.getName());
+        if (entity.getStatus() != null) {
+            dto.setStatus(Pet.Status.valueOf(entity.getStatus()));
+        }
+        if (entity.getCategory() != null) {
+            final var category = new Category();
+            category.setId(entity.getCategory().getId());
+            category.setName(entity.getCategory().getName());
+            dto.setCategory(category);
+        }
+        dto.setPhotoUrls(new ArrayList<String>(entity.getPhotoUrls()));
+        final var tags = new ArrayList<Tag>();
+        for (var tagEntity in entity.getTags()) {
+            final var tag = new Tag();
+            tag.setId(tagEntity.getId());
+            tag.setName(tagEntity.getName());
+            tags.add(tag);
+        }
+        dto.setTags(tags);
+        return dto;
+    }
+}

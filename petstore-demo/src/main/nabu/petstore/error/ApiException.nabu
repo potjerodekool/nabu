@@ -1,0 +1,15 @@
+package petstore.error;
+
+public class ApiException extends RuntimeException {
+
+    private status : int;
+
+    public ApiException(final status : int, final message : String) {
+        super(message);
+        this.status = status;
+    }
+
+    public fun getStatus(): int {
+        return this.status;
+    }
+}

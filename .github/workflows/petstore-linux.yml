@@ -46,7 +46,10 @@ jobs:
 
     - name: Build and install nabu
       timeout-minutes: 25
-      run: mvn -B -ntp -DskipTests -Dmaven.javadoc.skip=true install -pl maven-plugin,native-image -am
+      # 'install' would also run the native integration tests of native-backend (they build native programs: an hour).
+      run: |
+        mvn -B -ntp -q -DskipTests -Dmaven.javadoc.skip=true install -pl maven-plugin -am
+        mvn -B -ntp -q -DskipTests -Dmaven.javadoc.skip=true package -pl native-image -am
 
     - name: Build the petstore
       working-directory: petstore-demo

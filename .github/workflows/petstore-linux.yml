@@ -15,6 +15,13 @@ on:
       jvmargs:
         description: 'Extra JVM arguments of the compiler, e.g. -Dnabu.inline.alloc=true'
         default: ''
+      runenv:
+        description: 'Environment of the measured run, e.g. GC_INITIAL_HEAP_SIZE=512M GC_FREE_SPACE_DIVISOR=2'
+        default: ''
+      pgo:
+        description: 'Also build with profile-guided optimization (instrumented build, training, rebuild: about an hour more)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,7 +29,7 @@ permissions:
 jobs:
   petstore:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
 
     steps:
     - name: Checkout code
@@ -61,8 +68,38 @@ jobs:
       working-directory: petstore-demo
       run: |
         set -o pipefail
-        python3 ci/load.py $PWD/target/nabu-native/plain/petstore target/nabu-native/plain ${{ inputs.requests }} | tee target/measure.txt
-        { echo '### Petstore on Linux'; echo '```'; cat target/measure.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        env ${{ inputs.runenv }} python3 ci/load.py $PWD/target/nabu-native/plain/petstore target/nabu-native/plain ${{ inputs.requests }} | tee target/measure.txt
+        { echo '### Petstore on Linux (plain)'; echo '```'; cat target/measure.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Build the instrumented petstore
+      if: inputs.pgo
+      working-directory: petstore-demo
+      env:
+        NABU_OPT: ${{ inputs.opt }}
+      run: bash ci/build.sh instr -Dnabu.pgo=instrument ${{ inputs.jvmargs }}
+
+    - name: Train and merge the profile
+      if: inputs.pgo
+      working-directory: petstore-demo
+      run: |
+        python3 ci/train.py $PWD/target/nabu-native/instr/petstore target/nabu-native/instr $PWD/target/petstore.profraw 40
+        /usr/lib/llvm-22/bin/llvm-profdata merge target/petstore.profraw -o target/petstore.profdata
+        ls -l target/petstore.profraw target/petstore.profdata
+
+    - name: Build the petstore with the profile
+      if: inputs.pgo
+      working-directory: petstore-demo
+      env:
+        NABU_OPT: ${{ inputs.opt }}
+      run: bash ci/build.sh pgo -Dnabu.pgo=$PWD/target/petstore.profdata ${{ inputs.jvmargs }}
+
+    - name: Measure with the profile
+      if: inputs.pgo
+      working-directory: petstore-demo
+      run: |
+        set -o pipefail
+        env ${{ inputs.runenv }} python3 ci/load.py $PWD/target/nabu-native/pgo/petstore target/nabu-native/pgo ${{ inputs.requests }} | tee target/measure-pgo.txt
+        { echo '### Petstore on Linux (profile-guided)'; echo '```'; cat target/measure-pgo.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
     - name: Install perf
       continue-on-error: true
@@ -75,9 +112,10 @@ jobs:
       continue-on-error: true
       working-directory: petstore-demo
       run: |
+        V=plain; [ "${{ inputs.pgo }}" = true ] && V=pgo
         PERF=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1); PERF=${PERF:-perf}
         mkdir -p $HOME/bin && ln -sf "$PERF" $HOME/bin/perf && export PATH=$HOME/bin:$PATH
-        python3 ci/load.py $PWD/target/nabu-native/plain/petstore target/nabu-native/plain 6000 --perf $PWD/target/perf.data
+        env ${{ inputs.runenv }} python3 ci/load.py $PWD/target/nabu-native/$V/petstore target/nabu-native/$V 6000 --perf $PWD/target/perf.data
         perf report -i target/perf.data --stdio --no-children --sort symbol -g none 2>/dev/null | head -150 > target/perf-flat.txt
         perf report -i target/perf.data --stdio --no-children --sort dso -g none 2>/dev/null | head -30 > target/perf-dso.txt
         { echo '### Profile (self time)'; echo '```'; head -60 target/perf-flat.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
@@ -88,9 +126,9 @@ jobs:
       with:
         name: petstore-logs
         path: |
-          petstore-demo/target/nabu-native/plain/build.log
-          petstore-demo/target/nabu-native/plain/build.err
-          petstore-demo/target/measure.txt
-          petstore-demo/target/nabu-native/plain/run.log
+          petstore-demo/target/nabu-native/*/build.log
+          petstore-demo/target/nabu-native/*/build.err
+          petstore-demo/target/measure*.txt
+          petstore-demo/target/nabu-native/*/run.log
           petstore-demo/target/perf-*.txt
         if-no-files-found: ignore

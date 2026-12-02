@@ -23,6 +23,11 @@
     <dependencies>
         <dependency>
             <groupId>io.github.potjerodekool</groupId>
+            <artifactId>nabu-compiler</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.potjerodekool</groupId>
             <artifactId>tools</artifactId>
             <version>${project.version}</version>
         </dependency>

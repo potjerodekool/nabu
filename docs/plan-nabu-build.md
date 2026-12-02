@@ -101,7 +101,7 @@ nabu deps [module]       the resolved tree with the scopes and where each versio
 | 2 | Version syntax and ranges | unit tests (table of inputs) **(done, branch `build-tool`: 42 tests)** |
 | 3 | Repository client and cache, checksums, offline | a local `file:` repository and a loopback HTTP server in the tests; no network in unit tests **(done, branch `build-tool`: 62 tests in the module)** |
 | 4 | POM reading and mediation | fixture poms: parent, BOM, exclusion, optional, a conflict **(done, branch `build-tool`: 92 tests in the module, and the same 41 artifacts in the same order as Maven for six real dependencies)** |
-| 5 | Compile one module with a fixed class path, jar | build the `tools` module itself |
+| 5 | Compile one module with a fixed class path, jar | build the `tools` module itself **(done, branch `build-tool`: 110 tests in the module, `DogfoodTest` builds `tools`)** |
 | 6 | Several modules, order, incremental skip, `nabu.lock` | the workspace of `tools/src/test/resources` extended with sources |
 | 7 | CLI commands, `doctor`, documentation page on the site | CLI tests, a smoke test in `install/smoke-test.sh` |
 | 8 | Check on real input | resolve the dependencies of the petstore demo and compare the class path with Maven's (`mvn dependency:build-classpath`); build `tools` with Nabu and compare its jar contents with Maven's |
@@ -185,3 +185,21 @@ publishing to a repository, a daemon to keep the compiler warm between builds.
   needs: a `[dependency-management]` table with `import` in `module.toml` is the likely answer) is not there yet; profiles are reported as not used
   (guava has some, so that warning appears often); no parallel downloads: the first resolution of those 41 artifacts took 43 s (3 requests per
   file), later ones come from the cache.
+
+## Step 5: what was decided while building it
+
+- **javac for `.java`** (owner, 2026-12-02), in-process through `javax.tools` of the JDK that runs the build; the Nabu compiler for `.nabu`. This follows the
+  earlier decision that javac compiles Java and the Nabu compiler no longer does it as a product path (`--compile-language-support`).
+- **One language per module for now** (owner): a module with both is refused with a message; mixing is a step of its own.
+- `ModuleBuilder.build(module, classpath, options)`: finds the sources in `[sources] main`, cleans `target/nabu/classes`, compiles, copies the
+  resources, writes `target/nabu/<name>-<version>.jar`. The output is **`target/nabu/`, not `target/`**: the first dogfood run overwrote the
+  `target/classes` of Maven and then compared the output with itself, which showed that a repository that is built with Maven and Nabu needs two
+  directories.
+- `--release` is the `[java] min` of the module (or `Options.release`, or the running JDK when there is none): a module is compiled against the
+  API of the oldest Java it says it supports. `-proc:none`: annotation processors are not run (what javac does without `-proc` depends on the JDK
+  version); a module that needs one is a later step. `module-info.java` is refused.
+- The jar is the same bytes every time: manifest (with `Main-Class`, `Implementation-Title`, `Implementation-Version`, no times) first, entries in alphabetical
+  order, all with the same time. A `Main-Class` that was not built is an error.
+- Compiler messages: `src/main/java/a/Bad.java:3: error: ...` (relative to the module), at most 50 errors.
+- **Dogfood** (`DogfoodTest`, `-Dnabu.network.tests=true`, needs the network): Nabu resolves night-config from Maven Central, builds `tools` (which has a
+  `module.toml` now), the jar holds the same classes as the jar of Maven, and the classes parse the test `project.toml`.

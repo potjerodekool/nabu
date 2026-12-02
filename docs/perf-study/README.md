@@ -741,3 +741,37 @@ So a sound analysis names one class for at most 13% of the sites, and the empty 
 analysis in a Spring/Hibernate program: they cannot be used without a run-time guard. The guard is what `Speculation` already emits for
 every site (with the `ArrayList` target), so the analysis would only remove the guard on the 527 sites, and iterators are 3.4% of the
 objects and under 0.5% of the time. Not wired into any transformation.
+
+## The petstore on Linux in CI: first measurement and profile (2026-12-02)
+
+`petstore-demo/` (the Spring Boot petstore, written in Nabu) is in the repository now, with `.github/workflows/petstore-linux.yml`
+(by hand; builds nabu, runs Spring AOT, compiles everything with Nabu, builds the executable with `--opt DEFAULT` (-O2, no PGO), measures
+8000 keep-alive requests per endpoint with `petstore-demo/ci/load.py`, and profiles 6000 requests per endpoint with `perf record`).
+Run 46893375156 (GitHub `ubuntu-latest`, JDK 25.0.5, LLVM 22, gcc, system libgc; a shared 4-core VM, so not comparable with the i9-14900K
+numbers above):
+
+| | req/s | p50 | p99 |
+|---|---|---|---|
+| `/pet/2` | 2606 | 0.32 ms | 0.55 ms |
+| `/pet/findByStatus?status=available` | 1732 | 0.50 ms | 1.07 ms |
+| `/store/inventory` | 1621 | 0.54 ms | 1.05 ms |
+
+Start 0.6 s, RSS 276 MB. Profile (16.4 G task-clock events over the three phases, all threads of the process):
+
+| part | share |
+|---|---|
+| kernel (`recvfrom`, `epoll_wait`, `ep_send_events`, the syscall path) | 30% |
+| the executable itself | 58.5% |
+| libc | 8.0% |
+| vdso (`clock_gettime`) | 2.9% |
+
+Inside the executable's share, by symbol: the collector (`GC_mark_from` 3.6%, `GC_malloc_kind` 1.6%, `GC_reclaim_generic` 1.1%,
+`GC_push_contents_hdr` 0.9%, `GC_generic_malloc_many`, `GC_header_cache_miss`, `GC_build_fl`, disappearing links: **11.0%** together),
+`nabu_monitorenter` + `nabu_monitorexit` (**4.3%**), `ConcurrentHashMap$Traverser.advance` / `tabAt` (2.7%, Tomcat's poller), and 8% in
+addresses that perf could not name (probably libc string functions and local symbols). The Windows measurement said the collector is not
+a lever (`-Gc NONE` is not faster); on Linux 11% of the cycles are in `GC_*`, which is the first thing to measure there.
+
+Two findings on the way, both in the demo's inputs and not in the compiler: the build script needs `read ... || true` for a classpath file
+without a final newline, and the JDK 25.0.5 `SimpleDateFormat` (Tomcat's cookie processor) asks for the CLDR locale adapter and its root
+bundles by type, which the tracing agent had recorded as query-only: `manual/reachability-metadata.json` registers their constructors.
+(JDK 25.0.4, which the Windows builds use, does not have `TimeZoneNameUtility.explicitDstOffset`, so it never hits this.)

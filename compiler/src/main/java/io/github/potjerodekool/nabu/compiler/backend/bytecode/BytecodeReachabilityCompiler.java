@@ -183,7 +183,10 @@ public final class BytecodeReachabilityCompiler {
                     "sun/security/rsa/RSASignature$SHA384withRSA", "sun/security/rsa/RSASignature$SHA512withRSA"),
             "sun/util/locale/provider/LocaleProviderAdapter", List.of(
                     "sun/util/locale/provider/JRELocaleProviderAdapter",
-                    "sun/util/locale/provider/FallbackLocaleProviderAdapter"),
+                    "sun/util/locale/provider/FallbackLocaleProviderAdapter",
+                    // TimeZoneNameUtility.explicitDstOffset (JDK 25.0.5, used by SimpleDateFormat) asks for the CLDR adapter
+                    // by type: without its constructor the petstore on Linux fails to start (Tomcat's cookie processor).
+                    "sun/util/cldr/CLDRLocaleProviderAdapter"),
             // ResourceBundle-klassen van de root-locale (java.base), via
             // Bundles.findBundleOf: Class.forName(module, naam) + newInstance.
             "sun/util/resources/Bundles", List.of(

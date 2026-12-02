@@ -28,6 +28,8 @@ target/
 /nbdist/
 /.nb-gradle/
 build/
+!/build/
+/build/target/
 !**/src/main/**/build/
 !**/src/test/**/build/
 

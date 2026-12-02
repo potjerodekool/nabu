@@ -98,7 +98,7 @@ nabu deps [module]       the resolved tree with the scopes and where each versio
 | # | Step | Test |
 |---|---|---|
 | 1 | Model: defaults, unknown keys, module dependencies, cycle check, JDK check | unit tests next to `ParserTest` **(done, branch `build-tool`: 16 tests)** |
-| 2 | Version syntax and ranges | unit tests (table of inputs) |
+| 2 | Version syntax and ranges | unit tests (table of inputs) **(done, branch `build-tool`: 42 tests)** |
 | 3 | Repository client and cache, checksums, offline | a local `file:` repository in the test resources; no network in unit tests |
 | 4 | POM reading and mediation | fixture poms: parent, BOM, exclusion, optional, a conflict |
 | 5 | Compile one module with a fixed class path, jar | build the `tools` module itself |
@@ -139,3 +139,15 @@ publishing to a repository, a daemon to keep the compiler warm between builds.
   dependencies is the order of the class path.
 - `Checks.check(project, jdkFeature)` returns the problems (duplicate names, unknown or self dependencies, cycles, JDK outside the
   range of the module or, without one, of the project); `Checks.order(project)` is the build order. `Tool.main [project.toml]` prints them.
+
+## Step 2: what was decided while building it
+
+- New Maven module `build` (`nabu-build`, package `io.github.potjerodekool.nabu.build`), depends on `tools`. `Version` and
+  `VersionRange` are in `...build.resolve`.
+- `Version` orders like the `ComparableVersion` of Maven 3.9/3.10 (including `.X` counting as `-X` and MNG-6964). A test
+  (`VersionVersusMavenTest`) compares all pairs of 80 version strings with the real `ComparableVersion` (`maven-artifact` as a test
+  dependency only): the first version of the port failed it on `2.0-m1` against `2.0.0.M1`.
+- `VersionRange` reads a plain version, `">=2.15.0, <3.0.0"` (all constraints must hold) and the notation of Maven (`[1.0,2.0)`,
+  unions). A range picks the highest release that fits: never a snapshot, and a pre-release (alpha, beta, milestone, rc) only when a bound is
+  one (Maven would pick `3.0.0-rc1` for `<3.0.0`; for a project file that is a surprise).
+- Anything that is not a version (`~1.0`, `1.*`, `1.0,2.0`) is an error, not a version with odd letters.

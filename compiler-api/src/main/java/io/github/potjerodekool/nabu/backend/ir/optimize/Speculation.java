@@ -64,7 +64,7 @@ public final class Speculation {
         }
     }
 
-    private static boolean hasTry(final IRFunction f) {
+    static boolean hasTry(final IRFunction f) {
         for (final IRBasicBlock b : f.blocks()) {
             if (b.label().startsWith("handler") || b.label().contains(".handler")) return true;
             for (final IRInstruction in : b.instructions()) {
@@ -206,7 +206,7 @@ public final class Speculation {
         return true;
     }
 
-    private static List<String> targetsOf(final IRInstruction in) {
+    static List<String> targetsOf(final IRInstruction in) {
         return switch (in) {
             case IRInstruction.Branch b -> List.of(b.targetLabel());
             case IRInstruction.CondBranch c -> List.of(c.trueLabel(), c.falseLabel());

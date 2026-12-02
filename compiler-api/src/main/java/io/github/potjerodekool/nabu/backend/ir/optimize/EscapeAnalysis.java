@@ -193,6 +193,60 @@ public class EscapeAnalysis {
             }
         }
 
+        // Values of the class 'exact' without being this very object: javac reuses a local slot for several iterators,
+        // so the load of the slot is not the allocation itself, but when every store that can reach the load stores an
+        // allocation of that class, the loaded object has that class (flow-sensitive: stores of a path that cannot
+        // reach the load, such as the generic copy of a speculated region, do not count).
+        final Set<String> classExact = new HashSet<>(precise);
+        if (exact != null && Boolean.getBoolean("nabu.escape.classSlots") && !holding.isEmpty()
+                && !Speculation.hasTry(f) && (long) f.blocks().size() * holding.size() < 400_000L) {
+            final Map<String, List<Object>> reaching = reachingStores(f, holding);
+            final Set<String> sameClass = new HashSet<>();
+            for (final IRBasicBlock b : f.blocks()) {
+                for (final IRInstruction in : b.instructions()) {
+                    if (in instanceof IRInstruction.HeapAlloc ha && nameOf(ha.result()) != null
+                            && exact.equals(exactClass(ha.allocType()))) sameClass.add(nameOf(ha.result()));
+                }
+            }
+            boolean more = true;
+            while (more) {
+                more = false;
+                for (final IRBasicBlock b : f.blocks()) {
+                    for (final IRInstruction in : b.instructions()) {
+                        if (in instanceof IRInstruction.Cast c && namesAny(c.source(), sameClass) && nameOf(c.result()) != null
+                                && sameClass.add(nameOf(c.result()))) more = true;
+                        if (in instanceof IRInstruction.Move m && namesAny(m.value(), sameClass) && nameOf(m.result()) != null
+                                && sameClass.add(nameOf(m.result()))) more = true;
+                        if (in instanceof IRInstruction.Load ld && nameOf(ld.result()) != null
+                                && reaching.containsKey(nameOf(ld.result())) && !sameClass.contains(nameOf(ld.result()))) {
+                            boolean all = true;
+                            for (final Object o : reaching.get(nameOf(ld.result()))) {
+                                if (o == UNDEFINED) continue; // a slot that was never stored holds null
+                                final IRValue v = ((IRInstruction.Store) o).value();
+                                final boolean constant = !(v instanceof IRValue.Temp) && !(v instanceof IRValue.Named)
+                                        && !(v instanceof IRValue.Values);
+                                if (!constant && !namesAny(v, sameClass)) {
+                                    all = false;
+                                    break;
+                                }
+                            }
+                            if (all && sameClass.add(nameOf(ld.result()))) more = true;
+                        }
+                    }
+                }
+            }
+            for (final IRBasicBlock b : f.blocks()) {
+                for (final IRInstruction in : b.instructions()) {
+                    if (in instanceof IRInstruction.Load ld && nameOf(ld.result()) != null && alias.contains(nameOf(ld.result()))
+                            && reaching.containsKey(nameOf(ld.result())) && sameClass.contains(nameOf(ld.result()))) {
+                        classExact.add(nameOf(ld.result()));
+                    }
+                    if (in instanceof IRInstruction.Cast c && namesAny(c.source(), classExact) && nameOf(c.result()) != null) classExact.add(nameOf(c.result()));
+                    if (in instanceof IRInstruction.Move m && namesAny(m.value(), classExact) && nameOf(m.result()) != null) classExact.add(nameOf(m.result()));
+                }
+            }
+        }
+
         // The source front end leaves the receiver of a constructor call implicit: the emitter pairs it with the
         // most recent allocation that has no constructor call yet (or, for this(..)/super(..), with 'this').
         final Deque<String> pending = new ArrayDeque<>();
@@ -235,7 +289,7 @@ public class EscapeAnalysis {
                     // The receiver is the object that was allocated here, so its class is known exactly: a virtual or
                     // interface call on it goes to the method of that class, which is not overridden by anything.
                     boolean devirtualized = false;
-                    if (exact != null && !c.args().isEmpty() && namesAny(c.args().get(0), precise)
+                    if (exact != null && !c.args().isEmpty() && namesAny(c.args().get(0), classExact)
                             && (c.callKind() == io.github.potjerodekool.nabu.backend.ir.CallKind.VIRTUAL
                             || c.callKind() == io.github.potjerodekool.nabu.backend.ir.CallKind.INTERFACE)) {
                         final IRFunction exactTarget = resolveExact(exact, c, callees);
@@ -276,8 +330,8 @@ public class EscapeAnalysis {
                     final int shift = implicit ? 1 : 0;
                     for (int ai = 0; ai < c.args().size(); ai++) {
                         if (!namesAny(c.args().get(ai), alias)) continue;
-                        if (unknownTarget) return e.apply(callee == null ? "call: callee unknown" : depth >= MAX_DEPTH ? "call: too deep" : "call: virtual/interface");
-                        if (paramEscapes(callee, ai + shift, callees, depth, visiting, namesAny(c.args().get(ai), precise) ? exact : null)) return true;
+                        if (unknownTarget) return e.apply(callee == null ? "call: callee unknown" : depth >= MAX_DEPTH ? "call: too deep" : "call: virtual/interface " + c.function());
+                        if (paramEscapes(callee, ai + shift, callees, depth, visiting, namesAny(c.args().get(ai), classExact) ? exact : null)) return true;
                     }
                     continue;
                 }
@@ -285,6 +339,67 @@ public class EscapeAnalysis {
             }
         }
         return false;
+    }
+
+    private static final Object UNDEFINED = new Object();
+
+    /**
+     * For every load of one of the plain slots: the stores of that slot that can reach it (UNDEFINED when the slot may
+     * still be unwritten). Forward dataflow over the blocks; a store replaces everything before it. Keyed by the
+     * name of the load result.
+     */
+    private static Map<String, List<Object>> reachingStores(final IRFunction f, final Set<String> slots) {
+        final List<IRBasicBlock> blocks = f.blocks();
+        final Map<String, Integer> index = new HashMap<>();
+        for (int i = 0; i < blocks.size(); i++) index.put(blocks.get(i).label(), i);
+        final List<List<Integer>> preds = new ArrayList<>();
+        for (int i = 0; i < blocks.size(); i++) preds.add(new ArrayList<>());
+        for (int i = 0; i < blocks.size(); i++) {
+            for (final IRInstruction in : blocks.get(i).instructions()) {
+                for (final String l : Speculation.targetsOf(in)) {
+                    final Integer t = index.get(l);
+                    if (t != null) preds.get(t).add(i);
+                }
+            }
+        }
+        final Map<String, List<Object>> result = new HashMap<>();
+        for (final String slot : slots) {
+            final List<Set<Object>> out = new ArrayList<>();
+            for (int i = 0; i < blocks.size(); i++) out.add(new HashSet<>());
+            boolean changed = true;
+            while (changed) {
+                changed = false;
+                for (int i = 0; i < blocks.size(); i++) {
+                    final Set<Object> cur = new HashSet<>();
+                    if (i == 0) cur.add(UNDEFINED);
+                    for (final int p : preds.get(i)) cur.addAll(out.get(p));
+                    for (final IRInstruction in : blocks.get(i).instructions()) {
+                        if (in instanceof IRInstruction.Store st && slot.equals(nameOf(st.ptr()))) {
+                            cur.clear();
+                            cur.add(st);
+                        }
+                    }
+                    if (!cur.equals(out.get(i))) {
+                        out.set(i, cur);
+                        changed = true;
+                    }
+                }
+            }
+            for (int i = 0; i < blocks.size(); i++) {
+                final Set<Object> cur = new HashSet<>();
+                if (i == 0) cur.add(UNDEFINED);
+                for (final int p : preds.get(i)) cur.addAll(out.get(p));
+                for (final IRInstruction in : blocks.get(i).instructions()) {
+                    if (in instanceof IRInstruction.Store st && slot.equals(nameOf(st.ptr()))) {
+                        cur.clear();
+                        cur.add(st);
+                    } else if (in instanceof IRInstruction.Load ld && slot.equals(nameOf(ld.ptr())) && nameOf(ld.result()) != null) {
+                        result.put(nameOf(ld.result()), new ArrayList<>(cur));
+                    }
+                }
+            }
+        }
+        return result;
     }
 
     /** Statistics only: what the pointer of a store into memory derives from (a local allocation, a parameter, ...). */

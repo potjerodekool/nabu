@@ -45,10 +45,23 @@ public class StackAllocation {
         if (f.isExternal()) return f;
         final String dump = System.getProperty("nabu.dumpIR");
         if (dump != null && java.util.Arrays.stream(dump.split(",")).anyMatch(f.name::startsWith)) {
-            System.err.println("[nabu/IR] DUMPFN " + f.name + " params=" + f.params);
+            final StringBuilder sb = new StringBuilder("[nabu/IR] DUMPFN " + f.name + " params=" + f.params + System.lineSeparator());
             for (final IRBasicBlock bb : f.blocks()) {
-                System.err.println("[nabu/IR] DUMPFN  block " + bb.label());
-                for (final IRInstruction ii : bb.instructions()) System.err.println("[nabu/IR] DUMPFN    " + ii);
+                sb.append("[nabu/IR] DUMPFN  block ").append(bb.label()).append(System.lineSeparator());
+                for (final IRInstruction ii : bb.instructions()) sb.append("[nabu/IR] DUMPFN    ").append(ii).append(System.lineSeparator());
+            }
+            final String dumpFile = System.getProperty("nabu.dumpIR.file");
+            if (dumpFile == null) {
+                System.err.print(sb);
+            } else {
+                synchronized (StackAllocation.class) {
+                    try {
+                        java.nio.file.Files.writeString(java.nio.file.Path.of(dumpFile), sb.toString(),
+                                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+                    } catch (java.io.IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                }
             }
         }
         final EscapeAnalysis.Result esc = EscapeAnalysis.analyze(f, callees);

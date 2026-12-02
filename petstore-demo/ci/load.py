@@ -7,7 +7,8 @@ exe, cwd = sys.argv[1], sys.argv[2]
 n = int(sys.argv[3]) if len(sys.argv) > 3 and not sys.argv[3].startswith('--') else 5000
 perf_out = sys.argv[sys.argv.index('--perf') + 1] if '--perf' in sys.argv else None
 
-p = subprocess.Popen([exe], cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+log = open(os.path.join(cwd, 'run.log'), 'wb')
+p = subprocess.Popen([exe], cwd=cwd, stdout=log, stderr=subprocess.STDOUT)
 t0 = time.time()
 c = None
 while time.time() - t0 < 180:
@@ -19,7 +20,11 @@ while time.time() - t0 < 180:
     except Exception:
         time.sleep(0.2)
 else:
-    p.kill(); sys.exit('petstore did not start')
+    code = p.poll()
+    p.kill()
+    log.flush()
+    print(open(os.path.join(cwd, 'run.log'), errors='replace').read()[-6000:])
+    sys.exit(f'petstore did not start (exit code {code})')
 print(f'start {time.time() - t0:.1f} s')
 
 

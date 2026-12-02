@@ -60,6 +60,7 @@ jobs:
     - name: Measure
       working-directory: petstore-demo
       run: |
+        set -o pipefail
         python3 ci/load.py $PWD/target/nabu-native/plain/petstore target/nabu-native/plain ${{ inputs.requests }} | tee target/measure.txt
         { echo '### Petstore on Linux'; echo '```'; cat target/measure.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
@@ -90,5 +91,6 @@ jobs:
           petstore-demo/target/nabu-native/plain/build.log
           petstore-demo/target/nabu-native/plain/build.err
           petstore-demo/target/measure.txt
+          petstore-demo/target/nabu-native/plain/run.log
           petstore-demo/target/perf-*.txt
         if-no-files-found: ignore

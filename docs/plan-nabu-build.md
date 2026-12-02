@@ -99,7 +99,7 @@ nabu deps [module]       the resolved tree with the scopes and where each versio
 |---|---|---|
 | 1 | Model: defaults, unknown keys, module dependencies, cycle check, JDK check | unit tests next to `ParserTest` **(done, branch `build-tool`: 16 tests)** |
 | 2 | Version syntax and ranges | unit tests (table of inputs) **(done, branch `build-tool`: 42 tests)** |
-| 3 | Repository client and cache, checksums, offline | a local `file:` repository in the test resources; no network in unit tests |
+| 3 | Repository client and cache, checksums, offline | a local `file:` repository and a loopback HTTP server in the tests; no network in unit tests **(done, branch `build-tool`: 62 tests in the module)** |
 | 4 | POM reading and mediation | fixture poms: parent, BOM, exclusion, optional, a conflict |
 | 5 | Compile one module with a fixed class path, jar | build the `tools` module itself |
 | 6 | Several modules, order, incremental skip, `nabu.lock` | the workspace of `tools/src/test/resources` extended with sources |
@@ -151,3 +151,20 @@ publishing to a repository, a daemon to keep the compiler warm between builds.
   unions). A range picks the highest release that fits: never a snapshot, and a pre-release (alpha, beta, milestone, rc) only when a bound is
   one (Maven would pick `3.0.0-rc1` for `<3.0.0`; for a project file that is a surprise).
 - Anything that is not a version (`~1.0`, `1.*`, `1.0,2.0`) is an error, not a version with odd letters.
+
+## Step 3: what was decided while building it
+
+- `MavenCoordinates` (group, artifact, version, classifier, extension) is checked: letters, digits and `. _ - +` only, no empty or `..`
+  segment, because the parts of a project file become a path in the cache and a URL.
+- `ArtifactFetcher` (`~/.nabu/repository`, same layout as Maven's): download to a temporary file in the target directory, check, then
+  move into place; `<file>.sha256` is kept next to it for the lock file of step 6.
+- Checksum: `.sha256` of the repository, else `.sha1`; no checksum file is an error unless `allowMissingChecksum`; a checksum that does
+  not match is an error and **does not** fall through to the next repository (a mirror that serves something else must not be
+  papered over). A file that is not found, or a repository that fails, does go on to the next one; the error then names every repository.
+- `http:` is refused except for this machine (localhost, 127.x): a repository must be https. (Maven's `http` Nexus in `pom.xml` is one of the open
+  code-scanning alerts.)
+- `versions(group, artifact, repositories)` reads `maven-metadata.xml` (XML with doctype refused), keeps a copy per repository in the cache
+  (`maven-metadata-<repository>.xml`), and uses the copy offline or when the repository cannot be reached. Something that is not metadata does not
+  replace the copy. Versions that cannot be parsed are skipped.
+- Checked once against the real Maven Central (not part of the tests): guava pom and jar, `jackson-core` has 32 versions, `>=3.0.0, <4.0.0` picks 3.3.0.
+- Windows: `java -cp a;b`, not `a:b` (a source-file run of a smoke test failed on that, not on the code).

@@ -82,7 +82,8 @@ jobs:
       working-directory: petstore-demo
       env:
         NABU_OPT: ${{ inputs.opt }}
-      run: bash ci/build.sh instr -Dnabu.pgo=instrument ${{ inputs.jvmargs }}
+        NABU_PGO: instrument
+      run: bash ci/build.sh instr ${{ inputs.jvmargs }}
 
     - name: Train and merge the profile
       if: inputs.pgo
@@ -99,7 +100,8 @@ jobs:
       working-directory: petstore-demo
       env:
         NABU_OPT: ${{ inputs.opt }}
-      run: bash ci/build.sh pgo -Dnabu.pgo=$PWD/target/petstore.profdata ${{ inputs.jvmargs }}
+        NABU_PGO: ${{ github.workspace }}/petstore-demo/target/petstore.profdata
+      run: bash ci/build.sh pgo ${{ inputs.jvmargs }}
 
     - name: Measure with the profile
       if: inputs.pgo

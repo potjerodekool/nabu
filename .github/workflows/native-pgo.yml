@@ -86,18 +86,18 @@ jobs:
         NI() { # variant extra-jvm-args...
           v=$1; shift
           mkdir -p pgo/out_$v
-          java -Xmx6g "$@" -Dnabu.link.pie=false --enable-native-access=ALL-UNNAMED \
+          java -Xmx6g -Dnabu.link.pie=false --enable-native-access=ALL-UNNAMED \
             -cp "native-image/target/dist/lib/*" io.github.potjerodekool.nabu.nativeimage.NativeImage \
-            -cp pgo/cls -o bench -d pgo/out_$v --gc BOEHM --opt DEFAULT Bench > pgo/out_$v.log 2>&1 \
+            -cp pgo/cls -o bench -d pgo/out_$v "$@" --gc BOEHM --opt DEFAULT Bench > pgo/out_$v.log 2>&1 \
             || { tail -30 pgo/out_$v.log; exit 1; }
         }
         NI plain
-        NI instr -Dnabu.pgo=instrument
+        NI instr --pgo instrument
         (cd pgo/out_instr && NABU_PROFILE_VERBOSE=1 LLVM_PROFILE_FILE=$PWD/bench.profraw ./bench)
         ls -l pgo/out_instr/bench.profraw
         llvm-profdata-22 merge pgo/out_instr/bench.profraw -o pgo/bench.profdata
         llvm-profdata-22 show pgo/bench.profdata | head -20
-        NI use -Dnabu.pgo=$PWD/pgo/bench.profdata
+        NI use --pgo $PWD/pgo/bench.profdata
         grep -i -E "warn|mismatch|profile" pgo/out_use.log | head -20 || true
 
     - name: Compare

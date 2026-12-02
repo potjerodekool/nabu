@@ -36,6 +36,6 @@ out=target/nabu-native/$variant; mkdir -p "$out"
 exclude=org.hibernate.dialect.AbstractTransactSQLDialect,org.hibernate.dialect.AzureSQLServerDialect,org.hibernate.dialect.CockroachDialect,org.hibernate.dialect.DB2Dialect,org.hibernate.dialect.DB2iDialect,org.hibernate.dialect.DB2zDialect,org.hibernate.dialect.HANADialect,org.hibernate.dialect.HSQLDialect,org.hibernate.dialect.MariaDBDialect,org.hibernate.dialect.MySQLDialect,org.hibernate.dialect.OracleDialect,org.hibernate.dialect.PostgreSQLDialect,org.hibernate.dialect.PostgresPlusDialect,org.hibernate.dialect.SQLServerDialect,org.hibernate.dialect.SpannerDialect,org.hibernate.dialect.SpannerPostgreSQLDialect,org.hibernate.dialect.SybaseASEDialect,org.hibernate.dialect.SybaseDialect,java.awt.Desktop,java.awt.SystemTray,java.awt.TrayIcon,javax.imageio.
 java -Xmx${NABU_XMX:-10g} -Dnabu.llvm.partitions=2 -Dnabu.inlineInfo=false -Dnabu.link.pie=false "$@" \
   --enable-native-access=ALL-UNNAMED -cp "$dist/lib/*" io.github.potjerodekool.nabu.nativeimage.NativeImage \
-  -cp "$cp" -o petstore -d "$out" --gc BOEHM --opt "${NABU_OPT:-DEFAULT}" --exclude "$exclude" petstore.Main \
+  -cp "$cp" -o petstore -d "$out" ${NABU_PGO:+--pgo "$NABU_PGO"} --gc BOEHM --opt "${NABU_OPT:-DEFAULT}" --exclude "$exclude" petstore.Main \
   > "$out/build.log" 2> "$out/build.err" || { tail -40 "$out/build.log" "$out/build.err"; exit 1; }
 ls -l "$out/petstore"

@@ -196,7 +196,13 @@ public final class BytecodeReachabilityCompiler {
                     "sun/util/resources/TimeZoneNames",
                     "sun/text/resources/FormatData",
                     "sun/text/resources/BreakIteratorInfo",
-                    "sun/text/resources/BreakIteratorResources"));
+                    "sun/text/resources/BreakIteratorResources",
+                    // The root bundles of the CLDR adapter (see the adapter above).
+                    "sun/util/resources/cldr/CalendarData",
+                    "sun/util/resources/cldr/CurrencyNames",
+                    "sun/util/resources/cldr/LocaleNames",
+                    "sun/util/resources/cldr/TimeZoneNames",
+                    "sun/text/resources/cldr/FormatData"));
 
     /**
      * {@code static void init()}:

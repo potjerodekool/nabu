@@ -787,3 +787,17 @@ Same runner kind (GitHub ubuntu-latest, 4 cores, JDK 25.0.5, -O2), `petstore-lin
   The plain numbers of this run are far below the first measurement (2606 / 1732 / 1621) on another runner: compare only within a run.
 - Pitfall: `NativeImage` clears `-Dnabu.pgo` (since 2fd8070c); use `--pgo instrument|<file>`. A build with the property had no counters
   and no profile sections, silently.
+
+PGO repeated (four runs, each builds plain and profile-guided on the same runner; req/s plain -> PGO):
+
+| run | `/pet/2` | `/pet/findByStatus` | `/store/inventory` |
+|---|---|---|---|
+| 46924866974 | 1625 -> 2203 (+36%) | 1211 -> 1565 (+29%) | 1066 -> 1573 (+48%) |
+| 46933569072 | 2510 -> 4120 (+64%) | 1894 -> 2755 (+45%) | 1804 -> 2507 (+39%) |
+| 46933581156 | 1716 -> 2575 (+50%) | 1189 -> 1712 (+44%) | 1224 -> 1776 (+45%) |
+| 46933593632 | 2044 -> 2847 (+39%) | 1501 -> 2165 (+44%) | 1469 -> 1906 (+30%) |
+
+Between runners the absolute numbers differ by 2.5x (shared machines); within a run PGO wins by +29% to +64%, p99 drops
+about 30%, RSS 275 -> 258 MB, exe 254 -> 185 MB. The monitor fast path was not built: the path is one CAS (enter) and
+one xchg (exit), the atomics are the cost and inlining cannot remove them, and the contended monitors are shared objects
+(selector, ConcurrentHashMap), so lock elision does not apply; only biased locking would help, for ~3% at high risk.

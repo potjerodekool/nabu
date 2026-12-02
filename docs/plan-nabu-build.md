@@ -104,7 +104,7 @@ nabu deps [module]       the resolved tree with the scopes and where each versio
 | 5 | Compile one module with a fixed class path, jar | build the `tools` module itself **(done, branch `build-tool`: 110 tests in the module, `DogfoodTest` builds `tools`)** |
 | 6 | Several modules, order, incremental skip, `nabu.lock` | a workspace of three modules with a real jar in a local repository **(done, branch `build-tool`: 131 tests in the module)** |
 | 7 | CLI commands, `doctor`, documentation page on the site | CLI tests, a smoke test in `install/smoke-test.sh` **(done, branch `build-tool`: 143 tests in `build`, the commands tried from the real core distribution)** |
-| 8 | Check on real input | resolve the dependencies of the petstore demo and compare the class path with Maven's (`mvn dependency:build-classpath`); build `tools` with Nabu and compare its jar contents with Maven's |
+| 8 | Check on real input | resolve the dependencies of the petstore demo and compare the class path with Maven's (`mvn dependency:build-classpath`); build `tools` with Nabu and compare its jar contents with Maven's **(done, branch `build-tool`: both pass)** |
 
 Step 8 is the one that shows whether the resolver is good enough: the petstore has several hundred transitive artifacts
 with BOMs and exclusions, which is where a light resolver breaks.
@@ -238,3 +238,27 @@ publishing to a repository, a daemon to keep the compiler warm between builds.
 - The smoke test (`install/smoke-test.sh`) builds, builds again (up to date), runs the jar, and cleans; tried locally through the core zip.
   Page: `site/build/index.md` with a nav entry; `.gitignore` now lets `site/build/` and the module `build/` in.
 - Not checked: a Jekyll build of the page (no Ruby here); the deploy-docs workflow builds it.
+
+## Step 8: what was decided and found while checking against real input
+
+- **Module-level dependency management** (the open point of steps 4 and 7): a `[dependency-management]` table in `module.toml` and `project.toml` with `import = ["g:a:v", ...]`
+  (BOMs) and `"g:a" = { version, scope }`. It gives a version to a dependency that names none (`version` is optional in `[dependencies]` now) and replaces the version of
+  that artifact anywhere below the dependencies, as the dependencyManagement of the root of a Maven project does; exclusions that a BOM manages are added
+  (also to direct dependencies: that was a bug of the first version, found by a test). Own entries win over BOMs, an earlier BOM over a later one, a version written
+  in `[dependencies]` over all of them. The lock's `declared` hash includes it.
+- **The petstore** (`PetstoreResolutionTest`, `-Dnabu.network.tests=true`; `src/test/resources/petstore/`): `module.toml` with the dependencies of petstore-demo and the Spring Boot BOM 4.1.0,
+  against `maven-classpath.txt`, the output of `mvn dependency:build-classpath -DincludeScope=runtime` (91 jars). Nabu resolves **the same 91 jars with the same versions in the same order**.
+- Two mistakes of mine on the way, kept here because they cost time: Maven's property is `-DincludeScope`, not `-Dmdep.includeScope` (the first list had 121 jars, 30 of them
+  test libraries), and the petstore pom has a **test** dependency (`spring-boot-starter-webmvc-test`) that takes part in Maven's mediation: `spring-boot-starter-test` has
+  spring-core as a direct child, which is nearer than any path in the main dependencies, so Maven puts spring-core, commons-logging, byte-buddy and the two jakarta jars at the end of
+  the class path, in the test branch. Nabu resolves without test dependencies on purpose (what you test with must not change what you ship), so the expected list is made from the petstore's
+  dependencies without the test one; with it only the position of those five jars differs.
+- **tools**: `DogfoodTest` (step 5) is the other half of this step: Nabu builds `tools` from Maven Central's night-config and the jar has the classes of Maven's jar.
+- **Not possible**: building petstore-demo itself with Nabu: it mixes `.nabu` and `.java` sources (one language per module for now), runs Spring AOT first, and needs annotation processing for nothing but
+  it compiles generated sources. That is the next real target after mixing languages and processors.
+
+## Where this stands (2026-12-03)
+
+Steps 1 to 8 are done on branch `build-tool`; all tests of `tools` (20), `build` (155, two need the network and run with `-Dnabu.network.tests=true`) and `cli` (21) pass; nothing is merged
+to main. Open, in the order they probably matter: a module with both `.java` and `.nabu` sources, annotation processors (Lombok, MapStruct, Hibernate's), `nabu test` and test-scope
+dependencies, parallel downloads and module builds (the first resolution of the petstore takes about 40 s), `nabu run` and `nabu native`.

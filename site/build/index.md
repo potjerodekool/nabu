@@ -55,6 +55,7 @@ A second `nabu build` says `up to date` and does nothing.
 |---|---|
 | `[workspace] members` | the directories of the modules; each has a `module.toml` |
 | `[java] min`, `max`, `recommended`, `preferred-distribution` | the Java versions of the project; `min` is required. A module without a `[java]` table of its own uses this one. `nabu check` and `nabu build` stop when the JDK that runs them is outside the range |
+| `[dependency-management]` | versions and BOMs for every module, see below |
 | `[repositories]` | `name = "https://..."`: where artifacts are fetched from, in this order, after those of the module |
 
 ### module.toml
@@ -67,6 +68,7 @@ A second `nabu build` says `up to date` and does nothing.
 | `[sources] main` | source directories, default `["src/main/java", "src/main/nabu"]`; directories that do not exist are skipped |
 | `[sources] resources` | resource directories, default `["src/main/resources"]`; their files go into the jar as they are |
 | `[dependencies]` | see below |
+| `[dependency-management]` | versions and BOMs for this module, see below |
 | `[repositories]` | repositories for this module, tried before those of the project |
 
 A key that Nabu does not know, or a value of the wrong type, is an error that names the file and the key; a typo does not silently build something else.
@@ -81,12 +83,33 @@ A key that Nabu does not know, or a value of the wrong type, is an error that na
 "module:com.example.core" = {}
 ```
 
-- `"group:artifact"` with a `version` and an optional `scope` (`compile` is the default; `runtime`, `provided` and `test`).
+- `"group:artifact"` with a `version` and an optional `scope` (`compile` is the default; `runtime`, `provided` and `test`). Without a `version` the [dependency management](#dependency-management) gives one.
 - The version is one version, or a range: `">=2.15.0, <3.0.0"` (all constraints must hold; `>=`, `>`, `<=`, `<`, `=`), or the notation of Maven (`[1.0,2.0)`, `(,1.0],[1.2,)`). A range takes the highest release that fits. Alpha, beta, milestone, rc and snapshot versions are chosen only when a bound of the range is one itself.
 - `"module:<name>"` is another module of the workspace. It is built first, its jar is on the class path, and so is what it needs in `compile` scope.
 - Dependencies of scope `test` are read but not resolved yet.
 
-What a dependency needs is resolved as Maven does it: the `.pom` files are read (parents, properties, `dependencyManagement`, BOM imports), the version of the path nearest to the module wins and at the same distance the one declared first, `optional` dependencies and exclusions are respected, and a scope is the widest in which an artifact is needed. For a set of real dependencies (guava, jackson-databind, spring-webmvc, hibernate-core, httpclient5) the result is the same artifacts, in the same order, as `mvn dependency:build-classpath`.
+### Dependency management
+
+A framework that publishes a BOM (Spring Boot, for example) tells you the versions that belong together. Import it, and name dependencies without a version:
+
+```toml
+[dependency-management]
+import = ["org.springframework.boot:spring-boot-dependencies:4.1.0"]
+"io.swagger.core.v3:swagger-core-jakarta" = { version = "2.2.52" }
+
+[dependencies]
+"org.springframework.boot:spring-boot-starter-webmvc" = {}
+"org.springdoc:springdoc-openapi-starter-webmvc-ui" = { version = "3.1.0" }
+```
+
+- `import` lists BOMs as `group:artifact:version`: poms with a `dependencyManagement`. An earlier BOM wins over a later one, and an entry you write yourself (`"group:artifact" = { version = ..., scope = ... }`) wins over a BOM.
+- What is managed gives a version to a dependency that names none, and **replaces the version of that artifact wherever it occurs**, also deep below other dependencies; that is what makes the versions of a BOM belong together. A version you write in `[dependencies]` is kept. Exclusions that a BOM gives to an artifact are added to it.
+- The table can be in `project.toml` (for every module) and in `module.toml`; the module's own entries and BOMs come first.
+- A dependency without a version that nothing manages is an error that says so. `nabu.lock` notices a change in the management as it does a change in the dependencies.
+
+What a dependency needs is resolved as Maven does it: the `.pom` files are read (parents, properties, `dependencyManagement`, BOM imports), the version of the path nearest to the module wins and at the same distance the one declared first, `optional` dependencies and exclusions are respected, and a scope is the widest in which an artifact is needed. This is checked against Maven: for the dependencies of the petstore demo (Spring Boot 4.1 with JPA and Hibernate, springdoc and H2, through the BOM above) Nabu resolves the same 91 jars, in the same order, as `mvn dependency:build-classpath`, and the same holds for a set of other real dependencies (guava, jackson-databind, spring-webmvc, hibernate-core, httpclient5).
+
+One difference with Maven is on purpose. Maven lets the `test` dependencies of a project take part in choosing the version of an artifact, so a test dependency that is nearer can pull a `compile` jar to another version, or to another place on the class path. Nabu does not resolve `test` dependencies for the class path of the module, so what you test with cannot change what you ship.
 
 There is no repository unless you name one: a project with dependencies needs
 
@@ -151,6 +174,5 @@ The jar has the same bytes every time for the same input: the manifest holds not
 - Annotation processors are not run (`-proc:none`): a module that needs Lombok or MapStruct does not build yet.
 - `module-info.java` is refused.
 - `nabu test`, `nabu run` and publishing are not there. Dependencies of scope `test` are not resolved.
-- A `dependencyManagement` or BOM for the module itself (a Spring Boot BOM, for example) is not there; give the versions in `module.toml`.
 - Profiles in poms are not used (a warning says so), and snapshots and relocations are not supported.
 - Modules that do not depend on each other are built one after the other, and files are downloaded one at a time.

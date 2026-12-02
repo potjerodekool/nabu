@@ -89,11 +89,56 @@ class ModuleFilesTest {
     void wrongTypesAndValues() throws IOException {
         assertTrue(errorOf("[module]\nname = 5\nversion = \"1\"\n").contains("module.name must be a non-empty string"));
         assertTrue(errorOf(HEAD + "[dependencies]\n\"g:a\" = { version = \"1\", scope = \"everywhere\" }\n").contains("scope"));
-        assertTrue(errorOf(HEAD + "[dependencies]\n\"g:a\" = {}\n").contains("version is required"));
         assertTrue(errorOf(HEAD + "[dependencies]\n\"just-a-name\" = { version = \"1\" }\n").contains("groupId:artifactId"));
         assertTrue(errorOf(HEAD + "[sources]\nmain = \"src\"\n").contains("sources.main must be a list"));
         assertTrue(errorOf(HEAD + "[java]\nmax = 25\n").contains("java.min is required"));
         assertTrue(errorOf(HEAD + "[java]\nmin = 25\nmax = 21\n").contains("lower than java.min"));
+    }
+
+    @Test
+    void aDependencyWithoutAVersionIsLeftToTheDependencyManagement() throws IOException {
+        final var module = Parser.parseModule(module(HEAD + "[dependencies]\n\"g:a\" = {}\n\"g:b\" = { scope = \"runtime\" }\n"));
+        assertNull(module.dependencies().get(0).version());
+        assertEquals("compile", module.dependencies().get(0).scope());
+        assertNull(module.dependencies().get(1).version());
+        assertEquals("runtime", module.dependencies().get(1).scope());
+    }
+
+    @Test
+    void dependencyManagementHasImportsAndVersions() throws IOException {
+        final var module = Parser.parseModule(module(HEAD + """
+                [dependency-management]
+                import = ["org.springframework.boot:spring-boot-dependencies:4.1.0", "g:bom:1"]
+                "g:a" = { version = "2" }
+                "g:b" = { version = "3", scope = "runtime" }
+                """));
+        final var management = module.dependencyManagement();
+        assertEquals(List.of("org.springframework.boot:spring-boot-dependencies:4.1.0", "g:bom:1"), management.imports());
+        assertEquals(2, management.dependencies().size());
+        assertEquals("g", management.dependencies().get(0).groupId());
+        assertEquals("a", management.dependencies().get(0).artifactId());
+        assertEquals("2", management.dependencies().get(0).version());
+        assertNull(management.dependencies().get(0).scope());
+        assertEquals("runtime", management.dependencies().get(1).scope());
+        assertFalse(management.isEmpty());
+        assertTrue(Parser.parseModule(module(HEAD)).dependencyManagement().isEmpty());
+    }
+
+    @Test
+    void dependencyManagementMistakesAreErrors() throws IOException {
+        assertTrue(errorOf(HEAD + "[dependency-management]\nimport = [\"g:bom\"]\n").contains("groupId:artifactId:version"));
+        assertTrue(errorOf(HEAD + "[dependency-management]\nimport = \"g:bom:1\"\n").contains("must be a list"));
+        assertTrue(errorOf(HEAD + "[dependency-management]\n\"g:a\" = {}\n").contains("version is required"));
+        assertTrue(errorOf(HEAD + "[dependency-management]\n\"g:a\" = { version = \"1\", scop = \"x\" }\n").contains("unknown key"));
+        assertTrue(errorOf(HEAD + "[dependency-management]\n\"nocolon\" = { version = \"1\" }\n").contains("groupId:artifactId"));
+        assertTrue(errorOf(HEAD + "[dependency-management]\n\"g:a\" = { version = \"1\", scope = \"x\" }\n").contains("scope"));
+    }
+
+    @Test
+    void theProjectFileCanHaveDependencyManagementToo() throws IOException {
+        final Path file = dir.resolve("project.toml");
+        Files.writeString(file, "[workspace]\nmembers = []\n\n[dependency-management]\nimport = [\"g:bom:1\"]\n");
+        assertEquals(List.of("g:bom:1"), Parser.parseProject(file).dependencyManagement().imports());
     }
 
     @Test

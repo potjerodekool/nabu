@@ -305,6 +305,84 @@ class DependencyResolverTest {
         assertTrue(message("a:a:1").contains("no version of r:r fits"));
     }
 
+    // The dependency management of the module
+
+    private DependencyResolver.Resolution resolveManaged(final List<String> boms, final java.util.Map<String, DependencyResolver.Managed> entries,
+                                                         final String... roots) {
+        final List<DependencyResolver.Root> list = new ArrayList<>();
+        for (final String r : roots) {
+            final String[] p = r.split(":", -1);
+            list.add(new DependencyResolver.Root(p[0], p[1], p[2].isEmpty() ? null : p[2], p.length > 3 ? p[3] : "compile"));
+        }
+        return resolver(false).resolve(list, new DependencyResolver.Management(boms, entries));
+    }
+
+    private static DependencyResolver.Managed version(final String version) {
+        return new DependencyResolver.Managed(version, null);
+    }
+
+    @Test
+    void aDependencyWithoutAVersionGetsTheManagedOne() {
+        repo.leaf("lib:lib:2");
+        final var r = resolveManaged(List.of(), java.util.Map.of("lib:lib", version("2")), "lib:lib:");
+        assertEquals(List.of("lib:2"), names(r));
+    }
+
+    @Test
+    void theManagedVersionReplacesTheOneBelowOtherDependencies() {
+        repo.pom("a:a:1").dep("lib:lib:1").publish();
+        repo.leaf("lib:lib:1", "lib:lib:2");
+        assertEquals(List.of("a:1", "lib:2"), names(resolveManaged(List.of(), java.util.Map.of("lib:lib", version("2")), "a:a:1")));
+        assertEquals(List.of("a:1", "lib:1"), names(resolve("a:a:1")), "without management it stays what the pom says");
+    }
+
+    @Test
+    void aVersionThatTheModuleNamesItselfIsKept() {
+        repo.leaf("lib:lib:1", "lib:lib:2");
+        assertEquals(List.of("lib:1"), names(resolveManaged(List.of(), java.util.Map.of("lib:lib", version("2")), "lib:lib:1")));
+    }
+
+    @Test
+    void aBomGivesVersionsToTheModuleAndToWhatIsBelowIt() {
+        repo.pom("b:bom:1").packaging("pom").manage("lib:lib:7").manage("a:a:3").publish();
+        repo.pom("a:a:3").dep("lib:lib:1").publish();
+        repo.leaf("lib:lib:7", "lib:lib:1");
+        // a has no version in the module: the BOM gives 3; lib below it is 7, not the 1 that the pom of a says
+        assertEquals(List.of("a:3", "lib:7"), names(resolveManaged(List.of("b:bom:1"), java.util.Map.of(), "a:a:")));
+    }
+
+    @Test
+    void whatTheModuleNamesWinsOverABomAndAnEarlierBomOverALaterOne() {
+        repo.pom("b:bom1:1").packaging("pom").manage("lib:lib:1").manage("other:other:1").publish();
+        repo.pom("b:bom2:1").packaging("pom").manage("lib:lib:2").manage("other:other:2").manage("third:third:2").publish();
+        repo.leaf("lib:lib:1", "lib:lib:2", "lib:lib:3", "other:other:1", "other:other:2", "third:third:2");
+        final var r = resolveManaged(List.of("b:bom1:1", "b:bom2:1"), java.util.Map.of("lib:lib", version("3")), "lib:lib:", "other:other:", "third:third:");
+        assertEquals(List.of("lib:3", "other:1", "third:2"), names(r));
+    }
+
+    @Test
+    void anExclusionThatABomManagesIsAddedToTheDependency() {
+        repo.pom("b:bom:1").packaging("pom").manage("a:a:1", exclusion("c", "c")).publish();
+        repo.pom("a:a:1").dep("c:c:1").dep("d:d:1").publish();
+        repo.leaf("c:c:1", "d:d:1");
+        assertEquals(List.of("a:1", "d:1"), names(resolveManaged(List.of("b:bom:1"), java.util.Map.of(), "a:a:")));
+    }
+
+    @Test
+    void aManagedScopeApplies() {
+        repo.pom("a:a:1").dep("lib:lib:1").publish();
+        repo.leaf("lib:lib:1");
+        final var r = resolveManaged(List.of(), java.util.Map.of("lib:lib", new DependencyResolver.Managed("1", "runtime")), "a:a:1");
+        assertEquals(List.of("a:1", "lib:1(runtime)"), names(r));
+    }
+
+    @Test
+    void noVersionAndNothingManagingItIsAnErrorThatSaysWhatToDo() {
+        final var e = assertThrows(ResolveException.class, () -> resolveManaged(List.of(), java.util.Map.of(), "lib:lib:"));
+        assertTrue(e.getMessage().contains("lib:lib names no version"), e.getMessage());
+        assertTrue(e.getMessage().contains("[dependency-management]"), e.getMessage());
+    }
+
     // Offline
 
     @Test

@@ -122,7 +122,7 @@ public final class WorkspaceBuilder {
 
         for (final Module module : order) {
             final List<Repository> repositories = repositories(module, project);
-            final String declared = declared(module, repositories);
+            final String declared = declared(module, project, repositories);
 
             // 1. the dependencies: from the lock, or resolved
             final List<LockFile.Artifact> artifacts;
@@ -154,7 +154,7 @@ public final class WorkspaceBuilder {
                         .toList();
                 final DependencyResolver.Resolution resolution;
                 try {
-                    resolution = new DependencyResolver(fetcher, repositories).resolve(roots);
+                    resolution = new DependencyResolver(fetcher, repositories).resolve(roots, management(module, project));
                 } catch (final ResolveException e) {
                     throw new BuildException(module.name() + ": " + e.getMessage(), e);
                 }
@@ -258,7 +258,7 @@ public final class WorkspaceBuilder {
                     .map(d -> new DependencyResolver.Root(d.groupId(), d.artifactId(), d.version(), d.scope()))
                     .toList();
             try {
-                final DependencyResolver.Resolution resolution = new DependencyResolver(fetcher, repositories(module, project)).resolve(roots);
+                final DependencyResolver.Resolution resolution = new DependencyResolver(fetcher, repositories(module, project)).resolve(roots, management(module, project));
                 result.add(new ModuleDependencies(module.name(), module.moduleDependencies(), resolution.artifacts(), resolution.warnings()));
             } catch (final ResolveException e) {
                 throw new BuildException(module.name() + ": " + e.getMessage(), e);
@@ -299,6 +299,19 @@ public final class WorkspaceBuilder {
         }
     }
 
+    /** The dependency management of the module, then that of the project (an entry or a BOM that both have is the module's). */
+    static DependencyResolver.Management management(final Module module, final Project project) {
+        final List<String> imports = new ArrayList<>(module.dependencyManagement().imports());
+        project.dependencyManagement().imports().stream().filter(i -> !imports.contains(i)).forEach(imports::add);
+        final Map<String, DependencyResolver.Managed> entries = new LinkedHashMap<>();
+        for (final var source : List.of(module.dependencyManagement(), project.dependencyManagement())) {
+            for (final var d : source.dependencies()) {
+                entries.putIfAbsent(d.groupId() + ":" + d.artifactId(), new DependencyResolver.Managed(d.version(), d.scope()));
+            }
+        }
+        return new DependencyResolver.Management(List.copyOf(imports), entries);
+    }
+
     /** The repositories of the module, then those of the project (a name that both have is the module's). */
     private static List<Repository> repositories(final Module module, final Project project) {
         final Map<String, Repository> result = new LinkedHashMap<>();
@@ -312,8 +325,13 @@ public final class WorkspaceBuilder {
     }
 
     /** What the module asks of the repositories: the dependencies that are resolved, and where they are looked for. */
-    private static String declared(final Module module, final List<Repository> repositories) {
+    private static String declared(final Module module, final Project project, final List<Repository> repositories) {
         final StringBuilder sb = new StringBuilder();
+        final DependencyResolver.Management management = management(module, project);
+        management.imports().forEach(i -> sb.append("import ").append(i).append('\n'));
+        management.dependencies().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
+                .forEach(e -> sb.append("manage ").append(e.getKey()).append(' ').append(e.getValue().version()).append(' ')
+                        .append(e.getValue().scope()).append('\n'));
         module.dependencies().stream().filter(d -> !"test".equals(d.scope()))
                 .forEach(d -> sb.append("dependency ").append(d.groupId()).append(':').append(d.artifactId()).append(':').append(d.version())
                         .append(':').append(d.scope()).append('\n'));

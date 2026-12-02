@@ -257,6 +257,42 @@ class WorkspaceBuilderTest {
         assertEquals(all(Status.UP_TO_DATE, Status.UP_TO_DATE, Status.UP_TO_DATE), statuses(build()));
     }
 
+    private void bom(final String version, final String libVersion) throws Exception {
+        publish("bom", "bom", version, new byte[0], "<packaging>pom</packaging><dependencyManagement><dependencies><dependency>"
+                + "<groupId>lib</groupId><artifactId>lib</artifactId><version>" + libVersion + "</version></dependency></dependencies></dependencyManagement>");
+    }
+
+    @Test
+    void aBomOfTheModuleGivesTheVersionAndTheLockKnowsWhenItChanges() throws Exception {
+        bom("1", "1");
+        Files.writeString(workspace.resolve("core/module.toml"), "[module]\nname = \"ws.core\"\nversion = \"1.0\"\n\n"
+                + "[dependency-management]\nimport = [\"bom:bom:1\"]\n\n[dependencies]\n\"lib:lib\" = {}\n");
+        assertEquals(all(Status.BUILT, Status.BUILT, Status.BUILT), statuses(build()));
+        assertTrue(Files.readString(workspace.resolve("nabu.lock")).contains("artifact lib:lib:1 compile"));
+
+        // another BOM: the lock was made for the first one
+        bom("2", "1");
+        Files.writeString(workspace.resolve("core/module.toml"), Files.readString(workspace.resolve("core/module.toml")).replace("bom:bom:1", "bom:bom:2"));
+        final var e = assertThrows(BuildException.class, this::build);
+        assertTrue(e.getMessage().contains("out of date for module ws.core"), e.getMessage());
+        assertEquals(Status.BUILT, statuses(build(new WorkspaceBuilder.Options(false, true, null))).get("ws.core"));
+    }
+
+    @Test
+    void aBomOfTheProjectIsForEveryModule() throws Exception {
+        bom("1", "1");
+        Files.writeString(projectFile, Files.readString(projectFile) + "\n[dependency-management]\nimport = [\"bom:bom:1\"]\n");
+        Files.writeString(workspace.resolve("core/module.toml"), "[module]\nname = \"ws.core\"\nversion = \"1.0\"\n\n[dependencies]\n\"lib:lib\" = {}\n");
+        assertEquals(all(Status.BUILT, Status.BUILT, Status.BUILT), statuses(build()));
+    }
+
+    @Test
+    void aDependencyWithoutAVersionThatNothingManagesFailsTheBuildWithTheModule() throws Exception {
+        Files.writeString(workspace.resolve("core/module.toml"), "[module]\nname = \"ws.core\"\nversion = \"1.0\"\n\n[dependencies]\n\"lib:lib\" = {}\n");
+        final var e = assertThrows(BuildException.class, this::build);
+        assertTrue(e.getMessage().startsWith("ws.core: the dependency lib:lib names no version"), e.getMessage());
+    }
+
     @Test
     void offlineWithoutALockOrALocalRepositoryIsAnErrorThatSaysSo() {
         final var e = assertThrows(BuildException.class, () -> builder().build(projectFile, List.of(), new WorkspaceBuilder.Options(true, false, null)));

@@ -34,7 +34,7 @@ public final class Parser {
     public static Project parseProject(final Path path) {
         try {
             final var config = read(path);
-            checkKeys(path, "", config, Set.of("workspace", "java", "repositories"));
+            checkKeys(path, "", config, Set.of("workspace", "java", "repositories", "dependency-management"));
 
             final var project = new MutableProject();
             if (config.contains("workspace")) {
@@ -45,6 +45,9 @@ public final class Parser {
             }
             if (config.contains("repositories")) {
                 project.repositories(parseRepositories(table(path, "repositories", config.get("repositories")), path));
+            }
+            if (config.contains("dependency-management")) {
+                project.dependencyManagement(parseManagement(table(path, "dependency-management", config.get("dependency-management")), path));
             }
             return project;
         } catch (final com.electronwill.nightconfig.core.io.ParsingException e) {
@@ -82,7 +85,7 @@ public final class Parser {
     public static Module parseModule(final Path path) {
         try {
             final var config = read(path);
-            checkKeys(path, "", config, Set.of("module", "java", "sources", "dependencies", "repositories"));
+            checkKeys(path, "", config, Set.of("module", "java", "sources", "dependencies", "dependency-management", "repositories"));
 
             final var module = new MutableModule();
             module.directory(path.toAbsolutePath().getParent());
@@ -100,6 +103,9 @@ public final class Parser {
             }
             if (config.contains("dependencies")) {
                 parseDependencies(table(path, "dependencies", config.get("dependencies")), module, path);
+            }
+            if (config.contains("dependency-management")) {
+                module.dependencyManagement(parseManagement(table(path, "dependency-management", config.get("dependency-management")), path));
             }
             if (config.contains("repositories")) {
                 module.repositories(parseRepositories(table(path, "repositories", config.get("repositories")), path));
@@ -153,7 +159,8 @@ public final class Parser {
                 throw new ProjectException(path, where + ": expected \"groupId:artifactId\" or \"" + MODULE_PREFIX + "name\"");
             }
             checkKeys(path, where, dependencyConfig, Set.of("version", "scope"));
-            final String version = requiredString(path, where + ".version", dependencyConfig.get("version"));
+            // no version: the dependency management of the module (or the project) has to give one; the build says so when it does not
+            final String version = optionalString(path, where + ".version", dependencyConfig.get("version"));
             final String scope = optionalString(path, where + ".scope", dependencyConfig.get("scope"));
             if (scope != null && !SCOPES.contains(scope)) {
                 throw new ProjectException(path, where + ".scope: \"" + scope + "\" is not one of " + new java.util.TreeSet<>(SCOPES));
@@ -167,6 +174,38 @@ public final class Parser {
         }
         module.dependencies(artifacts);
         module.moduleDependencies(modules);
+    }
+
+    private static DependencyManagement parseManagement(final Config config, final Path path) {
+        final List<String> imports = new ArrayList<>();
+        final List<ManagedDependency> dependencies = new ArrayList<>();
+        for (final var entry : config.entrySet()) {
+            final String key = entry.getKey();
+            if (key.equals("import")) {
+                for (final String bom : strings(path, "dependency-management.import", entry.getValue())) {
+                    final String[] p = bom.split(":");
+                    if (p.length != 3 || p[0].isBlank() || p[1].isBlank() || p[2].isBlank()) {
+                        throw new ProjectException(path, "dependency-management.import: expected \"groupId:artifactId:version\", not \"" + bom + "\"");
+                    }
+                    imports.add(bom);
+                }
+                continue;
+            }
+            final String where = "dependency-management.\"" + key + "\"";
+            final String[] groupAndArtifact = key.split(":");
+            if (groupAndArtifact.length != 2 || groupAndArtifact[0].isBlank() || groupAndArtifact[1].isBlank()) {
+                throw new ProjectException(path, where + ": expected \"groupId:artifactId\" (or the key import)");
+            }
+            final Config dependencyConfig = table(path, where, entry.getValue());
+            checkKeys(path, where, dependencyConfig, Set.of("version", "scope"));
+            final String scope = optionalString(path, where + ".scope", dependencyConfig.get("scope"));
+            if (scope != null && !SCOPES.contains(scope)) {
+                throw new ProjectException(path, where + ".scope: \"" + scope + "\" is not one of " + new java.util.TreeSet<>(SCOPES));
+            }
+            dependencies.add(new ManagedDependency(groupAndArtifact[0], groupAndArtifact[1],
+                    requiredString(path, where + ".version", dependencyConfig.get("version")), scope));
+        }
+        return new DependencyManagement(List.copyOf(imports), List.copyOf(dependencies));
     }
 
     static JDK parseJdk(final Config value, final Path path) {

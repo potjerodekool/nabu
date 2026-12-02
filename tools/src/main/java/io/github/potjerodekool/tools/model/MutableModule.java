@@ -16,6 +16,7 @@ public class MutableModule implements Module {
     private List<String> moduleDependencies;
     private List<? extends Dependency> dependencies;
     private List<Repository> repositories;
+    private DependencyManagement dependencyManagement;
 
     @Override
     public String name() {
@@ -105,5 +106,14 @@ public class MutableModule implements Module {
 
     public void moduleDependencies(final List<String> moduleDependencies) {
         this.moduleDependencies = moduleDependencies;
+    }
+
+    @Override
+    public DependencyManagement dependencyManagement() {
+        return dependencyManagement != null ? dependencyManagement : DependencyManagement.NONE;
+    }
+
+    public void dependencyManagement(final DependencyManagement dependencyManagement) {
+        this.dependencyManagement = dependencyManagement;
     }
 }

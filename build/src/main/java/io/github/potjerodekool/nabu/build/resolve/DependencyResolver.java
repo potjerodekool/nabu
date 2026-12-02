@@ -49,6 +49,20 @@ public final class DependencyResolver {
     public record Resolution(List<Resolved> artifacts, List<String> warnings) {
     }
 
+    /** A version, and perhaps a scope, that the module gives to an artifact. */
+    public record Managed(String version, String scope) {
+    }
+
+    /**
+     * The dependency management of the module: BOMs ({@code group:artifact:version} of a pom) and versions of artifacts ({@code group:artifact}).
+     * It gives a version to a dependency of the module that names none, and replaces the version of that artifact wherever it is
+     * reached; what a BOM manages as an exclusion is added to the dependency. What is named in {@code dependencies} wins over a BOM,
+     * and an earlier BOM over a later one.
+     */
+    public record Management(List<String> imports, Map<String, Managed> dependencies) {
+        public static final Management NONE = new Management(List.of(), Map.of());
+    }
+
     private static final class Node {
         final MavenCoordinates coordinates;
         final String declaredScope;
@@ -87,7 +101,12 @@ public final class DependencyResolver {
     }
 
     public Resolution resolve(final List<Root> roots) {
+        return resolve(roots, Management.NONE);
+    }
+
+    public Resolution resolve(final List<Root> roots, final Management management) {
         final PomModels models = new PomModels(fetcher, repositories);
+        final Map<String, PomModels.Dep> managed = managed(models, management);
         final Map<String, Node> winners = new HashMap<>();
         final List<Edge> edges = new ArrayList<>();
         final Set<String> warnings = new LinkedHashSet<>();
@@ -97,8 +116,22 @@ public final class DependencyResolver {
         for (final Root root : roots) {
             final String scope = root.scope() == null ? "compile" : root.scope();
             checkScope(scope, root.groupId() + ":" + root.artifactId());
-            final Node node = new Node(coordinatesOf(root.groupId(), root.artifactId(), root.version(), "jar", "", "the module"),
-                    scope, null, root.exclusions());
+            String version = root.version();
+            final PomModels.Dep rootManaged = managed.get(root.groupId() + ":" + root.artifactId() + ":jar:");
+            final List<Exclusion> rootExclusions = new ArrayList<>(root.exclusions());
+            if (rootManaged != null) {
+                rootManaged.exclusions().stream().filter(e -> !rootExclusions.contains(e)).forEach(rootExclusions::add);
+            }
+            if (version == null) {
+                final PomModels.Dep m = rootManaged;
+                if (m == null || m.version() == null) {
+                    throw new ResolveException("the dependency " + root.groupId() + ":" + root.artifactId() + " names no version and the dependency "
+                            + "management has none for it (give a version, or add it or a BOM to [dependency-management])");
+                }
+                version = m.version();
+            }
+            final Node node = new Node(coordinatesOf(root.groupId(), root.artifactId(), version, "jar", "", "the module"),
+                    scope, null, List.copyOf(rootExclusions));
             top.add(node);
             queue.add(node);
         }
@@ -122,18 +155,23 @@ public final class DependencyResolver {
                 if (d.optional() || isExcluded(node.exclusions, d)) {
                     continue;
                 }
-                final String scope = d.scope();
+                final PomModels.Dep m = managed.get(d.key());
+                final String scope = m != null && m.scope() != null ? m.scope() : d.scope();
                 checkScope(scope, pom.coordinates() + " dependency " + d.groupId() + ":" + d.artifactId());
                 if (scope.equals("provided") || scope.equals("test")) {
                     continue; // what a dependency needs only to be compiled or tested is not passed on
                 }
-                if (d.version() == null || d.version().contains("${")) {
+                final String version = m != null && m.version() != null ? m.version() : d.version();
+                if (version == null || version.contains("${")) {
                     throw new ResolveException("the pom of " + pom.coordinates() + " has a dependency " + d.groupId() + ":" + d.artifactId()
                             + " without a version (and nothing manages it)");
                 }
                 final List<Exclusion> exclusions = new ArrayList<>(node.exclusions);
                 exclusions.addAll(d.exclusions());
-                queue.add(new Node(coordinatesOf(d.groupId(), d.artifactId(), d.version(), d.type(), d.classifier(), pom.coordinates().toString()),
+                if (m != null) {
+                    m.exclusions().stream().filter(e -> !exclusions.contains(e)).forEach(exclusions::add);
+                }
+                queue.add(new Node(coordinatesOf(d.groupId(), d.artifactId(), version, d.type(), d.classifier(), pom.coordinates().toString()),
                         scope, node, List.copyOf(exclusions)));
             }
         }
@@ -147,6 +185,21 @@ public final class DependencyResolver {
             }
         }
         return new Resolution(List.copyOf(result), List.copyOf(warnings));
+    }
+
+    /** What the module manages: its own entries first, then the BOMs in order (the first to name an artifact wins). */
+    private static Map<String, PomModels.Dep> managed(final PomModels models, final Management management) {
+        final Map<String, PomModels.Dep> result = new HashMap<>();
+        management.dependencies().forEach((key, m) -> {
+            final String[] p = key.split(":");
+            result.putIfAbsent(key + ":jar:", new PomModels.Dep(p[0], p[1], m.version(), m.scope(), "jar", "", false, List.of()));
+        });
+        for (final String bom : management.imports()) {
+            final String[] p = bom.split(":");
+            final PomModels.Effective effective = models.effective(new MavenCoordinates(p[0], p[1], p[2], null, "pom"));
+            effective.management().forEach(result::putIfAbsent);
+        }
+        return result;
     }
 
     private void collect(final Node node, final Map<String, String> scopes, final List<Resolved> out) {

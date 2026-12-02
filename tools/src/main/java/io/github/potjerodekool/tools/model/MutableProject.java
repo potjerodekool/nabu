@@ -8,6 +8,7 @@ public class MutableProject implements Project {
     private List<Module> modules;
     private JDK jdk;
     private List<Repository> repositories;
+    private DependencyManagement dependencyManagement;
 
     public void modules(final List<Module> modules) {
         this.modules = modules;
@@ -34,5 +35,14 @@ public class MutableProject implements Project {
     @Override
     public List<Repository> repositories() {
         return repositories != null ? repositories : Collections.emptyList();
+    }
+
+    @Override
+    public DependencyManagement dependencyManagement() {
+        return dependencyManagement != null ? dependencyManagement : DependencyManagement.NONE;
+    }
+
+    public void dependencyManagement(final DependencyManagement dependencyManagement) {
+        this.dependencyManagement = dependencyManagement;
     }
 }

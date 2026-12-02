@@ -29,5 +29,7 @@ public interface Module {
     /** The names of the modules of the workspace that this module depends on (key {@code "module:<name>"}). */
     List<String> moduleDependencies();
 
+    DependencyManagement dependencyManagement();
+
     List<Repository> repositories();
 }

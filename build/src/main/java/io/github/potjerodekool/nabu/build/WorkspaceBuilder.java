@@ -46,11 +46,16 @@ public final class WorkspaceBuilder {
     /**
      * @param offline use the local repository only
      * @param update  resolve again and write the lock, also for modules the lock has
+     * @param locked  the lock must be there and complete: nothing is resolved and nabu.lock is not written (for a build on a server)
      * @param release the Java release to compile for, null: the minimum of the module
      */
-    public record Options(boolean offline, boolean update, Integer release) {
+    public record Options(boolean offline, boolean update, boolean locked, Integer release) {
+        public Options(final boolean offline, final boolean update, final Integer release) {
+            this(offline, update, false, release);
+        }
+
         public static Options defaults() {
-            return new Options(false, false, null);
+            return new Options(false, false, false, null);
         }
     }
 
@@ -60,6 +65,10 @@ public final class WorkspaceBuilder {
     }
 
     public record Outcome(List<ModuleOutcome> modules, List<String> warnings, boolean lockWritten) {
+    }
+
+    /** What a module resolves to, as {@link #dependencies} reports it. */
+    public record ModuleDependencies(String module, List<String> modules, List<DependencyResolver.Resolved> artifacts, List<String> warnings) {
     }
 
     private record ClasspathEntry(String key, Path file, String sha256) {
@@ -87,6 +96,9 @@ public final class WorkspaceBuilder {
      * @param only the names of the modules to build, with the modules they depend on; empty: all
      */
     public Outcome build(final Path projectFile, final List<String> only, final Options options) {
+        if (options.locked() && options.update()) {
+            throw new BuildException("--locked and --update cannot be combined: one forbids what the other does");
+        }
         final Project project;
         try {
             project = Parser.parseProject(projectFile);
@@ -132,6 +144,10 @@ public final class WorkspaceBuilder {
                     files.put(a.coordinates().toString(), fetched.file());
                 }
             } else {
+                if (options.locked()) {
+                    throw new BuildException(module.name() + ": " + (options.update() ? "--update" : LockFile.NAME + " has no entry for this module")
+                            + " would resolve and write the lock, which --locked does not allow");
+                }
                 final List<DependencyResolver.Root> roots = module.dependencies().stream()
                         .filter(d -> !"test".equals(d.scope()))
                         .map(d -> new DependencyResolver.Root(d.groupId(), d.artifactId(), d.version(), d.scope()))
@@ -213,6 +229,42 @@ public final class WorkspaceBuilder {
             built.put(module.name(), new Built(outcome.jar(), exported.get(0).sha256(), List.copyOf(exports.values())));
         }
         return new Outcome(List.copyOf(outcomes), List.copyOf(warnings), lockWritten);
+    }
+
+    /**
+     * What the modules resolve to (always resolved, never from the lock, and nothing is written): their own dependencies as a list in
+     * class path order, each with the way it was reached.
+     *
+     * @param only the module to report, empty: all
+     */
+    public List<ModuleDependencies> dependencies(final Path projectFile, final List<String> only, final Options options) {
+        final Project project;
+        try {
+            project = Parser.parseProject(projectFile);
+        } catch (final ProjectException e) {
+            throw new BuildException(e.getMessage(), e);
+        }
+        final List<String> problems = Checks.check(project, Runtime.version().feature());
+        if (!problems.isEmpty()) {
+            throw new BuildException(projectFile + ":\n  " + String.join("\n  ", problems));
+        }
+        final List<Module> modules = only.isEmpty() ? Checks.order(project)
+                : select(Checks.order(project), only).stream().filter(m -> only.contains(m.name())).toList();
+        final ArtifactFetcher fetcher = new ArtifactFetcher(cacheRoot, transport, new ArtifactFetcher.Options(options.offline(), false));
+        final List<ModuleDependencies> result = new ArrayList<>();
+        for (final Module module : modules) {
+            final List<DependencyResolver.Root> roots = module.dependencies().stream()
+                    .filter(d -> !"test".equals(d.scope()))
+                    .map(d -> new DependencyResolver.Root(d.groupId(), d.artifactId(), d.version(), d.scope()))
+                    .toList();
+            try {
+                final DependencyResolver.Resolution resolution = new DependencyResolver(fetcher, repositories(module, project)).resolve(roots);
+                result.add(new ModuleDependencies(module.name(), module.moduleDependencies(), resolution.artifacts(), resolution.warnings()));
+            } catch (final ResolveException e) {
+                throw new BuildException(module.name() + ": " + e.getMessage(), e);
+            }
+        }
+        return result;
     }
 
     private static ArtifactFetcher.Fetched fetch(final ArtifactFetcher fetcher, final MavenCoordinates coordinates,

@@ -91,7 +91,7 @@ public final class ArtifactFetcher {
             throw new ResolveException(coordinates + " is not in the local repository (" + cacheRoot + ") and the build is offline");
         }
         if (repositories.isEmpty()) {
-            throw new ResolveException("cannot get " + coordinates + ": no repository is configured");
+            throw new ResolveException("cannot get " + coordinates + ": no repository is configured (add a [repositories] table to project.toml, for example central = \"https://repo1.maven.org/maven2\")");
         }
 
         final List<String> notes = new ArrayList<>();

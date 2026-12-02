@@ -1,6 +1,8 @@
 package io.github.potjerodekool.nabu.cli;
 
 import java.io.PrintStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.List;
@@ -9,6 +11,7 @@ import java.util.List;
 public final class Nabu {
 
     private static final String NATIVE_IMAGE = "io.github.potjerodekool.nabu.nativeimage.NativeImage";
+    private static final String BUILD = "io.github.potjerodekool.nabu.build.BuildCommand";
 
     private final Settings settings;
     private final PrintStream out;
@@ -35,6 +38,7 @@ public final class Nabu {
             case "doctor" -> doctor();
             case "self-update" -> selfUpdate(rest);
             case "native-image" -> nativeImage(rest);
+            case "build", "clean", "deps", "check" -> invokeBuild(args);
             default -> {
                 err.println("nabu: unknown command: " + args.get(0));
                 err.println(usage());
@@ -51,6 +55,11 @@ public final class Nabu {
                   doctor             check what Nabu needs on this machine and say what is missing
                   self-update        install the latest release (see: nabu self-update --help)
                   native-image ...   compile a Java program to a native executable (needs the native backend)
+
+                  build [module...]  build the modules of project.toml without Maven or Gradle (see: nabu build --help)
+                  clean              remove what build made (target/nabu)
+                  deps [module]      show the dependencies a module resolves to
+                  check              read project.toml and the module.toml files and report what is wrong
                 """;
     }
 
@@ -76,6 +85,11 @@ public final class Nabu {
             out.println("  home      not started through the launcher (no nabu.home)");
         } else {
             out.println("  home      " + settings.home());
+        }
+
+        if (Files.isRegularFile(Path.of("project.toml"))) {
+            out.print("  project   ");
+            ok &= invokeBuild(List.of("check")) == 0;
         }
 
         final boolean hasNative = settings.home() != null && settings.nativeInstalled(settings.version());
@@ -122,6 +136,29 @@ public final class Nabu {
 
     private int nativeImage(final List<String> args) {
         return invokeNativeImage(args);
+    }
+
+    /** The commands that build a project: {@code BuildCommand.run(List, PrintStream, PrintStream)}, the first argument is the command. */
+    private int invokeBuild(final List<String> args) {
+        final Method run;
+        try {
+            run = Class.forName(BUILD).getMethod("run", List.class, PrintStream.class, PrintStream.class);
+        } catch (final ClassNotFoundException | NoClassDefFoundError e) {
+            err.println("nabu: the build commands are not part of this installation; run: nabu self-update");
+            return 1;
+        } catch (final NoSuchMethodException e) {
+            err.println("nabu: the build commands do not fit this nabu (" + e.getMessage() + "); run: nabu self-update");
+            return 1;
+        }
+        try {
+            return (Integer) run.invoke(null, args, out, err);
+        } catch (final InvocationTargetException e) {
+            err.println("nabu: " + e.getCause());
+            return 1;
+        } catch (final IllegalAccessException e) {
+            err.println("nabu: " + e);
+            return 1;
+        }
     }
 
     /** The native backend brings its own front door: {@code NativeImage.run(List, PrintStream, PrintStream)}. */

@@ -103,7 +103,7 @@ nabu deps [module]       the resolved tree with the scopes and where each versio
 | 4 | POM reading and mediation | fixture poms: parent, BOM, exclusion, optional, a conflict **(done, branch `build-tool`: 92 tests in the module, and the same 41 artifacts in the same order as Maven for six real dependencies)** |
 | 5 | Compile one module with a fixed class path, jar | build the `tools` module itself **(done, branch `build-tool`: 110 tests in the module, `DogfoodTest` builds `tools`)** |
 | 6 | Several modules, order, incremental skip, `nabu.lock` | a workspace of three modules with a real jar in a local repository **(done, branch `build-tool`: 131 tests in the module)** |
-| 7 | CLI commands, `doctor`, documentation page on the site | CLI tests, a smoke test in `install/smoke-test.sh` |
+| 7 | CLI commands, `doctor`, documentation page on the site | CLI tests, a smoke test in `install/smoke-test.sh` **(done, branch `build-tool`: 143 tests in `build`, the commands tried from the real core distribution)** |
 | 8 | Check on real input | resolve the dependencies of the petstore demo and compare the class path with Maven's (`mvn dependency:build-classpath`); build `tools` with Nabu and compare its jar contents with Maven's |
 
 Step 8 is the one that shows whether the resolver is good enough: the petstore has several hundred transitive artifacts
@@ -222,3 +222,19 @@ publishing to a repository, a daemon to keep the compiler warm between builds.
 - Offline works with a lock and a local repository, even when the repository itself is gone (tested).
 - Not done: parallel builds of modules that do not depend on each other; a module-level `dependencyManagement` (step 8); a `nabu.lock` option that
   refuses to write (`--locked`, for CI): a candidate for step 7.
+
+## Step 7: what was decided while building it
+
+- `BuildCommand` (module `build`) is the front door, `BuildCommand.run(args, out, err)`, called by reflection from `Nabu` like the native backend. It is a
+  runtime dependency of `cli`, so the core distribution (`nabu-<version>.zip`, lib/) has it, with `tools` and night-config; `tools` no longer
+  drags junit-jupiter-api into the distribution (it was a compile dependency).
+- Commands `build [module...]`, `clean`, `deps [module]`, `check`; options `--project/-p`, `--offline`, `--update`, `--locked`, `--release`. Exit codes 0, 1 (build or
+  project fails), 2 (command line). `--locked`: no resolving and no writing of nabu.lock (for a server); it cannot be combined with `--update`.
+- `nabu deps` always resolves (never reads or writes the lock) and prints the winners as a tree with the scope when it is not compile; module dependencies come first.
+  It showed the real output for guava: six artifacts and the profile warning.
+- `nabu doctor` runs `check` when there is a project.toml in the current directory.
+- `nabu clean` removes `target/nabu` of every module and nothing else (not nabu.lock, not target/classes).
+- A project with dependencies must name a repository: there is no implicit Central. The error says what to add.
+- The smoke test (`install/smoke-test.sh`) builds, builds again (up to date), runs the jar, and cleans; tried locally through the core zip.
+  Page: `site/build/index.md` with a nav entry; `.gitignore` now lets `site/build/` and the module `build/` in.
+- Not checked: a Jekyll build of the page (no Ruby here); the deploy-docs workflow builds it.

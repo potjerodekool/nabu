@@ -1,0 +1,256 @@
+package io.github.potjerodekool.nabu.build;
+
+import io.github.potjerodekool.nabu.build.resolve.ArtifactFetcher;
+import io.github.potjerodekool.nabu.build.resolve.Transport;
+import io.github.potjerodekool.tools.Checks;
+import io.github.potjerodekool.tools.Parser;
+import io.github.potjerodekool.tools.ProjectException;
+import io.github.potjerodekool.tools.model.Module;
+
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.stream.Stream;
+
+/**
+ * The commands {@code nabu build}, {@code clean}, {@code deps} and {@code check}. The {@code nabu} command calls {@link #run} by
+ * reflection, as it does for the native backend; the first argument is the name of the command. The exit code is 0 for success, 1 when
+ * the build or the project fails, 2 for a command line that is not understood.
+ */
+public final class BuildCommand {
+
+    private static final String USAGE = """
+            Usage:
+              nabu build [module...] [options]   build the modules of the workspace (all, or those named and what they need)
+              nabu clean [options]               remove target/nabu of every module (not nabu.lock)
+              nabu deps [module] [options]       show the dependencies a module resolves to, as a tree
+              nabu check [options]               read project.toml and the module.toml files and report what is wrong, without building
+
+            Options:
+              --project, -p <file>   the workspace file (default: project.toml in the current directory)
+              --offline              use the local repository (~/.nabu/repository) only
+              --update               resolve again and write nabu.lock, also for modules that it has
+              --locked               use nabu.lock as it is: fail instead of resolving or writing it (for a build on a server)
+              --release <n>          compile for Java n (default: the java.min of the module)
+            """;
+
+    private final Path workingDirectory;
+    private final Transport transport;
+    private final Path cacheRoot;
+    private final PrintStream out;
+    private final PrintStream err;
+
+    BuildCommand(final Path workingDirectory, final Path cacheRoot, final Transport transport, final PrintStream out, final PrintStream err) {
+        this.workingDirectory = workingDirectory.toAbsolutePath().normalize();
+        this.cacheRoot = cacheRoot;
+        this.transport = transport;
+        this.out = out;
+        this.err = err;
+    }
+
+    /** The front door for the {@code nabu} command. */
+    public static int run(final List<String> args, final PrintStream out, final PrintStream err) {
+        return new BuildCommand(Path.of(System.getProperty("user.dir")), ArtifactFetcher.defaultCache(), new Transport.Default(), out, err)
+                .execute(args);
+    }
+
+    private record Parsed(String command, List<String> names, Path project, boolean offline, boolean update, boolean locked, Integer release) {
+    }
+
+    int execute(final List<String> args) {
+        final Parsed parsed;
+        try {
+            parsed = parse(args);
+        } catch (final IllegalArgumentException e) {
+            err.println("nabu: " + e.getMessage());
+            err.println();
+            err.print(USAGE);
+            return 2;
+        }
+        if (parsed == null) {
+            out.print(USAGE);
+            return 0;
+        }
+        try {
+            return switch (parsed.command()) {
+                case "build" -> build(parsed);
+                case "clean" -> clean(parsed);
+                case "deps" -> deps(parsed);
+                case "check" -> check(parsed);
+                default -> throw new IllegalStateException(parsed.command());
+            };
+        } catch (final BuildException e) {
+            err.println("nabu " + parsed.command() + ": " + e.getMessage());
+            return 1;
+        }
+    }
+
+    private Parsed parse(final List<String> args) {
+        if (args.isEmpty() || args.get(0).equals("-h") || args.get(0).equals("--help")) {
+            return null;
+        }
+        final String command = args.get(0);
+        if (!List.of("build", "clean", "deps", "check").contains(command)) {
+            throw new IllegalArgumentException("unknown command: " + command);
+        }
+        final List<String> names = new ArrayList<>();
+        Path project = null;
+        boolean offline = false;
+        boolean update = false;
+        boolean locked = false;
+        Integer release = null;
+        for (int i = 1; i < args.size(); i++) {
+            final String a = args.get(i);
+            switch (a) {
+                case "-h", "--help" -> {
+                    return null;
+                }
+                case "--offline" -> offline = true;
+                case "--update" -> update = true;
+                case "--locked" -> locked = true;
+                case "--project", "-p" -> {
+                    if (++i >= args.size()) {
+                        throw new IllegalArgumentException(a + " needs a file");
+                    }
+                    project = workingDirectory.resolve(args.get(i));
+                }
+                case "--release" -> {
+                    if (++i >= args.size()) {
+                        throw new IllegalArgumentException("--release needs a number");
+                    }
+                    try {
+                        release = Integer.parseInt(args.get(i));
+                    } catch (final NumberFormatException e) {
+                        throw new IllegalArgumentException("--release needs a number, not " + args.get(i));
+                    }
+                }
+                default -> {
+                    if (a.startsWith("-")) {
+                        throw new IllegalArgumentException("unknown option: " + a);
+                    }
+                    names.add(a);
+                }
+            }
+        }
+        if (!command.equals("build") && !command.equals("deps") && !names.isEmpty()) {
+            throw new IllegalArgumentException(command + " takes no module names (" + names + ")");
+        }
+        if (command.equals("deps") && names.size() > 1) {
+            throw new IllegalArgumentException("deps takes one module name at most");
+        }
+        if (locked && update) {
+            throw new IllegalArgumentException("--locked and --update cannot be combined");
+        }
+        return new Parsed(command, names, project != null ? project : workingDirectory.resolve("project.toml"), offline, update, locked, release);
+    }
+
+    private Path projectFile(final Parsed parsed) {
+        if (!Files.isRegularFile(parsed.project())) {
+            throw new BuildException(parsed.project() + " does not exist (run nabu in the directory with project.toml, or use --project <file>)");
+        }
+        return parsed.project();
+    }
+
+    private WorkspaceBuilder builder() {
+        return new WorkspaceBuilder(cacheRoot, transport);
+    }
+
+    private int build(final Parsed parsed) {
+        final long start = System.nanoTime();
+        final WorkspaceBuilder.Outcome outcome = builder().build(projectFile(parsed), parsed.names(),
+                new WorkspaceBuilder.Options(parsed.offline(), parsed.update(), parsed.locked(), parsed.release()));
+        int built = 0;
+        final int width = outcome.modules().stream().mapToInt(m -> m.module().length()).max().orElse(0);
+        for (final WorkspaceBuilder.ModuleOutcome m : outcome.modules()) {
+            if (m.status() == WorkspaceBuilder.Status.BUILT) {
+                built++;
+            }
+            out.println(pad(m.module(), width) + "  " + (m.status() == WorkspaceBuilder.Status.BUILT ? "built       " : "up to date  ") + shown(m.jar()));
+            m.messages().forEach(message -> out.println("    " + message));
+        }
+        outcome.warnings().forEach(w -> out.println("warning: " + w));
+        if (outcome.lockWritten()) {
+            out.println("wrote " + LockFile.NAME);
+        }
+        final int modules = outcome.modules().size();
+        out.println(modules + (modules == 1 ? " module: " : " modules: ") + built + " built, " + (modules - built) + " up to date ("
+                + String.format(java.util.Locale.ROOT, "%.1f", (System.nanoTime() - start) / 1e9) + " s)");
+        return 0;
+    }
+
+    private int clean(final Parsed parsed) {
+        final Path projectFile = projectFile(parsed);
+        final List<Module> modules;
+        try {
+            modules = Parser.parseProject(projectFile).modules();
+        } catch (final ProjectException e) {
+            throw new BuildException(e.getMessage(), e);
+        }
+        int removed = 0;
+        for (final Module module : modules) {
+            final Path target = module.directory().resolve("target").resolve("nabu").toAbsolutePath().normalize();
+            if (!target.startsWith(module.directory().toAbsolutePath().normalize()) || !Files.isDirectory(target)) {
+                continue;
+            }
+            try (Stream<Path> walk = Files.walk(target)) {
+                for (final Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+                    Files.delete(p);
+                }
+            } catch (final IOException e) {
+                throw new BuildException("cannot remove " + target + ": " + e.getMessage(), e);
+            }
+            removed++;
+        }
+        out.println("removed target/nabu of " + removed + (removed == 1 ? " module" : " modules"));
+        return 0;
+    }
+
+    private int deps(final Parsed parsed) {
+        final List<WorkspaceBuilder.ModuleDependencies> all = builder().dependencies(projectFile(parsed), parsed.names(),
+                new WorkspaceBuilder.Options(parsed.offline(), false, false, null));
+        for (final WorkspaceBuilder.ModuleDependencies module : all) {
+            out.println(module.module());
+            module.modules().forEach(m -> out.println("  module " + m));
+            for (final var artifact : module.artifacts()) {
+                final String via = artifact.requestedBy();
+                final int depth = via.split(" <- ").length - 2;
+                final String scope = artifact.scope().equals("compile") ? "" : " (" + artifact.scope() + ")";
+                out.println("  " + "  ".repeat(Math.max(depth, 0)) + artifact.coordinates() + scope);
+            }
+            module.warnings().forEach(w -> out.println("  warning: " + w));
+        }
+        return 0;
+    }
+
+    private int check(final Parsed parsed) {
+        final Path projectFile = projectFile(parsed);
+        final io.github.potjerodekool.tools.model.Project project;
+        try {
+            project = Parser.parseProject(projectFile);
+        } catch (final ProjectException e) {
+            throw new BuildException(e.getMessage(), e);
+        }
+        final List<String> problems = Checks.check(project, Runtime.version().feature());
+        if (!problems.isEmpty()) {
+            problems.forEach(p -> err.println(shown(projectFile) + ": " + p));
+            return 1;
+        }
+        out.println(shown(projectFile) + ": " + project.modules().size() + (project.modules().size() == 1 ? " module" : " modules")
+                + ", build order " + Checks.order(project).stream().map(Module::name).toList() + "; Java " + Runtime.version().feature()
+                + " is in the range of every module");
+        return 0;
+    }
+
+    private String shown(final Path path) {
+        final Path normal = path.toAbsolutePath().normalize();
+        return normal.startsWith(workingDirectory) ? workingDirectory.relativize(normal).toString().replace('\\', '/') : normal.toString();
+    }
+
+    private static String pad(final String text, final int width) {
+        return text + " ".repeat(Math.max(0, width - text.length()));
+    }
+}

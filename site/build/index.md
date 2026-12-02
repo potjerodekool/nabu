@@ -1,0 +1,156 @@
+---
+layout: page
+title: Building without Maven or Gradle
+---
+
+`nabu build` builds a project from two kinds of small files, without Maven or Gradle: it fetches the dependencies from a Maven repository, compiles every module, and packs one jar per module. It does what the JDK does with `javac` and `jar`, plus the parts a build tool is for: the dependencies, the order of the modules, and not building again what did not change.
+
+<div class="callout callout-info" markdown="1">
+**Early.** What is described here works and is tested, but it is the first version: a module has either Java or Nabu sources, annotation processors are not run, there is no `module-info.java`, and tests are not run yet. See [what is not there yet](#what-is-not-there-yet).
+</div>
+
+## A first project
+
+```
+project.toml
+hello/module.toml
+hello/src/main/java/demo/Hello.java
+```
+
+`project.toml` names the modules of the workspace:
+
+```toml
+[workspace]
+members = ["hello"]
+
+[java]
+min = 21
+```
+
+`hello/module.toml` describes one module:
+
+```toml
+[module]
+name = "demo.hello"
+version = "0.1"
+main = "demo.Hello"
+```
+
+```
+$ nabu build
+demo.hello  built       hello/target/nabu/demo.hello-0.1.jar
+wrote nabu.lock
+1 module: 1 built, 0 up to date (0.4 s)
+
+$ java -jar hello/target/nabu/demo.hello-0.1.jar
+```
+
+A second `nabu build` says `up to date` and does nothing.
+
+## The files
+
+### project.toml
+
+| Key | |
+|---|---|
+| `[workspace] members` | the directories of the modules; each has a `module.toml` |
+| `[java] min`, `max`, `recommended`, `preferred-distribution` | the Java versions of the project; `min` is required. A module without a `[java]` table of its own uses this one. `nabu check` and `nabu build` stop when the JDK that runs them is outside the range |
+| `[repositories]` | `name = "https://..."`: where artifacts are fetched from, in this order, after those of the module |
+
+### module.toml
+
+| Key | |
+|---|---|
+| `[module] name`, `version` | the name and version; the jar is `target/nabu/<name>-<version>.jar` |
+| `[module] main` | the `Main-Class` of the jar, checked: the class has to be built |
+| `[java]` | as in project.toml, for this module. The module is compiled with `--release <min>` |
+| `[sources] main` | source directories, default `["src/main/java", "src/main/nabu"]`; directories that do not exist are skipped |
+| `[sources] resources` | resource directories, default `["src/main/resources"]`; their files go into the jar as they are |
+| `[dependencies]` | see below |
+| `[repositories]` | repositories for this module, tried before those of the project |
+
+A key that Nabu does not know, or a value of the wrong type, is an error that names the file and the key; a typo does not silently build something else.
+
+### Dependencies
+
+```toml
+[dependencies]
+"com.google.guava:guava" = { version = "32.1.3-jre" }
+"com.fasterxml.jackson.core:jackson-databind" = { version = ">=2.15.0, <3.0.0" }
+"org.example:driver" = { version = "1.2", scope = "runtime" }
+"module:com.example.core" = {}
+```
+
+- `"group:artifact"` with a `version` and an optional `scope` (`compile` is the default; `runtime`, `provided` and `test`).
+- The version is one version, or a range: `">=2.15.0, <3.0.0"` (all constraints must hold; `>=`, `>`, `<=`, `<`, `=`), or the notation of Maven (`[1.0,2.0)`, `(,1.0],[1.2,)`). A range takes the highest release that fits. Alpha, beta, milestone, rc and snapshot versions are chosen only when a bound of the range is one itself.
+- `"module:<name>"` is another module of the workspace. It is built first, its jar is on the class path, and so is what it needs in `compile` scope.
+- Dependencies of scope `test` are read but not resolved yet.
+
+What a dependency needs is resolved as Maven does it: the `.pom` files are read (parents, properties, `dependencyManagement`, BOM imports), the version of the path nearest to the module wins and at the same distance the one declared first, `optional` dependencies and exclusions are respected, and a scope is the widest in which an artifact is needed. For a set of real dependencies (guava, jackson-databind, spring-webmvc, hibernate-core, httpclient5) the result is the same artifacts, in the same order, as `mvn dependency:build-classpath`.
+
+There is no repository unless you name one: a project with dependencies needs
+
+```toml
+[repositories]
+central = "https://repo1.maven.org/maven2"
+```
+
+in its `project.toml`. Repositories must be `https:` (a repository on this machine may be `http:` or `file:`). Files are checked against the `.sha256` or `.sha1` file of the repository and refused when they do not match.
+
+## Commands
+
+```
+nabu build [module...] [options]   build the modules (all, or those named and what they need)
+nabu clean [options]               remove target/nabu of every module (not nabu.lock)
+nabu deps [module] [options]       show the dependencies a module resolves to, as a tree
+nabu check [options]               read the project files and report what is wrong, without building
+```
+
+| Option | |
+|---|---|
+| `--project`, `-p <file>` | the workspace file (default `project.toml` in the current directory) |
+| `--offline` | use the local repository (`~/.nabu/repository`) only |
+| `--update` | resolve again and write `nabu.lock`, also for modules that it has |
+| `--locked` | use `nabu.lock` as it is; fail instead of resolving or writing it |
+| `--release <n>` | compile for Java *n* instead of the `min` of the module |
+
+`nabu doctor` also runs `nabu check` when there is a `project.toml` in the current directory. The exit code is 0, 1 when the build or the project fails, and 2 when the command line is not understood.
+
+```
+$ nabu deps demo.api
+demo.api
+  module demo.hello
+  com.google.guava:guava:32.1.3-jre
+    com.google.guava:failureaccess:1.0.1
+    com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava
+    com.google.code.findbugs:jsr305:3.0.2
+    org.checkerframework:checker-qual:3.37.0
+    com.google.errorprone:error_prone_annotations:2.21.1
+    com.google.j2objc:j2objc-annotations:2.8
+  warning: the pom of com.google.guava:guava:32.1.3-jre@pom has profiles with dependencies; profiles are not used
+```
+
+## nabu.lock
+
+The first build resolves the dependencies and writes `nabu.lock` next to `project.toml`: for every module the artifacts it resolved to, in class path order, with the SHA-256 of each file. Commit it. With the lock no `.pom` is read and no version is chosen: the build gets exactly these files and refuses one with another hash.
+
+- The lock stays valid while `module.toml` asks for the same dependencies and repositories. When it changes them the build stops with *out of date*; run `nabu build --update`.
+- A jar whose hash differs from the locked one is an error. If the artifact was republished on purpose, `--update` accepts it.
+- On a build server use `--locked`: it never resolves and never writes, so a lock that is not complete or not current fails the build instead of being fixed on the fly.
+- With the lock and a filled `~/.nabu/repository` the build works without a network (`--offline`).
+
+## What is built, and when again
+
+A module is compiled by the compiler of the JDK that runs the build (`javac`) for `.java` files, and by the Nabu compiler for `.nabu` files. The classes go to `target/nabu/classes` and the jar to `target/nabu/`: not `target/classes`, so that a project that is also built with Maven or Gradle keeps what they make.
+
+The jar has the same bytes every time for the same input: the manifest holds nothing that changes, the entries are in alphabetical order and have one time. A module is not built again when its `module.toml`, sources, resources and class path (with the hashes of the jars) and the Java release are what they were at the last build. Since the jar of a module does not change when its classes do not, a change that gives the same classes (a comment) does not build the modules that depend on it either.
+
+## What is not there yet
+
+- A module has Java sources or Nabu sources, not both.
+- Annotation processors are not run (`-proc:none`): a module that needs Lombok or MapStruct does not build yet.
+- `module-info.java` is refused.
+- `nabu test`, `nabu run` and publishing are not there. Dependencies of scope `test` are not resolved.
+- A `dependencyManagement` or BOM for the module itself (a Spring Boot BOM, for example) is not there; give the versions in `module.toml`.
+- Profiles in poms are not used (a warning says so), and snapshots and relocations are not supported.
+- Modules that do not depend on each other are built one after the other, and files are downloaded one at a time.

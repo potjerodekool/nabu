@@ -102,7 +102,7 @@ nabu deps [module]       the resolved tree with the scopes and where each versio
 | 3 | Repository client and cache, checksums, offline | a local `file:` repository and a loopback HTTP server in the tests; no network in unit tests **(done, branch `build-tool`: 62 tests in the module)** |
 | 4 | POM reading and mediation | fixture poms: parent, BOM, exclusion, optional, a conflict **(done, branch `build-tool`: 92 tests in the module, and the same 41 artifacts in the same order as Maven for six real dependencies)** |
 | 5 | Compile one module with a fixed class path, jar | build the `tools` module itself **(done, branch `build-tool`: 110 tests in the module, `DogfoodTest` builds `tools`)** |
-| 6 | Several modules, order, incremental skip, `nabu.lock` | the workspace of `tools/src/test/resources` extended with sources |
+| 6 | Several modules, order, incremental skip, `nabu.lock` | a workspace of three modules with a real jar in a local repository **(done, branch `build-tool`: 131 tests in the module)** |
 | 7 | CLI commands, `doctor`, documentation page on the site | CLI tests, a smoke test in `install/smoke-test.sh` |
 | 8 | Check on real input | resolve the dependencies of the petstore demo and compare the class path with Maven's (`mvn dependency:build-classpath`); build `tools` with Nabu and compare its jar contents with Maven's |
 
@@ -203,3 +203,22 @@ publishing to a repository, a daemon to keep the compiler warm between builds.
 - Compiler messages: `src/main/java/a/Bad.java:3: error: ...` (relative to the module), at most 50 errors.
 - **Dogfood** (`DogfoodTest`, `-Dnabu.network.tests=true`, needs the network): Nabu resolves night-config from Maven Central, builds `tools` (which has a
   `module.toml` now), the jar holds the same classes as the jar of Maven, and the classes parse the test `project.toml`.
+
+## Step 6: what was decided while building it
+
+- `WorkspaceBuilder.build(project.toml, only, options)`: checks the project (`Checks`), takes the modules in build order (`only` adds what they
+  depend on), and for each module: dependencies from the lock or resolved, class path, build or skip.
+- **Class path of a module**: its own dependencies of scope compile and provided; for every module it depends on that module's jar, then what that
+  module offers (its own compile dependencies and what its modules offer): as in Maven, a compile dependency of `core` is on the class path of the
+  module that depends on `core`. The first entry for an artifact wins. Dependencies of scope `test` are not resolved yet (and so not in the lock).
+- **`nabu.lock`**: plain lines (`format 1`, `module`, `declared <hash>`, `artifact g:a:v[:classifier][@ext] scope sha256`), in class path order,
+  next to project.toml. Without an entry for a module the module is resolved and the lock written (also when its compile fails afterwards);
+  with one, no pom is read: the locked jars are fetched (cache or repository) and each hash is checked. `declared` is a hash of the module's
+  dependencies and repositories: when module.toml changes them the build stops with "out of date ... run with --update". `--update` (Options.update)
+  resolves again. A jar with another hash than the locked one is an error that says so.
+- **Not building again**: a fingerprint of module.toml, the sources, the resources, the class path (with the hashes), the release and the JDK
+  version, kept in `target/nabu/.state`. The same fingerprint and a jar that is there: `UP_TO_DATE`. Because the jar is the same bytes for the same
+  input (step 5), a change that gives the same classes (a comment at the end of a file) does not rebuild the modules that depend on it.
+- Offline works with a lock and a local repository, even when the repository itself is gone (tested).
+- Not done: parallel builds of modules that do not depend on each other; a module-level `dependencyManagement` (step 8); a `nabu.lock` option that
+  refuses to write (`--locked`, for CI): a candidate for step 7.

@@ -1,0 +1,355 @@
+package io.github.potjerodekool.nabu.build;
+
+import io.github.potjerodekool.nabu.build.resolve.ArtifactFetcher;
+import io.github.potjerodekool.nabu.build.resolve.DependencyResolver;
+import io.github.potjerodekool.nabu.build.resolve.MavenCoordinates;
+import io.github.potjerodekool.nabu.build.resolve.ResolveException;
+import io.github.potjerodekool.nabu.build.resolve.Transport;
+import io.github.potjerodekool.tools.Checks;
+import io.github.potjerodekool.tools.ProjectException;
+import io.github.potjerodekool.tools.Parser;
+import io.github.potjerodekool.tools.model.Module;
+import io.github.potjerodekool.tools.model.Project;
+import io.github.potjerodekool.tools.model.Repository;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
+
+/**
+ * Builds the modules of a workspace ({@code project.toml}) in the order of their dependencies on each other.
+ *
+ * <ul>
+ *   <li>The dependencies of every module come from {@code nabu.lock} when it has them, and are resolved (and written to the lock) when it
+ *       does not or when the build is asked to update. A lock that does not fit module.toml any more, or a jar whose hash is not the
+ *       locked one, is an error.</li>
+ *   <li>A module is compiled with its own dependencies, the jars of the modules it depends on and what those need in {@code compile}
+ *       scope, on the class path. Dependencies of scope {@code test} are not resolved yet.</li>
+ *   <li>A module whose sources, resources, module.toml and class path are what they were at its last build is not built again; because the
+ *       jars are the same bytes for the same input, the modules that depend on it are not built again either.</li>
+ * </ul>
+ */
+public final class WorkspaceBuilder {
+
+    /**
+     * @param offline use the local repository only
+     * @param update  resolve again and write the lock, also for modules the lock has
+     * @param release the Java release to compile for, null: the minimum of the module
+     */
+    public record Options(boolean offline, boolean update, Integer release) {
+        public static Options defaults() {
+            return new Options(false, false, null);
+        }
+    }
+
+    public enum Status {BUILT, UP_TO_DATE}
+
+    public record ModuleOutcome(String module, Status status, Path jar, List<String> messages) {
+    }
+
+    public record Outcome(List<ModuleOutcome> modules, List<String> warnings, boolean lockWritten) {
+    }
+
+    private record ClasspathEntry(String key, Path file, String sha256) {
+    }
+
+    /** What a module offers the modules that depend on it. */
+    private record Built(Path jar, String jarSha, List<ClasspathEntry> exports) {
+    }
+
+    private static final String STATE_VERSION = "nabu-build state 1";
+
+    private final Path cacheRoot;
+    private final Transport transport;
+
+    public WorkspaceBuilder(final Path cacheRoot, final Transport transport) {
+        this.cacheRoot = cacheRoot;
+        this.transport = transport;
+    }
+
+    public WorkspaceBuilder() {
+        this(ArtifactFetcher.defaultCache(), new Transport.Default());
+    }
+
+    /**
+     * @param only the names of the modules to build, with the modules they depend on; empty: all
+     */
+    public Outcome build(final Path projectFile, final List<String> only, final Options options) {
+        final Project project;
+        try {
+            project = Parser.parseProject(projectFile);
+        } catch (final ProjectException e) {
+            throw new BuildException(e.getMessage(), e);
+        }
+        final List<String> problems = Checks.check(project, Runtime.version().feature());
+        if (!problems.isEmpty()) {
+            throw new BuildException(projectFile + ":\n  " + String.join("\n  ", problems));
+        }
+        final List<Module> order = select(Checks.order(project), only);
+
+        final Path lockPath = projectFile.toAbsolutePath().resolveSibling(LockFile.NAME);
+        LockFile lock = Files.isRegularFile(lockPath) ? LockFile.read(lockPath) : LockFile.empty();
+        boolean lockWritten = false;
+
+        final ArtifactFetcher fetcher = new ArtifactFetcher(cacheRoot, transport, new ArtifactFetcher.Options(options.offline(), false));
+        final Map<String, Built> built = new LinkedHashMap<>();
+        final List<ModuleOutcome> outcomes = new ArrayList<>();
+        final Set<String> warnings = new LinkedHashSet<>();
+
+        for (final Module module : order) {
+            final List<Repository> repositories = repositories(module, project);
+            final String declared = declared(module, repositories);
+
+            // 1. the dependencies: from the lock, or resolved
+            final List<LockFile.Artifact> artifacts;
+            final Map<String, Path> files = new LinkedHashMap<>();
+            final LockFile.ModuleLock locked = lock.module(module.name());
+            if (locked != null && !options.update()) {
+                if (!locked.declared().equals(declared)) {
+                    throw new BuildException(LockFile.NAME + " is out of date for module " + module.name()
+                            + ": its dependencies or repositories are not what they were when the lock was written. Run the build with --update.");
+                }
+                artifacts = locked.artifacts();
+                for (final LockFile.Artifact a : artifacts) {
+                    final ArtifactFetcher.Fetched fetched = fetch(fetcher, a.coordinates(), repositories, module);
+                    if (!fetched.sha256().equals(a.sha256())) {
+                        throw new BuildException(module.name() + ": " + a.coordinates() + " is not the file the lock has: the lock says sha256 "
+                                + a.sha256() + ", " + fetched.repository() + " gave " + fetched.sha256() + " (" + fetched.file()
+                                + "). If the artifact was republished on purpose, run the build with --update.");
+                    }
+                    files.put(a.coordinates().toString(), fetched.file());
+                }
+            } else {
+                final List<DependencyResolver.Root> roots = module.dependencies().stream()
+                        .filter(d -> !"test".equals(d.scope()))
+                        .map(d -> new DependencyResolver.Root(d.groupId(), d.artifactId(), d.version(), d.scope()))
+                        .toList();
+                final DependencyResolver.Resolution resolution;
+                try {
+                    resolution = new DependencyResolver(fetcher, repositories).resolve(roots);
+                } catch (final ResolveException e) {
+                    throw new BuildException(module.name() + ": " + e.getMessage(), e);
+                }
+                warnings.addAll(resolution.warnings());
+                artifacts = new ArrayList<>();
+                for (final DependencyResolver.Resolved r : resolution.artifacts()) {
+                    if (r.file() != null) {
+                        artifacts.add(new LockFile.Artifact(r.coordinates(), r.scope(), r.sha256()));
+                        files.put(r.coordinates().toString(), r.file());
+                    }
+                }
+                lock = lock.with(new LockFile.ModuleLock(module.name(), declared, List.copyOf(artifacts)));
+                lock.write(lockPath);
+                lockWritten = true;
+            }
+
+            // 2. the class path: its own dependencies, then the modules it depends on and what those offer
+            final Map<String, ClasspathEntry> classpath = new LinkedHashMap<>();
+            final Map<String, ClasspathEntry> exports = new LinkedHashMap<>();
+            for (final LockFile.Artifact a : artifacts) {
+                final ClasspathEntry entry = new ClasspathEntry(key(a.coordinates()), files.get(a.coordinates().toString()), a.sha256());
+                if (a.scope().equals("compile") || a.scope().equals("provided")) {
+                    classpath.putIfAbsent(entry.key(), entry);
+                }
+            }
+            for (final String dependency : module.moduleDependencies()) {
+                final Built other = built.get(dependency);
+                if (other == null) {
+                    throw new BuildException("module " + module.name() + " depends on " + dependency + ", which was not built");
+                }
+                for (final ClasspathEntry e : other.exports()) {
+                    classpath.putIfAbsent(e.key(), e);
+                }
+            }
+            // what the module offers to others: itself, then its own compile dependencies, then what its modules offer
+            final List<ClasspathEntry> offered = new ArrayList<>();
+            for (final LockFile.Artifact a : artifacts) {
+                if (a.scope().equals("compile")) {
+                    offered.add(new ClasspathEntry(key(a.coordinates()), files.get(a.coordinates().toString()), a.sha256()));
+                }
+            }
+            for (final String dependency : module.moduleDependencies()) {
+                offered.addAll(built.get(dependency).exports());
+            }
+
+            // 3. build, or find that nothing changed
+            final int release = options.release() != null ? options.release()
+                    : module.jdk() != null ? module.jdk().minimalVersion() : Runtime.version().feature();
+            final Path jar = module.directory().resolve("target").resolve("nabu").resolve(module.name() + "-" + module.version() + ".jar")
+                    .toAbsolutePath().normalize();
+            final Path state = jar.resolveSibling(".state");
+            final String fingerprint = fingerprint(module, classpath.values(), release);
+
+            final ModuleOutcome outcome;
+            if (Files.isRegularFile(jar) && fingerprint.equals(readState(state))) {
+                outcome = new ModuleOutcome(module.name(), Status.UP_TO_DATE, jar, List.of());
+            } else {
+                deleteQuietly(state);
+                final ModuleBuilder.Result result = new ModuleBuilder().build(module,
+                        classpath.values().stream().map(ClasspathEntry::file).toList(), new ModuleBuilder.Options(release));
+                writeState(state, fingerprint);
+                outcome = new ModuleOutcome(module.name(), Status.BUILT, result.jar(), result.messages());
+            }
+            outcomes.add(outcome);
+
+            final List<ClasspathEntry> exported = new ArrayList<>();
+            exported.add(new ClasspathEntry("module:" + module.name(), outcome.jar(), sha256(outcome.jar())));
+            exported.addAll(offered);
+            for (final ClasspathEntry e : exported) {
+                exports.putIfAbsent(e.key(), e);
+            }
+            built.put(module.name(), new Built(outcome.jar(), exported.get(0).sha256(), List.copyOf(exports.values())));
+        }
+        return new Outcome(List.copyOf(outcomes), List.copyOf(warnings), lockWritten);
+    }
+
+    private static ArtifactFetcher.Fetched fetch(final ArtifactFetcher fetcher, final MavenCoordinates coordinates,
+                                                 final List<Repository> repositories, final Module module) {
+        try {
+            return fetcher.fetch(coordinates, repositories);
+        } catch (final ResolveException e) {
+            throw new BuildException(module.name() + ": " + e.getMessage(), e);
+        }
+    }
+
+    /** The modules to build: those asked for and what they need, in build order. */
+    private static List<Module> select(final List<Module> order, final List<String> only) {
+        if (only.isEmpty()) {
+            return order;
+        }
+        final Map<String, Module> byName = new LinkedHashMap<>();
+        order.forEach(m -> byName.put(m.name(), m));
+        final Set<String> wanted = new LinkedHashSet<>();
+        for (final String name : only) {
+            if (!byName.containsKey(name)) {
+                throw new BuildException("there is no module " + name + " in the workspace (modules: " + byName.keySet() + ")");
+            }
+            addWithDependencies(byName.get(name), byName, wanted);
+        }
+        return order.stream().filter(m -> wanted.contains(m.name())).toList();
+    }
+
+    private static void addWithDependencies(final Module module, final Map<String, Module> byName, final Set<String> wanted) {
+        if (wanted.add(module.name())) {
+            module.moduleDependencies().forEach(d -> addWithDependencies(byName.get(d), byName, wanted));
+        }
+    }
+
+    /** The repositories of the module, then those of the project (a name that both have is the module's). */
+    private static List<Repository> repositories(final Module module, final Project project) {
+        final Map<String, Repository> result = new LinkedHashMap<>();
+        module.repositories().forEach(r -> result.putIfAbsent(r.name(), r));
+        project.repositories().forEach(r -> result.putIfAbsent(r.name(), r));
+        return List.copyOf(result.values());
+    }
+
+    private static String key(final MavenCoordinates c) {
+        return c.groupId() + ":" + c.artifactId() + ":" + c.extension() + ":" + (c.classifier() == null ? "" : c.classifier());
+    }
+
+    /** What the module asks of the repositories: the dependencies that are resolved, and where they are looked for. */
+    private static String declared(final Module module, final List<Repository> repositories) {
+        final StringBuilder sb = new StringBuilder();
+        module.dependencies().stream().filter(d -> !"test".equals(d.scope()))
+                .forEach(d -> sb.append("dependency ").append(d.groupId()).append(':').append(d.artifactId()).append(':').append(d.version())
+                        .append(':').append(d.scope()).append('\n'));
+        repositories.forEach(r -> sb.append("repository ").append(r.name()).append(' ').append(r.url()).append('\n'));
+        return sha256(sb.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** A hash of everything the build of the module depends on. */
+    private static String fingerprint(final Module module, final Iterable<ClasspathEntry> classpath, final int release) {
+        final MessageDigest digest = digest();
+        add(digest, STATE_VERSION);
+        add(digest, "java " + Runtime.version().feature() + " release " + release);
+        try {
+            add(digest, "module.toml " + sha256(module.directory().resolve("module.toml")));
+            for (final List<String> directories : List.of(module.sources(), module.resources())) {
+                add(digest, "--");
+                for (final String directory : directories) {
+                    final Path root = module.directory().resolve(directory).toAbsolutePath().normalize();
+                    if (Files.isDirectory(root)) {
+                        try (Stream<Path> walk = Files.walk(root)) {
+                            for (final Path file : walk.filter(Files::isRegularFile).sorted().toList()) {
+                                add(digest, directory + "/" + root.relativize(file).toString().replace('\\', '/') + " " + sha256(file));
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (final IOException e) {
+            throw new BuildException(module.name() + ": cannot read the sources: " + e.getMessage(), e);
+        }
+        add(digest, "--");
+        for (final ClasspathEntry e : classpath) {
+            add(digest, e.key() + " " + e.sha256());
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static void add(final MessageDigest digest, final String text) {
+        digest.update(text.getBytes(StandardCharsets.UTF_8));
+        digest.update((byte) '\n');
+    }
+
+    private static String readState(final Path state) {
+        try {
+            return Files.isRegularFile(state) ? Files.readString(state, StandardCharsets.US_ASCII).strip() : null;
+        } catch (final IOException e) {
+            return null;
+        }
+    }
+
+    private static void writeState(final Path state, final String fingerprint) {
+        try {
+            Files.writeString(state, fingerprint, StandardCharsets.US_ASCII);
+        } catch (final IOException e) {
+            throw new BuildException("cannot write " + state + ": " + e.getMessage(), e);
+        }
+    }
+
+    private static void deleteQuietly(final Path path) {
+        try {
+            Files.deleteIfExists(path);
+        } catch (final IOException e) {
+            // a state file that stays is harmless: the build that follows writes it again
+        }
+    }
+
+    private static MessageDigest digest() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (final NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String sha256(final byte[] bytes) {
+        return HexFormat.of().formatHex(digest().digest(bytes));
+    }
+
+    private static String sha256(final Path file) {
+        try (InputStream in = Files.newInputStream(file)) {
+            final MessageDigest digest = digest();
+            final byte[] buffer = new byte[64 * 1024];
+            for (int n = in.read(buffer); n >= 0; n = in.read(buffer)) {
+                digest.update(buffer, 0, n);
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (final IOException e) {
+            throw new BuildException("cannot read " + file + ": " + e.getMessage(), e);
+        }
+    }
+}

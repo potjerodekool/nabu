@@ -709,3 +709,35 @@ receiver itself stays on the stack: of 84568 allocations only 1095 qualify at al
 Decision (numbers, not an estimate): the ceiling of a per-field analysis is below 8.7% of the allocations, realistically a fraction of
 that, and removing allocations has not shown any speed effect here (iterators -88% objects: no difference; `-Gc NONE` and the ring
 prototype: no difference). Not built; the instrumentation stays.
+
+### Remaining iterator escapes and a real type-flow analysis (2026-12-02)
+
+**Why 822 `ArrayList$Itr` still escaped (after `inline.alloc` + `speculate`).** 677 of them through `Iterator.hasNext` on the iterator: the
+local slot of the iterator is reused by javac for several loops of one method (`User.getChildren` has three `for` loops on slot `l2a`),
+and the generic copy of each speculated region stores the result of `Collection.iterator()` (class unknown) into that same slot, so a
+load of the slot is not known to be an `ArrayList$Itr`. `-Dnabu.dumpIR.file=<file>` (with `-Dnabu.dumpIR=<function prefix>`) now writes
+the IR of a function to a file, and the escape trace names the virtual callee.
+
+First attempt (`-Dnabu.escape.classSlots=true`, flow-insensitive: every store into the slot must store the class): 3727 -> 3753 stack
+iterators of 4819. Second (flow-sensitive: reaching stores of the slot per load, `EscapeAnalysis.reachingStores`): **3727 -> 3768**.
+The `hasNext` reason falls from 677 to 318 but the objects then escape through the next reason (callee unknown, returned, stored). That
+is +41 objects out of ~2200 per request: below 0.1% of the allocations, so no speed effect is possible. The flag stays off.
+
+**Type-flow analysis (`TypeFlow`, `-Dnabu.typeFlow.file=<file>`).** A whole-program variable type analysis: seeds are the allocations,
+classes flow through copies, slots, fields (keyed by name), phis, arrays (one node), calls and returns; a virtual or interface call binds
+to the targets that its receiver classes select, until nothing changes (13.8 s on the petstore, 40 rounds at most; a set of more than 8
+classes, and everything from unknown code, is TOP). Result for the receiver of the 5858 remaining `*_iterator` calls (suffix settable
+with `-Dnabu.callStats`):
+
+| receiver classes | call sites | share |
+|---|---|---|
+| TOP (unknown: a method without body, an unmodelled instruction, more than 8 classes) | 3090 | 53% |
+| no class reached it (flows through reflection, proxies, Hibernate, native code) | 1837 | 31% |
+| exactly `ArrayList` | 527 | 9% |
+| other single classes (`HashSet` 76, `LinkedHashSet` 53, `ServiceLoader` 23, `LinkedList` 22, ...) | ~220 | 4% |
+| two classes | ~50 | 1% |
+
+So a sound analysis names one class for at most 13% of the sites, and the empty sets are exactly the lower-bound problem of a closed-world
+analysis in a Spring/Hibernate program: they cannot be used without a run-time guard. The guard is what `Speculation` already emits for
+every site (with the `ArrayList` target), so the analysis would only remove the guard on the 527 sites, and iterators are 3.4% of the
+objects and under 0.5% of the time. Not wired into any transformation.

@@ -136,4 +136,22 @@ public final class Hierarchy {
         }
         return targets;
     }
+
+    /**
+     * The name of the function that a virtual call of {@code function} reaches on an object of exactly class {@code cls}:
+     * the member in the class or its nearest superclass, or null when there is none (inherited from an interface or
+     * implemented by the C runtime).
+     */
+    public String resolveIn(final String cls, final String function) {
+        final String owner = ownerOf.get(function);
+        if (owner == null || !function.startsWith(owner + "_")) return null;
+        final String member = function.substring(owner.length());
+        String c = cls;
+        while (c != null) {
+            final Set<String> members = membersOf.get(c);
+            if (members != null && members.contains(member)) return c + member;
+            c = superOf.get(c);
+        }
+        return null;
+    }
 }

@@ -144,6 +144,37 @@ public class Optimizer {
                 throw new java.io.UncheckedIOException(e);
             }
         }
+        // -Dnabu.typeFlow.file=<file> [-Dnabu.callStats=<suffix>]: the classes that the receiver of each remaining call of that
+        // function can have, according to a whole-program type-flow analysis.
+        if (System.getProperty("nabu.typeFlow.file") != null) {
+            final String suffix = System.getProperty("nabu.callStats", "_iterator");
+            final io.github.potjerodekool.nabu.backend.ir.optimize.Hierarchy hierarchy =
+                    new io.github.potjerodekool.nabu.backend.ir.optimize.Hierarchy(modules);
+            final long t0 = System.nanoTime();
+            final io.github.potjerodekool.nabu.backend.ir.optimize.TypeFlow flow =
+                    new io.github.potjerodekool.nabu.backend.ir.optimize.TypeFlow(modules, globalCallees, hierarchy);
+            final Map<String, Integer> counts = new java.util.TreeMap<>();
+            for (final IRModule m : modules) {
+                for (final IRFunction f : m.functions()) {
+                    if (f.isExternal()) continue;
+                    for (final IRBasicBlock b : f.blocks()) {
+                        for (final IRInstruction in : b.instructions()) {
+                            if (in instanceof IRInstruction.Call c && c.function().endsWith(suffix)) {
+                                final var cls = flow.argClasses(f, c, 0);
+                                counts.merge(c.function() + "\t" + (cls.size() > 3 ? cls.size() + " classes" : String.join(",", cls)), 1, Integer::sum);
+                            }
+                        }
+                    }
+                }
+            }
+            final StringBuilder out = new StringBuilder("# analysis took " + (System.nanoTime() - t0) / 1_000_000 + " ms\n");
+            counts.forEach((k, v) -> out.append(v).append('\t').append(k).append('\n'));
+            try {
+                java.nio.file.Files.writeString(java.nio.file.Path.of(System.getProperty("nabu.typeFlow.file")), out.toString());
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
         if (timing) { mark = phase("inliner", mark); }
         // Stack-allocation van niet-ontsnappende allocs (opt-in).
         final List<IRModule> stackModules = new ArrayList<>();

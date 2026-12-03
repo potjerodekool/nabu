@@ -6,7 +6,7 @@ title: Building without Maven or Gradle
 `nabu build` builds a project from two kinds of small files, without Maven or Gradle: it fetches the dependencies from a Maven repository, compiles every module, and packs one jar per module. It does what the JDK does with `javac` and `jar`, plus the parts a build tool is for: the dependencies, the order of the modules, and not building again what did not change.
 
 <div class="callout callout-info" markdown="1">
-**Early.** What is described here works and is tested, but it is the first version: annotation processors are not run, there is no `module-info.java`, and tests are not run yet. See [what is not there yet](#what-is-not-there-yet).
+**Early.** What is described here works and is tested, but it is the first version: there is no `module-info.java`. See [what is not there yet](#what-is-not-there-yet).
 </div>
 
 ## A first project
@@ -67,7 +67,9 @@ A second `nabu build` says `up to date` and does nothing.
 | `[java]` | as in project.toml, for this module. The module is compiled with `--release <min>` |
 | `[sources] main` | source directories, default `["src/main/java", "src/main/nabu"]`; directories that do not exist are skipped |
 | `[sources] resources` | resource directories, default `["src/main/resources"]`; their files go into the jar as they are |
+| `[sources] test`, `test-resources` | test source and resource directories, default `["src/test/java", "src/test/nabu"]` and `["src/test/resources"]` |
 | `[dependencies]` | see below |
+| `[annotation-processors]` | annotation processors, see below |
 | `[dependency-management]` | versions and BOMs for this module, see below |
 | `[repositories]` | repositories for this module, tried before those of the project |
 
@@ -87,6 +89,22 @@ A key that Nabu does not know, or a value of the wrong type, is an error that na
 - The version is one version, or a range: `">=2.15.0, <3.0.0"` (all constraints must hold; `>=`, `>`, `<=`, `<`, `=`), or the notation of Maven (`[1.0,2.0)`, `(,1.0],[1.2,)`). A range takes the highest release that fits. Alpha, beta, milestone, rc and snapshot versions are chosen only when a bound of the range is one itself.
 - `"module:<name>"` is another module of the workspace. It is built first, its jar is on the class path, and so is what it needs in `compile` scope.
 - Dependencies of scope `test` are resolved too, and taking part in choosing versions and order as in Maven, but they are not on the class path of the module (and they are in `nabu.lock`).
+
+### Annotation processors
+
+An annotation processor runs only when the module names it, in its own table. They go on the processor path of `javac`, with what they need, and not on the class path (a Maven `annotationProcessorPaths`):
+
+```toml
+[dependencies]
+"org.mapstruct:mapstruct" = { version = "1.6.3" }
+
+[annotation-processors]
+"org.mapstruct:mapstruct-processor" = { version = "1.6.3" }
+```
+
+A processor that is only on the class path is not run. The processors are resolved on their own (the dependency management of the module applies), and are in `nabu.lock` as the entry `<module>:processors`. What they generate goes to `target/nabu/generated-sources` and the classes are in the jar. The same processors run when the tests are compiled.
+
+This works for a module with Java sources. A module with Nabu sources and annotation processors is refused with a message. Processors that use internals of `javac`, such as Lombok, are not tested: use the processors that only use the public API (`javax.annotation.processing`).
 
 ### Dependency management
 
@@ -124,6 +142,7 @@ in its `project.toml`. Repositories must be `https:` (a repository on this machi
 
 ```
 nabu build [module...] [options]   build the modules (all, or those named and what they need)
+nabu test [module...] [options]    build the modules, then compile and run their tests
 nabu clean [options]               remove target/nabu of every module (not nabu.lock)
 nabu deps [module] [options]       show the dependencies a module resolves to, as a tree
 nabu check [options]               read the project files and report what is wrong, without building
@@ -136,6 +155,17 @@ nabu check [options]               read the project files and report what is wro
 | `--update` | resolve again and write `nabu.lock`, also for modules that it has |
 | `--locked` | use `nabu.lock` as it is; fail instead of resolving or writing it |
 | `--release <n>` | compile for Java *n* instead of the `min` of the module |
+
+### nabu test
+
+`nabu test` builds the modules and then, for each module that was asked for (all, when none is named; not the modules they need), compiles `src/test/java` and `src/test/nabu` into `target/nabu/test-classes` and runs the tests on the JUnit Platform, in a JVM of its own. The class path of the tests is the jar of the module, its dependencies of every scope (the `test` scope too) and what the modules it depends on offer.
+
+```toml
+[dependencies]
+"org.junit.jupiter:junit-jupiter" = { version = "5.11.4", scope = "test" }
+```
+
+The module needs a JUnit in `test` scope. Nabu adds the console launcher (`org.junit.platform:junit-platform-console`) in the version of the JUnit Platform that the module uses; it is in `nabu.lock` as the entry `<module>:junit-console`. The output is the summary of the launcher; the exit code is 1 when a test fails. A module without test sources is reported as such. `nabu build` does not compile or run tests.
 
 `nabu doctor` also runs `nabu check` when there is a `project.toml` in the current directory. The exit code is 0, 1 when the build or the project fails, and 2 when the command line is not understood.
 
@@ -171,8 +201,8 @@ The jar has the same bytes every time for the same input: the manifest holds not
 ## What is not there yet
 
 - A module with only Java sources is compiled by `javac`. A module with Nabu sources, or with both, is compiled by the Nabu compiler, which then compiles the Java sources too (as the petstore demo does), so Java and Nabu can use each other. The Nabu compiler checks Java less than `javac` does: a type error in Java may show up as `Invalid bytecode generated` instead of a message with a line.
-- Annotation processors are not run (`-proc:none`): a module that needs Lombok or MapStruct does not build yet.
+- Annotation processors do not run in a module that has Nabu sources.
 - `module-info.java` is refused.
-- `nabu test`, `nabu run` and publishing are not there. Dependencies of scope `test` are resolved, but nothing uses them yet.
+- `nabu run` and publishing are not there. `nabu test` has no filters yet (one test class, tags) and no report files.
 - Profiles in poms are not used (a warning says so), and snapshots and relocations are not supported.
-- Modules that do not depend on each other are built one after the other, and files are downloaded one at a time.
+- Modules that do not depend on each other are built one after the other.

@@ -36,12 +36,17 @@ import java.util.stream.Stream;
 public final class ModuleBuilder {
 
     /**
+     * @param processorPath the jars with the annotation processors (and what they need); empty: no annotation processing
      * @param release the Java release the module is compiled for ({@code --release}); null: the minimum of the {@code [java]} table
      *                of the module, or the JDK that runs the build when there is none
      */
-    public record Options(Integer release) {
+    public record Options(Integer release, List<Path> processorPath) {
+        public Options(final Integer release) {
+            this(release, List.of());
+        }
+
         public static Options defaults() {
-            return new Options(null);
+            return new Options(null, List.of());
         }
     }
 
@@ -54,6 +59,49 @@ public final class ModuleBuilder {
     public Result build(final Module module, final List<Path> classpath, final Options options) {
         final Path moduleDirectory = module.directory();
         final List<Path> sourceRoots = existing(moduleDirectory, module.sources());
+        final Sources found = scan(module, sourceRoots);
+        final List<Path> java = found.java();
+        final List<Path> nabu = found.nabu();
+        if (java.isEmpty() && nabu.isEmpty()) {
+            throw new BuildException(module.name() + " has no .java or .nabu sources (looked in " + module.sources() + " below "
+                    + moduleDirectory + ")");
+        }
+
+        final Path classes = moduleDirectory.resolve("target").resolve("nabu").resolve("classes").toAbsolutePath().normalize();
+        clean(module, classes);
+
+        final int release = options.release() != null ? options.release()
+                : module.jdk() != null ? module.jdk().minimalVersion() : Runtime.version().feature();
+        final List<String> messages = new ArrayList<>();
+        final String language;
+        if (nabu.isEmpty()) {
+            language = "java";
+            compileJava(module, java, classpath, options.processorPath(), classes, release, messages);
+        } else {
+            if (!options.processorPath().isEmpty()) {
+                throw new BuildException(module.name() + " has [annotation-processors] and Nabu sources: annotation processors run in a module "
+                        + "with Java sources only for now");
+            }
+            // with both languages the Nabu compiler compiles both (as for the petstore): Java that uses Nabu and Nabu that uses Java
+            language = java.isEmpty() ? "nabu" : "mixed";
+            compileNabu(module, sourceRoots, classpath, classes, release, messages, !java.isEmpty());
+        }
+
+        copyResources(module, existing(moduleDirectory, module.resources()), classes);
+
+        if (module.mainClass() != null && !Files.isRegularFile(classes.resolve(module.mainClass().replace('.', '/') + ".class"))) {
+            throw new BuildException(module.name() + ": the main class " + module.mainClass() + " was not built (no "
+                    + module.mainClass().replace('.', '/') + ".class in " + classes + ")");
+        }
+        final Path jar = classes.getParent().resolve(module.name() + "-" + module.version() + ".jar");
+        JarWriter.write(classes, jar, module.mainClass(), module.name(), module.version());
+        return new Result(classes, jar, language, java.size() + nabu.size(), List.copyOf(messages));
+    }
+
+    private record Sources(List<Path> java, List<Path> nabu) {
+    }
+
+    private static Sources scan(final Module module, final List<Path> sourceRoots) {
         final List<Path> java = new ArrayList<>();
         final List<Path> nabu = new ArrayList<>();
         for (final Path root : sourceRoots) {
@@ -73,36 +121,36 @@ public final class ModuleBuilder {
                 throw new BuildException(module.name() + ": cannot read " + root + ": " + e.getMessage(), e);
             }
         }
-        if (java.isEmpty() && nabu.isEmpty()) {
-            throw new BuildException(module.name() + " has no .java or .nabu sources (looked in " + module.sources() + " below "
-                    + moduleDirectory + ")");
+        return new Sources(java, nabu);
+    }
+
+    /**
+     * Compiles the test sources of the module into {@code target/nabu/test-classes}, with the test resources.
+     *
+     * @param classpath the test class path: the module itself, its dependencies of every scope
+     * @return the directory with the classes and the messages of the compiler; null when the module has no test sources
+     */
+    public Result buildTests(final Module module, final List<Path> classpath, final Options options) {
+        final List<Path> roots = existing(module.directory(), module.testSources());
+        final Sources found = scan(module, roots);
+        if (found.java().isEmpty() && found.nabu().isEmpty()) {
+            return null;
         }
-
-        final Path classes = moduleDirectory.resolve("target").resolve("nabu").resolve("classes").toAbsolutePath().normalize();
+        final Path classes = module.directory().resolve("target").resolve("nabu").resolve("test-classes").toAbsolutePath().normalize();
         clean(module, classes);
-
         final int release = options.release() != null ? options.release()
                 : module.jdk() != null ? module.jdk().minimalVersion() : Runtime.version().feature();
         final List<String> messages = new ArrayList<>();
         final String language;
-        if (nabu.isEmpty()) {
+        if (found.nabu().isEmpty()) {
             language = "java";
-            compileJava(module, java, classpath, classes, release, messages);
+            compileJava(module, found.java(), classpath, options.processorPath(), classes, release, messages);
         } else {
-            // with both languages the Nabu compiler compiles both (as for the petstore): Java that uses Nabu and Nabu that uses Java
-            language = java.isEmpty() ? "nabu" : "mixed";
-            compileNabu(module, sourceRoots, classpath, classes, release, messages, !java.isEmpty());
+            language = found.java().isEmpty() ? "nabu" : "mixed";
+            compileNabu(module, roots, classpath, classes, release, messages, !found.java().isEmpty());
         }
-
-        copyResources(module, existing(moduleDirectory, module.resources()), classes);
-
-        if (module.mainClass() != null && !Files.isRegularFile(classes.resolve(module.mainClass().replace('.', '/') + ".class"))) {
-            throw new BuildException(module.name() + ": the main class " + module.mainClass() + " was not built (no "
-                    + module.mainClass().replace('.', '/') + ".class in " + classes + ")");
-        }
-        final Path jar = classes.getParent().resolve(module.name() + "-" + module.version() + ".jar");
-        JarWriter.write(classes, jar, module.mainClass(), module.name(), module.version());
-        return new Result(classes, jar, language, java.size() + nabu.size(), List.copyOf(messages));
+        copyResources(module, existing(module.directory(), module.testResources()), classes);
+        return new Result(classes, null, language, found.java().size() + found.nabu().size(), List.copyOf(messages));
     }
 
     private static List<Path> existing(final Path base, final List<String> directories) {
@@ -114,6 +162,19 @@ public final class ModuleBuilder {
             }
         }
         return result;
+    }
+
+    private static void deleteTree(final Module module, final Path directory) throws IOException {
+        if (Files.isDirectory(directory)) {
+            if (!directory.startsWith(module.directory().toAbsolutePath().normalize())) {
+                throw new BuildException("will not clean " + directory + ": it is not in the module");
+            }
+            try (Stream<Path> walk = Files.walk(directory)) {
+                for (final Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+                    Files.delete(p);
+                }
+            }
+        }
     }
 
     /** What is in target/nabu/classes from an earlier build must not end up in this one. */
@@ -137,8 +198,8 @@ public final class ModuleBuilder {
         }
     }
 
-    private static void compileJava(final Module module, final List<Path> sources, final List<Path> classpath, final Path classes,
-                                    final int release, final List<String> messages) {
+    private static void compileJava(final Module module, final List<Path> sources, final List<Path> classpath, final List<Path> processorPath,
+                                    final Path classes, final int release, final List<String> messages) {
         final JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         if (compiler == null) {
             throw new BuildException("there is no Java compiler: run the build with a JDK, not a JRE");
@@ -148,8 +209,19 @@ public final class ModuleBuilder {
         try (StandardJavaFileManager files = compiler.getStandardFileManager(diagnostics, Locale.ROOT, StandardCharsets.UTF_8)) {
             files.setLocation(StandardLocation.CLASS_OUTPUT, List.of(classes.toFile()));
             files.setLocation(StandardLocation.CLASS_PATH, classpath.stream().map(Path::toFile).toList());
-            // annotation processors are not run: a build that needs one is a later step, and what a JDK does without -proc depends on its version
-            final List<String> arguments = List.of("-proc:none", "-encoding", "UTF-8", "--release", String.valueOf(release), "-Xlint:-options");
+            // annotation processors run only when the module names them ([annotation-processors]): they are not looked for on the class path,
+            // and what a JDK does without -proc depends on its version
+            final List<String> arguments = new ArrayList<>(List.of("-encoding", "UTF-8", "--release", String.valueOf(release), "-Xlint:-options"));
+            if (processorPath.isEmpty()) {
+                arguments.add("-proc:none");
+            } else {
+                final Path generated = classes.getParent().resolve("generated-sources");
+                deleteTree(module, generated);
+                Files.createDirectories(generated);
+                files.setLocation(StandardLocation.ANNOTATION_PROCESSOR_PATH, processorPath.stream().map(Path::toFile).toList());
+                files.setLocation(StandardLocation.SOURCE_OUTPUT, List.of(generated.toFile()));
+                arguments.add("-proc:full");
+            }
             final Iterable<? extends JavaFileObject> units = files.getJavaFileObjectsFromPaths(sources);
             ok = compiler.getTask(null, files, diagnostics, arguments, null, units).call();
         } catch (final IOException e) {

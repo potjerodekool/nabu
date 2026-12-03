@@ -232,4 +232,39 @@ class BuildCommandTest {
         final byte[] bytes = Files.readAllBytes(ws.resolve("core/target/nabu/classes/ws/core/Core.class"));
         assertEquals(61, ((bytes[6] & 0xff) << 8) | (bytes[7] & 0xff));
     }
+
+    // test
+
+    @Test
+    void testWithoutTestSourcesSaysSo() {
+        assertEquals(0, run("test"));
+        assertTrue(out().contains("tests ws.core  no test sources"), out());
+        assertTrue(out().contains("tests ws.app   no test sources"), out());
+    }
+
+    @Test
+    void testsWithoutJUnitOnTheClassPathAreAnErrorThatSaysWhatToAdd() throws Exception {
+        final Path file = ws.resolve("core/src/test/java/ws/core/CoreTest.java");
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "package ws.core; class CoreTest { }\n");
+        assertEquals(1, run("test", "ws.core"));
+        assertTrue(err().startsWith("nabu test: ws.core has tests, but no JUnit on its class path"), err());
+        assertTrue(err().contains("org.junit.jupiter:junit-jupiter"), err());
+    }
+
+    @Test
+    void aCompileErrorInTheTestsIsReported() throws Exception {
+        final Path file = ws.resolve("core/src/test/java/ws/core/CoreTest.java");
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "package ws.core; class CoreTest { int f() { return \"text\"; } }\n");
+        assertEquals(1, run("test", "ws.core"));
+        assertTrue(err().contains("error"), err());
+    }
+
+    @Test
+    void testTakesNamesLikeBuildAndTheSameOptions() {
+        assertEquals(0, run("test", "ws.core", "--offline"));
+        assertTrue(out().contains("tests ws.core  no test sources"), out());
+        assertFalse(out().contains("tests ws.app"), out());
+    }
 }

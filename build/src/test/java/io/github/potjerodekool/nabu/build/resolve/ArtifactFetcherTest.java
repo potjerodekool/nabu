@@ -334,4 +334,33 @@ class ArtifactFetcherTest {
         publish(one, "g/a/maven-metadata.xml", metadata("1.0", "~weird", "2.0").getBytes(StandardCharsets.UTF_8), false, false);
         assertEquals(List.of("1.0", "2.0"), names(fetcher(false, false).versions("g", "a", List.of(repository("one", one)))));
     }
+
+    @Test
+    void threadsThatWantTheSameArtifactDownloadItOnce() throws Exception {
+        final Path root = repo("central");
+        publish(root, GUAVA.path(), JAR, true, false);
+        final AtomicInteger downloads = new AtomicInteger();
+        final Transport counting = (uri, target) -> {
+            if (uri.getPath().endsWith(".jar")) {
+                downloads.incrementAndGet();
+                try {
+                    Thread.sleep(100); // long enough for the other threads to arrive
+                } catch (final InterruptedException e) {
+                    throw new IOException(e);
+                }
+            }
+            return new Transport.Default().download(uri, target);
+        };
+        final ArtifactFetcher fetcher = new ArtifactFetcher(dir.resolve("cache"), counting, ArtifactFetcher.Options.defaults());
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(10)) {
+            final var results = new java.util.ArrayList<java.util.concurrent.Future<ArtifactFetcher.Fetched>>();
+            for (int i = 0; i < 10; i++) {
+                results.add(executor.submit(() -> fetcher.fetch(GUAVA, List.of(repository("central", root)))));
+            }
+            for (final var f : results) {
+                assertEquals(digest("SHA-256", JAR), f.get().sha256());
+            }
+        }
+        assertEquals(1, downloads.get());
+    }
 }

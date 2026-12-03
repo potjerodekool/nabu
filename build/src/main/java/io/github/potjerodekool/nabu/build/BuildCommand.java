@@ -26,6 +26,7 @@ public final class BuildCommand {
     private static final String USAGE = """
             Usage:
               nabu build [module...] [options]   build the modules of the workspace (all, or those named and what they need)
+              nabu test [module...] [options]    build the modules, then compile and run their tests (JUnit Platform; all modules, or those named)
               nabu clean [options]               remove target/nabu of every module (not nabu.lock)
               nabu deps [module] [options]       show the dependencies a module resolves to, as a tree
               nabu check [options]               read project.toml and the module.toml files and report what is wrong, without building
@@ -77,7 +78,8 @@ public final class BuildCommand {
         }
         try {
             return switch (parsed.command()) {
-                case "build" -> build(parsed);
+                case "build" -> build(parsed, false);
+                case "test" -> build(parsed, true);
                 case "clean" -> clean(parsed);
                 case "deps" -> deps(parsed);
                 case "check" -> check(parsed);
@@ -94,7 +96,7 @@ public final class BuildCommand {
             return null;
         }
         final String command = args.get(0);
-        if (!List.of("build", "clean", "deps", "check").contains(command)) {
+        if (!List.of("build", "test", "clean", "deps", "check").contains(command)) {
             throw new IllegalArgumentException("unknown command: " + command);
         }
         final List<String> names = new ArrayList<>();
@@ -136,7 +138,7 @@ public final class BuildCommand {
                 }
             }
         }
-        if (!command.equals("build") && !command.equals("deps") && !names.isEmpty()) {
+        if (!command.equals("build") && !command.equals("test") && !command.equals("deps") && !names.isEmpty()) {
             throw new IllegalArgumentException(command + " takes no module names (" + names + ")");
         }
         if (command.equals("deps") && names.size() > 1) {
@@ -156,13 +158,13 @@ public final class BuildCommand {
     }
 
     private WorkspaceBuilder builder() {
-        return new WorkspaceBuilder(cacheRoot, transport);
+        return new WorkspaceBuilder(cacheRoot, transport, out);
     }
 
-    private int build(final Parsed parsed) {
+    private int build(final Parsed parsed, final boolean test) {
         final long start = System.nanoTime();
-        final WorkspaceBuilder.Outcome outcome = builder().build(projectFile(parsed), parsed.names(),
-                new WorkspaceBuilder.Options(parsed.offline(), parsed.update(), parsed.locked(), parsed.release()));
+        final WorkspaceBuilder.Options options = new WorkspaceBuilder.Options(parsed.offline(), parsed.update(), parsed.locked(), parsed.release());
+        final WorkspaceBuilder.Outcome outcome = builder().build(projectFile(parsed), parsed.names(), test ? options.withTest() : options);
         int built = 0;
         final int width = outcome.modules().stream().mapToInt(m -> m.module().length()).max().orElse(0);
         for (final WorkspaceBuilder.ModuleOutcome m : outcome.modules()) {
@@ -179,6 +181,13 @@ public final class BuildCommand {
         final int modules = outcome.modules().size();
         out.println(modules + (modules == 1 ? " module: " : " modules: ") + built + " built, " + (modules - built) + " up to date ("
                 + String.format(java.util.Locale.ROOT, "%.1f", (System.nanoTime() - start) / 1e9) + " s)");
+        if (test) {
+            outcome.tests().forEach(t -> out.println("tests " + pad(t.module(), width) + "  " + (t.result().equals("none") ? "no test sources" : t.result())));
+            if (outcome.testsFailed()) {
+                err.println("nabu test: tests failed");
+                return 1;
+            }
+        }
         return 0;
     }
 

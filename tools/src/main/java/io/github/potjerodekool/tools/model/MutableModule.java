@@ -13,6 +13,9 @@ public class MutableModule implements Module {
     private JDK jdk;
     private List<String> sources;
     private List<String> resources;
+    private List<? extends Dependency> annotationProcessors;
+    private List<String> testSources;
+    private List<String> testResources;
     private List<String> moduleDependencies;
     private List<? extends Dependency> dependencies;
     private List<Repository> repositories;
@@ -97,6 +100,33 @@ public class MutableModule implements Module {
 
     public void resources(final List<String> resources) {
         this.resources = resources;
+    }
+
+    @Override
+    public List<? extends Dependency> annotationProcessors() {
+        return annotationProcessors != null ? annotationProcessors : Collections.emptyList();
+    }
+
+    public void annotationProcessors(final List<? extends Dependency> annotationProcessors) {
+        this.annotationProcessors = annotationProcessors;
+    }
+
+    @Override
+    public List<String> testSources() {
+        return testSources != null ? testSources : List.of("src/test/java", "src/test/nabu");
+    }
+
+    public void testSources(final List<String> testSources) {
+        this.testSources = testSources;
+    }
+
+    @Override
+    public List<String> testResources() {
+        return testResources != null ? testResources : List.of("src/test/resources");
+    }
+
+    public void testResources(final List<String> testResources) {
+        this.testResources = testResources;
     }
 
     @Override

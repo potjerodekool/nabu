@@ -14,6 +14,7 @@ import io.github.potjerodekool.tools.model.Repository;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -48,14 +49,23 @@ public final class WorkspaceBuilder {
      * @param update  resolve again and write the lock, also for modules the lock has
      * @param locked  the lock must be there and complete: nothing is resolved and nabu.lock is not written (for a build on a server)
      * @param release the Java release to compile for, null: the minimum of the module
+     * @param test    after building a module that was asked for (all, when none was), compile and run its tests
      */
-    public record Options(boolean offline, boolean update, boolean locked, Integer release) {
+    public record Options(boolean offline, boolean update, boolean locked, Integer release, boolean test) {
+        public Options(final boolean offline, final boolean update, final boolean locked, final Integer release) {
+            this(offline, update, locked, release, false);
+        }
+
         public Options(final boolean offline, final boolean update, final Integer release) {
-            this(offline, update, false, release);
+            this(offline, update, false, release, false);
         }
 
         public static Options defaults() {
-            return new Options(false, false, false, null);
+            return new Options(false, false, false, null, false);
+        }
+
+        public Options withTest() {
+            return new Options(offline, update, locked, release, true);
         }
     }
 
@@ -64,7 +74,14 @@ public final class WorkspaceBuilder {
     public record ModuleOutcome(String module, Status status, Path jar, List<String> messages) {
     }
 
-    public record Outcome(List<ModuleOutcome> modules, List<String> warnings, boolean lockWritten) {
+    /** What happened to the tests of a module: {@code passed}, {@code failed} or {@code none} (the module has no test sources). */
+    public record TestOutcome(String module, String result) {
+    }
+
+    public record Outcome(List<ModuleOutcome> modules, List<String> warnings, boolean lockWritten, List<TestOutcome> tests) {
+        public boolean testsFailed() {
+            return tests.stream().anyMatch(t -> t.result().equals("failed"));
+        }
     }
 
     /** What a module resolves to, as {@link #dependencies} reports it. */
@@ -82,10 +99,17 @@ public final class WorkspaceBuilder {
 
     private final Path cacheRoot;
     private final Transport transport;
+    private final PrintStream testOutput;
 
-    public WorkspaceBuilder(final Path cacheRoot, final Transport transport) {
+    /** @param testOutput where the output of the tests goes */
+    public WorkspaceBuilder(final Path cacheRoot, final Transport transport, final PrintStream testOutput) {
         this.cacheRoot = cacheRoot;
         this.transport = transport;
+        this.testOutput = testOutput;
+    }
+
+    public WorkspaceBuilder(final Path cacheRoot, final Transport transport) {
+        this(cacheRoot, transport, System.out);
     }
 
     public WorkspaceBuilder() {
@@ -119,6 +143,7 @@ public final class WorkspaceBuilder {
         final Map<String, Built> built = new LinkedHashMap<>();
         final List<ModuleOutcome> outcomes = new ArrayList<>();
         final Set<String> warnings = new LinkedHashSet<>();
+        final List<TestOutcome> tests = new ArrayList<>();
 
         for (final Module module : order) {
             final List<Repository> repositories = repositories(module, project);
@@ -170,6 +195,25 @@ public final class WorkspaceBuilder {
                 lockWritten = true;
             }
 
+            // 1b. the annotation processors: resolved on their own (as Maven does for annotationProcessorPaths), not on the class path
+            final List<ClasspathEntry> processors = new ArrayList<>();
+            if (!module.annotationProcessors().isEmpty()) {
+                final LockBox box = new LockBox(lock, lockWritten, lockPath);
+                final DependencyResolver.Management management = management(module, project);
+                final StringBuilder text = new StringBuilder();
+                module.annotationProcessors().forEach(d -> text.append("processor ").append(d.groupId()).append(':').append(d.artifactId())
+                        .append(':').append(d.version()).append('\n'));
+                text.append(declared);
+                final List<DependencyResolver.Root> processorRoots = module.annotationProcessors().stream()
+                        .map(d -> new DependencyResolver.Root(d.groupId(), d.artifactId(), d.version(), "compile")).toList();
+                for (final LockFile.Artifact a : lockedGroup(module, module.name() + ":processors", sha256(text.toString().getBytes(StandardCharsets.UTF_8)),
+                        processorRoots, management, "the annotation processors", options, fetcher, repositories, box, files)) {
+                    processors.add(new ClasspathEntry(key(a.coordinates()), files.get(a.coordinates().toString()), a.sha256()));
+                }
+                lock = box.lock;
+                lockWritten = box.written;
+            }
+
             // 2. the class path: its own dependencies, then the modules it depends on and what those offer
             final Map<String, ClasspathEntry> classpath = new LinkedHashMap<>();
             final Map<String, ClasspathEntry> exports = new LinkedHashMap<>();
@@ -205,7 +249,7 @@ public final class WorkspaceBuilder {
             final Path jar = module.directory().resolve("target").resolve("nabu").resolve(module.name() + "-" + module.version() + ".jar")
                     .toAbsolutePath().normalize();
             final Path state = jar.resolveSibling(".state");
-            final String fingerprint = fingerprint(module, classpath.values(), release);
+            final String fingerprint = fingerprint(module, classpath.values(), processors, release);
 
             final ModuleOutcome outcome;
             if (Files.isRegularFile(jar) && fingerprint.equals(readState(state))) {
@@ -213,7 +257,8 @@ public final class WorkspaceBuilder {
             } else {
                 deleteQuietly(state);
                 final ModuleBuilder.Result result = new ModuleBuilder().build(module,
-                        classpath.values().stream().map(ClasspathEntry::file).toList(), new ModuleBuilder.Options(release));
+                        classpath.values().stream().map(ClasspathEntry::file).toList(),
+                        new ModuleBuilder.Options(release, processors.stream().map(ClasspathEntry::file).toList()));
                 writeState(state, fingerprint);
                 outcome = new ModuleOutcome(module.name(), Status.BUILT, result.jar(), result.messages());
             }
@@ -226,8 +271,137 @@ public final class WorkspaceBuilder {
                 exports.putIfAbsent(e.key(), e);
             }
             built.put(module.name(), new Built(outcome.jar(), exported.get(0).sha256(), List.copyOf(exports.values())));
+
+            // 4. the tests of the modules that were asked for
+            if (options.test() && (only.isEmpty() || only.contains(module.name()))) {
+                final LockBox box = new LockBox(lock, lockWritten, lockPath);
+                tests.add(runTests(module, project, options, fetcher, repositories, box, artifacts, files, outcome.jar(), classpath.values(), processors, warnings));
+                lock = box.lock;
+                lockWritten = box.written;
+            }
         }
-        return new Outcome(List.copyOf(outcomes), List.copyOf(warnings), lockWritten);
+        return new Outcome(List.copyOf(outcomes), List.copyOf(warnings), lockWritten, List.copyOf(tests));
+    }
+
+    private static final class LockBox {
+        LockFile lock;
+        boolean written;
+        final Path path;
+
+        LockBox(final LockFile lock, final boolean written, final Path path) {
+            this.lock = lock;
+            this.written = written;
+            this.path = path;
+        }
+    }
+
+    /**
+     * Compiles the tests of the module and runs them on the JUnit Platform. The test class path is the jar of the module, its
+     * dependencies of every scope (test too) and what the modules it depends on offer; the console launcher of JUnit, in the version of the
+     * JUnit Platform that the module uses, comes after it and is in the lock too.
+     */
+    private TestOutcome runTests(final Module module, final Project project, final Options options, final ArtifactFetcher fetcher,
+                                 final List<Repository> repositories, final LockBox box, final List<LockFile.Artifact> artifacts,
+                                 final Map<String, Path> files, final Path jar, final Iterable<ClasspathEntry> mainClasspath,
+                                 final List<ClasspathEntry> processors, final Set<String> warnings) {
+        final Map<String, Path> testPath = new LinkedHashMap<>();
+        testPath.put("module:" + module.name(), jar);
+        for (final LockFile.Artifact a : artifacts) {
+            testPath.putIfAbsent(key(a.coordinates()), files.get(a.coordinates().toString()));
+        }
+        for (final ClasspathEntry e : mainClasspath) {
+            testPath.putIfAbsent(e.key(), e.file());
+        }
+        final int release = options.release() != null ? options.release()
+                : module.jdk() != null ? module.jdk().minimalVersion() : Runtime.version().feature();
+        final ModuleBuilder.Result compiled = new ModuleBuilder().buildTests(module, List.copyOf(testPath.values()), new ModuleBuilder.Options(release, processors.stream().map(ClasspathEntry::file).toList()));
+        if (compiled == null) {
+            return new TestOutcome(module.name(), "none");
+        }
+        compiled.messages().forEach(m -> warnings.add(module.name() + " (tests): " + m));
+
+        String platform = null;
+        for (final LockFile.Artifact a : artifacts) {
+            final MavenCoordinates c = a.coordinates();
+            if (c.groupId().equals("org.junit.platform") && (c.artifactId().equals("junit-platform-engine")
+                    || c.artifactId().equals("junit-platform-commons") || c.artifactId().equals("junit-platform-launcher"))) {
+                platform = c.version();
+                break;
+            }
+        }
+        if (platform == null) {
+            throw new BuildException(module.name() + " has tests, but no JUnit on its class path: add a dependency such as "
+                    + "\"org.junit.jupiter:junit-jupiter\" = { version = \"...\", scope = \"test\" } to its module.toml");
+        }
+        for (final LockFile.Artifact a : consoleArtifacts(module, options, fetcher, repositories, box, files, platform)) {
+            testPath.putIfAbsent(key(a.coordinates()), files.get(a.coordinates().toString()));
+        }
+        final int code = TestRunner.run(module, List.copyOf(testPath.values()), compiled.classes(), testOutput);
+        if (code != 0 && code != 1) {
+            throw new BuildException(module.name() + ": the test launcher ended with exit code " + code + " (no tests found, or it failed)");
+        }
+        return new TestOutcome(module.name(), code == 0 ? "passed" : "failed");
+    }
+
+    /** The console launcher of the JUnit Platform {@code version}, from the lock or resolved and written to it. */
+    private List<LockFile.Artifact> consoleArtifacts(final Module module, final Options options, final ArtifactFetcher fetcher,
+                                                     final List<Repository> repositories, final LockBox box,
+                                                     final Map<String, Path> files, final String version) {
+        final String name = module.name() + ":junit-console";
+        final StringBuilder text = new StringBuilder("junit-platform-console " + version + "\n");
+        repositories.forEach(r -> text.append("repository ").append(r.name()).append(' ').append(r.url()).append('\n'));
+        final String declared = sha256(text.toString().getBytes(StandardCharsets.UTF_8));
+
+        return lockedGroup(module, name, declared,
+                List.of(new DependencyResolver.Root("org.junit.platform", "junit-platform-console", version, "compile")),
+                DependencyResolver.Management.NONE, "the test launcher", options, fetcher, repositories, box, files);
+    }
+
+    /**
+     * An extra group of artifacts of a module (its annotation processors, the test launcher) that has its own entry in the lock: taken from
+     * the lock (every file checked against its hash) or resolved and written to it.
+     */
+    private List<LockFile.Artifact> lockedGroup(final Module module, final String name, final String declared,
+                                                final List<DependencyResolver.Root> roots, final DependencyResolver.Management management,
+                                                final String what, final Options options, final ArtifactFetcher fetcher,
+                                                final List<Repository> repositories, final LockBox box, final Map<String, Path> files) {
+        final LockFile.ModuleLock locked = box.lock.module(name);
+        if (locked != null && !options.update()) {
+            if (!locked.declared().equals(declared)) {
+                throw new BuildException(LockFile.NAME + " is out of date for " + what + " of module " + module.name()
+                        + " (what they ask for is not what it was). Run the build with --update.");
+            }
+            for (final LockFile.Artifact a : locked.artifacts()) {
+                final ArtifactFetcher.Fetched fetched = fetch(fetcher, a.coordinates(), repositories, module);
+                if (!fetched.sha256().equals(a.sha256())) {
+                    throw new BuildException(module.name() + ": " + a.coordinates() + " is not the file the lock has: the lock says sha256 "
+                            + a.sha256() + ", " + fetched.repository() + " gave " + fetched.sha256() + ". Run the build with --update if it was republished.");
+                }
+                files.put(a.coordinates().toString(), fetched.file());
+            }
+            return locked.artifacts();
+        }
+        if (options.locked()) {
+            throw new BuildException(module.name() + ": " + (options.update() ? "--update" : LockFile.NAME + " has no entry for " + what)
+                    + " would resolve and write the lock, which --locked does not allow");
+        }
+        final DependencyResolver.Resolution resolution;
+        try {
+            resolution = new DependencyResolver(fetcher, repositories).resolve(roots, management);
+        } catch (final ResolveException e) {
+            throw new BuildException(module.name() + ": " + what + ": " + e.getMessage(), e);
+        }
+        final List<LockFile.Artifact> result = new ArrayList<>();
+        for (final DependencyResolver.Resolved r : resolution.artifacts()) {
+            if (r.file() != null) {
+                result.add(new LockFile.Artifact(r.coordinates(), r.scope(), r.sha256()));
+                files.put(r.coordinates().toString(), r.file());
+            }
+        }
+        box.lock = box.lock.with(new LockFile.ModuleLock(name, declared, List.copyOf(result)));
+        box.lock.write(box.path);
+        box.written = true;
+        return result;
     }
 
     /**
@@ -338,7 +512,8 @@ public final class WorkspaceBuilder {
     }
 
     /** A hash of everything the build of the module depends on. */
-    private static String fingerprint(final Module module, final Iterable<ClasspathEntry> classpath, final int release) {
+    private static String fingerprint(final Module module, final Iterable<ClasspathEntry> classpath, final Iterable<ClasspathEntry> processors,
+                                      final int release) {
         final MessageDigest digest = digest();
         add(digest, STATE_VERSION);
         add(digest, "java " + Runtime.version().feature() + " release " + release);
@@ -362,6 +537,10 @@ public final class WorkspaceBuilder {
         }
         add(digest, "--");
         for (final ClasspathEntry e : classpath) {
+            add(digest, e.key() + " " + e.sha256());
+        }
+        add(digest, "-- processors");
+        for (final ClasspathEntry e : processors) {
             add(digest, e.key() + " " + e.sha256());
         }
         return HexFormat.of().formatHex(digest.digest());

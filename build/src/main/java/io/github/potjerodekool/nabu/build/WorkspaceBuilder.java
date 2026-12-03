@@ -27,6 +27,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 /**
@@ -49,23 +50,37 @@ public final class WorkspaceBuilder {
      * @param update  resolve again and write the lock, also for modules the lock has
      * @param locked  the lock must be there and complete: nothing is resolved and nabu.lock is not written (for a build on a server)
      * @param release the Java release to compile for, null: the minimum of the module
-     * @param test    after building a module that was asked for (all, when none was), compile and run its tests
+     * @param test    after building all modules, compile and run the tests of the modules that were asked for (all, when none was)
+     * @param jobs    how many modules are compiled at the same time (modules that do not depend on each other); 0: the default, 1: one by one
      */
-    public record Options(boolean offline, boolean update, boolean locked, Integer release, boolean test) {
+    public record Options(boolean offline, boolean update, boolean locked, Integer release, boolean test, int jobs) {
+        public Options(final boolean offline, final boolean update, final boolean locked, final Integer release, final boolean test) {
+            this(offline, update, locked, release, test, 0);
+        }
+
         public Options(final boolean offline, final boolean update, final boolean locked, final Integer release) {
-            this(offline, update, locked, release, false);
+            this(offline, update, locked, release, false, 0);
         }
 
         public Options(final boolean offline, final boolean update, final Integer release) {
-            this(offline, update, false, release, false);
+            this(offline, update, false, release, false, 0);
         }
 
         public static Options defaults() {
-            return new Options(false, false, false, null, false);
+            return new Options(false, false, false, null, false, 0);
         }
 
         public Options withTest() {
-            return new Options(offline, update, locked, release, true);
+            return new Options(offline, update, locked, release, true, jobs);
+        }
+
+        public Options withJobs(final int jobs) {
+            return new Options(offline, update, locked, release, test, jobs);
+        }
+
+        /** The number of modules that are compiled at the same time: the processors, at most 4 (every javac wants memory). */
+        int effectiveJobs() {
+            return jobs > 0 ? jobs : Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors()));
         }
     }
 
@@ -141,13 +156,12 @@ public final class WorkspaceBuilder {
         boolean lockWritten = false;
 
         final ArtifactFetcher fetcher = new ArtifactFetcher(cacheRoot, transport, new ArtifactFetcher.Options(options.offline(), false));
-        final Map<String, Built> built = new LinkedHashMap<>();
-        final Map<String, Map<String, Path>> runtimeOf = new LinkedHashMap<>();
-        final Map<String, List<Path>> runPaths = new LinkedHashMap<>();
         final List<ModuleOutcome> outcomes = new ArrayList<>();
         final Set<String> warnings = new LinkedHashSet<>();
         final List<TestOutcome> tests = new ArrayList<>();
 
+        // pass 1, one by one: what every module depends on (resolving writes the lock, so this is not done at the same time)
+        final Map<String, Resolved> resolvedOf = new LinkedHashMap<>();
         for (final Module module : order) {
             final List<Repository> repositories = repositories(module, project);
             final String declared = declared(module, project, repositories);
@@ -217,6 +231,115 @@ public final class WorkspaceBuilder {
                 lockWritten = box.written;
             }
 
+            resolvedOf.put(module.name(), new Resolved(artifacts, files, processors));
+        }
+
+        // pass 2: compile the modules; modules that do not depend on each other at the same time
+        final Map<String, Built> built = new ConcurrentHashMap<>();
+        final Map<String, Map<String, Path>> runtimeOf = new ConcurrentHashMap<>();
+        final Map<String, Compiled> compiledOf = compileAll(order, resolvedOf, options, built, runtimeOf);
+        final Map<String, List<Path>> runPaths = new LinkedHashMap<>();
+        for (final Module module : order) {
+            final Compiled compiled = compiledOf.get(module.name());
+            outcomes.add(compiled.outcome());
+            runPaths.put(module.name(), List.copyOf(runtimeOf.get(module.name()).values()));
+        }
+
+        // pass 3, one by one: the tests of the modules that were asked for
+        if (options.test()) {
+            for (final Module module : order) {
+                if (!only.isEmpty() && !only.contains(module.name())) {
+                    continue;
+                }
+                final Resolved resolved = resolvedOf.get(module.name());
+                final Compiled compiled = compiledOf.get(module.name());
+                final LockBox box = new LockBox(lock, lockWritten, lockPath);
+                tests.add(runTests(module, project, options, fetcher, repositories(module, project), box, resolved.artifacts(), resolved.files(),
+                        compiled.outcome().jar(), compiled.classpath(), resolved.processors(), warnings));
+                lock = box.lock;
+                lockWritten = box.written;
+            }
+        }
+        return new Outcome(List.copyOf(outcomes), List.copyOf(warnings), lockWritten, List.copyOf(tests), runPaths);
+    }
+
+    /** What pass 1 found for a module: its locked artifacts, their files and its annotation processors. */
+    private record Resolved(List<LockFile.Artifact> artifacts, Map<String, Path> files, List<ClasspathEntry> processors) {
+    }
+
+    /** What compiling a module gave: the outcome and the class path it was compiled with. */
+    private record Compiled(ModuleOutcome outcome, List<ClasspathEntry> classpath) {
+    }
+
+    private Map<String, Compiled> compileAll(final List<Module> order, final Map<String, Resolved> resolvedOf, final Options options,
+                                             final Map<String, Built> built, final Map<String, Map<String, Path>> runtimeOf) {
+        final Map<String, Compiled> result = new LinkedHashMap<>();
+        final int jobs = Math.min(options.effectiveJobs(), order.size());
+        if (jobs <= 1) {
+            for (final Module module : order) {
+                result.put(module.name(), compile(module, resolvedOf.get(module.name()), options, built, runtimeOf));
+            }
+            return result;
+        }
+        final java.util.concurrent.atomic.AtomicBoolean failed = new java.util.concurrent.atomic.AtomicBoolean();
+        final java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(jobs, runnable -> {
+            final Thread thread = new Thread(runnable, "nabu-build");
+            thread.setDaemon(true);
+            return thread;
+        });
+        try {
+            // the order is topological: the futures of the modules that a module depends on are there before it
+            final Map<String, java.util.concurrent.CompletableFuture<Compiled>> futures = new LinkedHashMap<>();
+            for (final Module module : order) {
+                final var dependencies = module.moduleDependencies().stream().map(futures::get)
+                        .toArray(java.util.concurrent.CompletableFuture[]::new);
+                futures.put(module.name(), java.util.concurrent.CompletableFuture.allOf(dependencies).thenApplyAsync(ignored -> {
+                    if (failed.get()) {
+                        throw new java.util.concurrent.CancellationException("another module failed");
+                    }
+                    try {
+                        return compile(module, resolvedOf.get(module.name()), options, built, runtimeOf);
+                    } catch (final RuntimeException | Error e) {
+                        failed.set(true);
+                        throw e;
+                    }
+                }, pool));
+            }
+            Throwable first = null;
+            for (final var entry : futures.entrySet()) {
+                try {
+                    result.put(entry.getKey(), entry.getValue().join());
+                } catch (final java.util.concurrent.CompletionException | java.util.concurrent.CancellationException e) {
+                    final Throwable cause = e instanceof java.util.concurrent.CompletionException && e.getCause() != null ? e.getCause() : e;
+                    // the failure that started it, not the modules that were skipped because of it
+                    if (first == null || (first instanceof java.util.concurrent.CancellationException
+                            && !(cause instanceof java.util.concurrent.CancellationException))) {
+                        first = cause;
+                    }
+                }
+            }
+            if (first != null) {
+                if (first instanceof RuntimeException r) {
+                    throw r;
+                }
+                if (first instanceof Error r) {
+                    throw r;
+                }
+                throw new BuildException(String.valueOf(first.getMessage()), first);
+            }
+            return result;
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    /** Steps 2 and 3 for one module: its class path, then building it or finding that nothing changed. */
+    private Compiled compile(final Module module, final Resolved resolved, final Options options, final Map<String, Built> built,
+                             final Map<String, Map<String, Path>> runtimeOf) {
+        final List<LockFile.Artifact> artifacts = resolved.artifacts();
+        final Map<String, Path> files = resolved.files();
+        final List<ClasspathEntry> processors = resolved.processors();
+
             // 2. the class path: its own dependencies, then the modules it depends on and what those offer
             final Map<String, ClasspathEntry> classpath = new LinkedHashMap<>();
             final Map<String, ClasspathEntry> exports = new LinkedHashMap<>();
@@ -265,7 +388,6 @@ public final class WorkspaceBuilder {
                 writeState(state, fingerprint);
                 outcome = new ModuleOutcome(module.name(), Status.BUILT, result.jar(), result.messages());
             }
-            outcomes.add(outcome);
 
             final List<ClasspathEntry> exported = new ArrayList<>();
             exported.add(new ClasspathEntry("module:" + module.name(), outcome.jar(), sha256(outcome.jar())));
@@ -289,17 +411,8 @@ public final class WorkspaceBuilder {
                 }
             }
             runtimeOf.put(module.name(), run);
-            runPaths.put(module.name(), List.copyOf(run.values()));
 
-            // 4. the tests of the modules that were asked for
-            if (options.test() && (only.isEmpty() || only.contains(module.name()))) {
-                final LockBox box = new LockBox(lock, lockWritten, lockPath);
-                tests.add(runTests(module, project, options, fetcher, repositories, box, artifacts, files, outcome.jar(), classpath.values(), processors, warnings));
-                lock = box.lock;
-                lockWritten = box.written;
-            }
-        }
-        return new Outcome(List.copyOf(outcomes), List.copyOf(warnings), lockWritten, List.copyOf(tests), runPaths);
+        return new Compiled(outcome, List.copyOf(classpath.values()));
     }
 
     private static final class LockBox {

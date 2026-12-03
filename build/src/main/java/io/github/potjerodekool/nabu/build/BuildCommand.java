@@ -37,6 +37,7 @@ public final class BuildCommand {
               --project, -p <file>   the workspace file (default: project.toml in the current directory)
               --offline              use the local repository (~/.nabu/repository) only
               --update               resolve again and write nabu.lock, also for modules that it has
+              -j, --jobs <n>         compile n modules at the same time (default: the number of processors, at most 4)
               --locked               use nabu.lock as it is: fail instead of resolving or writing it (for a build on a server)
               --release <n>          compile for Java n (default: the java.min of the module)
             """;
@@ -68,7 +69,7 @@ public final class BuildCommand {
     }
 
     private record Parsed(String command, List<String> names, Path project, boolean offline, boolean update, boolean locked, Integer release,
-                          List<String> programArguments) {
+                          int jobs, List<String> programArguments) {
     }
 
     int execute(final List<String> args) {
@@ -116,6 +117,7 @@ public final class BuildCommand {
         boolean update = false;
         boolean locked = false;
         Integer release = null;
+        int jobs = 0;
         final List<String> programArguments = new ArrayList<>();
         for (int i = 1; i < args.size(); i++) {
             final String a = args.get(i);
@@ -135,6 +137,19 @@ public final class BuildCommand {
                         throw new IllegalArgumentException(a + " needs a file");
                     }
                     project = workingDirectory.resolve(args.get(i));
+                }
+                case "--jobs", "-j" -> {
+                    if (++i >= args.size()) {
+                        throw new IllegalArgumentException(a + " needs a number");
+                    }
+                    try {
+                        jobs = Integer.parseInt(args.get(i));
+                    } catch (final NumberFormatException e) {
+                        throw new IllegalArgumentException(a + " needs a number, not " + args.get(i));
+                    }
+                    if (jobs < 1) {
+                        throw new IllegalArgumentException(a + " needs a number of 1 or more");
+                    }
                 }
                 case "--release" -> {
                     if (++i >= args.size()) {
@@ -163,7 +178,7 @@ public final class BuildCommand {
         if (locked && update) {
             throw new IllegalArgumentException("--locked and --update cannot be combined");
         }
-        return new Parsed(command, names, project != null ? project : workingDirectory.resolve("project.toml"), offline, update, locked, release, programArguments);
+        return new Parsed(command, names, project != null ? project : workingDirectory.resolve("project.toml"), offline, update, locked, release, jobs, programArguments);
     }
 
     private Path projectFile(final Parsed parsed) {
@@ -179,7 +194,7 @@ public final class BuildCommand {
 
     private int build(final Parsed parsed, final boolean test) {
         final long start = System.nanoTime();
-        final WorkspaceBuilder.Options options = new WorkspaceBuilder.Options(parsed.offline(), parsed.update(), parsed.locked(), parsed.release());
+        final WorkspaceBuilder.Options options = new WorkspaceBuilder.Options(parsed.offline(), parsed.update(), parsed.locked(), parsed.release()).withJobs(parsed.jobs());
         final WorkspaceBuilder.Outcome outcome = builder().build(projectFile(parsed), parsed.names(), test ? options.withTest() : options);
         int built = 0;
         final int width = outcome.modules().stream().mapToInt(m -> m.module().length()).max().orElse(0);
@@ -271,7 +286,7 @@ public final class BuildCommand {
     }
 
     private WorkspaceBuilder.Outcome buildForRun(final Parsed parsed, final Path projectFile, final Module module) {
-        final WorkspaceBuilder.Options options = new WorkspaceBuilder.Options(parsed.offline(), parsed.update(), parsed.locked(), parsed.release());
+        final WorkspaceBuilder.Options options = new WorkspaceBuilder.Options(parsed.offline(), parsed.update(), parsed.locked(), parsed.release()).withJobs(parsed.jobs());
         final WorkspaceBuilder.Outcome outcome = builder().build(projectFile, List.of(module.name()), options);
         outcome.modules().forEach(m -> m.messages().forEach(message -> err.println(module.name() + ": " + message)));
         outcome.warnings().forEach(w -> err.println("warning: " + w));

@@ -259,6 +259,8 @@ public final class ModuleBuilder {
         }
     }
 
+    private static final Object NABU_COMPILER = new Object();
+
     private static void compileNabu(final Module module, final List<Path> sourceRoots, final List<Path> classpath, final Path classes,
                                     final int release, final List<String> messages, final boolean withJava) {
         final List<String> errors = new ArrayList<>();
@@ -284,7 +286,10 @@ public final class ModuleBuilder {
                 .build();
         final int code;
         try {
-            code = compiler.compile(options);
+            // the Nabu compiler is not known to be safe to run twice at the same time (javac is): one module at a time
+            synchronized (NABU_COMPILER) {
+                code = compiler.compile(options);
+            }
         } catch (final RuntimeException e) {
             throw new BuildException(module.name() + ": the Nabu compiler failed: " + e.getMessage(), e);
         }

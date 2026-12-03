@@ -35,6 +35,9 @@ public interface Module {
      */
     List<? extends Dependency> annotationProcessors();
 
+    /** What {@code nabu native} needs besides the class path ({@code [native]}). */
+    NativeSettings nativeSettings();
+
     /** The dependencies on artifacts of a repository. */
     List<? extends Dependency> dependencies();
 

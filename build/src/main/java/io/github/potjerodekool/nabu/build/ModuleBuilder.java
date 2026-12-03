@@ -198,6 +198,17 @@ public final class ModuleBuilder {
         }
     }
 
+    /** Compiles Java sources that something generated (Spring AOT) with {@code javac}, with no annotation processing, into {@code classes}. */
+    static void compileGenerated(final Module module, final List<Path> sources, final List<Path> classpath, final Path classes, final int release,
+                                 final List<String> messages) {
+        try {
+            Files.createDirectories(classes);
+        } catch (final IOException e) {
+            throw new BuildException(module.name() + ": cannot create " + classes + ": " + e.getMessage(), e);
+        }
+        compileJava(module, sources, classpath, List.of(), classes, release, messages);
+    }
+
     private static void compileJava(final Module module, final List<Path> sources, final List<Path> classpath, final List<Path> processorPath,
                                     final Path classes, final int release, final List<String> messages) {
         final JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();

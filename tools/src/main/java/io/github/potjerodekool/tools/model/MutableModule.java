@@ -14,6 +14,7 @@ public class MutableModule implements Module {
     private List<String> sources;
     private List<String> resources;
     private List<? extends Dependency> annotationProcessors;
+    private NativeSettings nativeSettings;
     private List<String> testSources;
     private List<String> testResources;
     private List<String> moduleDependencies;
@@ -100,6 +101,15 @@ public class MutableModule implements Module {
 
     public void resources(final List<String> resources) {
         this.resources = resources;
+    }
+
+    @Override
+    public NativeSettings nativeSettings() {
+        return nativeSettings != null ? nativeSettings : NativeSettings.NONE;
+    }
+
+    public void nativeSettings(final NativeSettings nativeSettings) {
+        this.nativeSettings = nativeSettings;
     }
 
     @Override

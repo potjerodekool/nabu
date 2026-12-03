@@ -210,7 +210,7 @@ publishing to a repository, a daemon to keep the compiler warm between builds.
   depend on), and for each module: dependencies from the lock or resolved, class path, build or skip.
 - **Class path of a module**: its own dependencies of scope compile and provided; for every module it depends on that module's jar, then what that
   module offers (its own compile dependencies and what its modules offer): as in Maven, a compile dependency of `core` is on the class path of the
-  module that depends on `core`. The first entry for an artifact wins. Dependencies of scope `test` are not resolved yet (and so not in the lock).
+  module that depends on `core`. The first entry for an artifact wins. Dependencies of scope `test` are resolved as Maven does (decision of the user, 2026-12-03) and are in the lock; only compile, runtime and provided jars go on the class path.
 - **`nabu.lock`**: plain lines (`format 1`, `module`, `declared <hash>`, `artifact g:a:v[:classifier][@ext] scope sha256`), in class path order,
   next to project.toml. Without an entry for a module the module is resolved and the lock written (also when its compile fails afterwards);
   with one, no pom is read: the locked jars are fetched (cache or repository) and each hash is checked. `declared` is a hash of the module's
@@ -251,8 +251,7 @@ publishing to a repository, a daemon to keep the compiler warm between builds.
 - Two mistakes of mine on the way, kept here because they cost time: Maven's property is `-DincludeScope`, not `-Dmdep.includeScope` (the first list had 121 jars, 30 of them
   test libraries), and the petstore pom has a **test** dependency (`spring-boot-starter-webmvc-test`) that takes part in Maven's mediation: `spring-boot-starter-test` has
   spring-core as a direct child, which is nearer than any path in the main dependencies, so Maven puts spring-core, commons-logging, byte-buddy and the two jakarta jars at the end of
-  the class path, in the test branch. Nabu resolves without test dependencies on purpose (what you test with must not change what you ship), so the expected list is made from the petstore's
-  dependencies without the test one; with it only the position of those five jars differs.
+  the class path, in the test branch. First Nabu left test dependencies out on purpose; the user chose Maven's behaviour (2026-12-03), so the test dependency is now resolved and the expected list is the full Maven output: the same 91 jars, in the same order, with those five at the end.
 - **tools**: `DogfoodTest` (step 5) is the other half of this step: Nabu builds `tools` from Maven Central's night-config and the jar has the classes of Maven's jar.
 - **Not possible**: building petstore-demo itself with Nabu: it mixes `.nabu` and `.java` sources (one language per module for now), runs Spring AOT first, and needs annotation processing for nothing but
   it compiles generated sources. That is the next real target after mixing languages and processors.

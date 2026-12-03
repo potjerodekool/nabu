@@ -149,7 +149,6 @@ public final class WorkspaceBuilder {
                             + " would resolve and write the lock, which --locked does not allow");
                 }
                 final List<DependencyResolver.Root> roots = module.dependencies().stream()
-                        .filter(d -> !"test".equals(d.scope()))
                         .map(d -> new DependencyResolver.Root(d.groupId(), d.artifactId(), d.version(), d.scope()))
                         .toList();
                 final DependencyResolver.Resolution resolution;
@@ -254,7 +253,6 @@ public final class WorkspaceBuilder {
         final List<ModuleDependencies> result = new ArrayList<>();
         for (final Module module : modules) {
             final List<DependencyResolver.Root> roots = module.dependencies().stream()
-                    .filter(d -> !"test".equals(d.scope()))
                     .map(d -> new DependencyResolver.Root(d.groupId(), d.artifactId(), d.version(), d.scope()))
                     .toList();
             try {
@@ -332,7 +330,7 @@ public final class WorkspaceBuilder {
         management.dependencies().entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
                 .forEach(e -> sb.append("manage ").append(e.getKey()).append(' ').append(e.getValue().version()).append(' ')
                         .append(e.getValue().scope()).append('\n'));
-        module.dependencies().stream().filter(d -> !"test".equals(d.scope()))
+        module.dependencies()
                 .forEach(d -> sb.append("dependency ").append(d.groupId()).append(':').append(d.artifactId()).append(':').append(d.version())
                         .append(':').append(d.scope()).append('\n'));
         repositories.forEach(r -> sb.append("repository ").append(r.name()).append(' ').append(r.url()).append('\n'));

@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * The dependencies of petstore-demo (Spring Boot 4.1, JPA with Hibernate, springdoc, H2: 121 jars on the class path) resolved by Nabu must be
  * the ones that Maven puts on the class path, in the same order. {@code src/test/resources/petstore/maven-classpath.txt} is the output of
- * {@code mvn dependency:build-classpath -Dmdep.includeScope=runtime} in petstore-demo, as group:artifact:version; the versions are pinned
+ * {@code mvn dependency:build-classpath -DincludeScope=runtime} in petstore-demo, as group:artifact:version; the versions are pinned
  * (the Spring Boot BOM 4.1.0), so the answer does not change. Needs the network: {@code -Dnabu.network.tests=true}.
  */
 @EnabledIfSystemProperty(named = "nabu.network.tests", matches = "true")

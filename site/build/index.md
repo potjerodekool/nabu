@@ -86,7 +86,7 @@ A key that Nabu does not know, or a value of the wrong type, is an error that na
 - `"group:artifact"` with a `version` and an optional `scope` (`compile` is the default; `runtime`, `provided` and `test`). Without a `version` the [dependency management](#dependency-management) gives one.
 - The version is one version, or a range: `">=2.15.0, <3.0.0"` (all constraints must hold; `>=`, `>`, `<=`, `<`, `=`), or the notation of Maven (`[1.0,2.0)`, `(,1.0],[1.2,)`). A range takes the highest release that fits. Alpha, beta, milestone, rc and snapshot versions are chosen only when a bound of the range is one itself.
 - `"module:<name>"` is another module of the workspace. It is built first, its jar is on the class path, and so is what it needs in `compile` scope.
-- Dependencies of scope `test` are read but not resolved yet.
+- Dependencies of scope `test` are resolved too, and taking part in choosing versions and order as in Maven, but they are not on the class path of the module (and they are in `nabu.lock`).
 
 ### Dependency management
 
@@ -109,7 +109,7 @@ import = ["org.springframework.boot:spring-boot-dependencies:4.1.0"]
 
 What a dependency needs is resolved as Maven does it: the `.pom` files are read (parents, properties, `dependencyManagement`, BOM imports), the version of the path nearest to the module wins and at the same distance the one declared first, `optional` dependencies and exclusions are respected, and a scope is the widest in which an artifact is needed. This is checked against Maven: for the dependencies of the petstore demo (Spring Boot 4.1 with JPA and Hibernate, springdoc and H2, through the BOM above) Nabu resolves the same 91 jars, in the same order, as `mvn dependency:build-classpath`, and the same holds for a set of other real dependencies (guava, jackson-databind, spring-webmvc, hibernate-core, httpclient5).
 
-One difference with Maven is on purpose. Maven lets the `test` dependencies of a project take part in choosing the version of an artifact, so a test dependency that is nearer can pull a `compile` jar to another version, or to another place on the class path. Nabu does not resolve `test` dependencies for the class path of the module, so what you test with cannot change what you ship.
+As in Maven, the `test` dependencies of a module take part in choosing the version of an artifact: a test dependency that is nearer can pull a jar to another version or to another place on the class path. The jars of the `test` scope themselves are not on the class path of the module.
 
 There is no repository unless you name one: a project with dependencies needs
 
@@ -173,6 +173,6 @@ The jar has the same bytes every time for the same input: the manifest holds not
 - A module has Java sources or Nabu sources, not both.
 - Annotation processors are not run (`-proc:none`): a module that needs Lombok or MapStruct does not build yet.
 - `module-info.java` is refused.
-- `nabu test`, `nabu run` and publishing are not there. Dependencies of scope `test` are not resolved.
+- `nabu test`, `nabu run` and publishing are not there. Dependencies of scope `test` are resolved, but nothing uses them yet.
 - Profiles in poms are not used (a warning says so), and snapshots and relocations are not supported.
 - Modules that do not depend on each other are built one after the other, and files are downloaded one at a time.

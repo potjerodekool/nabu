@@ -69,13 +69,16 @@ class ConstructorHandlersTest extends AbstractCompilerTest {
     }
 
     @Test
-    void requiredArgsConstructorSkipsWithoutFinalFields() {
+    void requiredArgsConstructorWithoutFinalFieldsHasNoParameters() {
+        // the class has a constructor of its own then: the default constructor of the compiler is taken away for it
         final var handler = new RequiredArgsConstructorHandler(getCompilerContext());
         final var clazz = clazz(field("id"));
 
         handler.handle(clazz);
 
-        assertTrue(ElementFilter.constructorsIn(clazz.getEnclosedElements()).isEmpty());
+        final var constructors = ElementFilter.constructorsIn(clazz.getEnclosedElements());
+        assertEquals(1, constructors.size());
+        assertTrue(constructors.getFirst().getParameters().isEmpty());
     }
 
     @Test

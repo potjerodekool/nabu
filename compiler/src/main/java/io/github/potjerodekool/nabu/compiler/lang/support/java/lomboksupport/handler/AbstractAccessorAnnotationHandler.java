@@ -3,11 +3,10 @@ package io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.ha
 import io.github.potjerodekool.nabu.compiler.ast.symbol.impl.ClassSymbol;
 import io.github.potjerodekool.nabu.compiler.ast.symbol.impl.VariableSymbol;
 import io.github.potjerodekool.nabu.lang.Flags;
-import io.github.potjerodekool.nabu.lang.model.element.ClassAttribute;
+import io.github.potjerodekool.nabu.lang.model.element.EnumAttribute;
 import io.github.potjerodekool.nabu.lang.model.element.ElementFilter;
 import io.github.potjerodekool.nabu.lang.model.element.ExecutableElement;
 import io.github.potjerodekool.nabu.lang.model.element.VariableElement;
-import io.github.potjerodekool.nabu.type.DeclaredType;
 import io.github.potjerodekool.nabu.type.TypeMirror;
 
 import java.util.Map;
@@ -19,6 +18,7 @@ public abstract class AbstractAccessorAnnotationHandler extends AbstractAnnotati
     public void handle(final ClassSymbol classSymbol) {
         final var fields = ElementFilter.fieldsIn(classSymbol.getEnclosedElements()).stream()
                 .filter(field -> !field.hasFlag(Flags.STATIC))
+                .filter(this::appliesTo)
                 .toList();
 
         fields.forEach(field -> {
@@ -38,6 +38,11 @@ public abstract class AbstractAccessorAnnotationHandler extends AbstractAnnotati
             final var accessLevel = accessLevel(field, classSymbol);
             addAccessorMethod(field, accessLevel, classSymbol);
         }
+    }
+
+    /** Whether the accessor is made for this (non-static) field. */
+    protected boolean appliesTo(final VariableElement field) {
+        return true;
     }
 
     protected abstract Optional<ExecutableElement> findAccessorMethod(final String fieldName,
@@ -70,7 +75,8 @@ public abstract class AbstractAccessorAnnotationHandler extends AbstractAnnotati
         }
 
         if (annotationOptional.isEmpty()) {
-            return 0L;
+            // not on the field or the class: the accessors of @Data are public
+            return Flags.PUBLIC;
         }
 
         final var annotation = annotationOptional.get();
@@ -81,9 +87,11 @@ public abstract class AbstractAccessorAnnotationHandler extends AbstractAnnotati
                 .findFirst();
 
         if (valueOptional.isPresent()) {
-            final var value = (ClassAttribute) valueOptional.get();
-            final var type = (DeclaredType) value.getValue();
-            final var accessLevelName = type.asElement().getSimpleName();
+            // AccessLevel is an enum: the value of the annotation is the enum constant
+            final var attribute = valueOptional.get();
+            final var accessLevelName = attribute instanceof EnumAttribute enumAttribute
+                    ? enumAttribute.getValue().getSimpleName()
+                    : "PUBLIC";
 
             return switch (accessLevelName) {
                 case "PROTECTED" -> Flags.PROTECTED;

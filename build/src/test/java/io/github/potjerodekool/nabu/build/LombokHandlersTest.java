@@ -1,0 +1,161 @@
+package io.github.potjerodekool.nabu.build;
+
+import io.github.potjerodekool.nabu.build.resolve.Transport;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import javax.tools.ToolProvider;
+import java.lang.reflect.Modifier;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.jar.Attributes;
+import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
+import java.util.zip.ZipEntry;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * The Lombok handlers of the Nabu compiler (Getter, Setter, Data, the constructors) give the class real members: the
+ * class file has them, not only the type checker. The Lombok that is used here is a jar with the annotation types and the
+ * {@code Automatic-Module-Name: lombok} that the compiler looks for (the real Lombok is an annotation processor on javac).
+ * A module with a Nabu source is compiled by the Nabu compiler, also its Java sources.
+ */
+class LombokHandlersTest {
+
+    @TempDir
+    Path dir;
+
+    private Path ws;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        final Path repo = Files.createDirectories(dir.resolve("repo"));
+        ws = Files.createDirectories(dir.resolve("ws"));
+
+        // the annotation types of Lombok
+        final Path source = Files.createDirectories(dir.resolve("lombok-src/lombok"));
+        Files.writeString(source.resolve("AccessLevel.java"), "package lombok; public enum AccessLevel { PUBLIC, PROTECTED, PACKAGE, PRIVATE }\n");
+        for (final String name : List.of("Setter", "Data", "NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
+            Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " {}\n");
+        }
+        Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; }\n");
+        final Path classes = Files.createDirectories(dir.resolve("lombok-classes"));
+        final var files = Files.list(source).map(Path::toString).toList();
+        final var args = new java.util.ArrayList<String>(List.of("-d", classes.toString()));
+        args.addAll(files);
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, args.toArray(new String[0])));
+
+        final Path artifact = Files.createDirectories(repo.resolve("lombok/lombok/1"));
+        final Manifest manifest = new Manifest();
+        manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        manifest.getMainAttributes().putValue("Automatic-Module-Name", "lombok");
+        try (JarOutputStream jar = new JarOutputStream(Files.newOutputStream(artifact.resolve("lombok-1.jar")), manifest)) {
+            for (final Path file : Files.walk(classes).filter(Files::isRegularFile).toList()) {
+                jar.putNextEntry(new ZipEntry(classes.relativize(file).toString().replace('\\', '/')));
+                jar.write(Files.readAllBytes(file));
+                jar.closeEntry();
+            }
+        }
+        Files.writeString(artifact.resolve("lombok-1.pom"), "<project><groupId>lombok</groupId><artifactId>lombok</artifactId><version>1</version></project>");
+        for (final String name : List.of("lombok-1.jar", "lombok-1.pom")) {
+            Files.writeString(artifact.resolve(name + ".sha256"), HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(artifact.resolve(name)))));
+        }
+
+        Files.writeString(ws.resolve("project.toml"), "[workspace]\nmembers = [\"app\"]\n\n[java]\nmin = 21\n\n[repositories]\nlocal = \"" + repo.toUri() + "\"\n");
+    }
+
+    private void java(final String name, final String code) throws Exception {
+        final Path file = ws.resolve("app/src/main/java/app").resolve(name + ".java");
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "package app;\nimport lombok.*;\nimport java.util.*;\n" + code + "\n");
+    }
+
+    private URLClassLoader build() throws Exception {
+        Files.createDirectories(ws.resolve("app/src/main/nabu/app"));
+        Files.writeString(ws.resolve("app/src/main/nabu/app/Marker.nabu"), "package app;\n\npublic class Marker {\n}\n");
+        Files.writeString(ws.resolve("app/module.toml"), "[module]\nname = \"app\"\nversion = \"1\"\n\n[dependencies]\n\"lombok:lombok\" = { version = \"1\" }\n");
+        final var outcome = new WorkspaceBuilder(dir.resolve("cache"), new Transport.Default())
+                .build(ws.resolve("project.toml"), List.of(), WorkspaceBuilder.Options.defaults());
+        return new URLClassLoader(new URL[]{outcome.modules().get(0).jar().toUri().toURL()});
+    }
+
+    @Test
+    void getterAndSetterAreInTheClass() throws Exception {
+        java("Dog", "@Getter @Setter public class Dog { private String name; private boolean good; private final int legs = 4; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> dog = loader.loadClass("app.Dog");
+            final Object d = dog.getConstructor().newInstance();
+            dog.getMethod("setName", String.class).invoke(d, "Rex");
+            dog.getMethod("setGood", boolean.class).invoke(d, true);
+            assertEquals("Rex", dog.getMethod("getName").invoke(d));
+            assertEquals(true, dog.getMethod("isGood").invoke(d));
+            assertEquals(4, dog.getMethod("getLegs").invoke(d));
+            assertThrows(NoSuchMethodException.class, () -> dog.getMethod("setLegs", int.class), "no setter for a final field");
+        }
+    }
+
+    @Test
+    void dataHasAccessorsAndAConstructorForTheFinalFields() throws Exception {
+        java("Cat", "@Data public class Cat { private final String id; private String name; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> cat = loader.loadClass("app.Cat");
+            assertEquals(1, cat.getDeclaredConstructors().length);
+            final Object c = cat.getConstructor(String.class).newInstance("c1");
+            cat.getMethod("setName", String.class).invoke(c, "Tom");
+            assertEquals("c1", cat.getMethod("getId").invoke(c));
+            assertEquals("Tom", cat.getMethod("getName").invoke(c));
+            assertThrows(NoSuchMethodException.class, () -> cat.getMethod("setId", String.class));
+        }
+    }
+
+    @Test
+    void allArgsConstructorTakesAllFieldsAndTheClassHasNoOtherConstructor() throws Exception {
+        java("Bird", "@AllArgsConstructor @Getter public class Bird { private String name; private int wings; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> bird = loader.loadClass("app.Bird");
+            assertEquals(1, bird.getDeclaredConstructors().length, "the default constructor of the compiler is gone");
+            final Object b = bird.getConstructor(String.class, int.class).newInstance("Tweety", 2);
+            assertEquals("Tweety", bird.getMethod("getName").invoke(b));
+            assertEquals(2, bird.getMethod("getWings").invoke(b));
+        }
+    }
+
+    @Test
+    void requiredArgsConstructorSkipsFieldsWithAnInitializerAndRunsTheInitializers() throws Exception {
+        java("Fish", "@RequiredArgsConstructor @Getter public class Fish { private final String name; private final int fins = 2; private List<String> tags = new ArrayList<>(); private int size = 5; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> fish = loader.loadClass("app.Fish");
+            final Object f = fish.getConstructor(String.class).newInstance("Nemo");
+            assertEquals("Nemo", fish.getMethod("getName").invoke(f));
+            assertEquals(2, fish.getMethod("getFins").invoke(f));
+            assertEquals(5, fish.getMethod("getSize").invoke(f));
+            assertEquals(List.of(), fish.getMethod("getTags").invoke(f), "the initializer of a field ran");
+        }
+    }
+
+    @Test
+    void noArgsConstructorAndAnAccessLevel() throws Exception {
+        java("Ant", "@NoArgsConstructor @Getter(AccessLevel.PROTECTED) public class Ant { private String colony = \"c\"; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> ant = loader.loadClass("app.Ant");
+            assertNotNull(ant.getConstructor().newInstance());
+            assertTrue(Modifier.isProtected(ant.getDeclaredMethod("getColony").getModifiers()));
+        }
+    }
+
+    @Test
+    void aGetterThatTheClassHasItselfIsNotReplaced() throws Exception {
+        java("Owl", "@Getter public class Owl { private String name = \"n\"; public String getName() { return \"mine\"; } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> owl = loader.loadClass("app.Owl");
+            assertEquals("mine", owl.getMethod("getName").invoke(owl.getConstructor().newInstance()));
+        }
+    }
+}

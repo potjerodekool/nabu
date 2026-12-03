@@ -79,6 +79,13 @@ class LombokTest extends AbstractCompilerTest {
                 .simpleName("PACKAGE")
                 .build();
 
+        final var packageConstant = getCompilerContext().getElementBuilders()
+                .variableElementBuilder()
+                .kind(ElementKind.ENUM_CONSTANT)
+                .simpleName("PACKAGE")
+                .type(packageAccess.asType())
+                .build();
+
         final var clazz = createClass(
                 builder -> {
                     builder
@@ -89,7 +96,7 @@ class LombokTest extends AbstractCompilerTest {
                     builder.annotations(
                             createAnnotation("lombok.Getter"),
                             createAnnotation("lombok.Setter",
-                                    Map.of(createMethod("value"), new CClassAttribute(packageAccess.asType()))
+                                    Map.of(createMethod("value"), new CEnumAttribute((io.github.potjerodekool.nabu.type.DeclaredType) packageAccess.asType(), packageConstant))
                             )
                     );
                 }

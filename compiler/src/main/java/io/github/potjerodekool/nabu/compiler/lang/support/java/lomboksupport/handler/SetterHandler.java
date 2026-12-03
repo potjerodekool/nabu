@@ -47,26 +47,12 @@ public class SetterHandler extends AbstractAccessorAnnotationHandler {
     }
 
     @Override
+    protected boolean appliesTo(final VariableElement field) {
+        return !field.isFinal();
+    }
+
+    @Override
     protected void addAccessorMethod(final VariableElement field, final long accessLevel, final ClassSymbol classDeclaration) {
-        final var parameterBuilder = compilerContext.getElementBuilders().variableElementBuilder();
-        final var parameter = parameterBuilder.kind(ElementKind.PARAMETER)
-                .simpleName(field.getSimpleName())
-                .type(field.asType())
-                .build();
-
-
-        final var executableElementBuilder = compilerContext.getElementBuilders().executableElementBuilder();
-
-        final var setterName = createSetterName(field.getSimpleName());
-
-        final var setter = (Symbol) executableElementBuilder
-                .returnType(types.getNoType(TypeKind.VOID))
-                .simpleName(setterName)
-                .kind(ElementKind.METHOD)
-                .flags(accessLevel)
-                .parameter(parameter)
-                .build();
-
-        classDeclaration.addEnclosedElement(setter);
+        LombokAccessUtils.addSetterMethod(field, accessLevel, classDeclaration, compilerContext);
     }
 }

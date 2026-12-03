@@ -1,6 +1,9 @@
 package io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport;
 
 import io.github.potjerodekool.nabu.compiler.ast.symbol.impl.ClassSymbol;
+import io.github.potjerodekool.nabu.compiler.ast.symbol.impl.Symbol;
+import io.github.potjerodekool.nabu.lang.model.element.ElementFilter;
+import io.github.potjerodekool.nabu.tree.element.impl.CClassDeclaration;
 import io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.handler.*;
 import io.github.potjerodekool.nabu.tools.CompilerContext;
 import io.github.potjerodekool.nabu.tools.FileObject;
@@ -92,8 +95,54 @@ public class Lombok {
 
     private void acceptTree(final Tree tree) {
         if (Objects.requireNonNull(tree) instanceof ClassDeclaration classDeclaration) {
+            prepareClass(classDeclaration);
             processClass((ClassSymbol) classDeclaration.getClassSymbol());
             TreeFilter.fieldsIn(classDeclaration.getEnclosedElements()).forEach(this::acceptTree);
+        }
+    }
+
+    private static final Set<String> CONSTRUCTOR_ANNOTATIONS = Set.of(
+            "lombok.NoArgsConstructor", "lombok.RequiredArgsConstructor", "lombok.AllArgsConstructor");
+
+    /**
+     * Before the handlers run: notes which final fields have an initializer (a constructor does not take them), and
+     * takes away the default constructor that the compiler made when the class has none, if Lombok makes the
+     * constructor of the class: a class with a constructor has no default one.
+     */
+    private void prepareClass(final ClassDeclaration classDeclaration) {
+        final var classSymbol = (ClassSymbol) classDeclaration.getClassSymbol();
+        final var initialized = new HashSet<String>();
+        TreeFilter.fieldsIn(classDeclaration.getEnclosedElements()).forEach(field -> {
+            if (field.getValue() != null && field.hasFlag(io.github.potjerodekool.nabu.lang.Flags.FINAL)) {
+                initialized.add(field.getName().getName());
+            }
+        });
+        LombokMembers.of(context).setInitializedFinals(classSymbol, initialized);
+
+        final var names = classSymbol.getAnnotationMirrors().stream()
+                .map(annotation -> annotation.getAnnotationType().asTypeElement().getQualifiedName())
+                .toList();
+        final var makesConstructor = names.stream().anyMatch(CONSTRUCTOR_ANNOTATIONS::contains)
+                || (names.contains("lombok.Data") && ElementFilter.fieldsIn(classSymbol.getEnclosedElements()).stream()
+                .anyMatch(field -> field.isFinal()
+                        && !field.hasFlag(io.github.potjerodekool.nabu.lang.Flags.STATIC)
+                        && !initialized.contains(field.getSimpleName())));
+        if (!makesConstructor) {
+            return;
+        }
+
+        final var constructors = TreeFilter.constructorsIn(classDeclaration.getEnclosedElements());
+        // the default constructor of the compiler has no position in the source
+        final var implicit = constructors.stream()
+                .filter(constructor -> constructor.getLineNumber() < 0 && constructor.getParameters().isEmpty())
+                .toList();
+        if (implicit.size() == constructors.size() && classDeclaration instanceof CClassDeclaration declaration) {
+            declaration.removeEnclosedElements(implicit);
+            implicit.forEach(constructor -> {
+                if (constructor.getMethodSymbol() instanceof Symbol symbol) {
+                    classSymbol.removeEnclosedElement(symbol);
+                }
+            });
         }
     }
 

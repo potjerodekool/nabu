@@ -32,4 +32,18 @@ The driver (`NabuCompiler.runAnnotationProcessors`) follows this flow:
 
 ## Lombok-style handlers
 
-Built-in handlers implement `Getter`, `Setter`, `Data`, and `Constructors` automation, demonstrating how the compiler can integrate with code-generating processors.
+The real Lombok is a javac plugin and does not run in the Nabu compiler. Instead the compiler has handlers of its own for some Lombok annotations. They are on when a jar with `Automatic-Module-Name: lombok` is on the class path, and apply to Java sources (`.java`) that the Nabu compiler compiles (a module with Nabu sources; a module with only Java sources is compiled by `javac`, where the real Lombok can be named in `[annotation-processors]`).
+
+| Annotation | What the class gets |
+|---|---|
+| `@Getter` | a getter for each field (`isX` for a `boolean`), with the access level of `@Getter(AccessLevel.…)` |
+| `@Setter` | a setter for each field that is not `final` |
+| `@Data` | getters, setters, and a constructor for the final fields without an initializer (unless the class has a constructor) |
+| `@NoArgsConstructor` | a constructor without parameters |
+| `@RequiredArgsConstructor` | a constructor for the final fields without an initializer |
+| `@AllArgsConstructor` | a constructor for all fields (final fields with an initializer excepted) |
+
+The members are in the class file: the handlers make them known to the type checker, and the lowering phase (`LombokCodeGenerator`) gives them their bodies (`return this.f;`, `this.f = p;`, and `super();` with the initializers of the fields and the assignments). A class with one of the constructor annotations has no default constructor of the compiler. A method that the class has itself is not replaced.
+
+Not there yet: `@Value`, `@Builder`, `@With`, `@ToString`, `@EqualsAndHashCode`, `@NonNull`, `@Accessors`, `@Log` and the other loggers, `@UtilityClass`, `@SneakyThrows`, annotations on a field (`@Getter` on one field), and the `{ ... }` instance initializer blocks of a class with a generated constructor. For these the `[annotation-processors]` of a module with only Java sources can run the real Lombok.
+

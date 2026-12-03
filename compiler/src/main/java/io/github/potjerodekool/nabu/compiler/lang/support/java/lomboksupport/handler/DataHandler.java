@@ -34,7 +34,7 @@ public class DataHandler extends AbstractAnnotationHandler {
 
         fields.forEach(field -> {
             if (LombokAccessUtils.findMethod(
-                    LombokAccessUtils.createGetterName(field.getSimpleName()),
+                    LombokAccessUtils.createGetterName(field.getSimpleName(), field.asType()),
                     field.asType(),
                     Collections.emptyList(),
                     classSymbol,
@@ -48,7 +48,7 @@ public class DataHandler extends AbstractAnnotationHandler {
                 );
             }
 
-            if (LombokAccessUtils.findMethod(
+            if (!field.isFinal() && LombokAccessUtils.findMethod(
                     LombokAccessUtils.createSetterName(field.getSimpleName()),
                     voidType,
                     List.of(field.asType()),
@@ -63,6 +63,15 @@ public class DataHandler extends AbstractAnnotationHandler {
                 );
             }
         });
+
+        // @Data includes @RequiredArgsConstructor, unless the class has a constructor of its own
+        if (ElementFilter.constructorsIn(classSymbol.getEnclosedElements()).isEmpty()) {
+            LombokAccessUtils.addConstructor(
+                    LombokAccessUtils.instanceFields(classSymbol, true, compilerContext),
+                    classSymbol,
+                    compilerContext
+            );
+        }
 
         //this.handlers.forEach(handler -> handler.handle(classSymbol));
     }

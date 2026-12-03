@@ -211,6 +211,9 @@ class BuildCommandTest {
         assertTrue(err().startsWith("nabu: unknown option: --bogus"), err());
         assertEquals(2, run("build", "--release", "x"));
         assertEquals(2, run("build", "--release"));
+        assertEquals(2, run("build", "--jobs", "x"));
+        assertEquals(2, run("build", "-j", "0"));
+        assertEquals(2, run("build", "-j"));
         assertEquals(2, run("build", "--locked", "--update"));
         assertEquals(2, run("clean", "ws.core"));
         assertEquals(2, run("deps", "a", "b"));

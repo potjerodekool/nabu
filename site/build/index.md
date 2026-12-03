@@ -156,7 +156,10 @@ nabu check [options]               read the project files and report what is wro
 | `--offline` | use the local repository (`~/.nabu/repository`) only |
 | `--update` | resolve again and write `nabu.lock`, also for modules that it has |
 | `--locked` | use `nabu.lock` as it is; fail instead of resolving or writing it |
+| `-j`, `--jobs <n>` | compile *n* modules at the same time: modules that do not depend on each other. Default: the number of processors, at most 4. `-j 1` builds one by one |
 | `--release <n>` | compile for Java *n* instead of the `min` of the module |
+
+Dependencies are resolved one module at a time (resolving writes `nabu.lock`); compiling is done in parallel for modules that do not depend on each other. Nabu sources are compiled one module at a time, the Java compiler runs at the same time. Tests (`nabu test`) run after all modules are built, one module at a time. Measured with a synthetic workspace of six independent modules of 800 classes each and an app that depends on them: from a clean `target`, `-j 1` took 37 s and `-j 4` took 17 s (the first `-j 1` run was 60 s, with a cold disk cache); the result is the same, a build that is up to date takes 1.3 s either way.
 
 ### nabu run
 

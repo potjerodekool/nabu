@@ -198,6 +198,12 @@ A module is compiled by the compiler of the JDK that runs the build (`javac`) fo
 
 The jar has the same bytes every time for the same input: the manifest holds nothing that changes, the entries are in alphabetical order and have one time. A module is not built again when its `module.toml`, sources, resources and class path (with the hashes of the jars) and the Java release are what they were at the last build. Since the jar of a module does not change when its classes do not, a change that gives the same classes (a comment) does not build the modules that depend on it either.
 
+## A real project: the petstore demo
+
+`petstore-demo` in this repository has a `project.toml` and a `module.toml` next to its `pom.xml`, and `nabu build` builds it as Maven does: the Nabu sources of `src/main/nabu` and the generated Java API of `src/generated/java` in one module (`[sources] main`), against the 91 jars of Spring Boot 4.1, JPA, springdoc and H2. A build from scratch takes about six seconds once the jars are in `~/.nabu/repository`. The jar starts with the same dependencies as the Maven build (Tomcat on port 8080, all endpoints answer) and `nabu test` runs its 12 tests, which pass.
+
+Not part of the Nabu build (use the `pom.xml` for these): generating the API from `openapi.json` and the Spring AOT step of the native image.
+
 ## What is not there yet
 
 - A module with only Java sources is compiled by `javac`. A module with Nabu sources, or with both, is compiled by the Nabu compiler, which then compiles the Java sources too (as the petstore demo does), so Java and Nabu can use each other. The Nabu compiler checks Java less than `javac` does: a type error in Java may show up as `Invalid bytecode generated` instead of a message with a line.

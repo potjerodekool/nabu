@@ -27,6 +27,7 @@ public final class BuildCommand {
             Usage:
               nabu build [module...] [options]   build the modules of the workspace (all, or those named and what they need)
               nabu test [module...] [options]    build the modules, then compile and run their tests (JUnit Platform; all modules, or those named)
+              nabu run [module] [options] [-- args]   build the module, then run its main class (module.main) with the class path of its jar and dependencies
               nabu clean [options]               remove target/nabu of every module (not nabu.lock)
               nabu deps [module] [options]       show the dependencies a module resolves to, as a tree
               nabu check [options]               read project.toml and the module.toml files and report what is wrong, without building
@@ -59,7 +60,8 @@ public final class BuildCommand {
                 .execute(args);
     }
 
-    private record Parsed(String command, List<String> names, Path project, boolean offline, boolean update, boolean locked, Integer release) {
+    private record Parsed(String command, List<String> names, Path project, boolean offline, boolean update, boolean locked, Integer release,
+                          List<String> programArguments) {
     }
 
     int execute(final List<String> args) {
@@ -80,6 +82,7 @@ public final class BuildCommand {
             return switch (parsed.command()) {
                 case "build" -> build(parsed, false);
                 case "test" -> build(parsed, true);
+                case "run" -> run(parsed);
                 case "clean" -> clean(parsed);
                 case "deps" -> deps(parsed);
                 case "check" -> check(parsed);
@@ -96,7 +99,7 @@ public final class BuildCommand {
             return null;
         }
         final String command = args.get(0);
-        if (!List.of("build", "test", "clean", "deps", "check").contains(command)) {
+        if (!List.of("build", "test", "run", "clean", "deps", "check").contains(command)) {
             throw new IllegalArgumentException("unknown command: " + command);
         }
         final List<String> names = new ArrayList<>();
@@ -105,8 +108,13 @@ public final class BuildCommand {
         boolean update = false;
         boolean locked = false;
         Integer release = null;
+        final List<String> programArguments = new ArrayList<>();
         for (int i = 1; i < args.size(); i++) {
             final String a = args.get(i);
+            if (a.equals("--") && command.equals("run")) {
+                programArguments.addAll(args.subList(i + 1, args.size()));
+                break;
+            }
             switch (a) {
                 case "-h", "--help" -> {
                     return null;
@@ -138,16 +146,16 @@ public final class BuildCommand {
                 }
             }
         }
-        if (!command.equals("build") && !command.equals("test") && !command.equals("deps") && !names.isEmpty()) {
+        if (!command.equals("build") && !command.equals("test") && !command.equals("run") && !command.equals("deps") && !names.isEmpty()) {
             throw new IllegalArgumentException(command + " takes no module names (" + names + ")");
         }
-        if (command.equals("deps") && names.size() > 1) {
-            throw new IllegalArgumentException("deps takes one module name at most");
+        if ((command.equals("deps") || command.equals("run")) && names.size() > 1) {
+            throw new IllegalArgumentException(command + " takes one module name at most");
         }
         if (locked && update) {
             throw new IllegalArgumentException("--locked and --update cannot be combined");
         }
-        return new Parsed(command, names, project != null ? project : workingDirectory.resolve("project.toml"), offline, update, locked, release);
+        return new Parsed(command, names, project != null ? project : workingDirectory.resolve("project.toml"), offline, update, locked, release, programArguments);
     }
 
     private Path projectFile(final Parsed parsed) {
@@ -189,6 +197,38 @@ public final class BuildCommand {
             }
         }
         return 0;
+    }
+
+    /** Builds the module, then starts a JVM of the JDK that runs the build with its main class; the exit code is that of the program. */
+    private int run(final Parsed parsed) {
+        final Path projectFile = projectFile(parsed);
+        final List<Module> modules;
+        try {
+            modules = Parser.parseProject(projectFile).modules();
+        } catch (final ProjectException e) {
+            throw new BuildException(e.getMessage(), e);
+        }
+        final Module module;
+        if (parsed.names().isEmpty()) {
+            final List<Module> withMain = modules.stream().filter(m -> m.mainClass() != null).toList();
+            if (withMain.size() != 1) {
+                throw new BuildException(withMain.isEmpty()
+                        ? "no module has a main class: set main in the [module] table of the module to run"
+                        : "which module? " + withMain.stream().map(Module::name).toList() + " have a main class: nabu run <module>");
+            }
+            module = withMain.get(0);
+        } else {
+            module = modules.stream().filter(m -> m.name().equals(parsed.names().get(0))).findFirst()
+                    .orElseThrow(() -> new BuildException("no module named " + parsed.names().get(0)));
+            if (module.mainClass() == null) {
+                throw new BuildException("module " + module.name() + " has no main class: set main in its [module] table");
+            }
+        }
+        final WorkspaceBuilder.Options options = new WorkspaceBuilder.Options(parsed.offline(), parsed.update(), parsed.locked(), parsed.release());
+        final WorkspaceBuilder.Outcome outcome = builder().build(projectFile, List.of(module.name()), options);
+        outcome.modules().forEach(m -> m.messages().forEach(message -> err.println(module.name() + ": " + message)));
+        outcome.warnings().forEach(w -> err.println("warning: " + w));
+        return Launcher.run(module, outcome.runPaths().get(module.name()), parsed.programArguments(), out);
     }
 
     private int clean(final Parsed parsed) {

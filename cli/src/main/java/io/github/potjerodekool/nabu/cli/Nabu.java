@@ -38,7 +38,7 @@ public final class Nabu {
             case "doctor" -> doctor();
             case "self-update" -> selfUpdate(rest);
             case "native-image" -> nativeImage(rest);
-            case "build", "test", "clean", "deps", "check" -> invokeBuild(args);
+            case "build", "test", "run", "clean", "deps", "check" -> invokeBuild(args);
             default -> {
                 err.println("nabu: unknown command: " + args.get(0));
                 err.println(usage());
@@ -58,6 +58,7 @@ public final class Nabu {
 
                   build [module...]  build the modules of project.toml without Maven or Gradle (see: nabu build --help)
                   test [module...]   build, then compile and run the tests of the modules (JUnit)
+                  run [module] [-- args]  build the module, then run its main class
                   clean              remove what build made (target/nabu)
                   deps [module]      show the dependencies a module resolves to
                   check              read project.toml and the module.toml files and report what is wrong

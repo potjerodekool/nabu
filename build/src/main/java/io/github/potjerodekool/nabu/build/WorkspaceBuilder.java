@@ -78,7 +78,8 @@ public final class WorkspaceBuilder {
     public record TestOutcome(String module, String result) {
     }
 
-    public record Outcome(List<ModuleOutcome> modules, List<String> warnings, boolean lockWritten, List<TestOutcome> tests) {
+    public record Outcome(List<ModuleOutcome> modules, List<String> warnings, boolean lockWritten, List<TestOutcome> tests,
+                          Map<String, List<Path>> runPaths) {
         public boolean testsFailed() {
             return tests.stream().anyMatch(t -> t.result().equals("failed"));
         }
@@ -141,6 +142,8 @@ public final class WorkspaceBuilder {
 
         final ArtifactFetcher fetcher = new ArtifactFetcher(cacheRoot, transport, new ArtifactFetcher.Options(options.offline(), false));
         final Map<String, Built> built = new LinkedHashMap<>();
+        final Map<String, Map<String, Path>> runtimeOf = new LinkedHashMap<>();
+        final Map<String, List<Path>> runPaths = new LinkedHashMap<>();
         final List<ModuleOutcome> outcomes = new ArrayList<>();
         final Set<String> warnings = new LinkedHashSet<>();
         final List<TestOutcome> tests = new ArrayList<>();
@@ -272,6 +275,22 @@ public final class WorkspaceBuilder {
             }
             built.put(module.name(), new Built(outcome.jar(), exported.get(0).sha256(), List.copyOf(exports.values())));
 
+            // what running the module needs: its jar, its compile and runtime dependencies, then the same of the modules it depends on
+            final Map<String, Path> run = new LinkedHashMap<>();
+            run.put("module:" + module.name(), outcome.jar());
+            for (final LockFile.Artifact a : artifacts) {
+                if (a.scope().equals("compile") || a.scope().equals("runtime")) {
+                    run.putIfAbsent(key(a.coordinates()), files.get(a.coordinates().toString()));
+                }
+            }
+            for (final String dependency : module.moduleDependencies()) {
+                for (final Map.Entry<String, Path> e : runtimeOf.get(dependency).entrySet()) {
+                    run.putIfAbsent(e.getKey(), e.getValue());
+                }
+            }
+            runtimeOf.put(module.name(), run);
+            runPaths.put(module.name(), List.copyOf(run.values()));
+
             // 4. the tests of the modules that were asked for
             if (options.test() && (only.isEmpty() || only.contains(module.name()))) {
                 final LockBox box = new LockBox(lock, lockWritten, lockPath);
@@ -280,7 +299,7 @@ public final class WorkspaceBuilder {
                 lockWritten = box.written;
             }
         }
-        return new Outcome(List.copyOf(outcomes), List.copyOf(warnings), lockWritten, List.copyOf(tests));
+        return new Outcome(List.copyOf(outcomes), List.copyOf(warnings), lockWritten, List.copyOf(tests), runPaths);
     }
 
     private static final class LockBox {

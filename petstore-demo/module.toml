@@ -2,6 +2,7 @@
 [module]
 name = "petstore-demo"
 version = "0.1.0-SNAPSHOT"
+main = "petstore.Main"
 
 [sources]
 main = ["src/main/nabu", "src/generated/java"]

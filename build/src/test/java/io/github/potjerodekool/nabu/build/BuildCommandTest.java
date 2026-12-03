@@ -214,6 +214,9 @@ class BuildCommandTest {
         assertEquals(2, run("build", "--jobs", "x"));
         assertEquals(2, run("build", "-j", "0"));
         assertEquals(2, run("build", "-j"));
+        assertEquals(2, run("build", "--tests", "X"), "--tests is for nabu test");
+        assertEquals(2, run("test", "--tests"));
+        assertEquals(2, run("test", "--tag"));
         assertEquals(2, run("build", "--locked", "--update"));
         assertEquals(2, run("clean", "ws.core"));
         assertEquals(2, run("deps", "a", "b"));

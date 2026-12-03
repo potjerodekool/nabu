@@ -52,30 +52,36 @@ public final class WorkspaceBuilder {
      * @param release the Java release to compile for, null: the minimum of the module
      * @param test    after building all modules, compile and run the tests of the modules that were asked for (all, when none was)
      * @param jobs    how many modules are compiled at the same time (modules that do not depend on each other); 0: the default, 1: one by one
+     * @param selection which tests run, when tests are run
      */
-    public record Options(boolean offline, boolean update, boolean locked, Integer release, boolean test, int jobs) {
+    public record Options(boolean offline, boolean update, boolean locked, Integer release, boolean test, int jobs,
+                          TestSelection selection) {
         public Options(final boolean offline, final boolean update, final boolean locked, final Integer release, final boolean test) {
-            this(offline, update, locked, release, test, 0);
+            this(offline, update, locked, release, test, 0, TestSelection.ALL);
         }
 
         public Options(final boolean offline, final boolean update, final boolean locked, final Integer release) {
-            this(offline, update, locked, release, false, 0);
+            this(offline, update, locked, release, false, 0, TestSelection.ALL);
         }
 
         public Options(final boolean offline, final boolean update, final Integer release) {
-            this(offline, update, false, release, false, 0);
+            this(offline, update, false, release, false, 0, TestSelection.ALL);
         }
 
         public static Options defaults() {
-            return new Options(false, false, false, null, false, 0);
+            return new Options(false, false, false, null, false, 0, TestSelection.ALL);
         }
 
         public Options withTest() {
-            return new Options(offline, update, locked, release, true, jobs);
+            return new Options(offline, update, locked, release, true, jobs, selection);
         }
 
         public Options withJobs(final int jobs) {
-            return new Options(offline, update, locked, release, test, jobs);
+            return new Options(offline, update, locked, release, test, jobs, selection);
+        }
+
+        public Options withSelection(final TestSelection selection) {
+            return new Options(offline, update, locked, release, test, jobs, selection);
         }
 
         /** The number of modules that are compiled at the same time: the processors, at most 4 (every javac wants memory). */
@@ -468,7 +474,7 @@ public final class WorkspaceBuilder {
         for (final LockFile.Artifact a : consoleArtifacts(module, options, fetcher, repositories, box, files, platform)) {
             testPath.putIfAbsent(key(a.coordinates()), files.get(a.coordinates().toString()));
         }
-        final int code = TestRunner.run(module, List.copyOf(testPath.values()), compiled.classes(), testOutput);
+        final int code = TestRunner.run(module, List.copyOf(testPath.values()), compiled.classes(), testOutput, options.selection());
         if (code != 0 && code != 1) {
             throw new BuildException(module.name() + ": the test launcher ended with exit code " + code + " (no tests found, or it failed)");
         }

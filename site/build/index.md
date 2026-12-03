@@ -182,6 +182,16 @@ The petstore demo has such a table. With it `nabu native -- --opt NONE` builds `
 
 `nabu test` builds the modules and then, for each module that was asked for (all, when none is named; not the modules they need), compiles `src/test/java` and `src/test/nabu` into `target/nabu/test-classes` and runs the tests on the JUnit Platform, in a JVM of its own. The class path of the tests is the jar of the module, its dependencies of every scope (the `test` scope too) and what the modules it depends on offer.
 
+Options for the tests:
+
+| Option | |
+|---|---|
+| `--tests <pattern>` | only these test classes: `Name` (also the simple name of a class in a package), `pkg.Name`, a pattern with `*` (`app.*`, `*IT`), or `Class#method`. Repeatable. A pattern that matches nothing is an error that lists the test classes |
+| `--tag <expr>` | only tests with this JUnit tag (a tag expression); repeatable |
+| `--exclude-tag <expr>` | not the tests with this tag; repeatable |
+
+The JUnit XML reports (`TEST-*.xml`, as Maven's surefire writes them) are in `<module>/target/nabu/test-reports`. Checked with `petstore-demo`: `nabu test --tests OpenApiDocsTest` runs the 3 tests of that class, not all 12.
+
 ```toml
 [dependencies]
 "org.junit.jupiter:junit-jupiter" = { version = "5.11.4", scope = "test" }
@@ -231,6 +241,6 @@ Not part of the Nabu build (use the `pom.xml` for these): generating the API fro
 - A module with only Java sources is compiled by `javac`. A module with Nabu sources, or with both, is compiled by the Nabu compiler, which then compiles the Java sources too (as the petstore demo does), so Java and Nabu can use each other. The Nabu compiler checks Java less than `javac` does: a type error in Java may show up as `Invalid bytecode generated` instead of a message with a line.
 - Annotation processors do not run in a module that has Nabu sources.
 - `module-info.java` is refused.
-- Publishing is not there. `nabu test` has no filters yet (one test class, tags) and no report files.
+- Publishing is not there.
 - Profiles in poms are not used (a warning says so), and snapshots and relocations are not supported.
 - Modules that do not depend on each other are built one after the other.

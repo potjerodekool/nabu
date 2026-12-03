@@ -26,9 +26,11 @@ final class TestRunner {
     /**
      * @param classpath   the test class path, then the jars of the console launcher
      * @param testClasses the directory with the compiled tests
+     * @param selection   which tests to run; the XML reports of JUnit go to {@code test-reports} next to the test classes
      * @return the exit code of the launcher: 0 all tests passed, 1 a test failed, 2 no tests were found or the launcher itself failed
      */
-    static int run(final Module module, final List<Path> classpath, final Path testClasses, final PrintStream out) {
+    static int run(final Module module, final List<Path> classpath, final Path testClasses, final PrintStream out,
+                   final TestSelection selection) {
         final Path directory = testClasses.getParent();
         final Path arguments = directory.resolve("test.args");
         try {
@@ -48,7 +50,8 @@ final class TestRunner {
             command.add("@" + arguments);
             command.add(MAIN_CLASS);
             command.add("execute");
-            command.add("--scan-classpath=" + testClasses);
+            command.addAll(selection.arguments(testClasses));
+            command.add("--reports-dir=" + directory.resolve("test-reports"));
             command.add("--disable-banner");
             command.add("--disable-ansi-colors");
             command.add("--details=summary");

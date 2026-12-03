@@ -3590,8 +3590,13 @@ if (argVal != null) args.add(argVal);
         return declared;
     }
 
+    private static final boolean IR_DEBUG = Boolean.getBoolean("nabu.irdebug");
+
+    /** Traces of the IR generation, only with {@code -Dnabu.irdebug=true}. */
     static void debug(final String line) {
-        System.out.println("[IRDEBUG] " + line);
+        if (IR_DEBUG) {
+            System.out.println("[IRDEBUG] " + line);
+        }
     }
 
     /**

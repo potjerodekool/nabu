@@ -42,7 +42,7 @@ class LombokHandlersTest {
         // the annotation types of Lombok
         final Path source = Files.createDirectories(dir.resolve("lombok-src/lombok"));
         Files.writeString(source.resolve("AccessLevel.java"), "package lombok; public enum AccessLevel { PUBLIC, PROTECTED, PACKAGE, PRIVATE }\n");
-        for (final String name : List.of("Setter", "Data", "NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
+        for (final String name : List.of("Setter", "Data", "Value", "NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
             Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " {}\n");
         }
         Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; }\n");
@@ -147,6 +147,35 @@ class LombokHandlersTest {
             final Class<?> ant = loader.loadClass("app.Ant");
             assertNotNull(ant.getConstructor().newInstance());
             assertTrue(Modifier.isProtected(ant.getDeclaredMethod("getColony").getModifiers()));
+        }
+    }
+
+    @Test
+    void valueHasGettersAndAConstructorForAllFieldsAndNoSetters() throws Exception {
+        java("Point", "@Value public class Point { int x; int y; String label = \"p\"; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> point = loader.loadClass("app.Point");
+            assertEquals(1, point.getDeclaredConstructors().length);
+            final Object p = point.getConstructor(int.class, int.class).newInstance(3, 4);
+            assertEquals(3, point.getMethod("getX").invoke(p));
+            assertEquals(4, point.getMethod("getY").invoke(p));
+            assertEquals("p", point.getMethod("getLabel").invoke(p), "a field with an initializer is not a parameter");
+            assertThrows(NoSuchMethodException.class, () -> point.getMethod("setX", int.class));
+        }
+    }
+
+    @Test
+    void getterAndSetterOnASingleField() throws Exception {
+        java("Mouse", "public class Mouse { @Getter @Setter private String name; @Getter private int age; private int secret; @Setter private final int id = 1; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> mouse = loader.loadClass("app.Mouse");
+            final Object m = mouse.getConstructor().newInstance();
+            mouse.getMethod("setName", String.class).invoke(m, "Mickey");
+            assertEquals("Mickey", mouse.getMethod("getName").invoke(m));
+            assertEquals(0, mouse.getMethod("getAge").invoke(m));
+            assertThrows(NoSuchMethodException.class, () -> mouse.getMethod("setAge", int.class));
+            assertThrows(NoSuchMethodException.class, () -> mouse.getMethod("getSecret"));
+            assertThrows(NoSuchMethodException.class, () -> mouse.getMethod("setId", int.class), "no setter for a final field");
         }
     }
 

@@ -2,6 +2,7 @@ package io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport;
 
 import io.github.potjerodekool.nabu.compiler.ast.symbol.impl.ClassSymbol;
 import io.github.potjerodekool.nabu.compiler.ast.symbol.impl.Symbol;
+import io.github.potjerodekool.nabu.compiler.ast.symbol.impl.VariableSymbol;
 import io.github.potjerodekool.nabu.lang.model.element.ElementFilter;
 import io.github.potjerodekool.nabu.tree.element.impl.CClassDeclaration;
 import io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.handler.*;
@@ -81,6 +82,7 @@ public class Lombok {
         registerHandler(new NoArgsConstructorHandler(context));
         registerHandler(requiredArgsConstructorHandler);
         registerHandler(new AllArgsConstructorHandler(context));
+        registerHandler(new ValueHandler(context));
         registerHandler(new DataHandler(
                 getterHandler,
                 setterHandler,
@@ -97,12 +99,13 @@ public class Lombok {
         if (Objects.requireNonNull(tree) instanceof ClassDeclaration classDeclaration) {
             prepareClass(classDeclaration);
             processClass((ClassSymbol) classDeclaration.getClassSymbol());
+            processFields((ClassSymbol) classDeclaration.getClassSymbol());
             TreeFilter.fieldsIn(classDeclaration.getEnclosedElements()).forEach(this::acceptTree);
         }
     }
 
     private static final Set<String> CONSTRUCTOR_ANNOTATIONS = Set.of(
-            "lombok.NoArgsConstructor", "lombok.RequiredArgsConstructor", "lombok.AllArgsConstructor");
+            "lombok.NoArgsConstructor", "lombok.RequiredArgsConstructor", "lombok.AllArgsConstructor", "lombok.Value");
 
     /**
      * Before the handlers run: notes which final fields have an initializer (a constructor does not take them), and
@@ -112,8 +115,13 @@ public class Lombok {
     private void prepareClass(final ClassDeclaration classDeclaration) {
         final var classSymbol = (ClassSymbol) classDeclaration.getClassSymbol();
         final var initialized = new HashSet<String>();
+        final var isValue = classSymbol.getAnnotationMirrors().stream()
+                .anyMatch(annotation -> "lombok.Value".equals(annotation.getAnnotationType().asTypeElement().getQualifiedName()));
         TreeFilter.fieldsIn(classDeclaration.getEnclosedElements()).forEach(field -> {
-            if (field.getValue() != null && field.hasFlag(io.github.potjerodekool.nabu.lang.Flags.FINAL)) {
+            // the fields of a @Value class are final
+            if (field.getValue() != null
+                    && (isValue || field.hasFlag(io.github.potjerodekool.nabu.lang.Flags.FINAL))
+                    && !field.hasFlag(io.github.potjerodekool.nabu.lang.Flags.STATIC)) {
                 initialized.add(field.getName().getName());
             }
         });
@@ -144,6 +152,25 @@ public class Lombok {
                 }
             });
         }
+    }
+
+    private void processFields(final ClassSymbol classSymbol) {
+        // the handlers add members to the class: walk a copy
+        new ArrayList<>(ElementFilter.fieldsIn(classSymbol.getEnclosedElements())).forEach(field -> {
+            if (field.hasFlag(io.github.potjerodekool.nabu.lang.Flags.STATIC)
+                    || !(field instanceof VariableSymbol variable)) {
+                return;
+            }
+            variable.getAnnotationMirrors().forEach(annotation -> {
+                final var annotationName = annotation.getAnnotationType().asTypeElement().getQualifiedName();
+                if (annotationName.startsWith("lombok.")) {
+                    final var handler = this.handlerMap.get(annotationName);
+                    if (handler != null) {
+                        handler.handle(variable, classSymbol);
+                    }
+                }
+            });
+        });
     }
 
     private void processClass(final ClassSymbol classSymbol) {

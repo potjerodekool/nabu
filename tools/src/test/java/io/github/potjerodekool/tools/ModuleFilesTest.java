@@ -40,9 +40,19 @@ class ModuleFilesTest {
         assertNull(module.jdk());
         assertEquals(List.of("src/main/java", "src/main/nabu"), module.sources());
         assertEquals(List.of("src/main/resources"), module.resources());
+        assertEquals(List.of("src/test/java", "src/test/nabu"), module.testSources());
+        assertEquals(List.of("src/test/resources"), module.testResources());
         assertTrue(module.dependencies().isEmpty());
         assertTrue(module.moduleDependencies().isEmpty());
         assertEquals(dir.toAbsolutePath(), module.directory());
+    }
+
+    @Test
+    void testSourcesAndTestResources() throws IOException {
+        final var module = Parser.parseModule(module(HEAD + "[sources]\ntest = [\"t\"]\ntest-resources = [\"tr\", \"more\"]\n"));
+        assertEquals(List.of("t"), module.testSources());
+        assertEquals(List.of("tr", "more"), module.testResources());
+        assertTrue(errorOf(HEAD + "[sources]\ntest = \"t\"\n").contains("sources.test must be a list"));
     }
 
     @Test

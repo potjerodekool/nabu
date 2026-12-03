@@ -23,6 +23,12 @@ public interface Module {
     /** Resource directories, relative to {@link #directory()}. Default: src/main/resources. */
     List<String> resources();
 
+    /** Test source directories, relative to {@link #directory()}. Default: src/test/java and src/test/nabu. */
+    List<String> testSources();
+
+    /** Test resource directories, relative to {@link #directory()}. Default: src/test/resources. */
+    List<String> testResources();
+
     /** The dependencies on artifacts of a repository. */
     List<? extends Dependency> dependencies();
 

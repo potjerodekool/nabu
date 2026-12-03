@@ -54,25 +54,9 @@ public final class ModuleBuilder {
     public Result build(final Module module, final List<Path> classpath, final Options options) {
         final Path moduleDirectory = module.directory();
         final List<Path> sourceRoots = existing(moduleDirectory, module.sources());
-        final List<Path> java = new ArrayList<>();
-        final List<Path> nabu = new ArrayList<>();
-        for (final Path root : sourceRoots) {
-            try (Stream<Path> walk = Files.walk(root)) {
-                walk.filter(Files::isRegularFile).sorted().forEach(file -> {
-                    final String name = file.getFileName().toString();
-                    if (name.equals("module-info.java")) {
-                        throw new BuildException(module.name() + ": " + file + ": module-info.java is not supported yet");
-                    }
-                    if (name.endsWith(".java")) {
-                        java.add(file);
-                    } else if (name.endsWith(".nabu")) {
-                        nabu.add(file);
-                    }
-                });
-            } catch (final IOException e) {
-                throw new BuildException(module.name() + ": cannot read " + root + ": " + e.getMessage(), e);
-            }
-        }
+        final Sources found = scan(module, sourceRoots);
+        final List<Path> java = found.java();
+        final List<Path> nabu = found.nabu();
         if (java.isEmpty() && nabu.isEmpty()) {
             throw new BuildException(module.name() + " has no .java or .nabu sources (looked in " + module.sources() + " below "
                     + moduleDirectory + ")");
@@ -103,6 +87,61 @@ public final class ModuleBuilder {
         final Path jar = classes.getParent().resolve(module.name() + "-" + module.version() + ".jar");
         JarWriter.write(classes, jar, module.mainClass(), module.name(), module.version());
         return new Result(classes, jar, language, java.size() + nabu.size(), List.copyOf(messages));
+    }
+
+    private record Sources(List<Path> java, List<Path> nabu) {
+    }
+
+    private static Sources scan(final Module module, final List<Path> sourceRoots) {
+        final List<Path> java = new ArrayList<>();
+        final List<Path> nabu = new ArrayList<>();
+        for (final Path root : sourceRoots) {
+            try (Stream<Path> walk = Files.walk(root)) {
+                walk.filter(Files::isRegularFile).sorted().forEach(file -> {
+                    final String name = file.getFileName().toString();
+                    if (name.equals("module-info.java")) {
+                        throw new BuildException(module.name() + ": " + file + ": module-info.java is not supported yet");
+                    }
+                    if (name.endsWith(".java")) {
+                        java.add(file);
+                    } else if (name.endsWith(".nabu")) {
+                        nabu.add(file);
+                    }
+                });
+            } catch (final IOException e) {
+                throw new BuildException(module.name() + ": cannot read " + root + ": " + e.getMessage(), e);
+            }
+        }
+        return new Sources(java, nabu);
+    }
+
+    /**
+     * Compiles the test sources of the module into {@code target/nabu/test-classes}, with the test resources.
+     *
+     * @param classpath the test class path: the module itself, its dependencies of every scope
+     * @return the directory with the classes and the messages of the compiler; null when the module has no test sources
+     */
+    public Result buildTests(final Module module, final List<Path> classpath, final Options options) {
+        final List<Path> roots = existing(module.directory(), module.testSources());
+        final Sources found = scan(module, roots);
+        if (found.java().isEmpty() && found.nabu().isEmpty()) {
+            return null;
+        }
+        final Path classes = module.directory().resolve("target").resolve("nabu").resolve("test-classes").toAbsolutePath().normalize();
+        clean(module, classes);
+        final int release = options.release() != null ? options.release()
+                : module.jdk() != null ? module.jdk().minimalVersion() : Runtime.version().feature();
+        final List<String> messages = new ArrayList<>();
+        final String language;
+        if (found.nabu().isEmpty()) {
+            language = "java";
+            compileJava(module, found.java(), classpath, classes, release, messages);
+        } else {
+            language = found.java().isEmpty() ? "nabu" : "mixed";
+            compileNabu(module, roots, classpath, classes, release, messages, !found.java().isEmpty());
+        }
+        copyResources(module, existing(module.directory(), module.testResources()), classes);
+        return new Result(classes, null, language, found.java().size() + found.nabu().size(), List.copyOf(messages));
     }
 
     private static List<Path> existing(final Path base, final List<String> directories) {

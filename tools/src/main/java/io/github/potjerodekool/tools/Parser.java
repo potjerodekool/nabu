@@ -124,7 +124,7 @@ public final class Parser {
     }
 
     private static void parseSources(final Config config, final MutableModule module, final Path path) {
-        checkKeys(path, "sources", config, Set.of("main", "resources"));
+        checkKeys(path, "sources", config, Set.of("main", "resources", "test", "test-resources"));
         final var main = strings(path, "sources.main", config.get("main"));
         if (main != null) {
             module.sources(main);
@@ -132,6 +132,14 @@ public final class Parser {
         final var resources = strings(path, "sources.resources", config.get("resources"));
         if (resources != null) {
             module.resources(resources);
+        }
+        final var test = strings(path, "sources.test", config.get("test"));
+        if (test != null) {
+            module.testSources(test);
+        }
+        final var testResources = strings(path, "sources.test-resources", config.get("test-resources"));
+        if (testResources != null) {
+            module.testResources(testResources);
         }
     }
 

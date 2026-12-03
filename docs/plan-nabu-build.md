@@ -261,3 +261,15 @@ publishing to a repository, a daemon to keep the compiler warm between builds.
 Steps 1 to 8 are done on branch `build-tool`; all tests of `tools` (20), `build` (155, two need the network and run with `-Dnabu.network.tests=true`) and `cli` (21) pass; nothing is merged
 to main. Open, in the order they probably matter: a module with both `.java` and `.nabu` sources, annotation processors (Lombok, MapStruct, Hibernate's), `nabu test` and test-scope
 dependencies, parallel downloads and module builds (the first resolution of the petstore takes about 40 s), `nabu run` and `nabu native`.
+
+## nabu test (branch `build-test`, 2026-12-03)
+
+Follow-up asked by the user ("1,2,3": tests, annotation processors, parallel downloads - in that order).
+
+- `[sources] test` / `test-resources` in module.toml (default `src/test/java`, `src/test/nabu`, `src/test/resources`); `Module.testSources()`/`testResources()`.
+- `nabu test [module...]` = build, then per requested module (not the modules it needs): `ModuleBuilder.buildTests` compiles into `target/nabu/test-classes` (javac, or the Nabu
+  compiler for Nabu or mixed sources), then `TestRunner` starts a JVM with `junit-platform-console` (`ConsoleLauncher execute --scan-classpath`).
+- The launcher is not something the user lists: Nabu takes the version of the `org.junit.platform:junit-platform-engine|commons|launcher` jar on the test class path and
+  resolves `junit-platform-console` in that version; it is in nabu.lock as module `<name>:junit-console` (so `--locked` works, and its hashes are checked).
+- Found while testing: the launcher ignores a `--scan-classpath` root that is not on the class path (0 tests found, exit 2), so the test-classes directory is first on it.
+- Tests: `BuildCommandTest` (no test sources, no JUnit, compile error), `TestCommandNetworkTest` with real JUnit 5.11.4 (pass, fail, lock, `--locked --offline`, build does not run tests).

@@ -273,3 +273,11 @@ Follow-up asked by the user ("1,2,3": tests, annotation processors, parallel dow
   resolves `junit-platform-console` in that version; it is in nabu.lock as module `<name>:junit-console` (so `--locked` works, and its hashes are checked).
 - Found while testing: the launcher ignores a `--scan-classpath` root that is not on the class path (0 tests found, exit 2), so the test-classes directory is first on it.
 - Tests: `BuildCommandTest` (no test sources, no JUnit, compile error), `TestCommandNetworkTest` with real JUnit 5.11.4 (pass, fail, lock, `--locked --offline`, build does not run tests).
+
+## Annotation processors (same branch, 2026-12-03)
+
+- A table `[annotation-processors]` (`"g:a" = { version }`), not a dependency scope: Lombok has to be on the class path *and* the processor path, and a TOML key cannot be used twice.
+- Resolved on its own, like Maven's annotationProcessorPaths, locked as module `<name>:processors`, passed to javac as `-processorpath` with `-proc:full` and `-s target/nabu/generated-sources`.
+  Without the table `-proc:none` stays (a processor that is only on the class path does not run). The processor jars are in the fingerprint, so another processor rebuilds the module.
+- Modules with Nabu sources and processors are refused (the Nabu compiler has its own processing, not tried here). Lombok is not tested.
+- Test: `AnnotationProcessorTest` builds a real processor with ModuleBuilder, publishes it in a file repository, and a module uses the class it generates.

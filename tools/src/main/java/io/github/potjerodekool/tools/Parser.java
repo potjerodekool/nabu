@@ -85,7 +85,7 @@ public final class Parser {
     public static Module parseModule(final Path path) {
         try {
             final var config = read(path);
-            checkKeys(path, "", config, Set.of("module", "java", "sources", "dependencies", "dependency-management", "repositories"));
+            checkKeys(path, "", config, Set.of("module", "java", "sources", "dependencies", "annotation-processors", "dependency-management", "repositories"));
 
             final var module = new MutableModule();
             module.directory(path.toAbsolutePath().getParent());
@@ -103,6 +103,9 @@ public final class Parser {
             }
             if (config.contains("dependencies")) {
                 parseDependencies(table(path, "dependencies", config.get("dependencies")), module, path);
+            }
+            if (config.contains("annotation-processors")) {
+                parseProcessors(table(path, "annotation-processors", config.get("annotation-processors")), module, path);
             }
             if (config.contains("dependency-management")) {
                 module.dependencyManagement(parseManagement(table(path, "dependency-management", config.get("dependency-management")), path));
@@ -141,6 +144,23 @@ public final class Parser {
         if (testResources != null) {
             module.testResources(testResources);
         }
+    }
+
+    private static void parseProcessors(final Config config, final MutableModule module, final Path path) {
+        final var processors = new ArrayList<Dependency>();
+        for (final var entry : config.entrySet()) {
+            final String key = entry.getKey();
+            final String where = "annotation-processors.\"" + key + "\"";
+            final var processorConfig = table(path, where, entry.getValue());
+            final var groupAndArtifact = key.split(":");
+            if (groupAndArtifact.length != 2 || groupAndArtifact[0].isBlank() || groupAndArtifact[1].isBlank()) {
+                throw new ProjectException(path, where + ": expected \"groupId:artifactId\"");
+            }
+            checkKeys(path, where, processorConfig, Set.of("version"));
+            processors.add(new MutableDependency(groupAndArtifact[0], groupAndArtifact[1],
+                    optionalString(path, where + ".version", processorConfig.get("version")), DEFAULT_SCOPE));
+        }
+        module.annotationProcessors(processors);
     }
 
     private static void parseDependencies(final Config config, final MutableModule module, final Path path) {

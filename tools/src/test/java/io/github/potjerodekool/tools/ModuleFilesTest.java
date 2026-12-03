@@ -48,6 +48,18 @@ class ModuleFilesTest {
     }
 
     @Test
+    void annotationProcessors() throws IOException {
+        assertTrue(Parser.parseModule(module(HEAD)).annotationProcessors().isEmpty());
+        final var module = Parser.parseModule(module(HEAD + "[annotation-processors]\n\"org.mapstruct:mapstruct-processor\" = { version = \"1.6.3\" }\n\"x:y\" = {}\n"));
+        assertEquals(2, module.annotationProcessors().size());
+        assertEquals("org.mapstruct", module.annotationProcessors().get(0).groupId());
+        assertEquals("1.6.3", module.annotationProcessors().get(0).version());
+        assertNull(module.annotationProcessors().get(1).version());
+        assertTrue(errorOf(HEAD + "[annotation-processors]\n\"nogroup\" = {}\n").contains("expected \"groupId:artifactId\""));
+        assertTrue(errorOf(HEAD + "[annotation-processors]\n\"a:b\" = { scope = \"test\" }\n").contains("scope"));
+    }
+
+    @Test
     void testSourcesAndTestResources() throws IOException {
         final var module = Parser.parseModule(module(HEAD + "[sources]\ntest = [\"t\"]\ntest-resources = [\"tr\", \"more\"]\n"));
         assertEquals(List.of("t"), module.testSources());

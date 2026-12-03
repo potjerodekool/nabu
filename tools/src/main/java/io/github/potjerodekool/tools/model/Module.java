@@ -29,6 +29,12 @@ public interface Module {
     /** Test resource directories, relative to {@link #directory()}. Default: src/test/resources. */
     List<String> testResources();
 
+    /**
+     * The annotation processors of the module ({@code [annotation-processors]}): artifacts that go on the processor path of the compiler,
+     * with what they need, and not on the class path.
+     */
+    List<? extends Dependency> annotationProcessors();
+
     /** The dependencies on artifacts of a repository. */
     List<? extends Dependency> dependencies();
 

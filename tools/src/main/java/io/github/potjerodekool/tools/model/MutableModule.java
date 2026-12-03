@@ -13,6 +13,7 @@ public class MutableModule implements Module {
     private JDK jdk;
     private List<String> sources;
     private List<String> resources;
+    private List<? extends Dependency> annotationProcessors;
     private List<String> testSources;
     private List<String> testResources;
     private List<String> moduleDependencies;
@@ -99,6 +100,15 @@ public class MutableModule implements Module {
 
     public void resources(final List<String> resources) {
         this.resources = resources;
+    }
+
+    @Override
+    public List<? extends Dependency> annotationProcessors() {
+        return annotationProcessors != null ? annotationProcessors : Collections.emptyList();
+    }
+
+    public void annotationProcessors(final List<? extends Dependency> annotationProcessors) {
+        this.annotationProcessors = annotationProcessors;
     }
 
     @Override

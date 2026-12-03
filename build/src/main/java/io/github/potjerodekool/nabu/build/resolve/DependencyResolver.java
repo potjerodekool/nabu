@@ -11,6 +11,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 
 /**
  * Finds the artifacts a module needs: its own dependencies and what they need, as Maven does.
@@ -104,7 +107,44 @@ public final class DependencyResolver {
         return resolve(roots, Management.NONE);
     }
 
+    /** How many downloads run at the same time. */
+    private static final int PARALLEL = 8;
+
+    /**
+     * Downloads that are going to be needed are started while the tree is still being walked: the pom of every artifact that is reached and
+     * the jar of every artifact that wins. The walk itself and the result stay as they were (one thread, the same order); what the
+     * downloads do is fill the cache earlier, and an error in one of them is left to the walk, which gets the file again.
+     */
+    private final class Prefetch implements AutoCloseable {
+        private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        private final Semaphore permits = new Semaphore(PARALLEL);
+
+        void start(final MavenCoordinates coordinates) {
+            executor.submit(() -> {
+                permits.acquireUninterruptibly();
+                try {
+                    fetcher.fetch(coordinates, repositories);
+                } catch (final RuntimeException e) {
+                    // the walk fetches it again and reports what is wrong
+                } finally {
+                    permits.release();
+                }
+            });
+        }
+
+        @Override
+        public void close() {
+            executor.shutdownNow();
+        }
+    }
+
     public Resolution resolve(final List<Root> roots, final Management management) {
+        try (Prefetch prefetch = new Prefetch()) {
+            return resolve(roots, management, prefetch);
+        }
+    }
+
+    private Resolution resolve(final List<Root> roots, final Management management, final Prefetch prefetch) {
         final PomModels models = new PomModels(fetcher, repositories);
         final Map<String, PomModels.Dep> managed = managed(models, management);
         final Map<String, Node> winners = new HashMap<>();
@@ -134,6 +174,7 @@ public final class DependencyResolver {
                     scope, null, List.copyOf(rootExclusions));
             top.add(node);
             queue.add(node);
+            prefetch.start(node.coordinates.pom());
         }
 
         while (!queue.isEmpty()) {
@@ -147,6 +188,9 @@ public final class DependencyResolver {
             winners.put(key, node);
             if (node.parent != null) {
                 node.parent.children.add(node);
+            }
+            if (!"pom".equals(node.coordinates.extension())) {
+                prefetch.start(node.coordinates);
             }
 
             final PomModels.Effective pom = models.effective(node.coordinates.pom());
@@ -171,8 +215,12 @@ public final class DependencyResolver {
                 if (m != null) {
                     m.exclusions().stream().filter(e -> !exclusions.contains(e)).forEach(exclusions::add);
                 }
-                queue.add(new Node(coordinatesOf(d.groupId(), d.artifactId(), version, d.type(), d.classifier(), pom.coordinates().toString()),
-                        scope, node, List.copyOf(exclusions)));
+                final Node child = new Node(coordinatesOf(d.groupId(), d.artifactId(), version, d.type(), d.classifier(), pom.coordinates().toString()),
+                        scope, node, List.copyOf(exclusions));
+                queue.add(child);
+                if (!winners.containsKey(child.key())) {
+                    prefetch.start(child.coordinates.pom());
+                }
             }
         }
 

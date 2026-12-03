@@ -281,3 +281,13 @@ Follow-up asked by the user ("1,2,3": tests, annotation processors, parallel dow
   Without the table `-proc:none` stays (a processor that is only on the class path does not run). The processor jars are in the fingerprint, so another processor rebuilds the module.
 - Modules with Nabu sources and processors are refused (the Nabu compiler has its own processing, not tried here). Lombok is not tested.
 - Test: `AnnotationProcessorTest` builds a real processor with ModuleBuilder, publishes it in a file repository, and a module uses the class it generates.
+
+## Parallel downloads (same branch, 2026-12-03)
+
+- While the resolver walks the tree (one thread, same order, same result) it starts downloads in the background (virtual threads, at most 8 at a time): the pom of every
+  artifact that is reached and the jar of every artifact that wins. Errors in a background download are left to the walk, which asks for the file again and reports them.
+  `ArtifactFetcher` has one lock per cache file (the same artifact is downloaded once) and remembers which repository it downloaded a file from (so `Resolved.repository` does
+  not depend on which thread was first; a test caught that).
+- Measured: `PetstoreResolutionTest` with an empty cache (91 jars, Spring Boot 4.1.0 BOM), Maven Central, this machine: before 47.4 s and 44.9 s; after 21.4, 21.6, 20.0 s
+  and with the final code 22.0, 23.5 s. The result is the same 91 jars in the same order (the test checks that). Not tried: more than 8 at a time, prefetching parent poms.
+- Not done: building independent modules in parallel.

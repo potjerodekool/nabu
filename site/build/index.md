@@ -205,4 +205,4 @@ The jar has the same bytes every time for the same input: the manifest holds not
 - `module-info.java` is refused.
 - `nabu run` and publishing are not there. `nabu test` has no filters yet (one test class, tags) and no report files.
 - Profiles in poms are not used (a warning says so), and snapshots and relocations are not supported.
-- Modules that do not depend on each other are built one after the other, and files are downloaded one at a time.
+- Modules that do not depend on each other are built one after the other.

@@ -53,6 +53,10 @@ public final class ArtifactFetcher {
     private final Path cacheRoot;
     private final Transport transport;
     private final Options options;
+    /** One lock per file of the cache: two threads that want the same artifact download it once. */
+    private final java.util.concurrent.ConcurrentHashMap<Path, Object> locks = new java.util.concurrent.ConcurrentHashMap<>();
+    /** The repository that this fetcher downloaded a file from: the answer for it stays that one, whichever thread asks first. */
+    private final java.util.concurrent.ConcurrentHashMap<Path, String> origins = new java.util.concurrent.ConcurrentHashMap<>();
 
     public ArtifactFetcher(final Path cacheRoot, final Transport transport, final Options options) {
         this.cacheRoot = cacheRoot.toAbsolutePath().normalize();
@@ -76,13 +80,19 @@ public final class ArtifactFetcher {
         if (!target.startsWith(cacheRoot)) {
             throw new ResolveException("the path of " + coordinates + " is outside the cache");
         }
+        synchronized (locks.computeIfAbsent(target, k -> new Object())) {
+            return fetchLocked(coordinates, repositories, target);
+        }
+    }
+
+    private Fetched fetchLocked(final MavenCoordinates coordinates, final List<Repository> repositories, final Path target) {
         final Path sidecar = sidecar(target);
         try {
             if (Files.isRegularFile(target)) {
                 final String sha256 = Files.isRegularFile(sidecar)
                         ? Files.readString(sidecar, StandardCharsets.US_ASCII).strip()
                         : writeSidecar(target, sidecar);
-                return new Fetched(target, sha256, "cache");
+                return new Fetched(target, sha256, origins.getOrDefault(target, "cache"));
             }
         } catch (final IOException e) {
             throw new ResolveException("cannot read " + target + ": " + e.getMessage(), e);
@@ -109,6 +119,7 @@ public final class ArtifactFetcher {
                 Files.move(part, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
                 part = null;
                 Files.writeString(sidecar, sha256, StandardCharsets.US_ASCII);
+                origins.put(target, repository.name());
                 return new Fetched(target, sha256, repository.name());
             } catch (final IOException e) {
                 notes.add(repository.name() + ": " + e.getMessage());

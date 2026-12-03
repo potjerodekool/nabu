@@ -143,6 +143,7 @@ in its `project.toml`. Repositories must be `https:` (a repository on this machi
 ```
 nabu build [module...] [options]   build the modules (all, or those named and what they need)
 nabu test [module...] [options]    build the modules, then compile and run their tests
+nabu run [module] [options] [-- args]   build the module, then run its main class
 nabu clean [options]               remove target/nabu of every module (not nabu.lock)
 nabu deps [module] [options]       show the dependencies a module resolves to, as a tree
 nabu check [options]               read the project files and report what is wrong, without building
@@ -155,6 +156,10 @@ nabu check [options]               read the project files and report what is wro
 | `--update` | resolve again and write `nabu.lock`, also for modules that it has |
 | `--locked` | use `nabu.lock` as it is; fail instead of resolving or writing it |
 | `--release <n>` | compile for Java *n* instead of the `min` of the module |
+
+### nabu run
+
+`nabu run [module] [-- args]` builds the module and starts its main class (`main` in the `[module]` table) in a JVM of the JDK that runs Nabu, in the directory of the module. The class path is the jar of the module, its `compile` and `runtime` dependencies and those of the modules it depends on. What comes after `--` goes to the program, and its exit code is the exit code of the command. Without a module name the one module with a main class is run; with more of them a name is needed. The petstore demo starts with `nabu run` in its directory.
 
 ### nabu test
 
@@ -209,6 +214,6 @@ Not part of the Nabu build (use the `pom.xml` for these): generating the API fro
 - A module with only Java sources is compiled by `javac`. A module with Nabu sources, or with both, is compiled by the Nabu compiler, which then compiles the Java sources too (as the petstore demo does), so Java and Nabu can use each other. The Nabu compiler checks Java less than `javac` does: a type error in Java may show up as `Invalid bytecode generated` instead of a message with a line.
 - Annotation processors do not run in a module that has Nabu sources.
 - `module-info.java` is refused.
-- `nabu run` and publishing are not there. `nabu test` has no filters yet (one test class, tags) and no report files.
+- Publishing is not there. `nabu test` has no filters yet (one test class, tags) and no report files.
 - Profiles in poms are not used (a warning says so), and snapshots and relocations are not supported.
 - Modules that do not depend on each other are built one after the other.

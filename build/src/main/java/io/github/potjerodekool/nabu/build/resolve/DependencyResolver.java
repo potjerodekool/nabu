@@ -2,6 +2,7 @@ package io.github.potjerodekool.nabu.build.resolve;
 
 import io.github.potjerodekool.tools.model.Repository;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -119,17 +120,54 @@ public final class DependencyResolver {
         private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
         private final Semaphore permits = new Semaphore(PARALLEL);
 
+        /** The poms that were started: a parent that many poms share is fetched and read once. */
+        private final java.util.Set<MavenCoordinates> started = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
         void start(final MavenCoordinates coordinates) {
+            if (!started.add(coordinates)) {
+                return;
+            }
             executor.submit(() -> {
+                final ArtifactFetcher.Fetched fetched;
                 permits.acquireUninterruptibly();
                 try {
-                    fetcher.fetch(coordinates, repositories);
+                    fetched = fetcher.fetch(coordinates, repositories);
                 } catch (final RuntimeException e) {
                     // the walk fetches it again and reports what is wrong
+                    return;
                 } finally {
                     permits.release();
                 }
+                if (coordinates.extension().equals("pom")) {
+                    startWhatItNeeds(fetched.file());
+                }
             });
+        }
+
+        /**
+         * The walk needs the parent of a pom and the BOMs that it imports before it can use the pom, one after the other. They are known as
+         * soon as the pom is there, so they are fetched now, at the same time as the rest. A version that is a property is left to the walk.
+         */
+        private void startWhatItNeeds(final Path file) {
+            try {
+                final RawPom raw = RawPom.read(file);
+                final RawPom.Parent parent = raw.parent();
+                if (parent != null && known(parent.groupId(), parent.artifactId(), parent.version())) {
+                    start(new MavenCoordinates(parent.groupId(), parent.artifactId(), parent.version(), null, "pom"));
+                }
+                for (final RawPom.Dependency d : raw.management()) {
+                    if ("import".equals(d.scope()) && known(d.groupId(), d.artifactId(), d.version())) {
+                        start(new MavenCoordinates(d.groupId(), d.artifactId(), d.version(), null, "pom"));
+                    }
+                }
+            } catch (final IOException | RuntimeException e) {
+                // the walk reads the pom again and reports what is wrong
+            }
+        }
+
+        private boolean known(final String groupId, final String artifactId, final String version) {
+            return groupId != null && artifactId != null && version != null
+                    && !groupId.contains("${") && !artifactId.contains("${") && !version.contains("${");
         }
 
         @Override

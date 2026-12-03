@@ -28,6 +28,7 @@ public final class BuildCommand {
               nabu build [module...] [options]   build the modules of the workspace (all, or those named and what they need)
               nabu test [module...] [options]    build the modules, then compile and run their tests (JUnit Platform; all modules, or those named)
               nabu run [module] [options] [-- args]   build the module, then run its main class (module.main) with the class path of its jar and dependencies
+              nabu native [module] [options] [-- args]   build the module, then compile it to an executable with the native backend (args go to nabu native-image)
               nabu clean [options]               remove target/nabu of every module (not nabu.lock)
               nabu deps [module] [options]       show the dependencies a module resolves to, as a tree
               nabu check [options]               read project.toml and the module.toml files and report what is wrong, without building
@@ -45,6 +46,7 @@ public final class BuildCommand {
     private final Path cacheRoot;
     private final PrintStream out;
     private final PrintStream err;
+    private NativeLauncher nativeLauncher = BuildCommand::reflectNative;
 
     BuildCommand(final Path workingDirectory, final Path cacheRoot, final Transport transport, final PrintStream out, final PrintStream err) {
         this.workingDirectory = workingDirectory.toAbsolutePath().normalize();
@@ -52,6 +54,11 @@ public final class BuildCommand {
         this.transport = transport;
         this.out = out;
         this.err = err;
+    }
+
+    BuildCommand withNativeLauncher(final NativeLauncher launcher) {
+        this.nativeLauncher = launcher;
+        return this;
     }
 
     /** The front door for the {@code nabu} command. */
@@ -83,6 +90,7 @@ public final class BuildCommand {
                 case "build" -> build(parsed, false);
                 case "test" -> build(parsed, true);
                 case "run" -> run(parsed);
+                case "native" -> nativeImage(parsed);
                 case "clean" -> clean(parsed);
                 case "deps" -> deps(parsed);
                 case "check" -> check(parsed);
@@ -99,7 +107,7 @@ public final class BuildCommand {
             return null;
         }
         final String command = args.get(0);
-        if (!List.of("build", "test", "run", "clean", "deps", "check").contains(command)) {
+        if (!List.of("build", "test", "run", "native", "clean", "deps", "check").contains(command)) {
             throw new IllegalArgumentException("unknown command: " + command);
         }
         final List<String> names = new ArrayList<>();
@@ -111,7 +119,7 @@ public final class BuildCommand {
         final List<String> programArguments = new ArrayList<>();
         for (int i = 1; i < args.size(); i++) {
             final String a = args.get(i);
-            if (a.equals("--") && command.equals("run")) {
+            if (a.equals("--") && (command.equals("run") || command.equals("native"))) {
                 programArguments.addAll(args.subList(i + 1, args.size()));
                 break;
             }
@@ -146,10 +154,10 @@ public final class BuildCommand {
                 }
             }
         }
-        if (!command.equals("build") && !command.equals("test") && !command.equals("run") && !command.equals("deps") && !names.isEmpty()) {
+        if (!command.equals("build") && !command.equals("test") && !command.equals("run") && !command.equals("native") && !command.equals("deps") && !names.isEmpty()) {
             throw new IllegalArgumentException(command + " takes no module names (" + names + ")");
         }
-        if ((command.equals("deps") || command.equals("run")) && names.size() > 1) {
+        if ((command.equals("deps") || command.equals("run") || command.equals("native")) && names.size() > 1) {
             throw new IllegalArgumentException(command + " takes one module name at most");
         }
         if (locked && update) {
@@ -202,6 +210,64 @@ public final class BuildCommand {
     /** Builds the module, then starts a JVM of the JDK that runs the build with its main class; the exit code is that of the program. */
     private int run(final Parsed parsed) {
         final Path projectFile = projectFile(parsed);
+        final Module module = mainModule(parsed, projectFile);
+        final WorkspaceBuilder.Outcome outcome = buildForRun(parsed, projectFile, module);
+        return Launcher.run(module, outcome.runPaths().get(module.name()), parsed.programArguments(), out);
+    }
+
+    /** Builds the module, then hands its class path and main class to the native backend; the arguments after {@code --} are its options. */
+    private int nativeImage(final Parsed parsed) {
+        final Path projectFile = projectFile(parsed);
+        final Module module = mainModule(parsed, projectFile);
+        final WorkspaceBuilder.Outcome outcome = buildForRun(parsed, projectFile, module);
+        final Path directory = module.directory().resolve("target").resolve("nabu").resolve("native");
+        final List<String> arguments = new ArrayList<>();
+        arguments.add("--class-path");
+        arguments.add(outcome.runPaths().get(module.name()).stream().map(p -> p.toAbsolutePath().toString())
+                .collect(java.util.stream.Collectors.joining(java.io.File.pathSeparator)));
+        arguments.add("-o");
+        arguments.add(module.name());
+        arguments.add("-d");
+        arguments.add(directory.toString());
+        arguments.addAll(parsed.programArguments());
+        arguments.add(module.mainClass());
+        out.println("native " + module.name() + "  -> " + shown(directory));
+        return nativeLauncher.run(arguments, out, err);
+    }
+
+    /** Runs the native backend ({@code NativeImage.run}); a test replaces it. */
+    interface NativeLauncher {
+        int run(List<String> arguments, PrintStream out, PrintStream err);
+    }
+
+    private static int reflectNative(final List<String> arguments, final PrintStream out, final PrintStream err) {
+        final java.lang.reflect.Method run;
+        try {
+            run = Class.forName("io.github.potjerodekool.nabu.nativeimage.NativeImage").getMethod("run", List.class, PrintStream.class, PrintStream.class);
+        } catch (final ClassNotFoundException | NoClassDefFoundError e) {
+            throw new BuildException("the native backend is not installed. Install it with: nabu self-update --native");
+        } catch (final NoSuchMethodException e) {
+            throw new BuildException("the native backend does not fit this nabu (" + e.getMessage() + "); run: nabu self-update");
+        }
+        try {
+            return (Integer) run.invoke(null, arguments, out, err);
+        } catch (final java.lang.reflect.InvocationTargetException e) {
+            throw new BuildException("the native backend failed: " + e.getCause(), e.getCause());
+        } catch (final IllegalAccessException e) {
+            throw new BuildException(e.toString(), e);
+        }
+    }
+
+    private WorkspaceBuilder.Outcome buildForRun(final Parsed parsed, final Path projectFile, final Module module) {
+        final WorkspaceBuilder.Options options = new WorkspaceBuilder.Options(parsed.offline(), parsed.update(), parsed.locked(), parsed.release());
+        final WorkspaceBuilder.Outcome outcome = builder().build(projectFile, List.of(module.name()), options);
+        outcome.modules().forEach(m -> m.messages().forEach(message -> err.println(module.name() + ": " + message)));
+        outcome.warnings().forEach(w -> err.println("warning: " + w));
+        return outcome;
+    }
+
+    /** The module that {@code run} and {@code native} work on: the one named, or the only one with a main class. */
+    private Module mainModule(final Parsed parsed, final Path projectFile) {
         final List<Module> modules;
         try {
             modules = Parser.parseProject(projectFile).modules();
@@ -224,11 +290,7 @@ public final class BuildCommand {
                 throw new BuildException("module " + module.name() + " has no main class: set main in its [module] table");
             }
         }
-        final WorkspaceBuilder.Options options = new WorkspaceBuilder.Options(parsed.offline(), parsed.update(), parsed.locked(), parsed.release());
-        final WorkspaceBuilder.Outcome outcome = builder().build(projectFile, List.of(module.name()), options);
-        outcome.modules().forEach(m -> m.messages().forEach(message -> err.println(module.name() + ": " + message)));
-        outcome.warnings().forEach(w -> err.println("warning: " + w));
-        return Launcher.run(module, outcome.runPaths().get(module.name()), parsed.programArguments(), out);
+        return module;
     }
 
     private int clean(final Parsed parsed) {

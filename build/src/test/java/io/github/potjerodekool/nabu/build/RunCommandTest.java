@@ -44,11 +44,17 @@ class RunCommandTest {
         Files.writeString(file, text);
     }
 
+    private List<String> nativeArguments;
+
     private int run(final String... args) {
         outBytes.reset();
         errBytes.reset();
         return new BuildCommand(ws, dir.resolve("cache"), new Transport.Default(), new PrintStream(outBytes, true, StandardCharsets.UTF_8),
-                new PrintStream(errBytes, true, StandardCharsets.UTF_8)).execute(List.of(args));
+                new PrintStream(errBytes, true, StandardCharsets.UTF_8))
+                .withNativeLauncher((arguments, o, e) -> {
+                    nativeArguments = arguments;
+                    return 0;
+                }).execute(List.of(args));
     }
 
     private String out() {
@@ -93,5 +99,27 @@ class RunCommandTest {
     @Test
     void moreThanOneModuleNameIsACommandLineError() {
         assertEquals(2, run("run", "app", "core"), out() + err());
+    }
+
+    @Test
+    void nativeGivesTheClassPathTheNameTheDirectoryAndTheMainClassToTheBackend() {
+        assertEquals(0, run("native", "--", "--opt", "NONE"), out() + err());
+        final List<String> a = nativeArguments;
+        assertEquals("--class-path", a.get(0));
+        final String[] path = a.get(1).split(java.io.File.pathSeparator);
+        assertTrue(path[0].endsWith("app-1.jar"), a.get(1));
+        assertTrue(path[1].endsWith("core-1.jar"), a.get(1));
+        assertEquals(List.of("-o", "app", "-d"), a.subList(2, 5));
+        assertTrue(a.get(5).replace(java.io.File.separatorChar, '/').endsWith("app/target/nabu/native"), a.get(5));
+        assertEquals(List.of("--opt", "NONE", "app.App"), a.subList(6, 9));
+        assertEquals(9, a.size());
+    }
+
+    @Test
+    void nativeWithoutTheBackendSaysHowToInstallIt() {
+        final var command = new BuildCommand(ws, dir.resolve("cache"), new Transport.Default(), new PrintStream(outBytes, true, StandardCharsets.UTF_8),
+                new PrintStream(errBytes, true, StandardCharsets.UTF_8));
+        assertEquals(1, command.execute(List.of("native")));
+        assertTrue(errBytes.toString(StandardCharsets.UTF_8).contains("nabu self-update --native"), errBytes.toString(StandardCharsets.UTF_8));
     }
 }

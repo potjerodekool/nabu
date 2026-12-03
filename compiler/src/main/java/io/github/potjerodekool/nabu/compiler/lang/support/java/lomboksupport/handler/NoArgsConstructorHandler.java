@@ -33,19 +33,11 @@ public class NoArgsConstructorHandler extends AbstractAnnotationHandler {
             return;
         }
 
-        if (ElementFilter.fieldsIn(classSymbol.getEnclosedElements()).stream()
-                .anyMatch(Element::isFinal)) {
+        if (!LombokAccessUtils.instanceFields(classSymbol, true, compilerContext).isEmpty()) {
             //Has final fields
             return;
         }
 
-        final var builder = compilerContext.getElementBuilders().executableElementBuilder();
-        final var constructor = (Symbol) builder
-                .kind(ElementKind.CONSTRUCTOR)
-                .simpleName(Constants.INIT)
-                .returnType(types.getNoType(TypeKind.VOID))
-                        .build();
-
-        classSymbol.addEnclosedElement(constructor);
+        LombokAccessUtils.addConstructor(java.util.List.of(), classSymbol, compilerContext);
     }
 }

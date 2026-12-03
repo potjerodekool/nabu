@@ -2,8 +2,11 @@ package io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.ha
 
 import io.github.potjerodekool.nabu.compiler.ast.symbol.impl.ClassSymbol;
 import io.github.potjerodekool.nabu.compiler.ast.symbol.impl.Symbol;
+import io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.LombokMembers;
 import io.github.potjerodekool.nabu.lang.model.element.*;
+import io.github.potjerodekool.nabu.lang.Flags;
 import io.github.potjerodekool.nabu.tools.CompilerContext;
+import io.github.potjerodekool.nabu.tools.Constants;
 import io.github.potjerodekool.nabu.type.TypeKind;
 import io.github.potjerodekool.nabu.type.TypeMirror;
 import io.github.potjerodekool.nabu.util.Types;
@@ -45,7 +48,7 @@ public class LombokAccessUtils {
                                                                final TypeMirror fieldType,
                                                                final TypeElement classDeclaration,
                                                                final Types types) {
-        final var getterName = createGetterName(fieldName);
+        final var getterName = createGetterName(fieldName, fieldType);
 
         return ElementFilter.methodsIn(classDeclaration.getEnclosedElements()).stream()
                 .filter(method -> getterName.equals(method.getSimpleName()))
@@ -71,6 +74,14 @@ public class LombokAccessUtils {
         return "get" + upperFirst(fieldName);
     }
 
+    /** {@code isName} for a field of the primitive type boolean, as Lombok does, {@code getName} for the rest. */
+    public static String createGetterName(final String fieldName,
+                                          final TypeMirror fieldType) {
+        return fieldType != null && fieldType.getKind() == TypeKind.BOOLEAN
+                ? "is" + upperFirst(fieldName)
+                : createGetterName(fieldName);
+    }
+
     public static String createSetterName(final String fieldName) {
         return "set" + upperFirst(fieldName);
     }
@@ -91,7 +102,7 @@ public class LombokAccessUtils {
                                        final CompilerContext compilerContext) {
         final var builder = compilerContext.getElementBuilders().executableElementBuilder();
 
-        final var getterName = createGetterName(field.getSimpleName());
+        final var getterName = createGetterName(field.getSimpleName(), field.asType());
 
         final var getter = (Symbol) builder
                 .returnType(field.asType())
@@ -101,6 +112,8 @@ public class LombokAccessUtils {
                 .build();
 
         classSymbol.addEnclosedElement(getter);
+        LombokMembers.of(compilerContext).register((ExecutableElement) getter,
+                new LombokMembers.Member(LombokMembers.Kind.GETTER, List.of(field)));
     }
 
     public static void addSetterMethod(final VariableElement field,
@@ -129,5 +142,48 @@ public class LombokAccessUtils {
                 .build();
 
         classDeclaration.addEnclosedElement(setter);
+        LombokMembers.of(compilerContext).register((ExecutableElement) setter,
+                new LombokMembers.Member(LombokMembers.Kind.SETTER, List.of(field)));
+    }
+
+    /**
+     * A constructor that takes {@code fields} (in this order) and assigns them; the body is made by the code generator
+     * of the lowering phase.
+     */
+    public static void addConstructor(final List<? extends VariableElement> fields,
+                                      final ClassSymbol classSymbol,
+                                      final CompilerContext compilerContext) {
+        final var types = compilerContext.getTypes();
+        final var builder = compilerContext.getElementBuilders().executableElementBuilder();
+        final var constructor = (Symbol) builder
+                .kind(ElementKind.CONSTRUCTOR)
+                .simpleName(Constants.INIT)
+                .returnType(types.getNoType(TypeKind.VOID))
+                .flags(Flags.PUBLIC)
+                .parameters(fields.stream()
+                        .map(field -> (VariableElement) compilerContext.getElementBuilders().variableElementBuilder()
+                                .kind(ElementKind.PARAMETER)
+                                .type(field.asType())
+                                .simpleName(field.getSimpleName())
+                                .build())
+                        .toList())
+                .build();
+
+        classSymbol.addEnclosedElement(constructor);
+        LombokMembers.of(compilerContext).register((ExecutableElement) constructor,
+                new LombokMembers.Member(LombokMembers.Kind.CONSTRUCTOR, List.copyOf(fields)));
+    }
+
+    /** The non-static fields; with {@code skipInitializedFinals} the final fields that have an initializer are left out. */
+    public static List<VariableElement> instanceFields(final ClassSymbol classSymbol,
+                                                       final boolean onlyFinal,
+                                                       final CompilerContext compilerContext) {
+        final var members = LombokMembers.of(compilerContext);
+        return ElementFilter.fieldsIn(classSymbol.getEnclosedElements()).stream()
+                .filter(field -> !field.hasFlag(Flags.STATIC))
+                .filter(field -> !(field.isFinal() && members.isInitializedFinal(classSymbol, field.getSimpleName())))
+                .filter(field -> !onlyFinal || field.isFinal())
+                .map(field -> (VariableElement) field)
+                .toList();
     }
 }

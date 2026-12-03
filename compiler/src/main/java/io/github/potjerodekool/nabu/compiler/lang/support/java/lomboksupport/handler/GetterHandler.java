@@ -30,15 +30,11 @@ public class GetterHandler extends AbstractAccessorAnnotationHandler {
         return "lombok.Getter";
     }
 
-    private String createGetterName(final String fieldName) {
-        return "get" + upperFirst(fieldName);
-    }
-
     @Override
     protected Optional<ExecutableElement> findAccessorMethod(final String fieldName,
                                                              final TypeMirror fieldType,
                                                              final ClassSymbol classDeclaration) {
-        final var getterName = createGetterName(fieldName);
+        final var getterName = LombokAccessUtils.createGetterName(fieldName, fieldType);
 
         return ElementFilter.methodsIn(classDeclaration.getEnclosedElements()).stream()
                 .filter(method -> getterName.equals(method.getSimpleName()))
@@ -51,17 +47,6 @@ public class GetterHandler extends AbstractAccessorAnnotationHandler {
     protected void addAccessorMethod(final VariableElement field,
                                      final long accessLevel,
                                      final ClassSymbol classSymbol) {
-        final var builder = compilerContext.getElementBuilders().executableElementBuilder();
-
-        final var getterName = createGetterName(field.getSimpleName());
-
-        final var getter = (Symbol) builder
-                .returnType(field.asType())
-                .simpleName(getterName)
-                .kind(ElementKind.METHOD)
-                .flags(accessLevel)
-                .build();
-
-        classSymbol.addEnclosedElement(getter);
+        LombokAccessUtils.addGetterMethod(field, accessLevel, classSymbol, compilerContext);
     }
 }

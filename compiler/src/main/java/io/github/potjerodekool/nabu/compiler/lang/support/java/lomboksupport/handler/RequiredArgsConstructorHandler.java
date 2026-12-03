@@ -28,35 +28,7 @@ public class RequiredArgsConstructorHandler extends AbstractAnnotationHandler {
 
     @Override
     public void handle(final ClassSymbol classSymbol) {
-        final var finalFields = ElementFilter.fieldsIn(classSymbol.getEnclosedElements()).stream()
-                .filter(Element::isFinal)
-                        .toList();
-
-        if (finalFields.isEmpty()) {
-            return;
-        }
-
-        final var builder = compilerContext.getElementBuilders().executableElementBuilder();
-        final var constructor = (Symbol) builder
-                .kind(ElementKind.CONSTRUCTOR)
-                .simpleName(Constants.INIT)
-                .returnType(types.getNoType(TypeKind.VOID))
-                .parameters(
-                        finalFields.stream()
-                                .map(this::createParameter)
-                                .toList()
-                )
-                .build();
-
-        classSymbol.addEnclosedElement(constructor);
-    }
-
-    private VariableElement createParameter(final VariableElement field) {
-        final var builder = compilerContext.getElementBuilders().variableElementBuilder();
-        return builder
-                .kind(ElementKind.PARAMETER)
-                .type(field.asType())
-                .simpleName(field.getSimpleName())
-                .build();
+        final var finalFields = LombokAccessUtils.instanceFields(classSymbol, true, compilerContext);
+        LombokAccessUtils.addConstructor(finalFields, classSymbol, compilerContext);
     }
 }

@@ -73,6 +73,7 @@ public class Lower extends AbstractTreeTranslator<Lower.LowerScope> {
     private final DefaultCodeGenerator defaultCodeGenerator;
     private final Map<Kind, AbstractCodeGenerator> codeGenerators = new HashMap<>();
     private final EnumUserCodeGenerator enumUserCodeGenerator;
+    private final LombokCodeGenerator lombokCodeGenerator;
 
     public Lower(final CompilerContextImpl compilerContext) {
         this.compilerContext = compilerContext;
@@ -85,6 +86,7 @@ public class Lower extends AbstractTreeTranslator<Lower.LowerScope> {
 
         this.defaultCodeGenerator = new DefaultCodeGenerator(compilerContext);
         this.enumUserCodeGenerator = new EnumUserCodeGenerator(compilerContext);
+        this.lombokCodeGenerator = new LombokCodeGenerator(compilerContext);
         initCodeGenerators();
     }
 
@@ -135,6 +137,7 @@ public class Lower extends AbstractTreeTranslator<Lower.LowerScope> {
         final var result = super.visitClass(classDeclaration, scope);
         final var generator = getGenerator(classDeclaration);
         generator.generateCode(classDeclaration);
+        lombokCodeGenerator.generateCode(classDeclaration);
         scope.setCurrentClassDeclaration(oldClass);
         return result;
     }

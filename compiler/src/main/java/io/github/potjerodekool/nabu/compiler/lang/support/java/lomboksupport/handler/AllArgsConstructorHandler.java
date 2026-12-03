@@ -22,34 +22,12 @@ public class AllArgsConstructorHandler extends AbstractAnnotationHandler {
 
     @Override
     public String getAnnotationName() {
-        return "lombok. AllArgsConstructor";
+        return "lombok.AllArgsConstructor";
     }
 
     @Override
     public void handle(final ClassSymbol classSymbol) {
-        final var fields = ElementFilter.fieldsIn(classSymbol.getEnclosedElements());
-
-        final var builder = compilerContext.getElementBuilders().executableElementBuilder();
-        final var constructor = (Symbol) builder
-                .kind(ElementKind.CONSTRUCTOR)
-                .simpleName(Constants.INIT)
-                .returnType(types.getNoType(TypeKind.VOID))
-                .parameters(
-                        fields.stream()
-                                .map(this::createParameter)
-                                .toList()
-                )
-                .build();
-
-        classSymbol.addEnclosedElement(constructor);
-    }
-
-    private VariableElement createParameter(final VariableElement field) {
-        final var builder = compilerContext.getElementBuilders().variableElementBuilder();
-        return builder
-                .kind(ElementKind.PARAMETER)
-                .type(field.asType())
-                .simpleName(field.getSimpleName())
-                .build();
+        final var fields = LombokAccessUtils.instanceFields(classSymbol, false, compilerContext);
+        LombokAccessUtils.addConstructor(fields, classSymbol, compilerContext);
     }
 }

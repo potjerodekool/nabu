@@ -8,5 +8,7 @@ public interface Project {
 
     JDK jdk();
 
+    DependencyManagement dependencyManagement();
+
     List<Repository> repositories();
 }

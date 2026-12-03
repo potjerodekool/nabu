@@ -1,0 +1,9 @@
+[module]
+name = "tools"
+version = "0.1.0-SNAPSHOT"
+
+[java]
+min = 21
+
+[dependencies]
+"com.electronwill.night-config:toml" = { version = "3.9.0" }

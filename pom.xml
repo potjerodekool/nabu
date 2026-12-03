@@ -99,6 +99,7 @@
         <module>native-image</module>
         <module>cli</module>
         <module>tools</module>
+        <module>build</module>
     </modules>
 
     <repositories>

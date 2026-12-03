@@ -30,7 +30,7 @@ import java.util.stream.Stream;
  * overwrite each other.).
  *
  * <p>{@code .java} files go to the compiler of the JDK that runs the build ({@code javac}, as the JDK does without a build tool),
- * {@code .nabu} files to the Nabu compiler. A module has one of the two for now. The class path is given: this class does not
+ * {@code .nabu} files to the Nabu compiler. A module can have both: the Nabu compiler then compiles both, as in the petstore. The class path is given: this class does not
  * look for dependencies.
  */
 public final class ModuleBuilder {
@@ -73,10 +73,6 @@ public final class ModuleBuilder {
                 throw new BuildException(module.name() + ": cannot read " + root + ": " + e.getMessage(), e);
             }
         }
-        if (!java.isEmpty() && !nabu.isEmpty()) {
-            throw new BuildException(module.name() + " has .java and .nabu sources (" + java.get(0).getFileName() + " and "
-                    + nabu.get(0).getFileName() + "): for now a module has one language");
-        }
         if (java.isEmpty() && nabu.isEmpty()) {
             throw new BuildException(module.name() + " has no .java or .nabu sources (looked in " + module.sources() + " below "
                     + moduleDirectory + ")");
@@ -89,12 +85,13 @@ public final class ModuleBuilder {
                 : module.jdk() != null ? module.jdk().minimalVersion() : Runtime.version().feature();
         final List<String> messages = new ArrayList<>();
         final String language;
-        if (!java.isEmpty()) {
+        if (nabu.isEmpty()) {
             language = "java";
             compileJava(module, java, classpath, classes, release, messages);
         } else {
-            language = "nabu";
-            compileNabu(module, sourceRoots, classpath, classes, release, messages);
+            // with both languages the Nabu compiler compiles both (as for the petstore): Java that uses Nabu and Nabu that uses Java
+            language = java.isEmpty() ? "nabu" : "mixed";
+            compileNabu(module, sourceRoots, classpath, classes, release, messages, !java.isEmpty());
         }
 
         copyResources(module, existing(moduleDirectory, module.resources()), classes);
@@ -180,7 +177,7 @@ public final class ModuleBuilder {
     }
 
     private static void compileNabu(final Module module, final List<Path> sourceRoots, final List<Path> classpath, final Path classes,
-                                    final int release, final List<String> messages) {
+                                    final int release, final List<String> messages, final boolean withJava) {
         final List<String> errors = new ArrayList<>();
         final NabuCompiler compiler = new NabuCompiler();
         compiler.setListener(diagnostic -> {
@@ -200,6 +197,7 @@ public final class ModuleBuilder {
                 .option(CompilerOption.SOURCE_OUTPUT, classes.toString())
                 .option(CompilerOption.INCREMENTAL, "false")
                 .option(CompilerOption.RELEASE, String.valueOf(release))
+                .option(CompilerOption.COMPILE_LANGUAGE_SUPPORT, String.valueOf(withJava))
                 .build();
         final int code;
         try {

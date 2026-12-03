@@ -6,7 +6,7 @@ title: Building without Maven or Gradle
 `nabu build` builds a project from two kinds of small files, without Maven or Gradle: it fetches the dependencies from a Maven repository, compiles every module, and packs one jar per module. It does what the JDK does with `javac` and `jar`, plus the parts a build tool is for: the dependencies, the order of the modules, and not building again what did not change.
 
 <div class="callout callout-info" markdown="1">
-**Early.** What is described here works and is tested, but it is the first version: a module has either Java or Nabu sources, annotation processors are not run, there is no `module-info.java`, and tests are not run yet. See [what is not there yet](#what-is-not-there-yet).
+**Early.** What is described here works and is tested, but it is the first version: annotation processors are not run, there is no `module-info.java`, and tests are not run yet. See [what is not there yet](#what-is-not-there-yet).
 </div>
 
 ## A first project
@@ -170,7 +170,7 @@ The jar has the same bytes every time for the same input: the manifest holds not
 
 ## What is not there yet
 
-- A module has Java sources or Nabu sources, not both.
+- A module with only Java sources is compiled by `javac`. A module with Nabu sources, or with both, is compiled by the Nabu compiler, which then compiles the Java sources too (as the petstore demo does), so Java and Nabu can use each other. The Nabu compiler checks Java less than `javac` does: a type error in Java may show up as `Invalid bytecode generated` instead of a message with a line.
 - Annotation processors are not run (`-proc:none`): a module that needs Lombok or MapStruct does not build yet.
 - `module-info.java` is refused.
 - `nabu test`, `nabu run` and publishing are not there. Dependencies of scope `test` are resolved, but nothing uses them yet.

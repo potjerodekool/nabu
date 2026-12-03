@@ -190,7 +190,7 @@ publishing to a repository, a daemon to keep the compiler warm between builds.
 
 - **javac for `.java`** (owner, 2026-12-02), in-process through `javax.tools` of the JDK that runs the build; the Nabu compiler for `.nabu`. This follows the
   earlier decision that javac compiles Java and the Nabu compiler no longer does it as a product path (`--compile-language-support`).
-- **One language per module for now** (owner): a module with both is refused with a message; mixing is a step of its own.
+- **One language per module for now** (owner): a module with both was refused; mixing was done afterwards (branch `build-mixed`, 2026-12-03): the Nabu compiler gets `COMPILE_LANGUAGE_SUPPORT` and compiles both languages, as the petstore's Maven plugin does. Java-only modules still go to javac. Java errors in a mixed module are less precise (the Nabu backend reports invalid bytecode, not a javac message).
 - `ModuleBuilder.build(module, classpath, options)`: finds the sources in `[sources] main`, cleans `target/nabu/classes`, compiles, copies the
   resources, writes `target/nabu/<name>-<version>.jar`. The output is **`target/nabu/`, not `target/`**: the first dogfood run overwrote the
   `target/classes` of Maven and then compared the output with itself, which showed that a repository that is built with Maven and Nabu needs two

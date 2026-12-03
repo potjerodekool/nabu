@@ -104,7 +104,7 @@ An annotation processor runs only when the module names it, in its own table. Th
 
 A processor that is only on the class path is not run. The processors are resolved on their own (the dependency management of the module applies), and are in `nabu.lock` as the entry `<module>:processors`. What they generate goes to `target/nabu/generated-sources` and the classes are in the jar. The same processors run when the tests are compiled.
 
-This works for a module with Java sources. A module with Nabu sources and annotation processors is refused with a message. Processors that use internals of `javac`, such as Lombok, are not tested: use the processors that only use the public API (`javax.annotation.processing`).
+This works for a module with Java sources. A module with Nabu sources and annotation processors is refused with a message. Lombok works as it does in Maven: `"org.projectlombok:lombok"` as a `provided` dependency and in `[annotation-processors]`, in a version that supports the JDK that runs the build (1.18.48 on JDK 25; 1.18.36 does not start on it and `javac` stops with an `ExceptionInInitializerError`).
 
 ### Dependency management
 

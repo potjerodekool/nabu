@@ -104,7 +104,7 @@ An annotation processor runs only when the module names it, in its own table. Th
 
 A processor that is only on the class path is not run. The processors are resolved on their own (the dependency management of the module applies), and are in `nabu.lock` as the entry `<module>:processors`. What they generate goes to `target/nabu/generated-sources` and the classes are in the jar. The same processors run when the tests are compiled.
 
-This works for a module with Java sources. A module with Nabu sources and annotation processors is refused with a message. Lombok works as it does in Maven: `"org.projectlombok:lombok"` as a `provided` dependency and in `[annotation-processors]`, in a version that supports the JDK that runs the build (1.18.48 on JDK 25; 1.18.36 does not start on it and `javac` stops with an `ExceptionInInitializerError`).
+This works for a module with Java sources, with Nabu sources and with both: the Nabu compiler runs the processors of the processor path too (and, like with `javac`, none that is only on the class path). The processor is loaded from its own class loader, which is closed when the compilation ends. Lombok works as it does in Maven: `"org.projectlombok:lombok"` as a `provided` dependency and in `[annotation-processors]`, in a version that supports the JDK that runs the build (1.18.48 on JDK 25; 1.18.36 does not start on it and `javac` stops with an `ExceptionInInitializerError`).
 
 ### Dependency management
 
@@ -239,7 +239,6 @@ Not part of the Nabu build (use the `pom.xml` for these): generating the API fro
 ## What is not there yet
 
 - A module with only Java sources is compiled by `javac`. A module with Nabu sources, or with both, is compiled by the Nabu compiler, which then compiles the Java sources too (as the petstore demo does), so Java and Nabu can use each other. The Nabu compiler checks Java less than `javac` does: a type error in Java may show up as `Invalid bytecode generated` instead of a message with a line.
-- Annotation processors do not run in a module that has Nabu sources.
 - `module-info.java` is refused.
 - Publishing is not there.
 - Profiles in poms are not used (a warning says so), and snapshots and relocations are not supported.

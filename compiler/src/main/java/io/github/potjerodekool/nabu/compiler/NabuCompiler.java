@@ -56,8 +56,26 @@ public class NabuCompiler implements Compiler {
         this.byteCodeGeneratorListener = byteCodeGeneratorListener;
     }
 
+    /** The loader of the processor path, closed when the compilation ends (an open jar cannot be deleted on Windows). */
+    private ClassLoader processorLoader;
+
     @Override
     public int compile(final CompilerOptions compilerOptions) {
+        try {
+            return compileWith(compilerOptions);
+        } finally {
+            if (processorLoader instanceof AutoCloseable closeable) {
+                try {
+                    closeable.close();
+                } catch (final Exception ignored) {
+                    // nothing to do: the compilation is over
+                }
+            }
+            processorLoader = null;
+        }
+    }
+
+    private int compileWith(final CompilerOptions compilerOptions) {
         try (final var compilerContext = configure(compilerOptions)) {
             final var fullOptions = compilerContext.getCompilerOptions();
 
@@ -707,6 +725,7 @@ public class NabuCompiler implements Compiler {
 
         if (fileManager.hasLocation(StandardLocation.ANNOTATION_PROCESSOR_PATH)) {
             classLoader = fileManager.getClassLoader(StandardLocation.ANNOTATION_PROCESSOR_PATH);
+            processorLoader = classLoader;
         } else {
             classLoader = fileManager.getClassLoader(StandardLocation.CLASS_PATH);
         }

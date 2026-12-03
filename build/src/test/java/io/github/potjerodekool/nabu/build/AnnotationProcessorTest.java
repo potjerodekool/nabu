@@ -114,6 +114,19 @@ class AnnotationProcessorTest {
     }
 
     @Test
+    void aModuleWithNabuSourcesCanUseAProcessorToo() throws Exception {
+        Files.delete(ws.resolve("app/src/main/java/app/App.java"));
+        Files.createDirectories(ws.resolve("app/src/main/nabu/app"));
+        Files.writeString(ws.resolve("app/src/main/nabu/app/App.nabu"),
+                "package app;\n\npublic class App {\n\n    public static fun text(): java.lang.String {\n        return gen.Generated.text();\n    }\n}\n");
+        module("[annotation-processors]\n\"proc:proc\" = { version = \"1\" }\n");
+        final var outcome = builder().build(ws.resolve("project.toml"), List.of(), WorkspaceBuilder.Options.defaults());
+        try (URLClassLoader loader = new URLClassLoader(new URL[]{outcome.modules().get(0).jar().toUri().toURL()})) {
+            assertEquals("generated", loader.loadClass("app.App").getMethod("text").invoke(null));
+        }
+    }
+
+    @Test
     void withoutTheTableNoProcessorRunsEvenWhenOneIsOnTheClassPath() throws Exception {
         module("[dependencies]\n\"proc:proc\" = { version = \"1\" }\n");
         final var e = assertThrows(BuildException.class, () -> builder().build(ws.resolve("project.toml"), List.of(), WorkspaceBuilder.Options.defaults()));
@@ -139,13 +152,33 @@ class AnnotationProcessorTest {
     }
 
     @Test
-    void processorsAndNabuSourcesTogetherAreRefusedWithAReason() throws Exception {
+    void aNabuModuleDoesNotRunAProcessorThatIsOnlyOnTheClassPath() throws Exception {
+        Files.delete(ws.resolve("app/src/main/java/app/App.java"));
+        Files.createDirectories(ws.resolve("app/src/main/nabu/app"));
+        Files.writeString(ws.resolve("app/src/main/nabu/app/App.nabu"),
+                "package app;\n\npublic class App {\n\n    public static fun text(): java.lang.String {\n        return gen.Generated.text();\n    }\n}\n");
+        module("[dependencies]\n\"proc:proc\" = { version = \"1\" }\n");
+        final var e = assertThrows(BuildException.class, () -> builder().build(ws.resolve("project.toml"), List.of(), WorkspaceBuilder.Options.defaults()));
+        assertTrue(e.getMessage().contains("gen"), e.getMessage());
+        assertFalse(Files.exists(ws.resolve("app/target/nabu/classes/gen/Generated.java")), "the processor did not write its source");
+    }
+
+    @Test
+    void aModuleWithJavaAndNabuSourcesGetsTheProcessorToo() throws Exception {
         module("[annotation-processors]\n\"proc:proc\" = { version = \"1\" }\n");
         final Path nabu = ws.resolve("app/src/main/nabu/b/Dog.nabu");
         Files.createDirectories(nabu.getParent());
-        Files.writeString(nabu, "package b;\npublic class Dog { }\n");
-        final var e = assertThrows(BuildException.class, () -> builder().build(ws.resolve("project.toml"), List.of(), WorkspaceBuilder.Options.defaults()));
-        assertTrue(e.getMessage().contains("annotation processors run in a module with Java sources only"), e.getMessage());
+        Files.writeString(nabu, "package b;\n\npublic class Dog {\n\n    public static fun talk(): java.lang.String {\n        return gen.Generated.text();\n    }\n}\n");
+        final var outcome = builder().build(ws.resolve("project.toml"), List.of(), WorkspaceBuilder.Options.defaults());
+        try (URLClassLoader loader = new URLClassLoader(new URL[]{outcome.modules().get(0).jar().toUri().toURL()})) {
+            assertEquals("generated", loader.loadClass("app.App").getMethod("text").invoke(null));
+            assertEquals("generated", loader.loadClass("b.Dog").getMethod("talk").invoke(null));
+        }
+        assertTrue(Files.isRegularFile(ws.resolve("app/target/nabu/generated-sources/gen/Generated.java")));
+        try (var zip = new java.util.zip.ZipFile(outcome.modules().get(0).jar().toFile())) {
+            assertNull(zip.getEntry("gen/Generated.java"), "the generated source is not in the jar");
+            assertNotNull(zip.getEntry("gen/Generated.class"));
+        }
     }
 
     @Test

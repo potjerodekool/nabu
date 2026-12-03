@@ -78,13 +78,9 @@ public final class ModuleBuilder {
             language = "java";
             compileJava(module, java, classpath, options.processorPath(), classes, release, messages);
         } else {
-            if (!options.processorPath().isEmpty()) {
-                throw new BuildException(module.name() + " has [annotation-processors] and Nabu sources: annotation processors run in a module "
-                        + "with Java sources only for now");
-            }
             // with both languages the Nabu compiler compiles both (as for the petstore): Java that uses Nabu and Nabu that uses Java
             language = java.isEmpty() ? "nabu" : "mixed";
-            compileNabu(module, sourceRoots, classpath, classes, release, messages, !java.isEmpty());
+            compileNabu(module, sourceRoots, classpath, options.processorPath(), classes, release, messages, !java.isEmpty());
         }
 
         copyResources(module, existing(moduleDirectory, module.resources()), classes);
@@ -147,7 +143,7 @@ public final class ModuleBuilder {
             compileJava(module, found.java(), classpath, options.processorPath(), classes, release, messages);
         } else {
             language = found.java().isEmpty() ? "nabu" : "mixed";
-            compileNabu(module, roots, classpath, classes, release, messages, !found.java().isEmpty());
+            compileNabu(module, roots, classpath, List.of(), classes, release, messages, !found.java().isEmpty());
         }
         copyResources(module, existing(module.directory(), module.testResources()), classes);
         return new Result(classes, null, language, found.java().size() + found.nabu().size(), List.copyOf(messages));
@@ -261,7 +257,7 @@ public final class ModuleBuilder {
 
     private static final Object NABU_COMPILER = new Object();
 
-    private static void compileNabu(final Module module, final List<Path> sourceRoots, final List<Path> classpath, final Path classes,
+    private static void compileNabu(final Module module, final List<Path> sourceRoots, final List<Path> classpath, final List<Path> processorPath, final Path classes,
                                     final int release, final List<String> messages, final boolean withJava) {
         final List<String> errors = new ArrayList<>();
         final NabuCompiler compiler = new NabuCompiler();
@@ -275,15 +271,27 @@ public final class ModuleBuilder {
                 messages.add(line);
             }
         });
-        final CompilerOptions options = new CompilerOptions.CompilerOptionsBuilder()
+        final CompilerOptions.CompilerOptionsBuilder builder = new CompilerOptions.CompilerOptionsBuilder()
                 .option(CompilerOption.CLASS_PATH, String.join(File.pathSeparator, classpath.stream().map(p -> p.toAbsolutePath().toString()).toList()))
                 .option(CompilerOption.SOURCE_PATH, String.join(File.pathSeparator, sourceRoots.stream().map(Path::toString).toList()))
                 .option(CompilerOption.CLASS_OUTPUT, classes.toString())
                 .option(CompilerOption.SOURCE_OUTPUT, classes.toString())
                 .option(CompilerOption.INCREMENTAL, "false")
                 .option(CompilerOption.RELEASE, String.valueOf(release))
-                .option(CompilerOption.COMPILE_LANGUAGE_SUPPORT, String.valueOf(withJava))
-                .build();
+                .option(CompilerOption.COMPILE_LANGUAGE_SUPPORT, String.valueOf(withJava));
+        if (!processorPath.isEmpty()) {
+            // what the processors write is source, as with javac: next to the classes, not in them (and so not in the jar)
+            final Path generated = classes.getParent().resolve("generated-sources");
+            try {
+                deleteTree(module, generated);
+                Files.createDirectories(generated);
+            } catch (final IOException e) {
+                throw new BuildException(module.name() + ": cannot prepare " + generated + ": " + e.getMessage(), e);
+            }
+            builder.option(CompilerOption.SOURCE_OUTPUT, generated.toString());
+            builder.option(CompilerOption.ANNOTATION_PROCESSOR_PATH, String.join(File.pathSeparator, processorPath.stream().map(p -> p.toAbsolutePath().toString()).toList()));
+        }
+        final CompilerOptions options = builder.build();
         final int code;
         try {
             // the Nabu compiler is not known to be safe to run twice at the same time (javac is): one module at a time

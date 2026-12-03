@@ -221,14 +221,26 @@ public final class BuildCommand {
         final Module module = mainModule(parsed, projectFile);
         final WorkspaceBuilder.Outcome outcome = buildForRun(parsed, projectFile, module);
         final Path directory = module.directory().resolve("target").resolve("nabu").resolve("native");
+        final var settings = module.nativeSettings();
+        final List<Path> classPath = new ArrayList<>();
+        if (settings.aot() != null) {
+            final int release = parsed.release() != null ? parsed.release()
+                    : module.jdk() != null ? module.jdk().minimalVersion() : Runtime.version().feature();
+            classPath.addAll(SpringAot.run(module, outcome.runPaths().get(module.name()), release, out));
+        }
+        classPath.addAll(ServiceRemover.apply(module, outcome.runPaths().get(module.name()), settings.removeServices(), directory.resolve("patched")));
         final List<String> arguments = new ArrayList<>();
         arguments.add("--class-path");
-        arguments.add(outcome.runPaths().get(module.name()).stream().map(p -> p.toAbsolutePath().toString())
-                .collect(java.util.stream.Collectors.joining(java.io.File.pathSeparator)));
+        arguments.add(classPath.stream().map(p -> p.toAbsolutePath().toString()).collect(java.util.stream.Collectors.joining(java.io.File.pathSeparator)));
         arguments.add("-o");
         arguments.add(module.name());
         arguments.add("-d");
         arguments.add(directory.toString());
+        arguments.addAll(settings.options());
+        if (!settings.exclude().isEmpty()) {
+            arguments.add("--exclude");
+            arguments.add(String.join(",", settings.exclude()));
+        }
         arguments.addAll(parsed.programArguments());
         arguments.add(module.mainClass());
         out.println("native " + module.name() + "  -> " + shown(directory));

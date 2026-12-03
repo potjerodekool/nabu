@@ -116,6 +116,15 @@ class RunCommandTest {
     }
 
     @Test
+    void theNativeTableAddsItsOptionsAndExcludesBeforeTheOnesOnTheCommandLine() throws Exception {
+        write("app/module.toml", "[module]\nname = \"app\"\nversion = \"1\"\nmain = \"app.App\"\n\n[dependencies]\n\"module:core\" = {}\n\n"
+                + "[native]\noptions = [\"--gc\", \"BOEHM\"]\nexclude = [\"x.Y\", \"z.\"]\n");
+        assertEquals(0, run("native", "--", "--opt", "NONE"), out() + err());
+        final List<String> a = nativeArguments;
+        assertEquals(List.of("--gc", "BOEHM", "--exclude", "x.Y,z.", "--opt", "NONE", "app.App"), a.subList(a.indexOf("-d") + 2, a.size()));
+    }
+
+    @Test
     void nativeWithoutTheBackendSaysHowToInstallIt() {
         final var command = new BuildCommand(ws, dir.resolve("cache"), new Transport.Default(), new PrintStream(outBytes, true, StandardCharsets.UTF_8),
                 new PrintStream(errBytes, true, StandardCharsets.UTF_8));

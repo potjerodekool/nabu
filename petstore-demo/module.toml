@@ -20,3 +20,33 @@ import = ["org.springframework.boot:spring-boot-dependencies:4.1.0"]
 "org.springdoc:springdoc-openapi-starter-webmvc-ui" = { version = "3.1.0" }
 "com.h2database:h2" = { scope = "runtime" }
 "org.springframework.boot:spring-boot-starter-webmvc-test" = { scope = "test" }
+
+# nabu native: Spring's AOT step, and what the native build leaves out (as petstore-demo/ci/build.sh does)
+[native]
+aot = "spring"
+# Hibernate picks ByteBuddy through a ServiceLoader, which cannot define classes in a native image
+remove-services = ["org.hibernate.bytecode.spi.BytecodeProvider"]
+exclude = [
+    "org.hibernate.dialect.AbstractTransactSQLDialect",
+    "org.hibernate.dialect.AzureSQLServerDialect",
+    "org.hibernate.dialect.CockroachDialect",
+    "org.hibernate.dialect.DB2Dialect",
+    "org.hibernate.dialect.DB2iDialect",
+    "org.hibernate.dialect.DB2zDialect",
+    "org.hibernate.dialect.HANADialect",
+    "org.hibernate.dialect.HSQLDialect",
+    "org.hibernate.dialect.MariaDBDialect",
+    "org.hibernate.dialect.MySQLDialect",
+    "org.hibernate.dialect.OracleDialect",
+    "org.hibernate.dialect.PostgreSQLDialect",
+    "org.hibernate.dialect.PostgresPlusDialect",
+    "org.hibernate.dialect.SQLServerDialect",
+    "org.hibernate.dialect.SpannerDialect",
+    "org.hibernate.dialect.SpannerPostgreSQLDialect",
+    "org.hibernate.dialect.SybaseASEDialect",
+    "org.hibernate.dialect.SybaseDialect",
+    "java.awt.Desktop",
+    "java.awt.SystemTray",
+    "java.awt.TrayIcon",
+    "javax.imageio.",
+]

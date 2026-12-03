@@ -85,7 +85,7 @@ public final class Parser {
     public static Module parseModule(final Path path) {
         try {
             final var config = read(path);
-            checkKeys(path, "", config, Set.of("module", "java", "sources", "dependencies", "annotation-processors", "dependency-management", "repositories"));
+            checkKeys(path, "", config, Set.of("module", "java", "sources", "dependencies", "annotation-processors", "native", "dependency-management", "repositories"));
 
             final var module = new MutableModule();
             module.directory(path.toAbsolutePath().getParent());
@@ -107,6 +107,9 @@ public final class Parser {
             if (config.contains("annotation-processors")) {
                 parseProcessors(table(path, "annotation-processors", config.get("annotation-processors")), module, path);
             }
+            if (config.contains("native")) {
+                module.nativeSettings(parseNative(table(path, "native", config.get("native")), path));
+            }
             if (config.contains("dependency-management")) {
                 module.dependencyManagement(parseManagement(table(path, "dependency-management", config.get("dependency-management")), path));
             }
@@ -117,6 +120,18 @@ public final class Parser {
         } catch (final com.electronwill.nightconfig.core.io.ParsingException e) {
             throw new ProjectException(path, "not valid TOML: " + e.getMessage());
         }
+    }
+
+    private static NativeSettings parseNative(final Config config, final Path path) {
+        checkKeys(path, "native", config, Set.of("aot", "exclude", "options", "remove-services"));
+        final String aot = optionalString(path, "native.aot", config.get("aot"));
+        if (aot != null && !aot.equals("spring")) {
+            throw new ProjectException(path, "native.aot must be \"spring\", not \"" + aot + "\"");
+        }
+        final var exclude = strings(path, "native.exclude", config.get("exclude"));
+        final var options = strings(path, "native.options", config.get("options"));
+        final var removed = strings(path, "native.remove-services", config.get("remove-services"));
+        return new NativeSettings(aot, exclude != null ? exclude : List.of(), options != null ? options : List.of(), removed != null ? removed : List.of());
     }
 
     private static void parseModule(final Config config, final MutableModule module, final Path path) {

@@ -60,6 +60,20 @@ class ModuleFilesTest {
     }
 
     @Test
+    void nativeSettings() throws IOException {
+        assertNull(Parser.parseModule(module(HEAD)).nativeSettings().aot());
+        assertTrue(Parser.parseModule(module(HEAD)).nativeSettings().exclude().isEmpty());
+        final var settings = Parser.parseModule(module(HEAD + "[native]\naot = \"spring\"\nexclude = [\"a.B\", \"c.\"]\noptions = [\"--opt\", \"NONE\"]\n")).nativeSettings();
+        assertEquals("spring", settings.aot());
+        assertEquals(List.of("a.B", "c."), settings.exclude());
+        assertEquals(List.of("--opt", "NONE"), settings.options());
+        assertTrue(settings.removeServices().isEmpty());
+        assertEquals(List.of("x.Provider"), Parser.parseModule(module(HEAD + "[native]\nremove-services = [\"x.Provider\"]\n")).nativeSettings().removeServices());
+        assertTrue(errorOf(HEAD + "[native]\naot = \"quarkus\"\n").contains("native.aot must be \"spring\""));
+        assertTrue(errorOf(HEAD + "[native]\nexcludes = []\n").contains("unknown key native.excludes"));
+    }
+
+    @Test
     void testSourcesAndTestResources() throws IOException {
         final var module = Parser.parseModule(module(HEAD + "[sources]\ntest = [\"t\"]\ntest-resources = [\"tr\", \"more\"]\n"));
         assertEquals(List.of("t"), module.testSources());

@@ -164,7 +164,16 @@ nabu check [options]               read the project files and report what is wro
 
 ### nabu native
 
-`nabu native [module] [-- options]` builds the module and gives its class path (the same as for `nabu run`) and its main class to the native backend, as `nabu native-image --class-path <path> -o <module name> -d <module>/target/nabu/native <options> <main>`. What comes after `--` goes to `nabu native-image` as its options, for example `-- --opt NONE`. The executable is `target/nabu/native/<module name>`. It needs the native backend (`nabu self-update --native`); without it the command says so. Checked with a hello-world module: the executable runs and gets its arguments. Resources, reflection metadata and Spring AOT are not collected by this command: for the petstore demo use the options and metadata of its own native build.
+`nabu native [module] [-- options]` builds the module and gives its class path (the same as for `nabu run`) and its main class to the native backend, as `nabu native-image --class-path <path> -o <module name> -d <module>/target/nabu/native <options> <main>`. What comes after `--` goes to `nabu native-image` as its options, for example `-- --opt NONE`. The executable is `target/nabu/native/<module name>`. It needs the native backend (`nabu self-update --native`); without it the command says so. Checked with a hello-world module: the executable runs and gets its arguments. The `[native]` table of `module.toml` says what the build of this module needs besides the class path:
+
+| Key | |
+|---|---|
+| `aot = "spring"` | runs Spring Boot's AOT step first (`SpringApplicationAotProcessor`, as `spring-boot:process-aot`): its generated sources are compiled with `javac` and, with the hints and proxy classes it writes, put in front of the class path (`target/nabu/aot`). A Spring Boot application does not start as a native image without it |
+| `exclude = [...]` | class name prefixes that the native build treats as not on the class path (`--exclude`) |
+| `options = [...]` | other options for `nabu native-image`, before those after `--` |
+| `remove-services = [...]` | service interfaces whose `META-INF/services` entry is taken out of the jars on the class path, in copies in `target/nabu/native/patched` (the jars in the repository do not change): for a service that cannot work in a native image, such as Hibernate's ByteBuddy provider `org.hibernate.bytecode.spi.BytecodeProvider`. |
+
+The petstore demo has such a table. With it `nabu native -- --opt NONE` builds `petstore-demo.exe` (210 MB) in about 130 s, and the executable gets through the Spring AOT start and the Hibernate set-up; it does not serve requests yet: Spring Data stops at `Unable to find field cause on class java.lang.Throwable`, a gap in the reflection data of JDK classes in the native backend (a `reachability-metadata.json` entry for the field did not help). Reflection data of the application itself is still its `META-INF/native-image/*/reachability-metadata.json`, which is in the jar.
 
 ### nabu test
 

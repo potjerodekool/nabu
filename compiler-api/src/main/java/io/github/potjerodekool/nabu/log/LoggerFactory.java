@@ -42,6 +42,9 @@ class SystemLogger implements Logger {
     public void log(final LogLevel level,
                     final String message,
                     final Throwable exception) {
+        if (level == LogLevel.DEBUG && !Boolean.getBoolean("nabu.debug")) {
+            return;
+        }
         if (level == LogLevel.ERROR) {
             System.err.println(message);
 

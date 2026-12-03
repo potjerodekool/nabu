@@ -185,10 +185,26 @@ class ModuleBuilderTest {
     // What is not supported is said
 
     @Test
-    void aModuleWithBothLanguagesIsRefused() throws Exception {
-        final Module m = module("both", "", "src/main/java/a/Hello.java", hello("a", "x"), "src/main/nabu/b/Dog.nabu", "package b;\npublic class Dog { }\n");
+    void aModuleWithBothLanguagesIsCompiledByTheNabuCompiler() throws Exception {
+        // Nabu uses Java (Greeter) and Java uses Nabu (Main uses Dog)
+        final Module m = module("mixed", "",
+                "src/main/java/a/Greeter.java", "package a;\npublic class Greeter { public static String greet(String who) { return \"Hello \" + who; } }\n",
+                "src/main/nabu/b/Dog.nabu", "package b;\n\npublic class Dog {\n\n    public static fun talk(): java.lang.String {\n        return a.Greeter.greet(\"dog\");\n    }\n}\n",
+                "src/main/java/a/Main.java", "package a;\npublic class Main { public static String run() { return b.Dog.talk() + \"!\"; } }\n");
+        final var result = new ModuleBuilder().build(m, List.of(), ModuleBuilder.Options.defaults());
+        assertEquals("mixed", result.language());
+        assertEquals(3, result.sourceFiles());
+        assertEquals("Hello dog", call(result.jar(), "b.Dog", "talk"));
+        assertEquals("Hello dog!", call(result.jar(), "a.Main", "run"));
+    }
+
+    @Test
+    void aMistakeInTheJavaSourcesOfAMixedModuleIsReported() throws Exception {
+        final Module m = module("mixed.bad", "",
+                "src/main/java/a/Bad.java", "package a;\npublic class Bad { int f() { return \"text\"; } }\n",
+                "src/main/nabu/b/Dog.nabu", "package b;\npublic class Dog { }\n");
         final var e = assertThrows(BuildException.class, () -> new ModuleBuilder().build(m, List.of(), ModuleBuilder.Options.defaults()));
-        assertTrue(e.getMessage().contains("has .java and .nabu sources"), e.getMessage());
+        assertTrue(e.getMessage().startsWith("mixed.bad:"), e.getMessage());
     }
 
     @Test

@@ -144,6 +144,7 @@ in its `project.toml`. Repositories must be `https:` (a repository on this machi
 nabu build [module...] [options]   build the modules (all, or those named and what they need)
 nabu test [module...] [options]    build the modules, then compile and run their tests
 nabu run [module] [options] [-- args]   build the module, then run its main class
+nabu native [module] [options] [-- args]   build the module, then compile it to an executable
 nabu clean [options]               remove target/nabu of every module (not nabu.lock)
 nabu deps [module] [options]       show the dependencies a module resolves to, as a tree
 nabu check [options]               read the project files and report what is wrong, without building
@@ -160,6 +161,10 @@ nabu check [options]               read the project files and report what is wro
 ### nabu run
 
 `nabu run [module] [-- args]` builds the module and starts its main class (`main` in the `[module]` table) in a JVM of the JDK that runs Nabu, in the directory of the module. The class path is the jar of the module, its `compile` and `runtime` dependencies and those of the modules it depends on. What comes after `--` goes to the program, and its exit code is the exit code of the command. Without a module name the one module with a main class is run; with more of them a name is needed. The petstore demo starts with `nabu run` in its directory.
+
+### nabu native
+
+`nabu native [module] [-- options]` builds the module and gives its class path (the same as for `nabu run`) and its main class to the native backend, as `nabu native-image --class-path <path> -o <module name> -d <module>/target/nabu/native <options> <main>`. What comes after `--` goes to `nabu native-image` as its options, for example `-- --opt NONE`. The executable is `target/nabu/native/<module name>`. It needs the native backend (`nabu self-update --native`); without it the command says so. Checked with a hello-world module: the executable runs and gets its arguments. Resources, reflection metadata and Spring AOT are not collected by this command: for the petstore demo use the options and metadata of its own native build.
 
 ### nabu test
 

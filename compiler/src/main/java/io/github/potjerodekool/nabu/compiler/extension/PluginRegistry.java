@@ -136,7 +136,7 @@ public class PluginRegistry {
             try (var stream = Files.list(pluginsDirectory)) {
                 stream.filter(it -> it.getFileName().toString().endsWith(".jar"))
                         .forEach(jarFile -> {
-                            logger.log(LogLevel.INFO, "Loading plugins from: " + jarFile);
+                            logger.log(LogLevel.DEBUG, "Loading plugins from: " + jarFile);
 
                             try (final var fs = FileSystems.newFileSystem(jarFile, (ClassLoader) null)) {
                                 // Read through the zip file system, not a jar: URL: the JDK caches the JarFile behind
@@ -194,7 +194,7 @@ public class PluginRegistry {
                                    final SAXParser saxParser,
                                    final Set<String> loadedPlugins) {
         try {
-            logger.log(LogLevel.INFO, "Parsing plugin.xml from " + source);
+            logger.log(LogLevel.DEBUG, "Parsing plugin.xml from " + source);
             final var handler = new PluginHandler(this.extensionManager, loadedPlugins);
             saxParser.parse(in, handler);
             if (!handler.skippedPlugin()) {

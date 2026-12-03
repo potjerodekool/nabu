@@ -59,6 +59,13 @@ public class NabuCompiler implements Compiler {
     /** The loader of the processor path, closed when the compilation ends (an open jar cannot be deleted on Windows). */
     private ClassLoader processorLoader;
 
+    /** The time of a phase, on stderr, with -Dnabu.timing=true (it is noise in a build otherwise). */
+    private static void timing(final String line) {
+        if (Boolean.getBoolean("nabu.timing")) {
+            System.err.println(line);
+        }
+    }
+
     @Override
     public int compile(final CompilerOptions compilerOptions) {
         try {
@@ -217,7 +224,7 @@ public class NabuCompiler implements Compiler {
             }
 
             final long irGenMillis = (System.nanoTime() - irGenStart) / 1_000_000L;
-            System.err.println("[NabuCompiler] Nabu-source IR-generatie (" + allModules.size()
+            timing("[NabuCompiler] Nabu-source IR-generatie (" + allModules.size()
                     + " modules): " + irGenMillis + " ms");
 
             // Een gesloten-wereld-backend (LLVM) krijgt ook de bytecode van de
@@ -245,7 +252,7 @@ public class NabuCompiler implements Compiler {
                 final long backendStart = System.nanoTime();
                 codeBackend.compileAll(allModules, compileOptions, targetDirectory);
                 final long backendMillis = (System.nanoTime() - backendStart) / 1_000_000L;
-                System.err.println("[NabuCompiler] Backend (codegen/optimalisatie/linken): "
+                timing("[NabuCompiler] Backend (codegen/optimalisatie/linken): "
                         + backendMillis + " ms");
             } catch (final CompileException e) {
                 compilerDiagnosticListener.report(new DefaultDiagnostic(
@@ -346,7 +353,7 @@ public class NabuCompiler implements Compiler {
                     allModules.addAll(optimized);
                 }
                 final long reachMillis = (System.nanoTime() - reachStart) / 1_000_000L;
-                System.err.println("[NabuCompiler] Bytecode reachability closure + lowering: "
+                timing("[NabuCompiler] Bytecode reachability closure + lowering: "
                         + reachMillis + " ms (" + allModules.size() + " modules in total)");
                 if (Boolean.getBoolean("nabu.closureStats")) {
                     printClosureStats(allModules);

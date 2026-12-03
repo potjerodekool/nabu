@@ -38,24 +38,28 @@ def run(path, count):
     return lat
 
 
-paths = ('/pet/2', '/pet/findByStatus?status=available', '/store/inventory')
-for path in paths:
-    run(path, 300)  # warm-up of every endpoint
-perf = None
-if perf_out:
-    perf = subprocess.Popen(['perf', 'record', '-F', '999', '-g', '-o', perf_out, '-p', str(p.pid)],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(1)
-for path in paths:
-    s = time.perf_counter(); lat = run(path, n); el = time.perf_counter() - s
-    lat.sort()
-    print(f'{path}: {n / el:.0f} req/s, p50 {lat[len(lat) // 2] * 1000:.2f} ms, p99 {lat[int(len(lat) * 0.99)] * 1000:.2f} ms')
-rss = [l for l in open(f'/proc/{p.pid}/status') if l.startswith('VmRSS')][0].split()[1]
-print(f'rss {int(rss) / 1024:.0f} MB')
-if perf:
-    perf.send_signal(signal.SIGINT); perf.wait()
-p.send_signal(signal.SIGTERM)
 try:
-    p.wait(10)
-except subprocess.TimeoutExpired:
-    p.kill()
+    paths = ('/pet/2', '/pet/findByStatus?status=available', '/store/inventory')
+    for path in paths:
+        run(path, 300)  # warm-up of every endpoint
+    perf = None
+    if perf_out:
+        perf = subprocess.Popen(['perf', 'record', '-F', '999', '-g', '-o', perf_out, '-p', str(p.pid)],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1)
+    for path in paths:
+        s = time.perf_counter(); lat = run(path, n); el = time.perf_counter() - s
+        lat.sort()
+        print(f'{path}: {n / el:.0f} req/s, p50 {lat[len(lat) // 2] * 1000:.2f} ms, p99 {lat[int(len(lat) * 0.99)] * 1000:.2f} ms')
+    if os.path.exists(f'/proc/{p.pid}/status'):  # Linux only
+        rss = [l for l in open(f'/proc/{p.pid}/status') if l.startswith('VmRSS')][0].split()[1]
+        print(f'rss {int(rss) / 1024:.0f} MB')
+    if perf:
+        perf.send_signal(signal.SIGINT); perf.wait()
+finally:
+    # also after a failed request: a petstore left running blocks the next build of the executable on Windows
+    p.terminate()
+    try:
+        p.wait(10)
+    except subprocess.TimeoutExpired:
+        p.kill()

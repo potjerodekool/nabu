@@ -10,6 +10,7 @@ import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -252,6 +253,11 @@ public final class NativeImage {
             final Path sources = Files.createDirectories(work.resolve("src"));
             final Path classes = Files.createDirectories(work.resolve("out"));
             Files.createDirectories(outputDir);
+            final String blocked = notWritable(outputDir.resolve(arguments.imageName() + executableSuffix()));
+            if (blocked != null) {
+                err.println("nabu-native-image: " + blocked);
+                return 1;
+            }
 
             final String classPath = arguments.classPath().stream()
                     .map(p -> p.toAbsolutePath().toString())
@@ -344,8 +350,34 @@ public final class NativeImage {
             }
             return 0;
         } catch (final IOException e) {
-            err.println("nabu-native-image: " + e.getMessage());
+            err.println("nabu-native-image: " + describe(e));
             return 1;
+        }
+    }
+
+    /**
+     * A file system exception has the file as its message and the reason separately; without the reason the user
+     * only sees a path (after minutes of work, when the executable that is still running cannot be replaced).
+     */
+    static String describe(final IOException e) {
+        if (e instanceof java.nio.file.FileSystemException f && f.getFile() != null) {
+            final String reason = f.getReason() != null ? f.getReason() : f.getClass().getSimpleName();
+            return "cannot write " + f.getFile() + ": " + reason
+                    + (f.getOtherFile() != null ? " (to " + f.getOtherFile() + ")" : "")
+                    + ". Is the program still running?";
+        }
+        return e.getMessage() != null ? e.getMessage() : e.toString();
+    }
+
+    /** An executable that is still running cannot be replaced on Windows: say so before the build, not after it. */
+    static String notWritable(final Path exe) {
+        if (!Files.isRegularFile(exe)) {
+            return null;
+        }
+        try (var ignored = Files.newByteChannel(exe, StandardOpenOption.WRITE)) {
+            return null;
+        } catch (final IOException e) {
+            return describe(e);
         }
     }
 

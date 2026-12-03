@@ -3395,9 +3395,34 @@ static void *jcl_instantiate(const nabu_ctor_entry *e) {
 
 BIND(void *, jcl_java_lang_Class_getConstructor, "java.lang.Class_getConstructor", (void *self, void *pts)) { return jcl_no_arg_ctor(self, pts); }
 BIND(void *, jcl_java_lang_Class_getDeclaredConstructor, "java.lang.Class_getDeclaredConstructor", (void *self, void *pts)) { return jcl_no_arg_ctor(self, pts); }
+/* The Field of an instance field of a compiled class that has no reflection metadata (a class of the JDK, say): name and offset only,
+ * as Class.getDeclaredField makes it. */
+static void *jcl_compiled_instance_field(const char *cls, const nabu_type_info *ti, int i) {
+    nabu_field_info *info = (nabu_field_info *)jcl_alloc(sizeof(nabu_field_info));
+    info->name = jcl_dup(ti->instance_fields[i].name);
+    info->type_desc = "";
+    info->offset = ti->instance_fields[i].offset;
+    info->modifiers = 0x0002;
+    return jcl_field_obj(cls, info);
+}
 BIND(void *, jcl_java_lang_Class_getDeclaredFields, "java.lang.Class_getDeclaredFields", (void *self)) {
     const nabu_reflection_info *ri = nabu_lookup_reflection(jcl_str(self));
-    if (ri == NULL || ri->field_count <= 0) return jcl_arr_typed(0, "[Ljava/lang/reflect/Field;");
+    if (ri == NULL || ri->field_count <= 0) {
+        /* Without metadata the instance fields of a compiled class are still known (Spring Data looks for Throwable.cause with
+         * ReflectionUtils.findField, which walks this array). */
+        const char *cls = jcl_str(self);
+        char internal[512];
+        size_t n = strlen(cls);
+        const nabu_type_info *ti = NULL;
+        if (n < sizeof internal) {
+            for (size_t k = 0; k <= n; k++) internal[k] = cls[k] == '.' ? '/' : cls[k];
+            ti = nabu_compiled_type_for(internal);
+        }
+        if (ti == NULL || ti->instance_field_count <= 0) return jcl_arr_typed(0, "[Ljava/lang/reflect/Field;");
+        void *fields = jcl_arr_typed(ti->instance_field_count, "[Ljava/lang/reflect/Field;");
+        for (int i = 0; i < ti->instance_field_count; i++) jcl_arr_set(fields, i, jcl_compiled_instance_field(cls, ti, i));
+        return fields;
+    }
     void *arr = jcl_arr_typed(ri->field_count, "[Ljava/lang/reflect/Field;");
     for (int i = 0; i < ri->field_count; i++) jcl_arr_set(arr, i, jcl_field_obj(ri->type_name, &ri->fields[i]));
     return arr;

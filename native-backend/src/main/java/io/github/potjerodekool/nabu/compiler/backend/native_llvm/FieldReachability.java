@@ -89,7 +89,11 @@ final class FieldReachability {
     private static boolean namesAField(final String function) {
         return function != null && (function.contains("getDeclaredField") || function.endsWith("Class_getField")
                 || function.contains("objectFieldOffset") || function.contains("newUpdater")
-                || function.contains("findVarHandle"));
+                || function.contains("findVarHandle")
+                // Spring's AOT code names the fields it injects, and Spring Data looks fields up, by a string
+                || function.contains("AutowiredFieldValueResolver_for")
+                || function.contains("ReflectionUtils_findField") || function.contains("ReflectionUtils_getRequiredField")
+                || function.contains("ReflectionUtils_findRequiredField"));
     }
 
     /** Every string literal below the node counts as the name of a field that is read. */

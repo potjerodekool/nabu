@@ -173,7 +173,7 @@ nabu check [options]               read the project files and report what is wro
 | `options = [...]` | other options for `nabu native-image`, before those after `--` |
 | `remove-services = [...]` | service interfaces whose `META-INF/services` entry is taken out of the jars on the class path, in copies in `target/nabu/native/patched` (the jars in the repository do not change): for a service that cannot work in a native image, such as Hibernate's ByteBuddy provider `org.hibernate.bytecode.spi.BytecodeProvider`. |
 
-The petstore demo has such a table. With it `nabu native -- --opt NONE` builds `petstore-demo.exe` (210 MB) in about 130 s, and the executable gets through the Spring AOT start and the Hibernate set-up; it does not serve requests yet: Spring Data stops at `Unable to find field cause on class java.lang.Throwable`, a gap in the reflection data of JDK classes in the native backend (a `reachability-metadata.json` entry for the field did not help). Reflection data of the application itself is still its `META-INF/native-image/*/reachability-metadata.json`, which is in the jar.
+The petstore demo has such a table. With it `nabu native -- --opt NONE` builds `petstore-demo.exe` (210 MB) in about 130-145 s on the machine that this was measured on, and the executable serves the API, `/v3/api-docs` and the Swagger UI; Spring Boot starts in about 1 s.
 
 ### nabu test
 

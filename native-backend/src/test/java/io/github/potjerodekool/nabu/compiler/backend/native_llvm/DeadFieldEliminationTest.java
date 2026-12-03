@@ -125,6 +125,28 @@ class DeadFieldEliminationTest {
                 "jcl_lite.c reads these fields by name, add them to ClassLayouts.READ_BY_THE_RUNTIME: " + missing);
     }
 
+    /**
+     * Spring's AOT code injects a field by its name ({@code AutowiredFieldValueResolver.forRequiredField("mvcServletPath")}); nothing
+     * else reads it. With the field gone from the struct the bean could not be created ("No field 'mvcServletPath' found").
+     */
+    @Test
+    void aFieldThatSpringLooksUpByNameKeepsItsSlot() throws Exception {
+        final IRBuilder b = new IRBuilder("test/Welcome");
+        final IRType type = new IRType.Ptr(IRType.I8, "Ltest/Welcome;");
+        b.beginFunction("main", IRType.I32, List.of(), false);
+        final var obj = b.emitHeapAlloc("object", type);
+        b.emitStore(new io.github.potjerodekool.nabu.backend.ir.values.IRValue.Values(obj,
+                new IRValue.Named("mvcServletPath", IRType.I32, type, false, 0)), b.constInt(5));
+        b.emitCall(io.github.potjerodekool.nabu.backend.ir.CallKind.STATIC,
+                "org.springframework.beans.factory.aot.AutowiredFieldValueResolver_forRequiredField", IRType.VOID,
+                List.of(new IRType.Ptr(IRType.I8)), List.of(new IRValue.ConstString("mvcServletPath")));
+        b.emitReturn(b.constInt(0));
+        b.endFunction();
+        final IRModule m = b.build();
+        m.emitField(IRField.field(Flags.PRIVATE, "mvcServletPath", IRType.I32, null));
+        assertTrue(ll(m).contains(".field.mvcServletPath"), "the field that Spring names keeps its slot");
+    }
+
     @Test
     void neverReadFieldLeavesTheStruct() throws Exception {
         final String ll = ll(box(Flags.PRIVATE, Flags.PRIVATE));

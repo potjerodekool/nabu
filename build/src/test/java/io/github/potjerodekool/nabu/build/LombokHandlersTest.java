@@ -42,7 +42,7 @@ class LombokHandlersTest {
         // the annotation types of Lombok
         final Path source = Files.createDirectories(dir.resolve("lombok-src/lombok"));
         Files.writeString(source.resolve("AccessLevel.java"), "package lombok; public enum AccessLevel { PUBLIC, PROTECTED, PACKAGE, PRIVATE }\n");
-        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "ToString", "EqualsAndHashCode", "NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
+        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "ToString", "EqualsAndHashCode", "Builder", "NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
             Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " {}\n");
         }
         Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; }\n");
@@ -289,6 +289,41 @@ class LombokHandlersTest {
             final Object d = duck.getConstructor().newInstance();
             assertEquals("mine", d.toString());
             assertEquals(d, duck.getConstructor().newInstance());
+        }
+    }
+
+    @Test
+    void builderHasAMethodForEachFieldAndABuildMethod() throws Exception {
+        java("Horse", "@Builder @Getter public class Horse { private final String name; private final int speed; private final List<String> tags; private final String[] marks; private final int legs = 4; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> horse = loader.loadClass("app.Horse");
+            final Object builder = horse.getMethod("builder").invoke(null);
+            final Class<?> builderClass = loader.loadClass("app.Horse$HorseBuilder");
+            assertEquals(builderClass, builder.getClass());
+            builderClass.getMethod("name", String.class).invoke(builder, "Silver");
+            builderClass.getMethod("speed", int.class).invoke(builder, 50);
+            builderClass.getMethod("tags", List.class).invoke(builder, List.of("fast"));
+            builderClass.getMethod("marks", String[].class).invoke(builder, (Object) new String[]{"star"});
+            final Object h = builderClass.getMethod("build").invoke(builder);
+            assertEquals("Silver", horse.getMethod("getName").invoke(h));
+            assertEquals(50, horse.getMethod("getSpeed").invoke(h));
+            assertEquals(List.of("fast"), horse.getMethod("getTags").invoke(h));
+            assertEquals(4, horse.getMethod("getLegs").invoke(h));
+            assertThrows(NoSuchMethodException.class, () -> builderClass.getMethod("legs", int.class));
+        }
+    }
+
+    @Test
+    void builderWithAnAllArgsConstructorAndAChainedCall() throws Exception {
+        java("Mule", "@Builder @AllArgsConstructor @ToString public class Mule { String name; int age; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> mule = loader.loadClass("app.Mule");
+            final Class<?> builderClass = loader.loadClass("app.Mule$MuleBuilder");
+            Object b = mule.getMethod("builder").invoke(null);
+            b = builderClass.getMethod("name", String.class).invoke(b, "Molly");
+            b = builderClass.getMethod("age", int.class).invoke(b, 9);
+            assertEquals("Mule(name=Molly, age=9)", builderClass.getMethod("build").invoke(b).toString());
+            assertEquals(1, mule.getDeclaredConstructors().length);
         }
     }
 

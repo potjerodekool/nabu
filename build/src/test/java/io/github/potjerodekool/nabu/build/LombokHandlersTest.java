@@ -44,7 +44,7 @@ class LombokHandlersTest {
         // the annotation types of Lombok
         final Path source = Files.createDirectories(dir.resolve("lombok-src/lombok"));
         Files.writeString(source.resolve("AccessLevel.java"), "package lombok; public enum AccessLevel { PUBLIC, PROTECTED, PACKAGE, PRIVATE }\n");
-        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "NonFinal", "UtilityClass", "SneakyThrows")) {
+        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "NonFinal", "Synchronized", "StandardException", "Jacksonized", "val", "UtilityClass", "SneakyThrows")) {
             Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " {}\n");
         }
         Files.writeString(source.resolve("FieldDefaults.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface FieldDefaults { AccessLevel level() default AccessLevel.PACKAGE; boolean makeFinal() default false; }");
@@ -58,7 +58,8 @@ class LombokHandlersTest {
         for (final String name : List.of("NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
             Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " { AccessLevel access() default AccessLevel.PUBLIC; String staticName() default \"\"; boolean force() default false; }");
         }
-        Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; }\n");
+        Files.writeString(source.resolve("Cleanup.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Cleanup { String value() default \"close\"; }");
+        Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; boolean lazy() default false; }\n");
         // the annotations of the loggers, and a small slf4j
         final Path extern = Files.createDirectories(dir.resolve("lombok-src/lombok/extern/slf4j"));
         Files.writeString(extern.resolve("Slf4j.java"), "package lombok.extern.slf4j; public @interface Slf4j {}");
@@ -528,6 +529,38 @@ class LombokHandlersTest {
             final Object e = eel.getConstructor(String.class).newInstance("Sparky");
             assertEquals("Sparky", eel.getMethod("getName").invoke(e));
             assertThrows(java.lang.reflect.InvocationTargetException.class, () -> eel.getConstructor(String.class).newInstance((Object) null));
+        }
+    }
+
+    @Test
+    void synchronizedCleanupValAndLazyGetter() throws Exception {
+        java("Gate", "public class Gate { int count; @Synchronized public int next() { return ++count; } @Synchronized public static String hello() { return \"hi\"; } }");
+        java("Door", "public class Door { public static String use(java.util.List<String> log) throws Exception { @Cleanup java.io.StringReader reader = new java.io.StringReader(\"abc\"); val first = (char) reader.read(); log.add(\"read \" + first); return \"ok\" + first; } }");
+        java("Lazy", "public class Lazy { public static int computed; @Getter(lazy = true) private final String value = compute(); static String compute() { computed++; return \"v\"; } }");
+        java("PlainError", "@StandardException public class PlainError extends Exception { }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> gate = loader.loadClass("app.Gate");
+            final Object g = gate.getConstructor().newInstance();
+            assertEquals(1, gate.getMethod("next").invoke(g));
+            assertEquals(2, gate.getMethod("next").invoke(g));
+            assertEquals("hi", gate.getMethod("hello").invoke(null));
+            assertTrue(gate.getDeclaredField("$lock") != null && gate.getDeclaredField("$LOCK") != null);
+
+            final Class<?> door = loader.loadClass("app.Door");
+            final var log = new java.util.ArrayList<String>();
+            assertEquals("oka", door.getMethod("use", List.class).invoke(null, log));
+            assertEquals(List.of("read a"), log);
+
+            final Class<?> lazy = loader.loadClass("app.Lazy");
+            final Object l = lazy.getConstructor().newInstance();
+            assertEquals(0, lazy.getDeclaredField("computed").getInt(null));
+            assertEquals("v", lazy.getMethod("getValue").invoke(l));
+            assertEquals("v", lazy.getMethod("getValue").invoke(l));
+            assertEquals(1, lazy.getDeclaredField("computed").getInt(null), "computed once");
+
+            final Class<?> error = loader.loadClass("app.PlainError");
+            assertEquals("boom", ((Exception) error.getConstructor(String.class).newInstance("boom")).getMessage());
+            assertEquals(4, error.getConstructors().length);
         }
     }
 

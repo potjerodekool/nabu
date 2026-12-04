@@ -42,6 +42,11 @@ public class Modifiers {
         this.flags |= flags;
     }
 
+    /** Takes flags away, for a transformation of the tree before the classes are entered. */
+    public void clearFlags(final long flags) {
+        this.flags &= ~flags;
+    }
+
     public List<AnnotationTree> getAnnotations() {
         return annotations;
     }

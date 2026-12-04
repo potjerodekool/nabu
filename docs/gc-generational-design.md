@@ -454,3 +454,29 @@ system libgc, soft-dirty available), 1000 warm-up + 8000 requests of `/pet/2`, `
 Decision: the default stays. `GC_ENABLE_INCREMENTAL=1` is the opt-in for a process that must stay small and can pay 17% of its
 throughput for it (and for shorter single pauses); it is a no-op on a kernel without soft-dirty. No separate Nabu switch: the
 environment variable of libgc is the whole interface, and it needs no code.
+
+## Decision (2026-12-04): own libgc build for the roots of all threads
+
+The owner chose option 1 (a vendored, patched libgc) for the blocker above, and to continue with stages 2 and 3 after it.
+
+Read before building (gc.h of bdwgc 8.2.12, the one in mingw/apt/brew):
+
+- `GC_set_sp_corrector(proc)` (GC_THREADS builds) calls `proc(&sp, pthread_id)` for the captured stack pointer of every suspended
+  thread while the stacks are pushed, with the world stopped. On Linux/macOS the registers of a suspended thread are saved in the
+  signal frame on its own stack, below that pointer, so a conservative scan of `[sp, stack_hi)` covers them. With the stack top that
+  the runtime already registers per thread (`GC_get_my_stackbottom`, `nabu_gc_set_stack_base`) this gives the exact range of every
+  thread without patching libgc on POSIX. The header says it is unsupported on some targets: Windows is the one to check first.
+- No public call returns the saved register context of a thread, the thread table, or a stack range of another thread.
+  `GC_stop_world_external` / `GC_start_world_external` stop and start the world, nothing more.
+- So the patched build is needed for Windows (where Boehm keeps the `CONTEXT` of each suspended thread private), and for one hook
+  that hands `(thread, stack_lo, stack_hi, registers)` to a callback during `GC_push_all_stacks`. That hook is the smallest patch
+  and would replace the use of `GC_set_sp_corrector` everywhere.
+
+Plan, in order, each part behind `-Dnabu.gc.nursery=true`, each its own PR with the CI of Windows, Linux x64, arm64 and macOS:
+1. Vendor bdwgc 8.2.12 (and its license in THIRD-PARTY-NOTICES), build it with the runtime on the three OSes, no behaviour change.
+2. The hook, and a dry run that scans the stacks of all threads (the dry run of step 2b grows from one stack to all of them).
+3. The collection: pin what the conservative roots point to, copy the rest into the Boehm heap, update the precise pointers
+   (`ref_offsets`, the remembered set), poison the from-space in debug mode, reuse the region, weak links of nursery objects.
+4. Numbers against 215 MB / 1500-2100 req/s of the petstore, and the other tests of this document.
+
+Nothing of this is built yet: this commit only records the decision and the finding about `GC_set_sp_corrector`.

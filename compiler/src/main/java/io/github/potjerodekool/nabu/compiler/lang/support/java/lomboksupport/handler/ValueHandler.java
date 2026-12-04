@@ -32,10 +32,10 @@ public class ValueHandler extends AbstractAnnotationHandler {
 
         ElementFilter.fieldsIn(classSymbol.getEnclosedElements()).stream()
                 .filter(field -> !field.hasFlag(Flags.STATIC))
-                .filter(field -> LombokAccessUtils.getterName(field) != null)
+                .filter(field -> LombokAccessUtils.getterName(field, compilerContext) != null)
                 .forEach(field -> {
                     if (LombokAccessUtils.findMethod(
-                            LombokAccessUtils.getterName(field),
+                            LombokAccessUtils.getterName(field, compilerContext),
                             field.asType(),
                             Collections.emptyList(),
                             classSymbol,

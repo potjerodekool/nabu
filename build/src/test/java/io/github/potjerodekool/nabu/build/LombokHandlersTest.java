@@ -59,6 +59,7 @@ class LombokHandlersTest {
             Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " { AccessLevel access() default AccessLevel.PUBLIC; String staticName() default \"\"; boolean force() default false; }");
         }
         Files.writeString(source.resolve("Locked.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Locked { String value() default \"\"; @interface Read { String value() default \"\"; } @interface Write { String value() default \"\"; } }");
+        Files.writeString(source.resolve("CustomLog.java"), "package lombok; public @interface CustomLog {}");
         Files.writeString(source.resolve("Cleanup.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Cleanup { String value() default \"close\"; }");
         Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; boolean lazy() default false; }\n");
         // the annotations of the loggers, and a small slf4j
@@ -594,6 +595,31 @@ class LombokHandlersTest {
             assertEquals("static", vault.getMethod("s").invoke(null));
             assertTrue(vault.getDeclaredField("$lock") != null && vault.getDeclaredField("$LOCK") != null);
             assertEquals(15, loader.loadClass("app.Looper").getMethod("sum", List.class).invoke(null, List.of(1, 2, 3)));
+        }
+    }
+
+    @Test
+    void lombokConfigAccessorsLoggerNoIsPrefixNonNullAndCustomLog() throws Exception {
+        Files.writeString(ws.resolve("lombok.config"), String.join(System.lineSeparator(),
+                "# project wide",
+                "lombok.accessors.fluent = true",
+                "lombok.log.fieldName = LOGGER",
+                "lombok.log.custom.declaration = org.slf4j.Logger org.slf4j.LoggerFactory.getLogger(TYPE)",
+                "lombok.nonNull.exceptionType = IllegalArgumentException",
+                "lombok.getter.noIsPrefix = true",
+                "lombok.fieldDefaults.defaultPrivate = true"));
+        java("Panda", "@Getter @Setter @CustomLog public class Panda { String name; boolean cute; public String who() { return LOGGER.getName(); } public void eat(@NonNull String food) { } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> panda = loader.loadClass("app.Panda");
+            final Object p = panda.getConstructor().newInstance();
+            panda.getMethod("name", String.class).invoke(p, "Po");
+            assertEquals("Po", panda.getMethod("name").invoke(p));
+            panda.getMethod("cute", boolean.class).invoke(p, true);
+            assertEquals(true, panda.getMethod("cute").invoke(p));
+            assertEquals("app.Panda", panda.getMethod("who").invoke(p));
+            assertTrue(Modifier.isPrivate(panda.getDeclaredField("name").getModifiers()), "defaultPrivate");
+            final var e = assertThrows(java.lang.reflect.InvocationTargetException.class, () -> panda.getMethod("eat", String.class).invoke(p, new Object[]{null}));
+            assertInstanceOf(IllegalArgumentException.class, e.getCause());
         }
     }
 

@@ -36,11 +36,16 @@ public final class LombokTrees {
     private LombokTrees() {
     }
 
-    public static void apply(final CompilationUnit unit) {
+    public static void apply(final CompilationUnit unit,
+                             final io.github.potjerodekool.nabu.tools.CompilerContext context,
+                             final String fileName) {
         final var lombokImported = unit.getImportItems().stream()
                 .anyMatch(item -> item.getQualified() != null && item.getQualified().toString().startsWith("lombok."));
+        final var config = LombokConfig.forFile(fileName);
+        final var pkg = unit.getPackageDeclaration() == null ? "" : unit.getPackageDeclaration().getIdentifier().toString() + ".";
         for (final var declaration : unit.getClasses()) {
-            visit(declaration, lombokImported);
+            LombokConfig.register(context, pkg + declaration.getSimpleName(), config);
+            visit(declaration, lombokImported, config);
         }
     }
 
@@ -63,7 +68,8 @@ public final class LombokTrees {
     }
 
     private static void visit(final ClassDeclaration declaration,
-                              final boolean lombokImported) {
+                              final boolean lombokImported,
+                              final LombokConfig config) {
         final var annotations = declaration.getModifiers().getAnnotations();
 
         if (has(annotations, "UtilityClass", lombokImported)) {
@@ -73,6 +79,9 @@ public final class LombokTrees {
             declaration.getModifiers().addFlags(Flags.FINAL);
         }
         final boolean makeFinal = has(annotations, "Value", lombokImported);
+        if (config.bool("lombok.fieldDefaults.defaultPrivate", false) || config.bool("lombok.fieldDefaults.defaultFinal", false)) {
+            configuredFieldDefaults(declaration, config, lombokImported);
+        }
         final var fieldDefaults = annotation(annotations, "FieldDefaults", lombokImported);
         if (makeFinal || fieldDefaults != null) {
             fieldDefaults(declaration, fieldDefaults, makeFinal, lombokImported);
@@ -87,9 +96,28 @@ public final class LombokTrees {
 
         for (final var member : List.copyOf(declaration.getEnclosedElements())) {
             if (member instanceof ClassDeclaration nested) {
-                visit(nested, lombokImported);
+                visit(nested, lombokImported, config);
             } else if (member instanceof Function function) {
-                function(declaration, function, lombokImported);
+                function(declaration, function, lombokImported, config);
+            }
+        }
+    }
+
+    /** {@code lombok.fieldDefaults.defaultPrivate} and {@code defaultFinal}: for all fields without an access modifier. */
+    private static void configuredFieldDefaults(final ClassDeclaration declaration,
+                                                final LombokConfig config,
+                                                final boolean lombokImported) {
+        for (final var member : declaration.getEnclosedElements()) {
+            if (member instanceof CVariableDeclaratorTree field
+                    && field.getKind() == Kind.FIELD
+                    && !field.hasFlag(Flags.STATIC)
+                    && !has(field.getModifiers().getAnnotations(), "NonFinal", lombokImported)) {
+                if (config.bool("lombok.fieldDefaults.defaultPrivate", false) && !field.getModifiers().hasAccessModifier()) {
+                    field.getModifiers().addFlags(Flags.PRIVATE);
+                }
+                if (config.bool("lombok.fieldDefaults.defaultFinal", false)) {
+                    field.getModifiers().addFlags(Flags.FINAL);
+                }
             }
         }
     }
@@ -153,6 +181,12 @@ public final class LombokTrees {
         }
     }
 
+    /** {@code lombok.nonNull.exceptionType}: NullPointerException (the default) or IllegalArgumentException. */
+    public static String nonNullException(final LombokConfig config) {
+        return "IllegalArgumentException".equals(config.get("lombok.nonNull.exceptionType"))
+                ? "java.lang.IllegalArgumentException" : "java.lang.NullPointerException";
+    }
+
     /** {@code @StandardException}: the four constructors of an exception. */
     private static void standardException(final ClassDeclaration declaration) {
         if (!(declaration instanceof CClassDeclaration target)
@@ -209,7 +243,8 @@ public final class LombokTrees {
     /** The null checks of {@code @NonNull} parameters, and {@code @SneakyThrows}. */
     private static void function(final ClassDeclaration declaration,
                                  final Function function,
-                                 final boolean lombokImported) {
+                                 final boolean lombokImported,
+                                 final LombokConfig config) {
         if (function.getBody() == null || !(function.getBody() instanceof CBlockStatementTree body)) {
             return;
         }
@@ -219,7 +254,7 @@ public final class LombokTrees {
             if (has(parameter.getAnnotations(), "NonNull", lombokImported)
                     && !(parameter.getVariableType() instanceof PrimitiveTypeTree)) {
                 final var name = parameter.getName().getName();
-                checks.addAll(statements("if (" + name + " == null) { throw new java.lang.NullPointerException(\""
+                checks.addAll(statements("if (" + name + " == null) { throw new " + nonNullException(config) + "(\""
                         + name + " is marked non-null but is null\"); }"));
             }
         }

@@ -32,7 +32,7 @@ public class GetterHandler extends AbstractAccessorAnnotationHandler {
 
     @Override
     protected String accessorName(final VariableElement field) {
-        return LombokAccessUtils.getterName(field);
+        return LombokAccessUtils.getterName(field, compilerContext);
     }
 
     @Override

@@ -69,8 +69,11 @@ public class LoggerHandler extends AbstractAnnotationHandler {
     @Override
     public void handle(final ClassDeclaration classDeclaration,
                        final ClassSymbol clazz) {
+        final var config = io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.LombokConfig.of(compilerContext, clazz);
+        final var fieldName = config.get("lombok.log.fieldName") != null ? config.get("lombok.log.fieldName") : "log";
+        final boolean isStatic = config.bool("lombok.log.fieldIsStatic", true);
         if (!(classDeclaration instanceof CClassDeclaration declaration)
-                || ElementFilter.fieldsIn(clazz.getEnclosedElements()).stream().anyMatch(field -> "log".equals(field.getSimpleName()))) {
+                || ElementFilter.fieldsIn(clazz.getEnclosedElements()).stream().anyMatch(field -> fieldName.equals(field.getSimpleName()))) {
             return;
         }
 
@@ -124,8 +127,8 @@ public class LoggerHandler extends AbstractAnnotationHandler {
 
         final var fieldType = logger.asType().accept(new TypeExpressionCreator(), null);
         fieldType.setType(logger.asType());
-        final long flags = Flags.PRIVATE | Flags.STATIC | Flags.FINAL;
-        final var name = new CIdentifierTree("log");
+        final long flags = Flags.PRIVATE | (isStatic ? Flags.STATIC : 0) | Flags.FINAL;
+        final var name = new CIdentifierTree(fieldName);
         final var field = new VariableDeclaratorTreeBuilder()
                 .kind(Kind.FIELD)
                 .variableType(fieldType)
@@ -136,7 +139,7 @@ public class LoggerHandler extends AbstractAnnotationHandler {
 
         final var symbol = new VariableSymbolBuilderImpl()
                 .kind(ElementKind.FIELD)
-                .simpleName("log")
+                .simpleName(fieldName)
                 .type(logger.asType())
                 .flags(flags)
                 .build();

@@ -262,7 +262,8 @@ public class LombokCodeGenerator {
         final var message = TreeMaker.literalExpressionTree(
                 field.getSimpleName() + " is marked non-null but is null", -1, -1);
         message.setType(loader.loadClass(module, Constants.STRING).asType());
-        final var exceptionType = loader.loadClass(module, "java.lang.NullPointerException").asType();
+        final var exceptionType = loader.loadClass(module, io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.LombokTrees.nonNullException(
+                io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.LombokConfig.of(compilerContext, clazz))).asType();
         final var name = exceptionType.accept(new TypeExpressionCreator(), null);
         name.setType(exceptionType);
         final var creation = TreeMaker.newClassExpression(name, List.of(), List.of(message), null, -1, -1);

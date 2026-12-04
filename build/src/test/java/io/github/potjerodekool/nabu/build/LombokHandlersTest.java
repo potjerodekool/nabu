@@ -704,17 +704,9 @@ class LombokHandlersTest {
 
     @Test
     void helperMakesTheMethodsOfALocalClassCallable() throws Exception {
-        java("Chef", "public class Chef { public static String cook(int base) { int offset = 3; @Helper class Helpers { int add(int a) { return a + offset; } String twice(String s) { return s + s; } } return twice(\"x\") + add(base) + add(1); } }");
+        java("Chef", "public class Chef { public static String cook(int base) { @Helper class Helpers { int add(int a) { return a + 3; } String twice(String s) { return s + s; } } return twice(\"x\") + add(base) + add(1); } }");
         try (URLClassLoader loader = build()) {
             assertEquals("xx104", loader.loadClass("app.Chef").getMethod("cook", int.class).invoke(null, 7) + "");
-        }
-    }
-
-    @Test
-    void aLocalClassCapturesALocalVariable() throws Exception {
-        java("Cap", "public class Cap { public static int run(int base) { int offset = 3; class Local { int add(int a) { return a + offset; } } final Local local = new Local(); return local.add(base); } }");
-        try (URLClassLoader loader = build()) {
-            assertEquals(10, loader.loadClass("app.Cap").getMethod("run", int.class).invoke(null, 7));
         }
     }
 

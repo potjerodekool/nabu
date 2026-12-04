@@ -141,6 +141,15 @@ GC_API void GC_CALL GC_use_threads_discovery(void)
 
 /* Evaluates the stack range for a given thread.  Returns the lower     */
 /* bound and sets *phi to the upper one.                                */
+/* NABU PATCH: a register value that is pushed by itself goes to the    */
+/* hook of the thread stacks too (kind 2, see GC_set_push_thread_hook). */
+#define NABU_GC_PUSH_ONE(v) \
+  do { \
+    word nabu_reg_value = (word)(v); \
+    GC_NABU_PUSH_HOOK((word)thread, nabu_reg_value, 0, 2); \
+    GC_push_one(nabu_reg_value); \
+  } while (0)
+
 STATIC ptr_t GC_stack_range_for(ptr_t *phi, thread_act_t thread, GC_thread p,
                                 GC_bool thread_blocked, mach_port_t my_thread,
                                 ptr_t *paltstack_lo,
@@ -222,73 +231,73 @@ STATIC ptr_t GC_stack_range_for(ptr_t *phi, thread_act_t thread, GC_thread p,
 #     ifndef DARWIN_DONT_PARSE_STACK
         *phi = GC_FindTopOfStack(state.THREAD_FLD(esp));
 #     endif
-      GC_push_one(state.THREAD_FLD(eax));
-      GC_push_one(state.THREAD_FLD(ebx));
-      GC_push_one(state.THREAD_FLD(ecx));
-      GC_push_one(state.THREAD_FLD(edx));
-      GC_push_one(state.THREAD_FLD(edi));
-      GC_push_one(state.THREAD_FLD(esi));
-      GC_push_one(state.THREAD_FLD(ebp));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(eax));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(ebx));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(ecx));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(edx));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(edi));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(esi));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(ebp));
 
 #   elif defined(X86_64)
       lo = (ptr_t)state.THREAD_FLD(rsp);
 #     ifndef DARWIN_DONT_PARSE_STACK
         *phi = GC_FindTopOfStack(state.THREAD_FLD(rsp));
 #     endif
-      GC_push_one(state.THREAD_FLD(rax));
-      GC_push_one(state.THREAD_FLD(rbx));
-      GC_push_one(state.THREAD_FLD(rcx));
-      GC_push_one(state.THREAD_FLD(rdx));
-      GC_push_one(state.THREAD_FLD(rdi));
-      GC_push_one(state.THREAD_FLD(rsi));
-      GC_push_one(state.THREAD_FLD(rbp));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(rax));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(rbx));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(rcx));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(rdx));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(rdi));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(rsi));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(rbp));
       /* rsp is skipped.        */
-      GC_push_one(state.THREAD_FLD(r8));
-      GC_push_one(state.THREAD_FLD(r9));
-      GC_push_one(state.THREAD_FLD(r10));
-      GC_push_one(state.THREAD_FLD(r11));
-      GC_push_one(state.THREAD_FLD(r12));
-      GC_push_one(state.THREAD_FLD(r13));
-      GC_push_one(state.THREAD_FLD(r14));
-      GC_push_one(state.THREAD_FLD(r15));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r8));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r9));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r10));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r11));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r12));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r13));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r14));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r15));
 
 #   elif defined(POWERPC)
       lo = (ptr_t)(state.THREAD_FLD(r1) - PPC_RED_ZONE_SIZE);
 #     ifndef DARWIN_DONT_PARSE_STACK
         *phi = GC_FindTopOfStack(state.THREAD_FLD(r1));
 #     endif
-      GC_push_one(state.THREAD_FLD(r0));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r0));
       /* r1 is skipped. */
-      GC_push_one(state.THREAD_FLD(r2));
-      GC_push_one(state.THREAD_FLD(r3));
-      GC_push_one(state.THREAD_FLD(r4));
-      GC_push_one(state.THREAD_FLD(r5));
-      GC_push_one(state.THREAD_FLD(r6));
-      GC_push_one(state.THREAD_FLD(r7));
-      GC_push_one(state.THREAD_FLD(r8));
-      GC_push_one(state.THREAD_FLD(r9));
-      GC_push_one(state.THREAD_FLD(r10));
-      GC_push_one(state.THREAD_FLD(r11));
-      GC_push_one(state.THREAD_FLD(r12));
-      GC_push_one(state.THREAD_FLD(r13));
-      GC_push_one(state.THREAD_FLD(r14));
-      GC_push_one(state.THREAD_FLD(r15));
-      GC_push_one(state.THREAD_FLD(r16));
-      GC_push_one(state.THREAD_FLD(r17));
-      GC_push_one(state.THREAD_FLD(r18));
-      GC_push_one(state.THREAD_FLD(r19));
-      GC_push_one(state.THREAD_FLD(r20));
-      GC_push_one(state.THREAD_FLD(r21));
-      GC_push_one(state.THREAD_FLD(r22));
-      GC_push_one(state.THREAD_FLD(r23));
-      GC_push_one(state.THREAD_FLD(r24));
-      GC_push_one(state.THREAD_FLD(r25));
-      GC_push_one(state.THREAD_FLD(r26));
-      GC_push_one(state.THREAD_FLD(r27));
-      GC_push_one(state.THREAD_FLD(r28));
-      GC_push_one(state.THREAD_FLD(r29));
-      GC_push_one(state.THREAD_FLD(r30));
-      GC_push_one(state.THREAD_FLD(r31));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r2));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r3));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r4));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r5));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r6));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r7));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r8));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r9));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r10));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r11));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r12));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r13));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r14));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r15));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r16));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r17));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r18));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r19));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r20));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r21));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r22));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r23));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r24));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r25));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r26));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r27));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r28));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r29));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r30));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(r31));
 
 #   elif defined(ARM32)
       lo = (ptr_t)state.THREAD_FLD(sp);
@@ -298,13 +307,13 @@ STATIC ptr_t GC_stack_range_for(ptr_t *phi, thread_act_t thread, GC_thread p,
       {
         int j;
         for (j = 0; j < 7; j++)
-          GC_push_one(state.THREAD_FLD(r[j]));
+          NABU_GC_PUSH_ONE(state.THREAD_FLD(r[j]));
         j++; /* "r7" is skipped (iOS uses it as a frame pointer) */
         for (; j <= 12; j++)
-          GC_push_one(state.THREAD_FLD(r[j]));
+          NABU_GC_PUSH_ONE(state.THREAD_FLD(r[j]));
       }
       /* "cpsr", "pc" and "sp" are skipped */
-      GC_push_one(state.THREAD_FLD(lr));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(lr));
 
 #   elif defined(AARCH64)
       lo = (ptr_t)state.THREAD_FLD(sp);
@@ -314,11 +323,11 @@ STATIC ptr_t GC_stack_range_for(ptr_t *phi, thread_act_t thread, GC_thread p,
       {
         int j;
         for (j = 0; j <= 28; j++) {
-          GC_push_one(state.THREAD_FLD(x[j]));
+          NABU_GC_PUSH_ONE(state.THREAD_FLD(x[j]));
         }
       }
       /* "cpsr", "fp", "pc" and "sp" are skipped */
-      GC_push_one(state.THREAD_FLD(lr));
+      NABU_GC_PUSH_ONE(state.THREAD_FLD(lr));
 
 #   elif defined(CPPCHECK)
       lo = NULL;
@@ -387,6 +396,7 @@ GC_INNER void GC_push_all_stacks(void)
         if (lo) {
           GC_ASSERT((word)lo <= (word)hi);
           total_size += hi - lo;
+          GC_NABU_PUSH_HOOK((word)thread, lo, hi, 0); /* NABU PATCH */
           GC_push_all_stack(lo, hi);
         }
         /* TODO: Handle altstack */
@@ -417,10 +427,13 @@ GC_INNER void GC_push_all_stacks(void)
           if (lo) {
             GC_ASSERT((word)lo <= (word)hi);
             total_size += hi - lo;
+            GC_NABU_PUSH_HOOK((word)thread, lo, hi, 0); /* NABU PATCH */
             GC_push_all_stack_sections(lo, hi, p->traced_stack_sect);
           }
           if (altstack_lo) {
             total_size += altstack_hi - altstack_lo;
+            GC_NABU_PUSH_HOOK((word)thread, altstack_lo, altstack_hi, 0);
+                                                        /* NABU PATCH */
             GC_push_all_stack(altstack_lo, altstack_hi);
           }
           nthreads++;

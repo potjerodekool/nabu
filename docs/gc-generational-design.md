@@ -496,3 +496,24 @@ Measured on Windows (MinGW gcc), hello world and a test that allocates in 4 thre
 `-DargLine=-Dnabu.gc.vendored=true`).
 
 Next, step 2: the hook in `GC_push_all_stacks` and the dry run over all threads. Not started.
+
+## Step 2 of the plan: the roots of all threads (2026-12-04)
+
+The vendored bdwgc has one patch (`runtime/bdwgc/NOTICE.txt`, every change is marked `NABU PATCH`): `GC_set_push_thread_hook`. While
+the collector pushes the thread stacks as roots, with the world stopped, it calls the hook for every range it scans: kind 0 a stack
+`[lo, hi)` (`GC_push_all_stacks` in `pthread_stop_world.c`, `GC_push_stack_for` in `win32_threads.c`, `GC_push_all_stacks` in
+`darwin_stop_world.c`), kind 1 the saved registers of a suspended thread as an array (Windows, `CONTEXT`), kind 2 one register value
+(macOS, `thread_get_state`). On Linux/BSD the registers of a suspended thread are in the signal frame on its own stack, inside the
+range of kind 0. `gc_boehm.c` keeps the ranges of the current collection (`nabu_thread_roots`, a restarted push starts a new list)
+when `NABU_NURSERY_VERIFY=1`, and the dry run of the nursery collection scans them instead of only the stack of the collecting thread
+and reports `thread roots: <threads>, <KB of stack>, <register words>, <nursery objects referenced>`.
+
+Windows, the 4-thread allocation test, nursery on: 5 threads, 14 KB of stack, 141-188 register words, 4-5 nursery objects referenced
+directly from the stacks and registers, in 2-3 threads, at every collection; the dry run sees the same 6.4 MB live (9.9% of the
+used nursery) as before. `GcThreadRootsE2eIT` checks at least four threads in a collection (Windows, and Linux x64, aarch64 and
+macOS in CI).
+
+What this means for step 3: the pinned set of the other threads is small here (a handful of objects), so the worry that every thread's
+stack pins a lot is not borne out by this test; the petstore, with its 100+ threads, is the real check. Not covered: "traced stack
+sections" (stacks between `GC_do_blocking` and `GC_call_with_gc_active`, the runtime does not use them), a thread on an alternate
+signal stack (bdwgc itself has a FIXME there), fibers (they are scanned by the runtime's own root scanner, see `nabu_gc_add_root_scanner`).

@@ -1621,6 +1621,19 @@ GC_API void GC_CALL GC_start_mark_threads(void);
                                                     void * /* pthread_id */);
   GC_API void GC_CALL GC_set_sp_corrector(GC_sp_corrector_proc);
   GC_API GC_sp_corrector_proc GC_CALL GC_get_sp_corrector(void);
+
+  /* NABU PATCH (see NOTICE.txt): a hook that is called while the thread  */
+  /* stacks are pushed as roots, with the world stopped, once for every   */
+  /* range of memory of a thread that the collector scans: kind 0 is a    */
+  /* stack [lo, hi); kind 1 is the saved registers of a suspended thread  */
+  /* as an array of words [lo, hi); kind 2 is one register value (lo, hi  */
+  /* unused), where the registers are not kept in an array.  thread_id is */
+  /* the pthread_t, the Windows thread id or the Mach thread of the       */
+  /* thread, as an integer.  The hook must not allocate, and it runs with */
+  /* the GC lock held.                                                    */
+  typedef void (GC_CALLBACK * GC_push_thread_hook_proc)(void * /* thread_id */,
+                        void * /* lo */, void * /* hi */, int /* kind */);
+  GC_API void GC_CALL GC_set_push_thread_hook(GC_push_thread_hook_proc);
 #endif /* GC_THREADS */
 
 /* Wrapper for functions that are likely to block (or, at least, do not */

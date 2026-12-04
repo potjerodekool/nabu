@@ -2456,6 +2456,18 @@ GC_API GC_word GC_CALL GC_get_gc_no(void)
     GC_INNER GC_sp_corrector_proc GC_sp_corrector = 0;
 # endif
 
+  /* NABU PATCH: the hook of the thread stacks, see gc.h. */
+  GC_INNER GC_push_thread_hook_proc GC_push_thread_hook = 0;
+
+  GC_API void GC_CALL GC_set_push_thread_hook(GC_push_thread_hook_proc fn)
+  {
+    DCL_LOCK_STATE;
+
+    LOCK();
+    GC_push_thread_hook = fn;
+    UNLOCK();
+  }
+
   GC_API void GC_CALL GC_set_sp_corrector(
                                 GC_sp_corrector_proc fn GC_ATTR_UNUSED)
   {

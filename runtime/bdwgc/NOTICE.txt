@@ -1,5 +1,12 @@
-bdwgc 8.2.12 (https://github.com/ivmai/bdwgc/releases/tag/v8.2.12), the sources that the collector needs, unchanged.
+bdwgc 8.2.12 (https://github.com/ivmai/bdwgc/releases/tag/v8.2.12), the sources that the collector needs.
 The license is licenses/Boehm-GC-8.2.12-license.txt. Built by the runtime when -Dnabu.gc.vendored=true (see runtime/gc_bdwgc.c).
 Any change to these files has to say so here, as the license asks.
 
-Changes: none.
+Changes (every one is marked "NABU PATCH" in the source):
+
+- A hook for the roots of all threads, GC_set_push_thread_hook (include/gc/gc.h): while the thread stacks are pushed as roots
+  with the world stopped, the collector tells the hook the range of every stack it scans (kind 0), the saved registers of a
+  suspended thread (kind 1, Windows) or one register value (kind 2, macOS); on POSIX the registers are in the signal frame on
+  the stack. Without a hook set nothing changes.
+  Files: include/gc/gc.h (declaration), include/gc/private/gc_priv.h (macro GC_NABU_PUSH_HOOK, variable), misc.c (variable and
+  setter), pthread_stop_world.c, win32_threads.c, darwin_stop_world.c (the calls).

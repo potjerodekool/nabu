@@ -53,8 +53,17 @@ class VendoredCollectorTest {
     }
 
     @Test
-    void theCollectorSourcesAreUnchanged() throws Exception {
-        final String notice = Files.readString(runtime().resolve("bdwgc").resolve("NOTICE.txt"));
-        assertTrue(notice.contains("8.2.12") && notice.contains("Changes: none."), notice);
+    void everyChangeToTheCollectorSourcesIsInTheNotice() throws Exception {
+        final Path bdwgc = runtime().resolve("bdwgc");
+        final String notice = Files.readString(bdwgc.resolve("NOTICE.txt"));
+        assertTrue(notice.contains("8.2.12"), notice);
+        try (Stream<Path> walk = Files.walk(bdwgc)) {
+            for (final Path file : walk.filter(Files::isRegularFile).filter(f -> f.toString().endsWith(".c") || f.toString().endsWith(".h")).toList()) {
+                if (Files.readString(file).contains("NABU PATCH")) {
+                    final String name = file.getFileName().toString();
+                    assertTrue(notice.contains(name), name + " has a NABU PATCH and is not in NOTICE.txt");
+                }
+            }
+        }
     }
 }

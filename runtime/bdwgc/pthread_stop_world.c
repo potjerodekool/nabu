@@ -874,6 +874,7 @@ GC_INNER void GC_push_all_stacks(void)
           if (GC_sp_corrector != 0)
             GC_sp_corrector((void **)&lo, (void *)(word)(p -> id));
 #       endif
+        GC_NABU_PUSH_HOOK(p -> id, lo, hi, 0); /* NABU PATCH */
         GC_push_all_stack_sections(lo, hi, traced_stack_sect);
 #       ifdef STACK_GROWS_UP
           total_size += lo - hi;

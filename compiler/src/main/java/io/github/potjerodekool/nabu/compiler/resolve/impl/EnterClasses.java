@@ -294,6 +294,7 @@ public class EnterClasses implements PatternTreeVisitor<Void, Scope> {
 
         clazz.setKind(kindOf(classDeclaration));
         clazz.setNestingKind(NestingKind.LOCAL);
+        clazz.setLocalIndex(currentCount);
         clazz.setFlags(classDeclaration.getModifiers().getFlags());
         clazz.setSimpleName(classDeclaration.getSimpleName());
         clazz.setEnclosingElement(enclosing);

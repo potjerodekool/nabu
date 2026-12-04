@@ -62,7 +62,7 @@ The real Lombok is a javac plugin and does not run in the Nabu compiler. Instead
 | `@SuperBuilder` | `NameBuilder<C, B>` that can be extended, with the private `NameBuilderImpl`, and a constructor that takes the builder; the superclass needs a `@SuperBuilder` too. `toBuilder` is not supported |
 | `@ExtensionMethod` | `x.m(args)` where the type of `x` has no such method becomes `Ext.m(x, args)` for a static method of a class of the annotation, on the class or the classes around it; a method of the type itself wins |
 | `onMethod_`, `onConstructor_`, `onParam_` (also `onX = @__({...})`) | the annotations go on the generated methods, constructors and parameters |
-| `@Helper` | on a local class: its methods can be called without a receiver in the rest of the block. Not in the operand of `!` or `-`, and not for local variables that the class uses (Nabu does not capture them in a local class) |
+| `@Helper` | on a local class: its methods can be called without a receiver in the rest of the block. Not in the operand of `!` or `-` |
 | `@FieldNameConstants` | the nested class `Fields` (or the name of `innerTypeName`) with a `String` constant per non-static field; `asEnum = true` makes it an enum; `.Include` / `.Exclude` and `onlyExplicitlyIncluded` work |
 | `@Builder` on a record | the components are the fields of the builder (`toBuilder`, `@Singular` on a component work); `access` gives the builder class and `builder()`/`toBuilder()` the access level; `@SuperBuilder(toBuilder = true)` adds `toBuilder()` |
 | Lombok `var` | is the Java `var` |

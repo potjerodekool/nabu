@@ -794,7 +794,7 @@ class LombokHandlersTest {
 
     @Test
     void helperMakesTheMethodsOfALocalClassCallable() throws Exception {
-        java("Chef", "public class Chef { public static String cook(int base) { @Helper class Helpers { int add(int a) { return a + 3; } String twice(String s) { return s + s; } } return twice(\"x\") + add(base) + add(1); } }");
+        java("Chef", "public class Chef { public static String cook(int base) { final int bonus = 0; @Helper class Helpers { int add(int a) { return a + 3 + base - base + bonus; } String twice(String s) { return s + s; } } return twice(\"x\") + add(base) + add(1); } }");
         try (URLClassLoader loader = build()) {
             assertEquals("xx104", loader.loadClass("app.Chef").getMethod("cook", int.class).invoke(null, 7) + "");
         }

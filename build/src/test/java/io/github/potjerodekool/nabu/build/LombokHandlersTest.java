@@ -42,7 +42,7 @@ class LombokHandlersTest {
         // the annotation types of Lombok
         final Path source = Files.createDirectories(dir.resolve("lombok-src/lombok"));
         Files.writeString(source.resolve("AccessLevel.java"), "package lombok; public enum AccessLevel { PUBLIC, PROTECTED, PACKAGE, PRIVATE }\n");
-        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
+        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "ToString", "EqualsAndHashCode", "NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
             Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " {}\n");
         }
         Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; }\n");
@@ -243,6 +243,52 @@ class LombokHandlersTest {
         try (URLClassLoader loader = build()) {
             final Class<?> hen = loader.loadClass("app.Hen");
             assertEquals("app.Hen", hen.getMethod("who").invoke(hen.getConstructor().newInstance()));
+        }
+    }
+
+    @Test
+    void toStringEqualsAndHashCode() throws Exception {
+        java("Pig", "@ToString @EqualsAndHashCode @AllArgsConstructor public class Pig { String name; int age; double weight; long[] ids; transient int skipped; static int count; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> pig = loader.loadClass("app.Pig");
+            final var constructor = pig.getDeclaredConstructor(String.class, int.class, double.class, long[].class, int.class);
+            final Object a = constructor.newInstance("Babe", 2, 1.5, new long[]{1, 2}, 7);
+            final Object b = constructor.newInstance("Babe", 2, 1.5, new long[]{1, 2}, 8);
+            final Object c = constructor.newInstance("Wilbur", 2, 1.5, new long[]{1, 2}, 7);
+            assertEquals("Pig(name=Babe, age=2, weight=1.5, ids=[1, 2])", a.toString());
+            assertEquals(a, b, "a transient field is not compared");
+            assertEquals(a.hashCode(), b.hashCode());
+            assertNotEquals(a, c);
+            assertNotEquals(a, null);
+            assertNotEquals(a, "Babe");
+        }
+    }
+
+    @Test
+    void dataAndValueHaveToStringEqualsAndHashCode() throws Exception {
+        java("Sheep", "@Data public class Sheep { private final String name; private int wool; }");
+        java("Lamb", "@Value public class Lamb { String name; int age; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> sheep = loader.loadClass("app.Sheep");
+            final Object s1 = sheep.getConstructor(String.class).newInstance("Dolly");
+            final Object s2 = sheep.getConstructor(String.class).newInstance("Dolly");
+            assertEquals("Sheep(name=Dolly, wool=0)", s1.toString());
+            assertEquals(s1, s2);
+            sheep.getMethod("setWool", int.class).invoke(s2, 3);
+            assertNotEquals(s1, s2);
+            final Class<?> lamb = loader.loadClass("app.Lamb");
+            assertEquals("Lamb(name=Shaun, age=1)", lamb.getConstructor(String.class, int.class).newInstance("Shaun", 1).toString());
+        }
+    }
+
+    @Test
+    void aToStringThatTheClassHasItselfIsNotReplaced() throws Exception {
+        java("Duck", "@ToString @EqualsAndHashCode public class Duck { String name = \"d\"; public String toString() { return \"mine\"; } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> duck = loader.loadClass("app.Duck");
+            final Object d = duck.getConstructor().newInstance();
+            assertEquals("mine", d.toString());
+            assertEquals(d, duck.getConstructor().newInstance());
         }
     }
 

@@ -1,0 +1,169 @@
+package io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.handler;
+
+import io.github.potjerodekool.nabu.compiler.ast.symbol.impl.ClassSymbol;
+import io.github.potjerodekool.nabu.compiler.ast.symbol.impl.Symbol;
+import io.github.potjerodekool.nabu.compiler.lang.support.java.JavaCompilerParser;
+import io.github.potjerodekool.nabu.compiler.lang.support.java.JavaCompilerVisitor;
+import io.github.potjerodekool.nabu.lang.Flags;
+import io.github.potjerodekool.nabu.lang.model.element.ElementFilter;
+import io.github.potjerodekool.nabu.lang.model.element.ElementKind;
+import io.github.potjerodekool.nabu.lang.model.element.VariableElement;
+import io.github.potjerodekool.nabu.tools.CompilerContext;
+import io.github.potjerodekool.nabu.tree.CompilationUnit;
+import io.github.potjerodekool.nabu.tree.TreeFilter;
+import io.github.potjerodekool.nabu.tree.element.ClassDeclaration;
+import io.github.potjerodekool.nabu.tree.element.impl.CClassDeclaration;
+import io.github.potjerodekool.nabu.type.ArrayType;
+import io.github.potjerodekool.nabu.type.TypeKind;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Collectors;
+
+/**
+ * {@code toString}, {@code equals} and {@code hashCode} for {@code @ToString}, {@code @EqualsAndHashCode},
+ * {@code @Data} and {@code @Value}. The methods are written as Java source and parsed, so that the resolver and the
+ * rest of the compiler treat them as methods of the class (string concatenation, boxing, ...). Other than Lombok,
+ * {@code equals} has no {@code canEqual}, and the fields of a superclass are not used.
+ */
+final class ObjectMethods {
+
+    private ObjectMethods() {
+    }
+
+    static void addToString(final ClassDeclaration declaration,
+                            final ClassSymbol clazz,
+                            final CompilerContext context) {
+        if (hasMethod(clazz, "toString", 0)) {
+            return;
+        }
+        final var fields = fields(clazz);
+        final var text = new StringBuilder("\"" + clazz.getSimpleName() + "(\"");
+        for (int i = 0; i < fields.size(); i++) {
+            final var field = fields.get(i);
+            text.append(" + \"").append(i > 0 ? ", " : "").append(field.getSimpleName()).append("=\" + ");
+            text.append(field.asType() instanceof ArrayType array
+                    ? "java.util.Arrays." + (array.getComponentType().getKind().isPrimitive() ? "toString" : "deepToString")
+                    + "(this." + field.getSimpleName() + ")"
+                    : "this." + field.getSimpleName());
+        }
+        text.append(" + \")\"");
+        add(declaration, clazz, context, "public java.lang.String toString() { return " + text + "; }");
+    }
+
+    static void addEqualsAndHashCode(final ClassDeclaration declaration,
+                                     final ClassSymbol clazz,
+                                     final CompilerContext context) {
+        final var fields = fields(clazz);
+        final var name = clazz.getSimpleName();
+
+        if (!hasMethod(clazz, "equals", 1)) {
+            final var comparisons = fields.stream()
+                    .map(field -> compare(field))
+                    .collect(Collectors.joining(" && "));
+            add(declaration, clazz, context, "public boolean equals(java.lang.Object o) { "
+                    + "if (o == this) { return true; } "
+                    + "if (!(o instanceof " + name + ")) { return false; } "
+                    + name + " other = (" + name + ") o; "
+                    + "return " + (comparisons.isEmpty() ? "true" : comparisons) + "; }");
+        }
+        if (!hasMethod(clazz, "hashCode", 0)) {
+            final var body = new StringBuilder("int result = 1; ");
+            for (final var field : fields) {
+                body.append("result = result * 59 + ").append(hash(field)).append("; ");
+            }
+            add(declaration, clazz, context, "public int hashCode() { " + body + "return result; }");
+        }
+    }
+
+    private static String compare(final VariableElement field) {
+        final var a = "this." + field.getSimpleName();
+        final var b = "other." + field.getSimpleName();
+        return switch (field.asType().getKind()) {
+            case DOUBLE -> "java.lang.Double.compare(" + a + ", " + b + ") == 0";
+            case FLOAT -> "java.lang.Float.compare(" + a + ", " + b + ") == 0";
+            case ARRAY -> "java.util.Arrays.deepEquals(new java.lang.Object[]{" + a + "}, new java.lang.Object[]{" + b + "})";
+            default -> field.asType().getKind().isPrimitive()
+                    ? a + " == " + b
+                    : "java.util.Objects.equals(" + a + ", " + b + ")";
+        };
+    }
+
+    private static String hash(final VariableElement field) {
+        final var a = "this." + field.getSimpleName();
+        final var kind = field.asType().getKind();
+        return switch (kind) {
+            case BOOLEAN -> "java.lang.Boolean.hashCode(" + a + ")";
+            case BYTE -> "java.lang.Byte.hashCode(" + a + ")";
+            case SHORT -> "java.lang.Short.hashCode(" + a + ")";
+            case CHAR -> "java.lang.Character.hashCode(" + a + ")";
+            case INT -> "java.lang.Integer.hashCode(" + a + ")";
+            case LONG -> "java.lang.Long.hashCode(" + a + ")";
+            case FLOAT -> "java.lang.Float.hashCode(" + a + ")";
+            case DOUBLE -> "java.lang.Double.hashCode(" + a + ")";
+            case ARRAY -> "java.util.Arrays.deepHashCode(new java.lang.Object[]{" + a + "})";
+            default -> "java.util.Objects.hashCode(" + a + ")";
+        };
+    }
+
+    private static List<VariableElement> fields(final ClassSymbol clazz) {
+        return ElementFilter.fieldsIn(clazz.getEnclosedElements()).stream()
+                .filter(field -> !field.hasFlag(Flags.STATIC) && !field.hasFlag(Flags.TRANSIENT))
+                .filter(field -> !"log".equals(field.getSimpleName()) || !field.hasFlag(Flags.STATIC))
+                .map(field -> (VariableElement) field)
+                .toList();
+    }
+
+    private static boolean hasMethod(final ClassSymbol clazz,
+                                     final String name,
+                                     final int parameters) {
+        return ElementFilter.methodsIn(clazz.getEnclosedElements()).stream()
+                .anyMatch(method -> name.equals(method.getSimpleName()) && method.getParameters().size() == parameters);
+    }
+
+    /** Parses {@code source} as a method of a class, and gives the method (tree and symbol) to the class. */
+    private static void add(final ClassDeclaration declaration,
+                            final ClassSymbol clazz,
+                            final CompilerContext context,
+                            final String source) {
+        if (!(declaration instanceof CClassDeclaration target)) {
+            return;
+        }
+        final CompilationUnit unit;
+        try {
+            final var input = new ByteArrayInputStream(("class Snippet { " + source + " }").getBytes(StandardCharsets.UTF_8));
+            unit = (CompilationUnit) JavaCompilerParser.parse(input).accept(new JavaCompilerVisitor(null, false));
+        } catch (final IOException e) {
+            throw new IllegalStateException(e);
+        }
+
+        final var module = clazz.getModuleElement();
+        final var loader = context.getClassElementLoader();
+        final var types = context.getTypes();
+        final var builders = context.getElementBuilders();
+
+        for (final var function : TreeFilter.methodsIn(unit.getClasses().getFirst().getEnclosedElements())) {
+            final var executable = builders.executableElementBuilder()
+                    .kind(ElementKind.METHOD)
+                    .simpleName(function.getSimpleName())
+                    .flags(Flags.PUBLIC);
+            switch (function.getSimpleName()) {
+                case "toString" -> executable.returnType(loader.loadClass(module, "java.lang.String").asType());
+                case "equals" -> executable.returnType(types.getPrimitiveType(TypeKind.BOOLEAN))
+                        .parameter(builders.variableElementBuilder()
+                                .kind(ElementKind.PARAMETER)
+                                .simpleName("o")
+                                .type(loader.loadClass(module, "java.lang.Object").asType())
+                                .build());
+                default -> executable.returnType(types.getPrimitiveType(TypeKind.INT));
+            }
+            final var symbol = (Symbol) executable.build();
+            clazz.addEnclosedElement(symbol);
+            function.setMethodSymbol((io.github.potjerodekool.nabu.lang.model.element.ExecutableElement) symbol);
+            target.enclosedElement(function);
+        }
+    }
+}

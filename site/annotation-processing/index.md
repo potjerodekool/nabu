@@ -43,6 +43,7 @@ The real Lombok is a javac plugin and does not run in the Nabu compiler. Instead
 | `@NonNull` | on a field: the generated constructors, setters and `with` methods throw `NullPointerException("name is marked non-null but is null")`; not yet on parameters of your own methods |
 | `@Slf4j`, `@XSlf4j`, `@Log4j2`, `@CommonsLog`, `@JBossLog`, `@Log` | a `private static final log` field made with the logger factory of that library (`@Log`: `java.util.logging`, by class name); the `topic` option is not supported |
 | `@ToString`, `@EqualsAndHashCode` | `Name(field=value, ...)`, and `equals`/`hashCode` over the fields that are not static or transient (also made by `@Data` and `@Value`). Not there: `canEqual`, the fields of a superclass, `exclude`/`of`/`callSuper` and the other options; an `equals`, `hashCode` or `toString` of your own is kept |
+| `@Builder` (on a class) | `static NameBuilder builder()`, a nested `NameBuilder` with a method for each field and `build()`, and a constructor of all fields when the class has no constructor and no Lombok constructor annotation. It is added to the tree right after parsing, before the classes are entered. Not there: generic classes, `@Builder` on a constructor or method, `@Singular`, `@Builder.Default`, the options (`builderClassName`, `toBuilder`, ...) |
 | `@Data` | getters, setters, and a constructor for the final fields without an initializer (unless the class has a constructor) |
 | `@NoArgsConstructor` | a constructor without parameters |
 | `@RequiredArgsConstructor` | a constructor for the final fields without an initializer |
@@ -50,5 +51,5 @@ The real Lombok is a javac plugin and does not run in the Nabu compiler. Instead
 
 The members are in the class file: the handlers make them known to the type checker, and the lowering phase (`LombokCodeGenerator`) gives them their bodies (`return this.f;`, `this.f = p;`, and `super();` with the initializers of the fields and the assignments). A class with one of the constructor annotations has no default constructor of the compiler. A method that the class has itself is not replaced.
 
-Not there yet: `@Builder`, `@NonNull` on parameters, `@Accessors`, `@Flogger`, `@CustomLog`, `@UtilityClass`, `@SneakyThrows`, annotations on a field (`@Getter` on one field), and the `{ ... }` instance initializer blocks of a class with a generated constructor. For these the `[annotation-processors]` of a module with only Java sources can run the real Lombok.
+Not there yet: `@Builder` on a constructor or method, `@NonNull` on parameters, `@Accessors`, `@Flogger`, `@CustomLog`, `@UtilityClass`, `@SneakyThrows`, annotations on a field (`@Getter` on one field), and the `{ ... }` instance initializer blocks of a class with a generated constructor. For these the `[annotation-processors]` of a module with only Java sources can run the real Lombok.
 

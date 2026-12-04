@@ -31,6 +31,8 @@ public class JavaLanguageSupport implements LanguageSupport {
             final var compilationUnitContext = JavaCompilerParser.parse(inputStream);
             final var visitor = new JavaCompilerVisitor(fileObject, false);
             final var cu = (CompilationUnit) compilationUnitContext.accept(visitor);
+            // @Builder adds a nested class: that has to be there before the classes are entered
+            io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.LombokBuilder.apply(cu);
             return cu;
         } catch (final IOException e) {
             throw new RuntimeException(e);

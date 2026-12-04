@@ -211,6 +211,21 @@ public class TypesImpl implements Types {
         }
     }
 
+    /**
+     * The type {@code typeElem<typeArgs>} without checking the number of arguments against the type parameters of
+     * the element: for a class that is still being completed (its type parameters are not all known yet), when the
+     * caller knows the number from the declaration, as in {@code class Impl extends Base<String, Impl>} while
+     * {@code Base<A extends CharSequence, B extends Base<A, B>>} is completed.
+     */
+    public DeclaredType getDeclaredTypeUnchecked(final TypeElement typeElem,
+                                                 final TypeMirror... typeArgs) {
+        return new CClassType(
+                typeElem.asType().getEnclosingType(),
+                (TypeSymbol) typeElem,
+                Arrays.stream(typeArgs).map(it -> (AbstractType) it).toList()
+        );
+    }
+
     private DeclaredType getDeclaredTypeImpl(final TypeMirror enclosing,
                                              final TypeElement typeElem,
                                              final TypeMirror... typeArgs) {

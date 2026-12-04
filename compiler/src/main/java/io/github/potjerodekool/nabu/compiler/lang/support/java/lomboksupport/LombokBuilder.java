@@ -79,6 +79,10 @@ public final class LombokBuilder {
         if (onClass != null) {
             addClassBuilder(target, onClass, lombokImported);
         }
+        final var superBuilder = LombokTrees.annotation(declaration.getModifiers().getAnnotations(), "SuperBuilder", lombokImported);
+        if (superBuilder != null) {
+            addSuperBuilder(target, superBuilder, lombokImported);
+        }
         // @Builder on a constructor or a static method
         for (final var member : List.copyOf(declaration.getEnclosedElements())) {
             if (member instanceof Function function
@@ -299,12 +303,12 @@ public final class LombokBuilder {
         }
         source.append(builderName).append("() { }\n");
         for (final var item : items) {
-            addSetters(source, item, self, setterPrefix);
+            addSetters(source, item, self, setterPrefix, "this");
         }
         source.append("public ").append(builtType).append(' ').append(buildMethod).append("() {\n");
         final var arguments = new ArrayList<String>();
         for (final var item : items) {
-            arguments.add(buildValue(source, item, className, usedParameters));
+            arguments.add(buildValue(source, item, className, usedParameters, "this"));
         }
         source.append("return ").append(callStart).append(String.join(", ", arguments)).append(");\n}\n");
         source.append("}\n");
@@ -349,6 +353,101 @@ public final class LombokBuilder {
         }
     }
 
+    /**
+     * {@code @SuperBuilder}: builders that can be extended. The class gets a constructor that takes its builder, a
+     * {@code builder()} method and the abstract {@code NameBuilder<C, B>} (with the fields of the class), and the
+     * private {@code NameBuilderImpl} that makes the object. The superclass has to have a {@code @SuperBuilder} too;
+     * its builder is the class that the new builder extends. {@code toBuilder} is not supported.
+     */
+    private static void addSuperBuilder(final CClassDeclaration target,
+                                        final AnnotationTree annotation,
+                                        final boolean lombokImported) {
+        final var name = target.getSimpleName();
+        final var builderName = name + "Builder";
+        final var implName = name + "BuilderImpl";
+        if (TreeFilter.classesIn(target.getEnclosedElements()).stream().anyMatch(nested -> builderName.equals(nested.getSimpleName()))) {
+            return;
+        }
+        final var items = TreeFilter.fieldsIn(target.getEnclosedElements()).stream()
+                .filter(field -> !field.hasFlag(Flags.STATIC))
+                .map(field -> item(field.getName().getName(), field.getVariableType(), field.getAnnotations(), field.getValue(), lombokImported))
+                .filter(item -> item.hasDefault() || !isFinalWithValue(target, item.name()))
+                .toList();
+
+        String parentBuilder = null;
+        if (target.getExtending() != null) {
+            final var parent = text(target.getExtending()).replaceAll("<.*", "");
+            final var simple = parent.substring(parent.lastIndexOf('.') + 1);
+            parentBuilder = parent + "." + simple + "Builder<C, B>";
+        }
+
+        final var host = new StringBuilder();
+        host.append("protected ").append(name).append('(').append(builderName).append("<?, ?> b) {\n");
+        if (parentBuilder != null) {
+            host.append("super(b);\n");
+        }
+        for (final var item : items) {
+            if (item.singularKind() == null) {
+                host.append("this.").append(item.name()).append(" = ").append(buildValue(host, item, name, "", "b")).append(";\n");
+            } else {
+                final var value = buildValue(host, item, name, "", "b");
+                host.append("this.").append(item.name()).append(" = ").append(value).append(";\n");
+            }
+        }
+        host.append("}\n");
+        host.append("public static ").append(builderName).append("<?, ?> builder() { return new ").append(implName).append("(); }\n");
+        for (final var item : items) {
+            if (item.hasDefault()) {
+                host.append("private static ").append(item.type()).append(" $default$").append(item.name()).append("() { return null; }\n");
+            }
+        }
+
+        final var source = new StringBuilder();
+        source.append("public static abstract class ").append(builderName).append("<C extends ").append(name).append(", B extends ")
+                .append(builderName).append("<C, B>>").append(parentBuilder != null ? " extends " + parentBuilder : "").append(" {\n");
+        for (final var item : items) {
+            if (item.singularKind() == null) {
+                source.append(item.type()).append(' ').append(item.name()).append(";\n");
+                if (item.hasDefault()) {
+                    source.append("boolean ").append(item.name()).append("$set;\n");
+                }
+            } else if ("map".equals(item.singularKind())) {
+                source.append("java.util.ArrayList<").append(item.typeArguments().get(0)).append("> ").append(item.name()).append("$key;\n");
+                source.append("java.util.ArrayList<").append(item.typeArguments().get(1)).append("> ").append(item.name()).append("$value;\n");
+            } else {
+                source.append("java.util.ArrayList<").append(item.typeArguments().get(0)).append("> ").append(item.name()).append(";\n");
+            }
+        }
+        for (final var item : items) {
+            addSetters(source, item, "B", "", "self()");
+        }
+        source.append("protected abstract B self();\npublic abstract C build();\n}\n");
+        source.append("private static final class ").append(implName).append(" extends ").append(builderName).append("<").append(name)
+                .append(", ").append(implName).append("> {\n")
+                .append("private ").append(implName).append("() { }\n")
+                .append("protected ").append(implName).append(" self() { return this; }\n")
+                .append("public ").append(name).append(" build() { return new ").append(name).append("(this); }\n}\n");
+
+        for (final var member : parse(host + "\n" + source)) {
+            target.enclosedElement(member);
+            if (member instanceof Function function && function.getSimpleName().startsWith("$default$")) {
+                final var field = items.stream()
+                        .filter(item -> ("$default$" + item.name()).equals(function.getSimpleName()))
+                        .findFirst().orElseThrow();
+                final var body = (CBlockStatementTree) function.getBody();
+                body.getStatements().clear();
+                body.getStatements().add(new CReturnStatementTree((ExpressionTree) field.defaultValue()));
+            }
+        }
+        for (final var item : items) {
+            if (item.hasDefault()) {
+                TreeFilter.fieldsIn(target.getEnclosedElements()).stream()
+                        .filter(field -> field.getName().getName().equals(item.name()))
+                        .forEach(field -> field.setValue(null));
+            }
+        }
+    }
+
     private static String optionOr(final AnnotationTree annotation, final String key, final String fallback) {
         final var value = option(annotation, key);
         return value != null ? value : fallback;
@@ -358,12 +457,12 @@ public final class LombokBuilder {
         return prefix.isEmpty() ? name : prefix + Character.toUpperCase(name.charAt(0)) + name.substring(1);
     }
 
-    private static void addSetters(final StringBuilder source, final Item item, final String self, final String prefix) {
+    private static void addSetters(final StringBuilder source, final Item item, final String self, final String prefix, final String result) {
         final var name = item.name();
         if (item.singularKind() == null) {
             source.append("public ").append(self).append(' ').append(setterName(prefix, name)).append('(').append(item.type())
                     .append(' ').append(name).append(") { this.").append(name).append(" = ").append(name).append("; ")
-                    .append(item.hasDefault() ? "this." + name + "$set = true; " : "").append("return this; }\n");
+                    .append(item.hasDefault() ? "this." + name + "$set = true; " : "").append("return " + result + "; }\n");
             return;
         }
         final var one = item.singularName();
@@ -376,7 +475,7 @@ public final class LombokBuilder {
                         .append(value).append(" value) { if (this.").append(name).append("$key == null) { this.").append(name)
                         .append("$key = new java.util.ArrayList<").append(key).append(">(); this.").append(name)
                         .append("$value = new java.util.ArrayList<").append(value).append(">(); } this.").append(name)
-                        .append("$key.add(key); this.").append(name).append("$value.add(value); return this; }\n");
+                        .append("$key.add(key); this.").append(name).append("$value.add(value); return " + result + "; }\n");
             }
             source.append("public ").append(self).append(' ').append(setterName(prefix, name)).append("(java.util.Map<? extends ")
                     .append(key).append(", ? extends ").append(value).append("> map) { if (map == null) { throw new java.lang.NullPointerException(\"")
@@ -384,34 +483,34 @@ public final class LombokBuilder {
                     .append("$key = new java.util.ArrayList<").append(key).append(">(); this.").append(name)
                     .append("$value = new java.util.ArrayList<").append(value).append(">(); } for (java.util.Map.Entry<? extends ")
                     .append(key).append(", ? extends ").append(value).append("> entry : map.entrySet()) { this.").append(name)
-                    .append("$key.add(entry.getKey()); this.").append(name).append("$value.add(entry.getValue()); } return this; }\n");
+                    .append("$key.add(entry.getKey()); this.").append(name).append("$value.add(entry.getValue()); } return " + result + "; }\n");
             source.append("public ").append(self).append(' ').append(clear).append("() { if (this.").append(name)
-                    .append("$key != null) { this.").append(name).append("$key.clear(); this.").append(name).append("$value.clear(); } return this; }\n");
+                    .append("$key != null) { this.").append(name).append("$key.clear(); this.").append(name).append("$value.clear(); } return " + result + "; }\n");
             return;
         }
         final var element = item.typeArguments().get(0);
         if (one != null && !one.equals(name)) {
             source.append("public ").append(self).append(' ').append(setterName(prefix, one)).append('(').append(element).append(" item) { if (this.")
                     .append(name).append(" == null) { this.").append(name).append(" = new java.util.ArrayList<").append(element)
-                    .append(">(); } this.").append(name).append(".add(item); return this; }\n");
+                    .append(">(); } this.").append(name).append(".add(item); return " + result + "; }\n");
         }
         source.append("public ").append(self).append(' ').append(setterName(prefix, name)).append("(java.util.Collection<? extends ")
                 .append(element).append("> items) { if (items == null) { throw new java.lang.NullPointerException(\"").append(name)
                 .append(" cannot be null\"); } if (this.").append(name).append(" == null) { this.").append(name)
-                .append(" = new java.util.ArrayList<").append(element).append(">(); } this.").append(name).append(".addAll(items); return this; }\n");
+                .append(" = new java.util.ArrayList<").append(element).append(">(); } this.").append(name).append(".addAll(items); return " + result + "; }\n");
         source.append("public ").append(self).append(' ').append(clear).append("() { if (this.").append(name)
-                .append(" != null) { this.").append(name).append(".clear(); } return this; }\n");
+                .append(" != null) { this.").append(name).append(".clear(); } return " + result + "; }\n");
     }
 
     /** Adds the statements that make the value of the item to {@code source}, and returns the expression of it. */
-    private static String buildValue(final StringBuilder source, final Item item, final String className, final String usedParameters) {
+    private static String buildValue(final StringBuilder source, final Item item, final String className, final String usedParameters, final String holder) {
         final var name = item.name();
         if (item.singularKind() == null) {
             if (item.hasDefault()) {
-                return "this." + name + "$set ? this." + name + " : " + className + "." + (usedParameters.isEmpty() ? "" : usedParameters)
+                return "" + holder + "." + name + "$set ? " + holder + "." + name + " : " + className + "." + (usedParameters.isEmpty() ? "" : usedParameters)
                         + "$default$" + name + "()";
             }
-            return "this." + name;
+            return "" + holder + "." + name;
         }
         final var local = name + "$built";
         switch (item.singularKind()) {
@@ -420,23 +519,23 @@ public final class LombokBuilder {
                 final var value = item.typeArguments().get(1);
                 source.append("java.util.Map<").append(key).append(", ").append(value).append("> ").append(local)
                         .append(" = new java.util.LinkedHashMap<").append(key).append(", ").append(value).append(">();\n")
-                        .append("if (this.").append(name).append("$key != null) { for (int i = 0; i < this.").append(name)
-                        .append("$key.size(); i++) { ").append(local).append(".put(this.").append(name).append("$key.get(i), this.")
+                        .append("if (" + holder + ".").append(name).append("$key != null) { for (int i = 0; i < " + holder + ".").append(name)
+                        .append("$key.size(); i++) { ").append(local).append(".put(" + holder + ".").append(name).append("$key.get(i), " + holder + ".")
                         .append(name).append("$value.get(i)); } }\n");
                 return "java.util.Collections.unmodifiableMap(" + local + ")";
             }
             case "set" -> {
                 final var element = item.typeArguments().get(0);
                 source.append("java.util.Set<").append(element).append("> ").append(local).append(" = new java.util.LinkedHashSet<")
-                        .append(element).append(">();\nif (this.").append(name).append(" != null) { ").append(local)
-                        .append(".addAll(this.").append(name).append("); }\n");
+                        .append(element).append(">();\nif (" + holder + ".").append(name).append(" != null) { ").append(local)
+                        .append(".addAll(" + holder + ".").append(name).append("); }\n");
                 return "java.util.Collections.unmodifiableSet(" + local + ")";
             }
             default -> {
                 final var element = item.typeArguments().get(0);
                 source.append("java.util.List<").append(element).append("> ").append(local).append(" = new java.util.ArrayList<")
-                        .append(element).append(">();\nif (this.").append(name).append(" != null) { ").append(local)
-                        .append(".addAll(this.").append(name).append("); }\n");
+                        .append(element).append(">();\nif (" + holder + ".").append(name).append(" != null) { ").append(local)
+                        .append(".addAll(" + holder + ".").append(name).append("); }\n");
                 return "java.util.Collections.unmodifiableList(" + local + ")";
             }
         }

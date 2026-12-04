@@ -52,6 +52,7 @@ class LombokHandlersTest {
         final Path experimental = Files.createDirectories(dir.resolve("lombok-src/lombok/experimental"));
         Files.writeString(experimental.resolve("Accessors.java"), "package lombok.experimental; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Accessors { boolean fluent() default false; boolean chain() default false; String[] prefix() default {}; }");
         Files.writeString(source.resolve("Builder.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Builder { String builderClassName() default \"\"; String builderMethodName() default \"builder\"; String buildMethodName() default \"build\"; String setterPrefix() default \"\"; boolean toBuilder() default false; @interface Default {} }");
+        Files.writeString(source.resolve("SuperBuilder.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface SuperBuilder { }");
         Files.writeString(source.resolve("Singular.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Singular { String value() default \"\"; }");
         Files.writeString(source.resolve("ToString.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface ToString { String[] exclude() default {}; String[] of() default {}; boolean callSuper() default false; boolean includeFieldNames() default true; boolean onlyExplicitlyIncluded() default false; @interface Exclude {} @interface Include {} }");
         Files.writeString(source.resolve("EqualsAndHashCode.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface EqualsAndHashCode { String[] exclude() default {}; String[] of() default {}; boolean callSuper() default false; boolean onlyExplicitlyIncluded() default false; @interface Exclude {} @interface Include {} }");
@@ -668,6 +669,36 @@ class LombokHandlersTest {
             assertEquals(5, named.getMethod("length").invoke(n));
             assertEquals('e', named.getMethod("charAt", int.class).invoke(n, 1));
             assertThrows(NoSuchMethodException.class, () -> named.getMethod("trim"), "types limits the methods");
+        }
+    }
+
+    @Test
+    void superBuilderBuildsAClassAndItsSubclass() throws Exception {
+        java("Vehicle", "@SuperBuilder @Getter public class Vehicle { private final String name; @Builder.Default private final int wheels = 4; }");
+        java("Truck", "@SuperBuilder @Getter public class Truck extends Vehicle { private final int load; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> vehicle = loader.loadClass("app.Vehicle");
+            final Class<?> truck = loader.loadClass("app.Truck");
+            final Class<?> truckBuilder = loader.loadClass("app.Truck$TruckBuilder");
+            Object b = truck.getMethod("builder").invoke(null);
+            b = truckBuilder.getMethod("load", int.class).invoke(b, 9);
+            b = loader.loadClass("app.Vehicle$VehicleBuilder").getMethod("name", String.class).invoke(b, "Big");
+            final Object t = truckBuilder.getMethod("build").invoke(b);
+            assertEquals(9, truck.getMethod("getLoad").invoke(t));
+            assertEquals("Big", vehicle.getMethod("getName").invoke(t));
+            assertEquals(4, vehicle.getMethod("getWheels").invoke(t), "the default of the superclass");
+            assertInstanceOf(truck, t);
+        }
+    }
+
+    @Test
+    void aClassThatExtendsAGenericClassWithItselfAsTypeArgument() throws Exception {
+        java("Crtp", "public class Crtp { public static abstract class Base<A extends CharSequence, B extends Base<A, B>> { public abstract B self(); } public static final class Impl extends Base<String, Impl> { public Impl self() { return this; } } public static Base<?, ?> make() { return new Impl(); } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> impl = loader.loadClass("app.Crtp$Impl");
+            assertEquals("app.Crtp$Base", impl.getSuperclass().getName());
+            final Class<?> crtp = loader.loadClass("app.Crtp");
+            assertNotNull(crtp.getMethod("make").invoke(null));
         }
     }
 

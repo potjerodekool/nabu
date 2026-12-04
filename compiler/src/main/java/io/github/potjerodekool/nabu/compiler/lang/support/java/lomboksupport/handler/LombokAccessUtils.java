@@ -146,6 +146,29 @@ public class LombokAccessUtils {
                 new LombokMembers.Member(LombokMembers.Kind.SETTER, List.of(field)));
     }
 
+    public static void addWithMethod(final VariableElement field,
+                                     final long accessLevel,
+                                     final ClassSymbol classSymbol,
+                                     final CompilerContext compilerContext) {
+        final var parameter = compilerContext.getElementBuilders().variableElementBuilder()
+                .kind(ElementKind.PARAMETER)
+                .simpleName(field.getSimpleName())
+                .type(field.asType())
+                .build();
+
+        final var method = (Symbol) compilerContext.getElementBuilders().executableElementBuilder()
+                .returnType(classSymbol.asType())
+                .simpleName("with" + upperFirst(field.getSimpleName()))
+                .kind(ElementKind.METHOD)
+                .flags(accessLevel)
+                .parameter(parameter)
+                .build();
+
+        classSymbol.addEnclosedElement(method);
+        LombokMembers.of(compilerContext).register((ExecutableElement) method,
+                new LombokMembers.Member(LombokMembers.Kind.WITH, List.of(field)));
+    }
+
     /**
      * A constructor that takes {@code fields} (in this order) and assigns them; the body is made by the code generator
      * of the lowering phase.

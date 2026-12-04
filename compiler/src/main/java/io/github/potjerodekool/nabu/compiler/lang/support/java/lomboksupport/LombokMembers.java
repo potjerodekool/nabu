@@ -25,7 +25,9 @@ public final class LombokMembers {
         /** {@code this.field = parameter;} */
         SETTER,
         /** {@code super(); this.field = parameter; ...} for each field, in the order of the parameters */
-        CONSTRUCTOR
+        CONSTRUCTOR,
+        /** {@code return new C(this.a, ..., parameter, ...);}: the constructor of all fields, with this one replaced */
+        WITH
     }
 
     /** A generated member and the fields it reads or assigns. */

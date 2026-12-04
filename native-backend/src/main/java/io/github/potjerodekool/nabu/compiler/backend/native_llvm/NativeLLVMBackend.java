@@ -704,7 +704,16 @@ public class NativeLLVMBackend implements Backend {
             final var operand = LLVMGetOperand(value, i);
             if (operand == null || operand.isNull()) {
                 throw new CompileException("The initializer of the global '" + owner + "' has a null operand (operand " + i + " of "
-                        + count + " in a constant at depth " + depth + "): a null LLVMValueRef was used to build it");
+                        + count + " in a constant at depth " + depth + ", kind " + LLVMGetValueKind(value)
+                        + "): a null LLVMValueRef was used to build it");
+            }
+            // not a pointer into the heap of LLVM: freed memory that was used again (a second macOS crash read the text
+            // "/Nodes$S" as the address of an operand: a constant that was destroyed while this one still used it)
+            final long address = operand.address();
+            if ((address & 7) != 0 || (address >>> 47) != 0 || address < 0x10000) {
+                throw new CompileException("The initializer of the global '" + owner + "' has an operand that is not a pointer (0x"
+                        + Long.toHexString(address) + ", operand " + i + " of " + count + " in a constant at depth " + depth
+                        + ", kind " + LLVMGetValueKind(value) + "): the constant it should point to was destroyed");
             }
             checkOperands(operand, owner, seen, depth + 1);
         }

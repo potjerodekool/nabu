@@ -17,6 +17,13 @@ import io.github.potjerodekool.nabu.tree.expression.TypeApplyTree;
 import io.github.potjerodekool.nabu.tree.expression.ArrayTypeTree;
 import io.github.potjerodekool.nabu.tree.expression.WildcardExpressionTree;
 
+import io.github.potjerodekool.nabu.tree.TypeParameterTree;
+import io.github.potjerodekool.nabu.tree.expression.AnnotationTree;
+import io.github.potjerodekool.nabu.tree.statement.impl.CBlockStatementTree;
+import io.github.potjerodekool.nabu.tree.statement.impl.CReturnStatementTree;
+import io.github.potjerodekool.nabu.tree.element.Function;
+import java.util.ArrayList;
+import java.util.regex.Pattern;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -24,14 +31,17 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * {@code @Builder} on a class. Unlike the other handlers this works on the tree of the source file right after parsing,
+ * {@code @Builder}. Unlike the other handlers this works on the tree of the source file right after parsing,
  * before the classes are entered: the builder is a nested class, and a class that is added at that moment gets its
  * symbol and its members from the normal phases. The members are written as Java source and parsed.
  *
- * <p>The class gets {@code static NameBuilder builder()}, the nested {@code NameBuilder} with a method for each field
- * and {@code build()}, and, when the class has no constructor and no other Lombok constructor annotation, a constructor
- * of all fields that {@code build()} calls. Not supported: generic classes, {@code @Builder} on a constructor or method,
- * {@code @Singular}, {@code @Builder.Default}, and the options of the annotation.
+ * <p>On a class (also a generic one), a constructor or a static method. The class gets {@code static NameBuilder builder()}
+ * and the nested {@code NameBuilder} with a method for each field (or parameter) and {@code build()}; when the class has
+ * no constructor and no other Lombok constructor annotation, a constructor of all fields that {@code build()} calls.
+ * Supported: {@code builderClassName}, {@code builderMethodName}, {@code buildMethodName}, {@code setterPrefix},
+ * {@code toBuilder}, {@code @Builder.Default} and {@code @Singular} on a {@code List}, {@code Set}, {@code Collection}
+ * or {@code Map} (the singular name is the {@code @Singular("name")}, or the plural without its {@code s}/{@code ies}).
+ * Not supported: the {@code access} option and {@code @Builder} on a record.
  */
 public final class LombokBuilder {
 
@@ -39,6 +49,11 @@ public final class LombokBuilder {
             "AllArgsConstructor", "NoArgsConstructor", "RequiredArgsConstructor", "Value", "Data");
 
     private LombokBuilder() {
+    }
+
+    /** A field of the class, or a parameter of the constructor or method, that is set through the builder. */
+    private record Item(String name, Tree typeTree, String type, boolean hasDefault, Tree defaultValue,
+                        String singularKind, String singularName, List<String> typeArguments) {
     }
 
     public static void apply(final CompilationUnit unit) {
@@ -56,19 +71,24 @@ public final class LombokBuilder {
                 visit(nested, lombokImported);
             }
         }
-        if (declaration instanceof CClassDeclaration target
-                && declaration.getKind() == Kind.CLASS
-                && declaration.getTypeParameters().isEmpty()
-                && hasBuilder(declaration, lombokImported)) {
-            addBuilder(target);
+        if (!(declaration instanceof CClassDeclaration target) || declaration.getKind() != Kind.CLASS) {
+            return;
         }
-    }
 
-    private static boolean hasBuilder(final ClassDeclaration declaration,
-                                      final boolean lombokImported) {
-        return declaration.getModifiers().getAnnotations().stream()
-                .map(annotation -> annotation.getName().toString())
-                .anyMatch(name -> "lombok.Builder".equals(name) || (lombokImported && "Builder".equals(name)));
+        final var onClass = LombokTrees.annotation(declaration.getModifiers().getAnnotations(), "Builder", lombokImported);
+        if (onClass != null) {
+            addClassBuilder(target, onClass, lombokImported);
+        }
+        // @Builder on a constructor or a static method
+        for (final var member : List.copyOf(declaration.getEnclosedElements())) {
+            if (member instanceof Function function
+                    && (function.getKind() == Kind.CONSTRUCTOR || function.getKind() == Kind.METHOD)) {
+                final var annotation = LombokTrees.annotation(function.getModifiers().getAnnotations(), "Builder", lombokImported);
+                if (annotation != null) {
+                    addFunctionBuilder(target, function, annotation, lombokImported);
+                }
+            }
+        }
     }
 
     private static boolean has(final ClassDeclaration declaration,
@@ -78,61 +98,343 @@ public final class LombokBuilder {
                 .anyMatch(name -> name.equals(simpleName) || name.equals("lombok." + simpleName));
     }
 
-    private static void addBuilder(final CClassDeclaration target) {
+    /** The value of {@code key = value} in the arguments of the annotation (literals are printed without quotes), or null. */
+    private static String option(final AnnotationTree annotation,
+                                 final String key) {
+        final var text = annotation.getArguments().stream().map(LombokTrees::argumentText)
+                .collect(Collectors.joining(", "));
+        final var matcher = Pattern.compile("\\b" + key + "\\s*=\\s*\"?([^\",]*)\"?").matcher(text);
+        return matcher.find() ? matcher.group(1).trim() : null;
+    }
+
+    private static String typeParameters(final List<TypeParameterTree> parameters, final boolean withBounds) {
+        if (parameters.isEmpty()) {
+            return "";
+        }
+        return "<" + parameters.stream().map(parameter -> parameter.getIdentifier().getName()
+                + (withBounds && !parameter.getTypeBound().isEmpty()
+                ? " extends " + parameter.getTypeBound().stream().map(LombokBuilder::text).collect(Collectors.joining(" & "))
+                : "")).collect(Collectors.joining(", ")) + ">";
+    }
+
+    private static Item item(final String name,
+                             final Tree typeTree,
+                             final List<? extends AnnotationTree> annotations,
+                             final Tree value,
+                             final boolean lombokImported) {
+        final var type = text(typeTree);
+        final boolean hasDefault = value != null && annotations.stream()
+                .map(annotation -> annotation.getName().toString())
+                .anyMatch(n -> n.equals("Builder.Default") || n.equals("lombok.Builder.Default"));
+        String kind = null;
+        String singularName = null;
+        List<String> typeArguments = List.of();
+        final var singular = LombokTrees.annotation(annotations, "Singular", lombokImported);
+        if (singular != null && typeTree instanceof TypeApplyTree apply) {
+            final var raw = text(apply.getClazz());
+            kind = switch (raw) {
+                case "List", "java.util.List", "Collection", "java.util.Collection" -> "list";
+                case "Set", "java.util.Set" -> "set";
+                case "Map", "java.util.Map" -> "map";
+                default -> null;
+            };
+            typeArguments = apply.getTypeParameters().stream().map(LombokBuilder::text).toList();
+            final var explicit = singular.getArguments().stream().map(LombokTrees::argumentText)
+                    .filter(text -> !text.isBlank()).findFirst().orElse(null);
+            singularName = explicit != null ? explicit.replaceAll("^value\\s*=\\s*", "") : singularOf(name);
+            if (kind != null && typeArguments.size() != ("map".equals(kind) ? 2 : 1)) {
+                kind = null;
+            }
+        }
+        return new Item(name, typeTree, type, hasDefault, value, kind, singularName, typeArguments);
+    }
+
+    private static String singularOf(final String plural) {
+        if (plural.endsWith("ies") && plural.length() > 3) {
+            return plural.substring(0, plural.length() - 3) + "y";
+        }
+        if (plural.endsWith("s") && plural.length() > 1) {
+            return plural.substring(0, plural.length() - 1);
+        }
+        return null;
+    }
+
+    private static void addClassBuilder(final CClassDeclaration target,
+                                        final AnnotationTree annotation,
+                                        final boolean lombokImported) {
         final var name = target.getSimpleName();
-        final var builderName = name + "Builder";
+        final var fields = TreeFilter.fieldsIn(target.getEnclosedElements()).stream()
+                .filter(field -> !field.hasFlag(Flags.STATIC))
+                .map(field -> item(field.getName().getName(), field.getVariableType(), field.getAnnotations(),
+                        field.getValue(), lombokImported))
+                // a final field with an initializer cannot be set, unless @Builder.Default
+                .filter(item -> item.hasDefault() || !isFinalWithValue(target, item.name()))
+                .toList();
+
+        final boolean ownsConstructor = !TreeFilter.constructorsIn(target.getEnclosedElements()).stream()
+                .allMatch(constructor -> constructor.getLineNumber() < 0)
+                || CONSTRUCTOR_ANNOTATIONS.stream().anyMatch(candidate -> has(target, candidate));
+        final var constructor = new StringBuilder();
+        if (!ownsConstructor) {
+            constructor.append(name).append("(")
+                    .append(fields.stream().map(f -> f.type() + " " + f.name()).collect(Collectors.joining(", ")))
+                    .append(") { ")
+                    .append(fields.stream().map(f -> "this." + f.name() + " = " + f.name() + ";").collect(Collectors.joining(" ")))
+                    .append(" }\n");
+        }
+
+        final var parameters = target.getTypeParameters();
+        emit(target, annotation, name, name + typeParameters(parameters, false), name + "Builder",
+                typeParameters(parameters, true), typeParameters(parameters, false), "new " + name + typeArgumentsOrDiamond(parameters) + "(",
+                fields, "true".equals(option(annotation, "toBuilder")), constructor.toString(), true);
+    }
+
+    private static String typeArgumentsOrDiamond(final List<TypeParameterTree> parameters) {
+        return parameters.isEmpty() ? "" : "<>";
+    }
+
+    private static boolean isFinalWithValue(final CClassDeclaration target,
+                                            final String fieldName) {
+        return TreeFilter.fieldsIn(target.getEnclosedElements()).stream()
+                .anyMatch(field -> field.getName().getName().equals(fieldName)
+                        && field.hasFlag(Flags.FINAL) && field.getValue() != null);
+    }
+
+    private static void addFunctionBuilder(final CClassDeclaration target,
+                                           final Function function,
+                                           final AnnotationTree annotation,
+                                           final boolean lombokImported) {
+        final boolean constructor = function.getKind() == Kind.CONSTRUCTOR;
+        if (!constructor && (!function.hasFlag(Flags.STATIC) || function.getReturnType() == null
+                || !function.getTypeParameters().isEmpty())) {
+            return;
+        }
+        if (constructor && !target.getTypeParameters().isEmpty()) {
+            return;
+        }
+        final var items = function.getParameters().stream()
+                .map(parameter -> item(parameter.getName().getName(), parameter.getVariableType(),
+                        parameter.getAnnotations(), null, lombokImported))
+                .toList();
+        final var name = target.getSimpleName();
+        final String returnType;
+        final String call;
+        final String builderName;
+        if (constructor) {
+            returnType = name;
+            call = "new " + name + "(";
+            builderName = name + "Builder";
+        } else {
+            returnType = text(function.getReturnType());
+            call = name + "." + function.getSimpleName() + "(";
+            final var simple = returnType.substring(returnType.lastIndexOf('.') + 1);
+            builderName = Character.toUpperCase(simple.charAt(0)) + simple.substring(1).replaceAll("<.*", "") + "Builder";
+        }
+        emit(target, annotation, name, returnType, builderName, "", "", call, items, false, "", false);
+    }
+
+    private static void emit(final CClassDeclaration target,
+                             final AnnotationTree annotation,
+                             final String className,
+                             final String builtType,
+                             final String defaultBuilderName,
+                             final String declaredParameters,
+                             final String usedParameters,
+                             final String callStart,
+                             final List<Item> items,
+                             final boolean toBuilder,
+                             final String constructorSource,
+                             final boolean classLevel) {
+        final var configuredName = option(annotation, "builderClassName");
+        final var builderName = configuredName != null ? configuredName : defaultBuilderName;
+        final var builderMethod = optionOr(annotation, "builderMethodName", "builder");
+        final var buildMethod = optionOr(annotation, "buildMethodName", "build");
+        final var setterPrefix = optionOr(annotation, "setterPrefix", "");
+
         final var alreadyThere = TreeFilter.classesIn(target.getEnclosedElements()).stream()
                 .anyMatch(nested -> builderName.equals(nested.getSimpleName()));
         if (alreadyThere) {
             return;
         }
 
-        final var fields = TreeFilter.fieldsIn(target.getEnclosedElements()).stream()
-                .filter(field -> !field.hasFlag(Flags.STATIC))
-                // a final field with an initializer cannot be set
-                .filter(field -> !(field.hasFlag(Flags.FINAL) && field.getValue() != null))
-                .toList();
+        final var generic = usedParameters;
+        final var self = builderName + generic;
+        final var host = new StringBuilder();
+        if (!builderMethod.isEmpty()) {
+            host.append("public static ").append(declaredParameters.isEmpty() ? "" : declaredParameters + " ")
+                    .append(self).append(' ').append(builderMethod).append("() { return new ").append(builderName)
+                    .append(generic.isEmpty() ? "" : "<>").append("(); }\n");
+        }
+        host.append(constructorSource);
+        if (toBuilder) {
+            host.append("public ").append(self).append(" toBuilder() { return new ").append(builderName)
+                    .append(generic.isEmpty() ? "" : "<>").append("()");
+            for (final var item : items) {
+                host.append('.').append(setterName(setterPrefix, item.singularKind() != null ? item.name() : item.name()))
+                        .append("(this.").append(item.name()).append(')');
+            }
+            host.append("; }\n");
+        }
+        for (final var item : items) {
+            if (item.hasDefault()) {
+                host.append("private static ").append(declaredParameters.isEmpty() ? "" : declaredParameters + " ")
+                        .append(item.type()).append(" $default$").append(item.name()).append("() { return null; }\n");
+            }
+        }
 
         final var source = new StringBuilder();
-        source.append("public static ").append(builderName).append(" builder() { return new ").append(builderName).append("(); }\n");
-
-        final boolean ownsConstructor = !TreeFilter.constructorsIn(target.getEnclosedElements()).stream()
-                .allMatch(constructor -> constructor.getLineNumber() < 0)
-                || CONSTRUCTOR_ANNOTATIONS.stream().anyMatch(annotation -> has(target, annotation));
-        if (!ownsConstructor) {
-            source.append(name).append("(")
-                    .append(fields.stream().map(f -> text(f.getVariableType()) + " " + f.getName().getName()).collect(Collectors.joining(", ")))
-                    .append(") { ")
-                    .append(fields.stream().map(f -> "this." + f.getName().getName() + " = " + f.getName().getName() + ";").collect(Collectors.joining(" ")))
-                    .append(" }\n");
-        }
-
-        source.append("public static class ").append(builderName).append(" {\n");
-        for (final var field : fields) {
-            source.append("private ").append(text(field.getVariableType())).append(' ').append(field.getName().getName()).append(";\n");
+        source.append("public static class ").append(builderName).append(declaredParameters).append(" {\n");
+        for (final var item : items) {
+            if (item.singularKind() == null) {
+                source.append("private ").append(item.type()).append(' ').append(item.name()).append(";\n");
+                if (item.hasDefault()) {
+                    source.append("private boolean ").append(item.name()).append("$set;\n");
+                }
+            } else if ("map".equals(item.singularKind())) {
+                source.append("private java.util.ArrayList<").append(item.typeArguments().get(0)).append("> ").append(item.name()).append("$key;\n");
+                source.append("private java.util.ArrayList<").append(item.typeArguments().get(1)).append("> ").append(item.name()).append("$value;\n");
+            } else {
+                source.append("private java.util.ArrayList<").append(item.typeArguments().get(0)).append("> ").append(item.name()).append(";\n");
+            }
         }
         source.append(builderName).append("() { }\n");
-        for (final var field : fields) {
-            final var fieldName = field.getName().getName();
-            source.append("public ").append(builderName).append(' ').append(fieldName).append('(')
-                    .append(text(field.getVariableType())).append(' ').append(fieldName)
-                    .append(") { this.").append(fieldName).append(" = ").append(fieldName).append("; return this; }\n");
+        for (final var item : items) {
+            addSetters(source, item, self, setterPrefix);
         }
-        source.append("public ").append(name).append(" build() { return new ").append(name).append('(')
-                .append(fields.stream().map(f -> "this." + f.getName().getName()).collect(Collectors.joining(", ")))
-                .append("); }\n");
+        source.append("public ").append(builtType).append(' ').append(buildMethod).append("() {\n");
+        final var arguments = new ArrayList<String>();
+        for (final var item : items) {
+            arguments.add(buildValue(source, item, className, usedParameters));
+        }
+        source.append("return ").append(callStart).append(String.join(", ", arguments)).append(");\n}\n");
         source.append("}\n");
 
+        final var members = parse(host + "\n" + source);
+        for (final var member : members) {
+            target.enclosedElement(member);
+            if (member instanceof Function function && function.getSimpleName().startsWith("$default$")) {
+                final var field = items.stream()
+                        .filter(item -> ("$default$" + item.name()).equals(function.getSimpleName()))
+                        .findFirst().orElseThrow();
+                final var body = (CBlockStatementTree) function.getBody();
+                body.getStatements().clear();
+                body.getStatements().add(new CReturnStatementTree((ExpressionTree) field.defaultValue()));
+            }
+        }
+        // the initializer of a @Builder.Default field moved to its $default$ method
+        if (classLevel) {
+            for (final var item : items) {
+                if (item.hasDefault()) {
+                    TreeFilter.fieldsIn(target.getEnclosedElements()).stream()
+                            .filter(field -> field.getName().getName().equals(item.name()))
+                            .forEach(field -> field.setValue(null));
+                }
+            }
+        }
+    }
+
+    private static String optionOr(final AnnotationTree annotation, final String key, final String fallback) {
+        final var value = option(annotation, key);
+        return value != null ? value : fallback;
+    }
+
+    private static String setterName(final String prefix, final String name) {
+        return prefix.isEmpty() ? name : prefix + Character.toUpperCase(name.charAt(0)) + name.substring(1);
+    }
+
+    private static void addSetters(final StringBuilder source, final Item item, final String self, final String prefix) {
+        final var name = item.name();
+        if (item.singularKind() == null) {
+            source.append("public ").append(self).append(' ').append(setterName(prefix, name)).append('(').append(item.type())
+                    .append(' ').append(name).append(") { this.").append(name).append(" = ").append(name).append("; ")
+                    .append(item.hasDefault() ? "this." + name + "$set = true; " : "").append("return this; }\n");
+            return;
+        }
+        final var one = item.singularName();
+        final var clear = "clear" + Character.toUpperCase(name.charAt(0)) + name.substring(1);
+        if ("map".equals(item.singularKind())) {
+            final var key = item.typeArguments().get(0);
+            final var value = item.typeArguments().get(1);
+            if (one != null && !one.equals(name)) {
+                source.append("public ").append(self).append(' ').append(setterName(prefix, one)).append('(').append(key).append(" key, ")
+                        .append(value).append(" value) { if (this.").append(name).append("$key == null) { this.").append(name)
+                        .append("$key = new java.util.ArrayList<").append(key).append(">(); this.").append(name)
+                        .append("$value = new java.util.ArrayList<").append(value).append(">(); } this.").append(name)
+                        .append("$key.add(key); this.").append(name).append("$value.add(value); return this; }\n");
+            }
+            source.append("public ").append(self).append(' ').append(setterName(prefix, name)).append("(java.util.Map<? extends ")
+                    .append(key).append(", ? extends ").append(value).append("> map) { if (map == null) { throw new java.lang.NullPointerException(\"")
+                    .append(name).append(" cannot be null\"); } if (this.").append(name).append("$key == null) { this.").append(name)
+                    .append("$key = new java.util.ArrayList<").append(key).append(">(); this.").append(name)
+                    .append("$value = new java.util.ArrayList<").append(value).append(">(); } for (java.util.Map.Entry<? extends ")
+                    .append(key).append(", ? extends ").append(value).append("> entry : map.entrySet()) { this.").append(name)
+                    .append("$key.add(entry.getKey()); this.").append(name).append("$value.add(entry.getValue()); } return this; }\n");
+            source.append("public ").append(self).append(' ').append(clear).append("() { if (this.").append(name)
+                    .append("$key != null) { this.").append(name).append("$key.clear(); this.").append(name).append("$value.clear(); } return this; }\n");
+            return;
+        }
+        final var element = item.typeArguments().get(0);
+        if (one != null && !one.equals(name)) {
+            source.append("public ").append(self).append(' ').append(setterName(prefix, one)).append('(').append(element).append(" item) { if (this.")
+                    .append(name).append(" == null) { this.").append(name).append(" = new java.util.ArrayList<").append(element)
+                    .append(">(); } this.").append(name).append(".add(item); return this; }\n");
+        }
+        source.append("public ").append(self).append(' ').append(setterName(prefix, name)).append("(java.util.Collection<? extends ")
+                .append(element).append("> items) { if (items == null) { throw new java.lang.NullPointerException(\"").append(name)
+                .append(" cannot be null\"); } if (this.").append(name).append(" == null) { this.").append(name)
+                .append(" = new java.util.ArrayList<").append(element).append(">(); } this.").append(name).append(".addAll(items); return this; }\n");
+        source.append("public ").append(self).append(' ').append(clear).append("() { if (this.").append(name)
+                .append(" != null) { this.").append(name).append(".clear(); } return this; }\n");
+    }
+
+    /** Adds the statements that make the value of the item to {@code source}, and returns the expression of it. */
+    private static String buildValue(final StringBuilder source, final Item item, final String className, final String usedParameters) {
+        final var name = item.name();
+        if (item.singularKind() == null) {
+            if (item.hasDefault()) {
+                return "this." + name + "$set ? this." + name + " : " + className + "." + (usedParameters.isEmpty() ? "" : usedParameters)
+                        + "$default$" + name + "()";
+            }
+            return "this." + name;
+        }
+        final var local = name + "$built";
+        switch (item.singularKind()) {
+            case "map" -> {
+                final var key = item.typeArguments().get(0);
+                final var value = item.typeArguments().get(1);
+                source.append("java.util.Map<").append(key).append(", ").append(value).append("> ").append(local)
+                        .append(" = new java.util.LinkedHashMap<").append(key).append(", ").append(value).append(">();\n")
+                        .append("if (this.").append(name).append("$key != null) { for (int i = 0; i < this.").append(name)
+                        .append("$key.size(); i++) { ").append(local).append(".put(this.").append(name).append("$key.get(i), this.")
+                        .append(name).append("$value.get(i)); } }\n");
+                return "java.util.Collections.unmodifiableMap(" + local + ")";
+            }
+            case "set" -> {
+                final var element = item.typeArguments().get(0);
+                source.append("java.util.Set<").append(element).append("> ").append(local).append(" = new java.util.LinkedHashSet<")
+                        .append(element).append(">();\nif (this.").append(name).append(" != null) { ").append(local)
+                        .append(".addAll(this.").append(name).append("); }\n");
+                return "java.util.Collections.unmodifiableSet(" + local + ")";
+            }
+            default -> {
+                final var element = item.typeArguments().get(0);
+                source.append("java.util.List<").append(element).append("> ").append(local).append(" = new java.util.ArrayList<")
+                        .append(element).append(">();\nif (this.").append(name).append(" != null) { ").append(local)
+                        .append(".addAll(this.").append(name).append("); }\n");
+                return "java.util.Collections.unmodifiableList(" + local + ")";
+            }
+        }
+    }
+
+    private static List<Tree> parse(final String members) {
         final CompilationUnit snippet;
         try {
-            final var input = new ByteArrayInputStream(("class Snippet {\n" + source + "}").getBytes(StandardCharsets.UTF_8));
+            final var input = new ByteArrayInputStream(("class Snippet {\n" + members + "}").getBytes(StandardCharsets.UTF_8));
             snippet = (CompilationUnit) JavaCompilerParser.parse(input).accept(new JavaCompilerVisitor(null, false));
         } catch (final IOException e) {
             throw new IllegalStateException(e);
         }
-        for (final Tree member : List.copyOf(snippet.getClasses().getFirst().getEnclosedElements())) {
-            target.enclosedElement(member);
-        }
+        return List.copyOf(snippet.getClasses().getFirst().getEnclosedElements());
     }
 
     /** The source text of a type tree. */

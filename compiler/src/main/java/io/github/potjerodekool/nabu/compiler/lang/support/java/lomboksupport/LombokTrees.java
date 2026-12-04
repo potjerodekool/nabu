@@ -370,6 +370,11 @@ public final class LombokTrees {
         for (int i = 0; i < statements.size(); i++) {
             final var statement = statements.get(i);
             walk(statement, lombokImported);
+            if (statement instanceof ClassDeclaration helper
+                    && has(helper.getModifiers().getAnnotations(), "Helper", lombokImported)) {
+                helper(statements, i, helper);
+                continue;
+            }
             if (!(statement instanceof CVariableDeclaratorTree local) || local.getKind() == Kind.FIELD) {
                 continue;
             }
@@ -389,6 +394,72 @@ public final class LombokTrees {
                 }
                 statements.add(wrapper);
                 return;
+            }
+        }
+    }
+
+    /**
+     * {@code @Helper} on a local class: its methods can be called without a receiver in the rest of the block. The
+     * class gets an instance after its declaration, and the calls get that instance as receiver.
+     */
+    private static void helper(final List<StatementTree> statements,
+                               final int index,
+                               final ClassDeclaration helper) {
+        final var name = helper.getSimpleName();
+        final var instance = "$" + name;
+        final var methods = new java.util.HashSet<String>();
+        TreeFilter.methodsIn(helper.getEnclosedElements()).forEach(method -> methods.add(method.getSimpleName()));
+        statements.addAll(index + 1, statements("final " + name + " " + instance + " = new " + name + "();"));
+
+        final var translator = new io.github.potjerodekool.nabu.compiler.backend.lower.AbstractTreeTranslator<Void>() {
+            @Override
+            public Tree visitMethodInvocation(final io.github.potjerodekool.nabu.tree.expression.MethodInvocationTree invocation,
+                                              final Void param) {
+                final var translated = (io.github.potjerodekool.nabu.tree.expression.MethodInvocationTree) super.visitMethodInvocation(invocation, param);
+                if (invocation.getMethodSelector() instanceof io.github.potjerodekool.nabu.tree.expression.IdentifierTree selector
+                        && methods.contains(selector.getName())) {
+                    return translated.builder()
+                            .methodSelector(new io.github.potjerodekool.nabu.tree.expression.impl.CFieldAccessExpressionTree(
+                                    new io.github.potjerodekool.nabu.tree.expression.impl.CIdentifierTree(instance),
+                                    new io.github.potjerodekool.nabu.tree.expression.impl.CIdentifierTree(selector.getName())))
+                            .build();
+                }
+                return translated;
+            }
+
+            // the translator does not go into these
+            @Override
+            public Tree visitBinaryExpression(final io.github.potjerodekool.nabu.tree.expression.BinaryExpressionTree binary,
+                                              final Void param) {
+                final var left = (ExpressionTree) acceptTree(binary.getLeft(), param);
+                final var right = (ExpressionTree) acceptTree(binary.getRight(), param);
+                return left == binary.getLeft() && right == binary.getRight()
+                        ? binary : binary.builder().left(left).right(right).build();
+            }
+
+            @Override
+            public Tree visitParenthesizedExpression(final io.github.potjerodekool.nabu.tree.expression.ParenthesizedExpression parenthesized,
+                                                     final Void param) {
+                final var inner = (ExpressionTree) acceptTree(parenthesized.getExpression(), param);
+                return inner == parenthesized.getExpression() ? parenthesized
+                        : new io.github.potjerodekool.nabu.tree.expression.impl.CParenthesizedExpressionTree(inner,
+                        parenthesized.getLineNumber(), parenthesized.getColumnNumber());
+            }
+
+            @Override
+            public Tree visitCastExpression(final io.github.potjerodekool.nabu.tree.expression.CastExpressionTree cast,
+                                            final Void param) {
+                final var inner = (ExpressionTree) acceptTree(cast.getExpression(), param);
+                return inner == cast.getExpression() ? cast : new io.github.potjerodekool.nabu.tree.expression.impl.CCastExpressionTree(
+                        cast.getTargetType(), inner, cast.getLineNumber(), cast.getColumnNumber());
+            }
+        };
+        for (int i = index + 2; i < statements.size(); i++) {
+            final var original = statements.get(i);
+            final var translated = translator.acceptTree(original, null);
+            // a kind of tree that the translator does not know gives null: the statement stays as it is
+            if (translated instanceof StatementTree statement) {
+                statements.set(i, statement);
             }
         }
     }

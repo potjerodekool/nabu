@@ -44,7 +44,7 @@ class LombokHandlersTest {
         // the annotation types of Lombok
         final Path source = Files.createDirectories(dir.resolve("lombok-src/lombok"));
         Files.writeString(source.resolve("AccessLevel.java"), "package lombok; public enum AccessLevel { PUBLIC, PROTECTED, PACKAGE, PRIVATE }\n");
-        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "NonFinal", "Synchronized", "StandardException", "Jacksonized", "val", "UtilityClass", "SneakyThrows")) {
+        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "NonFinal", "Synchronized", "Helper", "StandardException", "Jacksonized", "val", "UtilityClass", "SneakyThrows")) {
             Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " {}\n");
         }
         Files.writeString(source.resolve("FieldDefaults.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface FieldDefaults { AccessLevel level() default AccessLevel.PACKAGE; boolean makeFinal() default false; }");
@@ -699,6 +699,22 @@ class LombokHandlersTest {
             assertEquals("app.Crtp$Base", impl.getSuperclass().getName());
             final Class<?> crtp = loader.loadClass("app.Crtp");
             assertNotNull(crtp.getMethod("make").invoke(null));
+        }
+    }
+
+    @Test
+    void helperMakesTheMethodsOfALocalClassCallable() throws Exception {
+        java("Chef", "public class Chef { public static String cook(int base) { int offset = 3; @Helper class Helpers { int add(int a) { return a + offset; } String twice(String s) { return s + s; } } return twice(\"x\") + add(base) + add(1); } }");
+        try (URLClassLoader loader = build()) {
+            assertEquals("xx104", loader.loadClass("app.Chef").getMethod("cook", int.class).invoke(null, 7) + "");
+        }
+    }
+
+    @Test
+    void aLocalClassCapturesALocalVariable() throws Exception {
+        java("Cap", "public class Cap { public static int run(int base) { int offset = 3; class Local { int add(int a) { return a + offset; } } final Local local = new Local(); return local.add(base); } }");
+        try (URLClassLoader loader = build()) {
+            assertEquals(10, loader.loadClass("app.Cap").getMethod("run", int.class).invoke(null, 7));
         }
     }
 

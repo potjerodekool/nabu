@@ -5,6 +5,7 @@ import io.github.potjerodekool.nabu.compiler.ast.symbol.impl.Symbol;
 import io.github.potjerodekool.nabu.compiler.lang.support.java.JavaCompilerParser;
 import io.github.potjerodekool.nabu.compiler.lang.support.java.JavaCompilerVisitor;
 import io.github.potjerodekool.nabu.lang.Flags;
+import io.github.potjerodekool.nabu.lang.model.element.AnnotationValue;
 import io.github.potjerodekool.nabu.lang.model.element.ElementFilter;
 import io.github.potjerodekool.nabu.lang.model.element.ElementKind;
 import io.github.potjerodekool.nabu.lang.model.element.VariableElement;
@@ -26,12 +27,67 @@ import java.util.stream.Collectors;
 /**
  * {@code toString}, {@code equals} and {@code hashCode} for {@code @ToString}, {@code @EqualsAndHashCode},
  * {@code @Data} and {@code @Value}. The methods are written as Java source and parsed, so that the resolver and the
- * rest of the compiler treat them as methods of the class (string concatenation, boxing, ...). Other than Lombok,
- * {@code equals} has no {@code canEqual}, and the fields of a superclass are not used.
+ * rest of the compiler treat them as methods of the class (string concatenation, boxing, ...). The options
+ * {@code exclude}, {@code of}, {@code onlyExplicitlyIncluded}, {@code callSuper} and {@code includeFieldNames} are
+ * supported, with {@code .Exclude} and {@code .Include} on fields, and {@code canEqual} for a class that is not final.
+ * The fields are read directly (Lombok uses the getters).
  */
 final class ObjectMethods {
 
     private ObjectMethods() {
+    }
+
+    /** The options of {@code @ToString} / {@code @EqualsAndHashCode} on the class (the defaults when it is not there). */
+    private record Options(List<String> exclude, List<String> of, boolean onlyExplicitlyIncluded, boolean callSuper,
+                           boolean includeFieldNames) {
+    }
+
+    private static Options options(final ClassSymbol clazz, final String annotationName) {
+        final var exclude = new ArrayList<String>();
+        final var of = new ArrayList<String>();
+        boolean only = false;
+        boolean callSuper = false;
+        boolean includeFieldNames = true;
+        for (final var mirror : clazz.getAnnotationMirrors()) {
+            if (mirror.getAnnotationType().asTypeElement() == null
+                    || !annotationName.equals(mirror.getAnnotationType().asTypeElement().getQualifiedName())) {
+                continue;
+            }
+            for (final var entry : mirror.getElementValues().entrySet()) {
+                final var key = entry.getKey().getSimpleName();
+                final Object value = entry.getValue().getValue();
+                switch (key) {
+                    case "exclude" -> strings(value, exclude);
+                    case "of" -> strings(value, of);
+                    case "onlyExplicitlyIncluded" -> only = Boolean.TRUE.equals(value);
+                    case "callSuper" -> callSuper = Boolean.TRUE.equals(value);
+                    case "includeFieldNames" -> includeFieldNames = !Boolean.FALSE.equals(value);
+                    default -> {
+                    }
+                }
+            }
+        }
+        return new Options(exclude, of, only, callSuper, includeFieldNames);
+    }
+
+    private static void strings(final Object value, final List<String> into) {
+        if (value instanceof List<?> list) {
+            list.forEach(item -> into.add(String.valueOf(item instanceof AnnotationValue v ? v.getValue() : item)));
+        } else if (value != null) {
+            into.add(value.toString());
+        }
+    }
+
+    private static boolean annotated(final VariableElement field, final String annotationName) {
+        return field.getAnnotationMirrors().stream()
+                .anyMatch(mirror -> mirror.getAnnotationType().asTypeElement() != null
+                        && annotationName.equals(mirror.getAnnotationType().asTypeElement().getQualifiedName().replace('$', '.')));
+    }
+
+    private static boolean callsSuper(final ClassSymbol clazz, final Options options) {
+        // a superclass other than Object only takes part when callSuper = true
+        return options.callSuper() && clazz.getSuperclass() != null
+                && !"java.lang.Object".equals(String.valueOf(clazz.getSuperclass().getClassName()).replace('/', '.'));
     }
 
     static void addToString(final ClassDeclaration declaration,
@@ -40,11 +96,17 @@ final class ObjectMethods {
         if (hasMethod(clazz, "toString", 0)) {
             return;
         }
-        final var fields = fields(clazz);
+        final var options = options(clazz, "lombok.ToString");
+        final var fields = fields(clazz, options, "lombok.ToString");
         final var text = new StringBuilder("\"" + clazz.getSimpleName() + "(\"");
-        for (int i = 0; i < fields.size(); i++) {
-            final var field = fields.get(i);
-            text.append(" + \"").append(i > 0 ? ", " : "").append(field.getSimpleName()).append("=\" + ");
+        boolean first = true;
+        if (callsSuper(clazz, options)) {
+            text.append(" + \"super=\" + super.toString()");
+            first = false;
+        }
+        for (final var field : fields) {
+            text.append(" + \"").append(first ? "" : ", ").append(options.includeFieldNames() ? field.getSimpleName() + "=" : "").append("\" + ");
+            first = false;
             text.append(field.asType() instanceof ArrayType array
                     ? "java.util.Arrays." + (array.getComponentType().getKind().isPrimitive() ? "toString" : "deepToString")
                     + "(this." + field.getSimpleName() + ")"
@@ -57,8 +119,10 @@ final class ObjectMethods {
     static void addEqualsAndHashCode(final ClassDeclaration declaration,
                                      final ClassSymbol clazz,
                                      final CompilerContext context) {
-        final var fields = fields(clazz);
+        final var options = options(clazz, "lombok.EqualsAndHashCode");
+        final var fields = fields(clazz, options, "lombok.EqualsAndHashCode");
         final var name = clazz.getSimpleName();
+        final boolean canEqual = !clazz.hasFlag(Flags.FINAL);
 
         if (!hasMethod(clazz, "equals", 1)) {
             final var comparisons = fields.stream()
@@ -68,10 +132,18 @@ final class ObjectMethods {
                     + "if (o == this) { return true; } "
                     + "if (!(o instanceof " + name + ")) { return false; } "
                     + name + " other = (" + name + ") o; "
+                    + (canEqual ? "if (!other.canEqual(this)) { return false; } " : "")
+                    + (callsSuper(clazz, options) ? "if (!super.equals(o)) { return false; } " : "")
                     + "return " + (comparisons.isEmpty() ? "true" : comparisons) + "; }");
+            if (canEqual && !hasMethod(clazz, "canEqual", 1)) {
+                add(declaration, clazz, context, "protected boolean canEqual(java.lang.Object other) { return other instanceof " + name + "; }");
+            }
         }
         if (!hasMethod(clazz, "hashCode", 0)) {
             final var body = new StringBuilder("int result = 1; ");
+            if (callsSuper(clazz, options)) {
+                body.append("result = result * 59 + super.hashCode(); ");
+            }
             for (final var field : fields) {
                 body.append("result = result * 59 + ").append(hash(field)).append("; ");
             }
@@ -109,10 +181,14 @@ final class ObjectMethods {
         };
     }
 
-    private static List<VariableElement> fields(final ClassSymbol clazz) {
+    private static List<VariableElement> fields(final ClassSymbol clazz, final Options options, final String annotationName) {
         return ElementFilter.fieldsIn(clazz.getEnclosedElements()).stream()
                 .filter(field -> !field.hasFlag(Flags.STATIC) && !field.hasFlag(Flags.TRANSIENT))
-                .filter(field -> !"log".equals(field.getSimpleName()) || !field.hasFlag(Flags.STATIC))
+                .filter(field -> !field.getSimpleName().startsWith("$"))
+                .filter(field -> options.of().isEmpty() || options.of().contains(field.getSimpleName()))
+                .filter(field -> !options.exclude().contains(field.getSimpleName()))
+                .filter(field -> !annotated(field, annotationName + ".Exclude"))
+                .filter(field -> !options.onlyExplicitlyIncluded() || annotated(field, annotationName + ".Include"))
                 .map(field -> (VariableElement) field)
                 .toList();
     }
@@ -149,13 +225,13 @@ final class ObjectMethods {
             final var executable = builders.executableElementBuilder()
                     .kind(ElementKind.METHOD)
                     .simpleName(function.getSimpleName())
-                    .flags(Flags.PUBLIC);
+                    .flags("canEqual".equals(function.getSimpleName()) ? Flags.PROTECTED : Flags.PUBLIC);
             switch (function.getSimpleName()) {
                 case "toString" -> executable.returnType(loader.loadClass(module, "java.lang.String").asType());
-                case "equals" -> executable.returnType(types.getPrimitiveType(TypeKind.BOOLEAN))
+                case "equals", "canEqual" -> executable.returnType(types.getPrimitiveType(TypeKind.BOOLEAN))
                         .parameter(builders.variableElementBuilder()
                                 .kind(ElementKind.PARAMETER)
-                                .simpleName("o")
+                                .simpleName("equals".equals(function.getSimpleName()) ? "o" : "other")
                                 .type(loader.loadClass(module, "java.lang.Object").asType())
                                 .build());
                 default -> executable.returnType(types.getPrimitiveType(TypeKind.INT));

@@ -44,7 +44,7 @@ class LombokHandlersTest {
         // the annotation types of Lombok
         final Path source = Files.createDirectories(dir.resolve("lombok-src/lombok"));
         Files.writeString(source.resolve("AccessLevel.java"), "package lombok; public enum AccessLevel { PUBLIC, PROTECTED, PACKAGE, PRIVATE }\n");
-        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "ToString", "EqualsAndHashCode", "NonFinal", "UtilityClass", "SneakyThrows", "NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
+        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "NonFinal", "UtilityClass", "SneakyThrows", "NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
             Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " {}\n");
         }
         Files.writeString(source.resolve("FieldDefaults.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface FieldDefaults { AccessLevel level() default AccessLevel.PACKAGE; boolean makeFinal() default false; }");
@@ -53,6 +53,8 @@ class LombokHandlersTest {
         Files.writeString(experimental.resolve("Accessors.java"), "package lombok.experimental; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Accessors { boolean fluent() default false; boolean chain() default false; String[] prefix() default {}; }");
         Files.writeString(source.resolve("Builder.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Builder { String builderClassName() default \"\"; String builderMethodName() default \"builder\"; String buildMethodName() default \"build\"; String setterPrefix() default \"\"; boolean toBuilder() default false; @interface Default {} }");
         Files.writeString(source.resolve("Singular.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Singular { String value() default \"\"; }");
+        Files.writeString(source.resolve("ToString.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface ToString { String[] exclude() default {}; String[] of() default {}; boolean callSuper() default false; boolean includeFieldNames() default true; boolean onlyExplicitlyIncluded() default false; @interface Exclude {} @interface Include {} }");
+        Files.writeString(source.resolve("EqualsAndHashCode.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface EqualsAndHashCode { String[] exclude() default {}; String[] of() default {}; boolean callSuper() default false; boolean onlyExplicitlyIncluded() default false; @interface Exclude {} @interface Include {} }");
         Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; }\n");
         // the annotations of the loggers, and a small slf4j
         final Path extern = Files.createDirectories(dir.resolve("lombok-src/lombok/extern/slf4j"));
@@ -478,6 +480,26 @@ class LombokHandlersTest {
             boxBuilder.getMethod("content", Object.class).invoke(x, "stuff");
             boxBuilder.getMethod("size", int.class).invoke(x, 2);
             assertEquals("stuff", box.getMethod("getContent").invoke(boxBuilder.getMethod("build").invoke(x)));
+        }
+    }
+
+    @Test
+    void toStringAndEqualsOptions() throws Exception {
+        java("Base1", "@ToString @EqualsAndHashCode @AllArgsConstructor public class Base1 { String id; }");
+        java("Hare", "@ToString(callSuper = true, exclude = \"secret\") @EqualsAndHashCode(callSuper = true, of = {\"name\", \"age\"}) public class Hare extends Base1 { String name; int age; String secret; String ignored; public Hare(String id, String name, int age, String secret) { super(id); this.name = name; this.age = age; this.secret = secret; } }");
+        java("Mole", "@ToString(onlyExplicitlyIncluded = true, includeFieldNames = false) @EqualsAndHashCode(onlyExplicitlyIncluded = true) public class Mole { @ToString.Include @EqualsAndHashCode.Include String name; @ToString.Exclude String other; public Mole(String name, String other) { this.name = name; this.other = other; } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> hare = loader.loadClass("app.Hare");
+            final var ctor = hare.getConstructor(String.class, String.class, int.class, String.class);
+            final Object h1 = ctor.newInstance("i", "Harry", 3, "s1");
+            final Object h2 = ctor.newInstance("i", "Harry", 3, "s2");
+            assertEquals("Hare(super=Base1(id=i), name=Harry, age=3, ignored=null)", h1.toString());
+            assertEquals(h1, h2);
+            assertNotEquals(h1, ctor.newInstance("other", "Harry", 3, "s1"), "callSuper");
+            final Class<?> mole = loader.loadClass("app.Mole");
+            final var mctor = mole.getConstructor(String.class, String.class);
+            assertEquals("Mole(Moley)", mctor.newInstance("Moley", "x").toString());
+            assertEquals(mctor.newInstance("Moley", "x"), mctor.newInstance("Moley", "y"));
         }
     }
 

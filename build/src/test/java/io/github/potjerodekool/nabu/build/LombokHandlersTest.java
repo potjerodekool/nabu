@@ -60,6 +60,7 @@ class LombokHandlersTest {
         }
         Files.writeString(source.resolve("Locked.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Locked { String value() default \"\"; @interface Read { String value() default \"\"; } @interface Write { String value() default \"\"; } }");
         Files.writeString(source.resolve("CustomLog.java"), "package lombok; public @interface CustomLog {}");
+        Files.writeString(experimental.resolve("ExtensionMethod.java"), "package lombok.experimental; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface ExtensionMethod { Class<?>[] value(); boolean suppressBaseMethods() default true; }");
         Files.writeString(source.resolve("Cleanup.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Cleanup { String value() default \"close\"; }");
         Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; boolean lazy() default false; }\n");
         // the annotations of the loggers, and a small slf4j
@@ -632,6 +633,21 @@ class LombokHandlersTest {
             assertTrue(lynx.getMethod("getName").isAnnotationPresent(Deprecated.class));
             assertFalse(lynx.getMethod("setName", String.class).isAnnotationPresent(Deprecated.class));
             assertTrue(lynx.getMethod("setName", String.class).getParameters()[0].isAnnotationPresent(Deprecated.class));
+        }
+    }
+
+    @Test
+    void extensionMethods() throws Exception {
+        java("Strings2", "public class Strings2 { public static String shout(String s) { return s.toUpperCase() + \"!\"; } public static int twice(int n) { return n * 2; } public static String glue(String a, String b) { return a + b; } }");
+        java("Speaker", "@lombok.experimental.ExtensionMethod(Strings2.class) public class Speaker { public String run(String s) { return s.shout(); } public String both(String a) { return a.glue(\"-\").shout(); } public int length(String s) { return s.length(); } public String joined(String a) { return a.glue(\"-\"); } public String twiceShout(String a) { return a.shout().shout(); } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> speaker = loader.loadClass("app.Speaker");
+            final Object o = speaker.getConstructor().newInstance();
+            assertEquals("HI!", speaker.getMethod("run", String.class).invoke(o, "hi"));
+            assertEquals("A-!", speaker.getMethod("both", String.class).invoke(o, "a"));
+            assertEquals(2, speaker.getMethod("length", String.class).invoke(o, "ab"), "a real method still wins");
+            assertEquals("a-", speaker.getMethod("joined", String.class).invoke(o, "a"));
+            assertEquals("HI!!", speaker.getMethod("twiceShout", String.class).invoke(o, "hi"));
         }
     }
 

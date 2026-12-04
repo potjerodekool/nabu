@@ -1989,9 +1989,13 @@ public class ResolverPhase extends AbstractTreeVisitor<Object, Scope> {
         methodInvocation.getTypeArguments().forEach(typeArgument ->
                 acceptTree(typeArgument, scope));
 
-        var resolvedMethodTypeOptional = methodResolver.resolveMethod(methodInvocation, scope);
+        // @ExtensionMethod with suppressBaseMethods = true (the default): the extension method wins over a method of the type itself
+        var resolvedMethodTypeOptional = extensionMethod(methodInvocation, scope, true);
         if (resolvedMethodTypeOptional.isEmpty()) {
-            resolvedMethodTypeOptional = extensionMethod(methodInvocation, scope);
+            resolvedMethodTypeOptional = methodResolver.resolveMethod(methodInvocation, scope);
+        }
+        if (resolvedMethodTypeOptional.isEmpty()) {
+            resolvedMethodTypeOptional = extensionMethod(methodInvocation, scope, false);
         }
 
         resolvedMethodTypeOptional.ifPresent(resolvedMethodType -> {
@@ -2037,7 +2041,8 @@ public class ResolverPhase extends AbstractTreeVisitor<Object, Scope> {
      * classes around it. The tree is changed in place when a method is found.
      */
     private Optional<ExecutableType> extensionMethod(final MethodInvocationTree methodInvocation,
-                                                     final Scope scope) {
+                                                     final Scope scope,
+                                                     final boolean onlySuppressing) {
         if (!(methodInvocation.getMethodSelector() instanceof FieldAccessExpressionTree access)
                 || !(methodInvocation instanceof io.github.potjerodekool.nabu.tree.expression.impl.CMethodInvocationTree invocation)) {
             return Optional.empty();
@@ -2045,7 +2050,7 @@ public class ResolverPhase extends AbstractTreeVisitor<Object, Scope> {
         Element current = scope.getCurrentClass();
         while (current != null) {
             if (current instanceof TypeElement type) {
-                for (final var extension : extensionClasses(type)) {
+                for (final var extension : extensionClasses(type, onlySuppressing)) {
                     final var name = access.getField().getName();
                     final boolean hasMethod = ElementFilter.methodsIn(extension.getEnclosedElements()).stream()
                             .anyMatch(method -> name.equals(method.getSimpleName()) && method.isStatic());
@@ -2074,11 +2079,17 @@ public class ResolverPhase extends AbstractTreeVisitor<Object, Scope> {
         return Optional.empty();
     }
 
-    private static List<TypeElement> extensionClasses(final TypeElement type) {
+    private static List<TypeElement> extensionClasses(final TypeElement type, final boolean onlySuppressing) {
         final var result = new ArrayList<TypeElement>();
         for (final var mirror : type.getAnnotationMirrors()) {
             if (mirror.getAnnotationType().asTypeElement() == null
                     || !"lombok.experimental.ExtensionMethod".equals(mirror.getAnnotationType().asTypeElement().getQualifiedName())) {
+                continue;
+            }
+            final boolean suppressing = mirror.getElementValues().entrySet().stream()
+                    .noneMatch(entry -> "suppressBaseMethods".equals(entry.getKey().getSimpleName())
+                            && Boolean.FALSE.equals(entry.getValue().getValue()));
+            if (onlySuppressing && !suppressing) {
                 continue;
             }
             for (final var entry : mirror.getElementValues().entrySet()) {

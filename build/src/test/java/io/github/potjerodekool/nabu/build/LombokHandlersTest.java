@@ -756,6 +756,31 @@ class LombokHandlersTest {
     }
 
     @Test
+    void extensionMethodsSuppressTheBaseMethodsUnlessToldNot() throws Exception {
+        java("Strings3", "public class Strings3 { public static String trim(String s) { return \"T:\" + s; } }");
+        java("Wins", "@lombok.experimental.ExtensionMethod(Strings3.class) public class Wins { public String run(String s) { return s.trim(); } }");
+        java("Loses", "@lombok.experimental.ExtensionMethod(value = Strings3.class, suppressBaseMethods = false) public class Loses { public String run(String s) { return s.trim(); } }");
+        try (URLClassLoader loader = build()) {
+            assertEquals("T: x ", loader.loadClass("app.Wins").getMethod("run", String.class)
+                    .invoke(loader.loadClass("app.Wins").getConstructor().newInstance(), " x "));
+            assertEquals("x", loader.loadClass("app.Loses").getMethod("run", String.class)
+                    .invoke(loader.loadClass("app.Loses").getConstructor().newInstance(), " x "));
+        }
+    }
+
+    @Test
+    void delegateForwardsAMethodWithTypeParameters() throws Exception {
+        java("Shelf", "public class Shelf { @lombok.experimental.Delegate private final List<String> items = new ArrayList<>(List.of(\"a\", \"b\")); }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> shelf = loader.loadClass("app.Shelf");
+            final Object o = shelf.getConstructor().newInstance();
+            final Object[] out = (Object[]) shelf.getMethod("toArray", Object[].class).invoke(o, (Object) new String[0]);
+            assertEquals(2, out.length);
+            assertEquals("b", out[1]);
+        }
+    }
+
+    @Test
     void delegateForwardsTheMethodsOfAField() throws Exception {
         java("Playlist", "public class Playlist { @lombok.experimental.Delegate private final List<String> songs = new ArrayList<>(); public int count() { return size(); } }");
         java("Named", "public class Named { @lombok.experimental.Delegate(types = CharSequence.class) private final String text; public Named(String text) { this.text = text; } }");

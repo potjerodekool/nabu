@@ -875,7 +875,7 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
      * gebruikt maar niet zelf declareert: de gevangen waarden, in volgorde
      * van eerste gebruik.
      */
-    private static List<Element> computeCaptures(final ClassDeclaration declaration) {
+    private List<Element> computeCaptures(final ClassDeclaration declaration) {
         final Set<Element> declared = new HashSet<>();
         final Set<Element> used = new LinkedHashSet<>();
         // AbstractTreeVisitor daalt niet af in o.a. try/catch, array-toegang
@@ -972,6 +972,16 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
                     declared.add(ci.getSymbol());
                 }
                 return super.visitVariableDeclaratorStatement(variable, p);
+            }
+
+            /** {@code new A()} of a local class that captures variables: this class needs them to pass them on. */
+            @Override
+            public Object visitNewClass(final NewClassExpression newClass, final Object p) {
+                if (newClass.getClassDeclaration() == null && newClass.getType() != null
+                        && newClass.getType().asTypeElement() != null) {
+                    used.addAll(localClassCaptures.getOrDefault(qualifiedNameOf(newClass.getType().asTypeElement()), List.of()));
+                }
+                return super.visitNewClass(newClass, p);
             }
 
             @Override

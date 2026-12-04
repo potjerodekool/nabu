@@ -79,6 +79,7 @@ public class DelegateHandler extends AbstractAnnotationHandler {
                     .simpleName(original.getSimpleName())
                     .returnType(member.getReturnType())
                     .flags(Flags.PUBLIC)
+                    .typeParameters(new ArrayList<>(original.getTypeParameters()))
                     .parameters(parameters)
                     .build();
             classSymbol.addEnclosedElement(method);
@@ -115,7 +116,7 @@ public class DelegateHandler extends AbstractAnnotationHandler {
                 final boolean visible = method.getFlags() == (method.getFlags() & ~Flags.PRIVATE)
                         && !method.hasFlag(Flags.STATIC)
                         && (method.hasFlag(Flags.PUBLIC) || type.getKind().isInterface())
-                        && method.getTypeParameters().isEmpty();
+                        ;
                 if (visible) {
                     final var key = method.getSimpleName() + "/" + method.getParameters().stream()
                             .map(parameter -> String.valueOf(compilerContext.getTypes().erasure(parameter.asType())))

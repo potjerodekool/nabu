@@ -65,7 +65,7 @@ class ConstructorHandlersTest extends AbstractCompilerTest {
         final var constructor = constructors.getFirst();
         assertEquals(Constants.INIT, constructor.getSimpleName());
         assertEquals(1, constructor.getParameters().size());
-        assertEquals("id", constructor.getParameters().getFirst().getSimpleName());
+        assertEquals("p$id", constructor.getParameters().getFirst().getSimpleName());
     }
 
     @Test

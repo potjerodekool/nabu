@@ -12,7 +12,7 @@ import java.util.List;
 public class Modifiers {
 
     private final List<AnnotationTree> annotations = new ArrayList<>();
-    private final long flags;
+    private long flags;
 
     public Modifiers() {
         this.flags = 0;
@@ -35,6 +35,11 @@ public class Modifiers {
                 annotations,
                 newFlags
         );
+    }
+
+    /** Adds flags that are not there yet, for a transformation of the tree before the classes are entered. */
+    public void addFlags(final long flags) {
+        this.flags |= flags;
     }
 
     public List<AnnotationTree> getAnnotations() {

@@ -31,14 +31,13 @@ public class SetterHandler extends AbstractAccessorAnnotationHandler {
         return "lombok.Setter";
     }
 
-    private String createSetterName(final String fieldName) {
-        return "set" + upperFirst(fieldName);
+    @Override
+    protected String accessorName(final VariableElement field) {
+        return LombokAccessUtils.setterName(field);
     }
 
     @Override
-    protected Optional<ExecutableElement> findAccessorMethod(final String fieldName, final TypeMirror fieldType, final ClassSymbol classDeclaration) {
-        final var setterName = createSetterName(fieldName);
-
+    protected Optional<ExecutableElement> findAccessorMethod(final String setterName, final TypeMirror fieldType, final ClassSymbol classDeclaration) {
         return ElementFilter.methodsIn(classDeclaration.getEnclosedElements()).stream()
                 .filter(method -> setterName.equals(method.getSimpleName()))
                 .filter(method -> method.getParameters().size() == 1)

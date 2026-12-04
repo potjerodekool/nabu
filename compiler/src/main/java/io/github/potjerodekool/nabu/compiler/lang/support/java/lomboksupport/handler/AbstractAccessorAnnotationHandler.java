@@ -22,8 +22,8 @@ public abstract class AbstractAccessorAnnotationHandler extends AbstractAnnotati
                 .toList();
 
         fields.forEach(field -> {
-            final var accessorMethodOptional = findAccessorMethod(field.getSimpleName(), field.asType(), classSymbol);
-            if (accessorMethodOptional.isEmpty()) {
+            final var accessorName = accessorName(field);
+            if (accessorName != null && findAccessorMethod(accessorName, field.asType(), classSymbol).isEmpty()) {
                 final var accessLevel = accessLevel(field, classSymbol);
                 addAccessorMethod(field, accessLevel, classSymbol);
             }
@@ -36,8 +36,8 @@ public abstract class AbstractAccessorAnnotationHandler extends AbstractAnnotati
         if (!appliesTo(field)) {
             return;
         }
-        final var accessorOptional = findAccessorMethod(field.getSimpleName(), field.asType(), classSymbol);
-        if (accessorOptional.isEmpty()) {
+        final var accessorName = accessorName(field);
+        if (accessorName != null && findAccessorMethod(accessorName, field.asType(), classSymbol).isEmpty()) {
             final var accessLevel = accessLevel(field, classSymbol);
             addAccessorMethod(field, accessLevel, classSymbol);
         }
@@ -48,7 +48,11 @@ public abstract class AbstractAccessorAnnotationHandler extends AbstractAnnotati
         return true;
     }
 
-    protected abstract Optional<ExecutableElement> findAccessorMethod(final String fieldName,
+    /** The name of the accessor method of the field, null when the field gets none (@Accessors prefixes). */
+    protected abstract String accessorName(VariableElement field);
+
+    /** Finds a method of the class with this name (the name of the accessor, see {@link #accessorName}). */
+    protected abstract Optional<ExecutableElement> findAccessorMethod(final String accessorName,
                                                                      final TypeMirror fieldType,
                                                                      final ClassSymbol classDeclaration);
 

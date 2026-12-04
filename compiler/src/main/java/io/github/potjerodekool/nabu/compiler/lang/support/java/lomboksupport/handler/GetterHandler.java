@@ -31,11 +31,14 @@ public class GetterHandler extends AbstractAccessorAnnotationHandler {
     }
 
     @Override
-    protected Optional<ExecutableElement> findAccessorMethod(final String fieldName,
+    protected String accessorName(final VariableElement field) {
+        return LombokAccessUtils.getterName(field);
+    }
+
+    @Override
+    protected Optional<ExecutableElement> findAccessorMethod(final String getterName,
                                                              final TypeMirror fieldType,
                                                              final ClassSymbol classDeclaration) {
-        final var getterName = LombokAccessUtils.createGetterName(fieldName, fieldType);
-
         return ElementFilter.methodsIn(classDeclaration.getEnclosedElements()).stream()
                 .filter(method -> getterName.equals(method.getSimpleName()))
                 .filter(method -> method.getParameters().isEmpty())

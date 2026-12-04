@@ -82,6 +82,14 @@ public class LombokCodeGenerator {
         }
 
         generated.forEach(declaration::enclosedElement);
+
+        final var implicit = registry.implicitConstructor(clazz);
+        if (implicit != null) {
+            declaration.enclosedElements(declaration.getEnclosedElements().stream()
+                    .filter(element -> element != implicit
+                            && !(element instanceof Function function && function.getMethodSymbol() == implicit.getMethodSymbol()))
+                    .toList());
+        }
     }
 
     private Function createFunction(final ExecutableElement method,
@@ -117,15 +125,26 @@ public class LombokCodeGenerator {
                 returnType = method.getReturnType().accept(new TypeExpressionCreator(), null);
                 statements.addAll(nullCheck(clazz, member.fields().getFirst(), method.getParameters().getFirst()));
                 statements.add(assign(clazz, member.fields().getFirst(), method.getParameters().getFirst()));
-                statements.add(new CReturnStatementTree(null, -1, -1));
+                // @Accessors(chain = true): the setter returns the object itself
+                statements.add(method.getReturnType().getKind() == TypeKind.VOID
+                        ? new CReturnStatementTree(null, -1, -1)
+                        : new CReturnStatementTree(thisExpression(clazz)));
             }
             case CONSTRUCTOR -> {
                 kind = Kind.CONSTRUCTOR;
                 final var voidTree = TreeMaker.primitiveTypeTree(PrimitiveTypeTree.Kind.VOID, -1, -1);
                 voidTree.setType(compilerContext.getTypes().getNoType(TypeKind.VOID));
                 returnType = voidTree;
-                statements.add(superCall(clazz));
-                statements.addAll(fieldInitializers(clazz, declaration));
+                final var implicit = LombokMembers.of(compilerContext).implicitConstructor(clazz);
+                if (implicit != null && implicit.getBody() != null) {
+                    // super(); and the initializers, as the compiler made and resolved them
+                    statements.addAll(implicit.getBody().getStatements().stream()
+                            .filter(statement -> !(statement instanceof CReturnStatementTree))
+                            .toList());
+                } else {
+                    statements.add(superCall(clazz));
+                    statements.addAll(fieldInitializers(clazz, declaration));
+                }
                 for (int i = 0; i < member.fields().size(); i++) {
                     statements.addAll(nullCheck(clazz, member.fields().get(i), method.getParameters().get(i)));
                 }
@@ -168,20 +187,29 @@ public class LombokCodeGenerator {
     private List<StatementTree> fieldInitializers(final ClassSymbol clazz,
                                                   final CClassDeclaration declaration) {
         final var statements = new ArrayList<StatementTree>();
-        for (final var field : TreeFilter.fieldsIn(declaration.getEnclosedElements())) {
-            if (field.hasFlag(Flags.STATIC)
-                    || field.getValue() == null
-                    || field.getValue() instanceof LiteralExpressionTree
-                    || !(field.getValue() instanceof ExpressionTree value)) {
-                continue;
-            }
-            final var symbol = field.getName().getSymbol();
-            if (symbol instanceof VariableElement variable) {
-                statements.add(new CExpressionStatementTree(new CBinaryExpressionTree(
-                        fieldAccess(clazz, variable),
-                        Tag.ASSIGN,
-                        value
-                )));
+        final boolean hasInitializers = !TreeFilter.instanceInitializersIn(declaration.getEnclosedElements()).isEmpty();
+        // JLS 12.5: the field initializers and the instance initializers run in the order of the source
+        for (final var element : declaration.getEnclosedElements()) {
+            if (element instanceof Function initializer
+                    && initializer.getKind() == Kind.INSTANCE_INIT
+                    && initializer.getBody() != null) {
+                statements.addAll(initializer.getBody().getStatements());
+            } else if (element instanceof io.github.potjerodekool.nabu.tree.statement.VariableDeclaratorTree field
+                    && field.getKind() == Kind.FIELD
+                    && !field.hasFlag(Flags.STATIC)
+                    && field.getValue() instanceof ExpressionTree value) {
+                // a literal is set by the IR generation, except that a block may read the field before its declaration
+                if (value instanceof LiteralExpressionTree
+                        && (!hasInitializers || field.hasFlag(Flags.FINAL))) {
+                    continue;
+                }
+                if (field.getName().getSymbol() instanceof VariableElement variable) {
+                    statements.add(new CExpressionStatementTree(new CBinaryExpressionTree(
+                            fieldAccess(clazz, variable),
+                            Tag.ASSIGN,
+                            value
+                    )));
+                }
             }
         }
         return statements;

@@ -31,11 +31,13 @@ public class DataHandler extends AbstractAnnotationHandler {
 
         final var fields = ElementFilter.fieldsIn(classSymbol.getEnclosedElements()).stream()
                 .filter(field -> !field.hasFlag(Flags.STATIC))
+                // with @Accessors(prefix) a field without the prefix gets no accessors
+                .filter(field -> LombokAccessUtils.getterName(field) != null)
                 .toList();
 
         fields.forEach(field -> {
             if (LombokAccessUtils.findMethod(
-                    LombokAccessUtils.createGetterName(field.getSimpleName(), field.asType()),
+                    LombokAccessUtils.getterName(field),
                     field.asType(),
                     Collections.emptyList(),
                     classSymbol,
@@ -50,8 +52,8 @@ public class DataHandler extends AbstractAnnotationHandler {
             }
 
             if (!field.isFinal() && LombokAccessUtils.findMethod(
-                    LombokAccessUtils.createSetterName(field.getSimpleName()),
-                    voidType,
+                    LombokAccessUtils.setterName(field),
+                    LombokAccessUtils.accessors(field).chain() ? classSymbol.asType() : voidType,
                     List.of(field.asType()),
                     classSymbol,
                     types

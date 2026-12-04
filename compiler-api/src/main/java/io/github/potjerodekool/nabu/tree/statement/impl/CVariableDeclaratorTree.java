@@ -68,6 +68,10 @@ public class CVariableDeclaratorTree extends CStatementTree implements VariableD
         return kind;
     }
 
+    public Modifiers getModifiers() {
+        return modifiers;
+    }
+
     @Override
     public List<? extends AnnotationTree> getAnnotations() {
         return modifiers.getAnnotations();

@@ -42,9 +42,13 @@ class LombokHandlersTest {
         // the annotation types of Lombok
         final Path source = Files.createDirectories(dir.resolve("lombok-src/lombok"));
         Files.writeString(source.resolve("AccessLevel.java"), "package lombok; public enum AccessLevel { PUBLIC, PROTECTED, PACKAGE, PRIVATE }\n");
-        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "ToString", "EqualsAndHashCode", "Builder", "NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
+        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "ToString", "EqualsAndHashCode", "Builder", "NonFinal", "UtilityClass", "SneakyThrows", "NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
             Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " {}\n");
         }
+        Files.writeString(source.resolve("FieldDefaults.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface FieldDefaults { AccessLevel level() default AccessLevel.PACKAGE; boolean makeFinal() default false; }");
+        Files.writeString(source.resolve("SneakyThrows.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface SneakyThrows { Class<? extends Throwable>[] value() default {}; }");
+        final Path experimental = Files.createDirectories(dir.resolve("lombok-src/lombok/experimental"));
+        Files.writeString(experimental.resolve("Accessors.java"), "package lombok.experimental; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Accessors { boolean fluent() default false; boolean chain() default false; String[] prefix() default {}; }");
         Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; }\n");
         // the annotations of the loggers, and a small slf4j
         final Path extern = Files.createDirectories(dir.resolve("lombok-src/lombok/extern/slf4j"));
@@ -324,6 +328,97 @@ class LombokHandlersTest {
             b = builderClass.getMethod("age", int.class).invoke(b, 9);
             assertEquals("Mule(name=Molly, age=9)", builderClass.getMethod("build").invoke(b).toString());
             assertEquals(1, mule.getDeclaredConstructors().length);
+        }
+    }
+
+    @Test
+    void instanceInitializersRunInAGeneratedConstructor() throws Exception {
+        java("Bee", "@AllArgsConstructor @Getter public class Bee { private String name; private int hive; private final List<String> log = new ArrayList<>(); { log.add(\"init\"); hive = hive + 100; } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> bee = loader.loadClass("app.Bee");
+            final Object b = bee.getConstructor(String.class, int.class).newInstance("Maya", 1);
+            assertEquals(List.of("init"), bee.getMethod("getLog").invoke(b));
+            assertEquals(1, bee.getMethod("getHive").invoke(b), "the block runs before the assignments of the constructor");
+        }
+    }
+
+    @Test
+    void nonNullParametersAreChecked() throws Exception {
+        java("Kiwi", "public class Kiwi { private final String name; public Kiwi(@NonNull String name) { this.name = name; } public String shout(@NonNull String word, int times) { return word + times; } public String getName() { return name; } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> kiwi = loader.loadClass("app.Kiwi");
+            final var e = assertThrows(java.lang.reflect.InvocationTargetException.class, () -> kiwi.getConstructor(String.class).newInstance((Object) null));
+            assertEquals("name is marked non-null but is null", e.getCause().getMessage());
+            final Object k = kiwi.getConstructor(String.class).newInstance("Kiki");
+            assertEquals("hi2", kiwi.getMethod("shout", String.class, int.class).invoke(k, "hi", 2));
+            assertThrows(java.lang.reflect.InvocationTargetException.class, () -> kiwi.getMethod("shout", String.class, int.class).invoke(k, null, 2));
+        }
+    }
+
+    @Test
+    void sneakyThrowsThrowsACheckedExceptionWithoutDeclaringIt() throws Exception {
+        java("Owl2", "public class Owl2 { @SneakyThrows public String read(boolean fail) { if (fail) { throw new java.io.IOException(\"disk\"); } return \"ok\"; } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> owl = loader.loadClass("app.Owl2");
+            final Object o = owl.getConstructor().newInstance();
+            assertEquals("ok", owl.getMethod("read", boolean.class).invoke(o, false));
+            final var e = assertThrows(java.lang.reflect.InvocationTargetException.class, () -> owl.getMethod("read", boolean.class).invoke(o, true));
+            assertInstanceOf(java.io.IOException.class, e.getCause());
+            assertEquals(0, owl.getMethod("read", boolean.class).getExceptionTypes().length);
+        }
+    }
+
+    @Test
+    void utilityClassIsFinalWithStaticMembersAndAPrivateConstructor() throws Exception {
+        java("Tools", "@UtilityClass public class Tools { int base = 10; public int twice(int x) { return x * 2 + base - 10; } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> tools = loader.loadClass("app.Tools");
+            assertTrue(Modifier.isFinal(tools.getModifiers()));
+            assertTrue(Modifier.isStatic(tools.getMethod("twice", int.class).getModifiers()));
+            assertEquals(8, tools.getMethod("twice", int.class).invoke(null, 4));
+            assertEquals(1, tools.getDeclaredConstructors().length);
+            assertTrue(Modifier.isPrivate(tools.getDeclaredConstructors()[0].getModifiers()));
+        }
+    }
+
+    @Test
+    void valueMakesTheClassFinalAndTheFieldsPrivateFinalAndFieldDefaultsDoesWhatItSays() throws Exception {
+        java("Coin", "@Value public class Coin { int cents; }");
+        java("Note", "@FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true) @AllArgsConstructor public class Note { int amount; public static int x; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> coin = loader.loadClass("app.Coin");
+            assertTrue(Modifier.isFinal(coin.getModifiers()));
+            assertEquals(Modifier.PRIVATE | Modifier.FINAL, coin.getDeclaredField("cents").getModifiers());
+            final Class<?> note = loader.loadClass("app.Note");
+            assertEquals(Modifier.PRIVATE | Modifier.FINAL, note.getDeclaredField("amount").getModifiers());
+            assertEquals(Modifier.PUBLIC | Modifier.STATIC, note.getDeclaredField("x").getModifiers());
+        }
+    }
+
+    @Test
+    void accessorsFluentChainAndPrefix() throws Exception {
+        java("Frog", "@Getter @Setter @lombok.experimental.Accessors(fluent = true) public class Frog { private String name; private int legs; }");
+        java("Toad", "@Getter @Setter @lombok.experimental.Accessors(chain = true) public class Toad { private String name; private int warts; }");
+        java("Newt", "@Getter @Setter @lombok.experimental.Accessors(prefix = {\"m\", \"f_\"}) public class Newt { private String mName; private int f_size; private int other; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> frog = loader.loadClass("app.Frog");
+            final Object f = frog.getConstructor().newInstance();
+            assertSame(f, frog.getMethod("name", String.class).invoke(f, "Kermit"), "fluent is chained");
+            assertEquals("Kermit", frog.getMethod("name").invoke(f));
+            assertThrows(NoSuchMethodException.class, () -> frog.getMethod("getName"));
+
+            final Class<?> toad = loader.loadClass("app.Toad");
+            final Object t = toad.getConstructor().newInstance();
+            assertSame(t, toad.getMethod("setName", String.class).invoke(t, "Tad"));
+            assertEquals("Tad", toad.getMethod("getName").invoke(t));
+
+            final Class<?> newt = loader.loadClass("app.Newt");
+            final Object n = newt.getConstructor().newInstance();
+            newt.getMethod("setName", String.class).invoke(n, "Nick");
+            newt.getMethod("setSize", int.class).invoke(n, 3);
+            assertEquals("Nick", newt.getMethod("getName").invoke(n));
+            assertEquals(3, newt.getMethod("getSize").invoke(n));
+            assertThrows(NoSuchMethodException.class, () -> newt.getMethod("getOther"), "no prefix: no accessor");
         }
     }
 

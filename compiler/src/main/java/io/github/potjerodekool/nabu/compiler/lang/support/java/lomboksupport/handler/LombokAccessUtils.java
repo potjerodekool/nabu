@@ -70,6 +70,92 @@ public class LombokAccessUtils {
                 .findFirst();
     }
 
+    /** The options of {@code @Accessors}: on the field, or else on the class. */
+    public record Accessors(boolean fluent, boolean chain, List<String> prefixes) {
+        static final Accessors DEFAULT = new Accessors(false, false, List.of());
+    }
+
+    public static Accessors accessors(final VariableElement field) {
+        var annotation = findAccessors(field.getAnnotationMirrors());
+        if (annotation == null && field.getEnclosingElement() != null) {
+            annotation = findAccessors(field.getEnclosingElement().getAnnotationMirrors());
+        }
+        if (annotation == null) {
+            return Accessors.DEFAULT;
+        }
+        boolean fluent = false;
+        Boolean chain = null;
+        final var prefixes = new java.util.ArrayList<String>();
+        for (final var entry : annotation.getElementValues().entrySet()) {
+            final var name = entry.getKey().getSimpleName();
+            final Object value = entry.getValue().getValue();
+            if ("fluent".equals(name) && value instanceof Boolean b) {
+                fluent = b;
+            } else if ("chain".equals(name) && value instanceof Boolean b) {
+                chain = b;
+            } else if ("prefix".equals(name)) {
+                if (value instanceof List<?> list) {
+                    list.forEach(item -> prefixes.add(String.valueOf(item instanceof AnnotationValue v ? v.getValue() : item)));
+                } else if (value != null) {
+                    prefixes.add(value.toString());
+                }
+            }
+        }
+        return new Accessors(fluent, chain != null ? chain : fluent, prefixes);
+    }
+
+    private static AnnotationMirror findAccessors(final List<? extends AnnotationMirror> mirrors) {
+        return mirrors.stream()
+                .filter(mirror -> mirror.getAnnotationType().asTypeElement() != null
+                        && "lombok.experimental.Accessors".equals(mirror.getAnnotationType().asTypeElement().getQualifiedName()))
+                .findFirst()
+                .orElse(null);
+    }
+
+    /**
+     * The name of the field without its {@code @Accessors} prefix, or null when prefixes are given and the field has
+     * none of them (then it gets no accessors).
+     */
+    public static String baseName(final VariableElement field) {
+        final var accessors = accessors(field);
+        final var name = field.getSimpleName();
+        if (accessors.prefixes().isEmpty()) {
+            return name;
+        }
+        for (final var prefix : accessors.prefixes()) {
+            if (!prefix.isEmpty() && name.startsWith(prefix) && name.length() > prefix.length()) {
+                final var next = name.charAt(prefix.length());
+                final var last = prefix.charAt(prefix.length() - 1);
+                if (!Character.isLetter(last) || !Character.isLowerCase(next)) {
+                    return Character.toLowerCase(next) + name.substring(prefix.length() + 1);
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The name of the getter of the field, or null when the field gets none (see {@link #baseName}). */
+    public static String getterName(final VariableElement field) {
+        final var base = baseName(field);
+        if (base == null) {
+            return null;
+        }
+        return accessors(field).fluent() ? base : createGetterName(base, field.asType());
+    }
+
+    public static String setterName(final VariableElement field) {
+        final var base = baseName(field);
+        if (base == null) {
+            return null;
+        }
+        return accessors(field).fluent() ? base : createSetterName(base);
+    }
+
+    public static String withName(final VariableElement field) {
+        final var base = baseName(field);
+        return base == null ? null : "with" + upperFirst(base);
+    }
+
     public static String createGetterName(final String fieldName) {
         return "get" + upperFirst(fieldName);
     }
@@ -102,7 +188,7 @@ public class LombokAccessUtils {
                                        final CompilerContext compilerContext) {
         final var builder = compilerContext.getElementBuilders().executableElementBuilder();
 
-        final var getterName = createGetterName(field.getSimpleName(), field.asType());
+        final var getterName = getterName(field);
 
         final var getter = (Symbol) builder
                 .returnType(field.asType())
@@ -131,10 +217,12 @@ public class LombokAccessUtils {
 
         final var executableElementBuilder = compilerContext.getElementBuilders().executableElementBuilder();
 
-        final var setterName = createSetterName(field.getSimpleName());
+        final var setterName = setterName(field);
+        // with chain = true the setter returns the object itself
+        final var chain = accessors(field).chain();
 
         final var setter = (Symbol) executableElementBuilder
-                .returnType(types.getNoType(TypeKind.VOID))
+                .returnType(chain ? classDeclaration.asType() : types.getNoType(TypeKind.VOID))
                 .simpleName(setterName)
                 .kind(ElementKind.METHOD)
                 .flags(accessLevel)
@@ -158,7 +246,7 @@ public class LombokAccessUtils {
 
         final var method = (Symbol) compilerContext.getElementBuilders().executableElementBuilder()
                 .returnType(classSymbol.asType())
-                .simpleName("with" + upperFirst(field.getSimpleName()))
+                .simpleName(withName(field))
                 .kind(ElementKind.METHOD)
                 .flags(accessLevel)
                 .parameter(parameter)
@@ -187,7 +275,9 @@ public class LombokAccessUtils {
                         .map(field -> (VariableElement) compilerContext.getElementBuilders().variableElementBuilder()
                                 .kind(ElementKind.PARAMETER)
                                 .type(field.asType())
-                                .simpleName(field.getSimpleName())
+                                // not the name of the field: the initializers of the class that run in this
+                                // constructor use that name, and the IR generation finds a parameter first
+                                .simpleName("p$" + field.getSimpleName())
                                 .build())
                         .toList())
                 .build();

@@ -480,3 +480,19 @@ Plan, in order, each part behind `-Dnabu.gc.nursery=true`, each its own PR with 
 4. Numbers against 215 MB / 1500-2100 req/s of the petstore, and the other tests of this document.
 
 Nothing of this is built yet: this commit only records the decision and the finding about `GC_set_sp_corrector`.
+
+## Step 1 of the plan: bdwgc 8.2.12 built into the runtime (2026-12-04)
+
+`-Dnabu.gc.vendored=true` (off by default) compiles the collector from `runtime/bdwgc/` (the 8.2.12 sources, unchanged, 1 MB; the
+list of files is `runtime/bdwgc/FILES`, which the plugin jar extracts) through `runtime/gc_bdwgc.c`, which sets the configuration and
+includes `extra/gc.c` (one object file). `gc_boehm.c` is the same file for both; `-lgc` is not linked. The settings are those of the
+bdwgc CMake build: threads, parallel marking, **thread-local allocation** (without `THREAD_LOCAL_ALLOC` the 4-thread test was 5.5 times
+slower: 6.3 s against 1.15 s), interior pointers, unmapping, Java finalization, the compiler's `__atomic` builtins.
+
+Measured on Windows (MinGW gcc), hello world and a test that allocates in 4 threads (27473596 on both): same result; peak working set
+281-284 MB against 282-283 MB; 0.88-1.09 s against 1.13-1.16 s with the libgc of the machine. `WeakReferenceE2eIT` and
+`ThreadSubclassE2eIT` pass locally with the flag; `WeakReferenceE2eIT`, `ThreadSubclassE2eIT`, `ThreadsE2eIT`,
+`ThreadLocalPersistsE2eIT` and `BoxedToStringE2eIT` pass with it on Linux x64, Linux aarch64 and macOS (the three native workflows with
+`-DargLine=-Dnabu.gc.vendored=true`).
+
+Next, step 2: the hook in `GC_push_all_stacks` and the dry run over all threads. Not started.

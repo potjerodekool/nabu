@@ -83,6 +83,7 @@ public class Lombok {
         registerHandler(requiredArgsConstructorHandler);
         registerHandler(new AllArgsConstructorHandler(context));
         registerHandler(new ValueHandler(context));
+        registerHandler(new WithHandler(context));
         registerHandler(new DataHandler(
                 getterHandler,
                 setterHandler,

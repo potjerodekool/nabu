@@ -4,6 +4,7 @@ import io.github.potjerodekool.nabu.compiler.ast.symbol.impl.ClassSymbol;
 import io.github.potjerodekool.nabu.compiler.frontend.desugar.lambda.TypeExpressionCreator;
 import io.github.potjerodekool.nabu.compiler.impl.CompilerContextImpl;
 import io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.LombokMembers;
+import io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.handler.LombokAccessUtils;
 import io.github.potjerodekool.nabu.lang.Flags;
 import io.github.potjerodekool.nabu.lang.model.element.ElementFilter;
 import io.github.potjerodekool.nabu.lang.model.element.ExecutableElement;
@@ -26,6 +27,7 @@ import io.github.potjerodekool.nabu.tree.expression.impl.CBinaryExpressionTree;
 import io.github.potjerodekool.nabu.tree.expression.impl.CFieldAccessExpressionTree;
 import io.github.potjerodekool.nabu.tree.expression.impl.CIdentifierTree;
 import io.github.potjerodekool.nabu.tree.statement.StatementTree;
+import io.github.potjerodekool.nabu.tree.statement.ThrowStatement;
 import io.github.potjerodekool.nabu.tree.statement.VariableDeclaratorTree;
 import io.github.potjerodekool.nabu.tree.statement.impl.CBlockStatementTree;
 import io.github.potjerodekool.nabu.tree.statement.impl.CExpressionStatementTree;
@@ -113,6 +115,7 @@ public class LombokCodeGenerator {
             case SETTER -> {
                 kind = Kind.METHOD;
                 returnType = method.getReturnType().accept(new TypeExpressionCreator(), null);
+                statements.addAll(nullCheck(clazz, member.fields().getFirst(), method.getParameters().getFirst()));
                 statements.add(assign(clazz, member.fields().getFirst(), method.getParameters().getFirst()));
                 statements.add(new CReturnStatementTree(null, -1, -1));
             }
@@ -124,9 +127,18 @@ public class LombokCodeGenerator {
                 statements.add(superCall(clazz));
                 statements.addAll(fieldInitializers(clazz, declaration));
                 for (int i = 0; i < member.fields().size(); i++) {
+                    statements.addAll(nullCheck(clazz, member.fields().get(i), method.getParameters().get(i)));
+                }
+                for (int i = 0; i < member.fields().size(); i++) {
                     statements.add(assign(clazz, member.fields().get(i), method.getParameters().get(i)));
                 }
                 statements.add(new CReturnStatementTree(null, -1, -1));
+            }
+            case WITH -> {
+                kind = Kind.METHOD;
+                returnType = method.getReturnType().accept(new TypeExpressionCreator(), null);
+                statements.addAll(nullCheck(clazz, member.fields().getFirst(), method.getParameters().getFirst()));
+                statements.add(new CReturnStatementTree(copy(clazz, member.fields().getFirst(), method.getParameters().getFirst())));
             }
             default -> throw new IllegalStateException(String.valueOf(member.kind()));
         }
@@ -173,6 +185,73 @@ public class LombokCodeGenerator {
             }
         }
         return statements;
+    }
+
+    /**
+     * {@code if (p == null) throw new NullPointerException("p is marked non-null but is null");} for a field with
+     * {@code @NonNull}, as Lombok puts in the setter and the constructor.
+     */
+    private List<StatementTree> nullCheck(final ClassSymbol clazz,
+                                          final VariableElement field,
+                                          final VariableElement parameter) {
+        final boolean nonNull = field.getAnnotationMirrors().stream()
+                .anyMatch(annotation -> annotation.getAnnotationType().asTypeElement() != null
+                        && "lombok.NonNull".equals(annotation.getAnnotationType().asTypeElement().getQualifiedName()));
+        if (!nonNull || field.asType().getKind().isPrimitive()) {
+            return List.of();
+        }
+
+        final var module = clazz.getModuleElement();
+        final var loader = compilerContext.getClassElementLoader();
+        final var booleanType = compilerContext.getTypes().getPrimitiveType(TypeKind.BOOLEAN);
+
+        final var value = new CIdentifierTree(parameter.getSimpleName());
+        value.setSymbol(parameter);
+        value.setType(parameter.asType());
+        final var nullLiteral = TreeMaker.literalExpressionTree(null, -1, -1);
+        nullLiteral.setType(compilerContext.getTypes().getNullType());
+        final var isNull = TreeMaker.binaryExpressionTree(value, Tag.EQ, nullLiteral, -1, -1);
+        isNull.setType(booleanType);
+
+        final var message = TreeMaker.literalExpressionTree(
+                field.getSimpleName() + " is marked non-null but is null", -1, -1);
+        message.setType(loader.loadClass(module, Constants.STRING).asType());
+        final var exceptionType = loader.loadClass(module, "java.lang.NullPointerException").asType();
+        final var name = exceptionType.accept(new TypeExpressionCreator(), null);
+        name.setType(exceptionType);
+        final var creation = TreeMaker.newClassExpression(name, List.of(), List.of(message), null, -1, -1);
+        creation.setType(exceptionType);
+
+        return List.of(TreeMaker.ifStatementTree(isNull, ThrowStatement.create(creation, -1, -1), null, -1, -1));
+    }
+
+    /** {@code new C(this.a, ..., parameter, ...)}: the constructor of all fields, the one field replaced. */
+    private ExpressionTree copy(final ClassSymbol clazz,
+                                final VariableElement replaced,
+                                final VariableElement parameter) {
+        final var fields = LombokAccessUtils.instanceFields(clazz, false, compilerContext);
+        final var arguments = new ArrayList<ExpressionTree>();
+        for (final var field : fields) {
+            if (field.getSimpleName().equals(replaced.getSimpleName())) {
+                final var value = new CIdentifierTree(parameter.getSimpleName());
+                value.setSymbol(parameter);
+                value.setType(parameter.asType());
+                arguments.add(value);
+            } else {
+                arguments.add(fieldAccess(clazz, field));
+            }
+        }
+        final var hasConstructor = ElementFilter.constructorsIn(clazz.getEnclosedElements()).stream()
+                .anyMatch(constructor -> constructor.getParameters().size() == fields.size());
+        if (!hasConstructor) {
+            throw new IllegalStateException("Lombok: @With on " + clazz.getQualifiedName()
+                    + " needs a constructor of all " + fields.size() + " fields");
+        }
+        final var name = clazz.asType().accept(new TypeExpressionCreator(), null);
+        name.setType(clazz.asType());
+        final var creation = TreeMaker.newClassExpression(name, List.of(), arguments, null, -1, -1);
+        creation.setType(clazz.asType());
+        return creation;
     }
 
     private static IdentifierTree thisExpression(final ClassSymbol clazz) {

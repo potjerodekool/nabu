@@ -42,7 +42,7 @@ class LombokHandlersTest {
         // the annotation types of Lombok
         final Path source = Files.createDirectories(dir.resolve("lombok-src/lombok"));
         Files.writeString(source.resolve("AccessLevel.java"), "package lombok; public enum AccessLevel { PUBLIC, PROTECTED, PACKAGE, PRIVATE }\n");
-        for (final String name : List.of("Setter", "Data", "Value", "NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
+        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
             Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " {}\n");
         }
         Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; }\n");
@@ -176,6 +176,43 @@ class LombokHandlersTest {
             assertThrows(NoSuchMethodException.class, () -> mouse.getMethod("setAge", int.class));
             assertThrows(NoSuchMethodException.class, () -> mouse.getMethod("getSecret"));
             assertThrows(NoSuchMethodException.class, () -> mouse.getMethod("setId", int.class), "no setter for a final field");
+        }
+    }
+
+    @Test
+    void withReturnsACopyWithOneFieldReplaced() throws Exception {
+        java("Rabbit", "@AllArgsConstructor @Getter public class Rabbit { @With private final String name; @With private final int age; private final String note; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> rabbit = loader.loadClass("app.Rabbit");
+            final Object r = rabbit.getConstructor(String.class, int.class, String.class).newInstance("Bugs", 3, "n");
+            final Object older = rabbit.getMethod("withAge", int.class).invoke(r, 4);
+            assertNotSame(r, older);
+            assertEquals("Bugs", rabbit.getMethod("getName").invoke(older));
+            assertEquals(4, rabbit.getMethod("getAge").invoke(older));
+            assertEquals("n", rabbit.getMethod("getNote").invoke(older));
+            assertEquals(3, rabbit.getMethod("getAge").invoke(r), "the original is not changed");
+            assertEquals("Elmer", rabbit.getMethod("getName").invoke(rabbit.getMethod("withName", String.class).invoke(r, "Elmer")));
+            assertThrows(NoSuchMethodException.class, () -> rabbit.getMethod("withNote", String.class));
+        }
+    }
+
+    @Test
+    void nonNullFieldsAreCheckedInTheConstructorTheSetterAndWith() throws Exception {
+        java("Goat", "@AllArgsConstructor @Setter @With public class Goat { @NonNull private String name; private String note; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> goat = loader.loadClass("app.Goat");
+            final var e1 = assertThrows(java.lang.reflect.InvocationTargetException.class,
+                    () -> goat.getConstructor(String.class, String.class).newInstance(null, "n"));
+            assertEquals("name is marked non-null but is null", e1.getCause().getMessage());
+            assertInstanceOf(NullPointerException.class, e1.getCause());
+            final Object g = goat.getConstructor(String.class, String.class).newInstance("Billy", null);
+            goat.getMethod("setName", String.class).invoke(g, "Nanny");
+            final var e2 = assertThrows(java.lang.reflect.InvocationTargetException.class,
+                    () -> goat.getMethod("setName", String.class).invoke(g, new Object[]{null}));
+            assertInstanceOf(NullPointerException.class, e2.getCause());
+            assertThrows(java.lang.reflect.InvocationTargetException.class,
+                    () -> goat.getMethod("withName", String.class).invoke(g, new Object[]{null}));
+            goat.getMethod("setNote", String.class).invoke(g, new Object[]{null});
         }
     }
 

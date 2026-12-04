@@ -561,6 +561,7 @@ public class NativeLLVMBackend implements Backend {
             // half a minute. -Dnabu.llvm.writeLl=true|false overrides.
             final String writeLl = System.getProperty("nabu.llvm.writeLl");
             if (writeLl != null ? Boolean.parseBoolean(writeLl) : !(partitioned && moduleCount > 2000)) {
+                checkNoNullOperands(llvmMod);
                 emitLLVMIR(llvmMod, llPath);
             }
             long t3 = System.nanoTime();
@@ -675,6 +676,39 @@ public class NativeLLVMBackend implements Backend {
     // -------------------------------------------------------
     // LLVM IR tekst
     // -------------------------------------------------------
+
+    /**
+     * A constant with a null operand (a null {@code LLVMValueRef} in the array of {@code LLVMConstStruct} or
+     * {@code LLVMConstArray}) is accepted by a release build of LLVM and crashes later in whatever walks the module,
+     * for example the printer ({@code TypeFinder::incorporateValue}, SIGSEGV on macOS arm64 in an unattributed CI crash).
+     * Before the module is written as text (small programs only) every global initializer is walked, and the first
+     * null operand is reported with the name of the global, which says where it came from.
+     */
+    private static void checkNoNullOperands(final LLVMModuleRef mod) throws CompileException {
+        final java.util.Set<Long> seen = new java.util.HashSet<>();
+        for (var global = LLVMGetFirstGlobal(mod); global != null && !global.isNull(); global = LLVMGetNextGlobal(global)) {
+            final var initializer = LLVMGetInitializer(global);
+            if (initializer != null && !initializer.isNull()) {
+                checkOperands(initializer, LLVMGetValueName(global).getString(), seen, 0);
+            }
+        }
+    }
+
+    private static void checkOperands(final LLVMValueRef value, final String owner, final java.util.Set<Long> seen,
+                                      final int depth) throws CompileException {
+        if (!seen.add(value.address()) || depth > 64 || LLVMIsAConstant(value) == null || LLVMIsAGlobalValue(value) != null) {
+            return;
+        }
+        final int count = LLVMGetNumOperands(value);
+        for (int i = 0; i < count; i++) {
+            final var operand = LLVMGetOperand(value, i);
+            if (operand == null || operand.isNull()) {
+                throw new CompileException("The initializer of the global '" + owner + "' has a null operand (operand " + i + " of "
+                        + count + " in a constant at depth " + depth + "): a null LLVMValueRef was used to build it");
+            }
+            checkOperands(operand, owner, seen, depth + 1);
+        }
+    }
 
     private void emitLLVMIR(LLVMModuleRef mod, Path path) throws CompileException {
         BytePointer err = new BytePointer();

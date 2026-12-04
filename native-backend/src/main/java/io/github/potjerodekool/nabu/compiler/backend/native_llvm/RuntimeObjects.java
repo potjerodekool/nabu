@@ -133,6 +133,21 @@ final class RuntimeObjects {
                     }
                 }
             }
+            // the sources that a source includes from a directory of its own (runtime/bdwgc, included by gc_bdwgc.c): a change in
+            // one of them (a patch of the collector) has to give other objects, not the ones that are in the cache
+            for (final Path source : sources) {
+                final Path nested = source.toAbsolutePath().getParent().resolve("bdwgc");
+                if (source.getFileName().toString().equals("gc_bdwgc.c") && Files.isDirectory(nested)) {
+                    try (var walk = Files.walk(nested)) {
+                        for (final Path file : walk.filter(Files::isRegularFile)
+                                .filter(p -> p.getFileName().toString().endsWith(".c") || p.getFileName().toString().endsWith(".h"))
+                                .sorted().toList()) {
+                            update(digest, nested.relativize(file).toString());
+                            digest.update(Files.readAllBytes(file));
+                        }
+                    }
+                }
+            }
             return HexFormat.of().formatHex(digest.digest()).substring(0, 24);
         } catch (final NoSuchAlgorithmException e) {
             throw new IOException(e);

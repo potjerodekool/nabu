@@ -1375,6 +1375,7 @@ GC_INNER void
     hdr * hhdr;
     ptr_t r = p;
 
+    if (GC_nabu_enumerating) return; /* NABU PATCH: see GC_nabu_enumerate_stacks */
     PREFETCH(p);
     GET_HDR(p, hhdr);
     if (EXPECT(IS_FORWARDING_ADDR_OR_NIL(hhdr), FALSE)) {

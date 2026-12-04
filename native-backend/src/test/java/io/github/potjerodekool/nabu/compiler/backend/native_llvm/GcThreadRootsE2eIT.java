@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -109,7 +110,8 @@ class GcThreadRootsE2eIT {
         }
         final String output = new String(Files.readAllBytes(log), StandardCharsets.UTF_8).replace("\r\n", "\n");
         assertEquals(0, proc.exitValue(), output);
-        assertTrue(output.contains("total "), output);
+        // the sum of the three threads (checked with a plain JVM): a run in which the collector lost objects gives another number
+        assertTrue(output.contains("total 20605049"), output);
         final var matcher = java.util.regex.Pattern.compile("thread roots: (\\d+) threads, (\\d+) KB of stack").matcher(output);
         int most = 0;
         boolean any = false;
@@ -120,5 +122,25 @@ class GcThreadRootsE2eIT {
         assertTrue(any, "no 'thread roots' line in:\n" + output);
         assertTrue(output.contains(" pins: "), "no pins line in:\n" + output);
         assertTrue(most >= 4, "the most threads in one collection: " + most + "\n" + output);
+
+        // the same program with the collecting nursery (it frees what was not reached, nothing moves), with the space of a
+        // collection poisoned until it is handed out again: the same answer, and at least one collection that did not fail
+        final String expected = output.lines().filter(line -> line.startsWith("total ")).findFirst().orElseThrow();
+        final Path log2 = tempDir.resolve("run2.log");
+        final ProcessBuilder second = NativeToolchain.run(exe.toAbsolutePath()).redirectErrorStream(true).redirectOutput(log2.toFile());
+        second.environment().put("NABU_NURSERY_COLLECT", "1");
+        second.environment().put("NABU_NURSERY_STATS", "1");
+        second.environment().put("NABU_NURSERY_POISON", "1");
+        second.environment().put("NABU_NURSERY_MB", "32");
+        final Process proc2 = second.start();
+        if (!proc2.waitFor(180, java.util.concurrent.TimeUnit.SECONDS)) {
+            proc2.destroyForcibly();
+            throw new AssertionError("the program with collections hangs; output so far:\n" + new String(Files.readAllBytes(log2), StandardCharsets.UTF_8));
+        }
+        final String output2 = new String(Files.readAllBytes(log2), StandardCharsets.UTF_8).replace("\r\n", "\n");
+        assertEquals(0, proc2.exitValue(), output2);
+        assertTrue(output2.contains(expected), "expected '" + expected + "' in:\n" + output2);
+        assertTrue(output2.contains("collection #1: done"), "no collection in:\n" + output2);
+        assertFalse(output2.contains(": failed,"), output2);
     }
 }

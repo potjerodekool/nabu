@@ -13,3 +13,4 @@ Changes (every one is marked "NABU PATCH" in the source):
 - GC_nabu_enumerate_stacks (include/gc/gc.h, alloc.c): calls a function for every stack and register range that the collector would
   scan, from the callbacks of a collection (the world stopped, before the mark phase), without making them roots (the mark stack is
   put back as it was).
+  Files: mark.c (a test at the top of GC_mark_and_push_stack, so that the enumeration marks nothing), misc.c, gc_priv.h (the flag).

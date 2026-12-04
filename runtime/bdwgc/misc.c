@@ -2458,6 +2458,7 @@ GC_API GC_word GC_CALL GC_get_gc_no(void)
 
   /* NABU PATCH: the hook of the thread stacks, see gc.h. */
   GC_INNER GC_push_thread_hook_proc GC_push_thread_hook = 0;
+  GC_INNER int GC_nabu_enumerating = 0;
 
   GC_API void GC_CALL GC_set_push_thread_hook(GC_push_thread_hook_proc fn)
   {

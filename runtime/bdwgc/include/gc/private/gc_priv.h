@@ -1831,6 +1831,7 @@ struct GC_traced_stack_sect_s {
   GC_EXTERN word GC_total_stacksize; /* updated on every push_all_stacks */
   /* NABU PATCH: see GC_set_push_thread_hook() in gc.h. */
   GC_EXTERN GC_push_thread_hook_proc GC_push_thread_hook;
+  GC_EXTERN int GC_nabu_enumerating; /* TRUE inside GC_nabu_enumerate_stacks: nothing is marked */
 # define GC_NABU_PUSH_HOOK(id, lo, hi, kind)         do {           if (GC_push_thread_hook != 0)             GC_push_thread_hook((void *)(word)(id), (void *)(lo),                                 (void *)(hi), (kind));         } while (0)
 # ifdef STACKPTR_CORRECTOR_AVAILABLE
     GC_EXTERN GC_sp_corrector_proc GC_sp_corrector;

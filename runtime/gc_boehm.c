@@ -41,6 +41,8 @@ static int nabu_thread_root_count = 0;
 static int nabu_thread_roots_on = 0;
 extern void GC_set_push_thread_hook(void (*hook)(void *thread_id, void *lo, void *hi, int kind));
 extern void GC_nabu_enumerate_stacks(void (*hook)(void *thread_id, void *lo, void *hi, int kind));
+extern void GC_stop_world_external(void);
+extern void GC_start_world_external(void);
 
 static void nabu_thread_root_hook(void *thread_id, void *lo, void *hi, int kind) {
     if (kind == 0) {
@@ -800,8 +802,9 @@ static int nabu_nursery_verify_on = 0;
 static void nabu_remset_verify(unsigned long gc_no);
 
 static void nabu_nursery_dryrun(unsigned long gc_no);
+static int nabu_collect_on;
 static void nabu_gc_on_event(GC_EventType e) {
-    if (e == GC_EVENT_POST_STOP_WORLD && nabu_nursery_verify_on) nabu_nursery_dryrun((unsigned long) GC_get_gc_no() + 1);
+    if (e == GC_EVENT_POST_STOP_WORLD && nabu_nursery_verify_on && !nabu_collect_on) nabu_nursery_dryrun((unsigned long) GC_get_gc_no() + 1);
     if (e == GC_EVENT_MARK_END && nabu_nursery_verify_on) nabu_remset_verify((unsigned long) GC_get_gc_no());
     if (e == GC_EVENT_MARK_END && nabu_verify_on) nabu_verify_mark_end((unsigned long) GC_get_gc_no());
     if (e == GC_EVENT_MARK_END && nabu_card_stats_on) {
@@ -906,10 +909,10 @@ static char *volatile nabu_nursery_registered = NULL;   /* end of what is a root
 static char *volatile nabu_nursery_cur = NULL;
 static pthread_mutex_t nabu_nursery_mutex = PTHREAD_MUTEX_INITIALIZER;
 
+static unsigned long nabu_collections, nabu_collected_bytes;
 static void nabu_nursery_report(void) {
-    const size_t used = (size_t) (nabu_nursery_cur - nabu_nursery_base);
     const size_t size = (size_t) (nabu_nursery_limit - nabu_nursery_base);
-    fprintf(stderr, "[nabu/gc] nursery: %zu of %zu bytes used%s\n", used < size ? used : size, size, used > size ? " (full, the rest went to the heap)" : "");
+    fprintf(stderr, "[nabu/gc] nursery of %zu bytes: %lu collections freed %lu KB\n", size, nabu_collections, nabu_collected_bytes / 1024);
 }
 
 /* The remembered set: the addresses of the slots (in objects of the old generation or in arrays) that were given a pointer
@@ -926,8 +929,14 @@ static int nabu_remset_overflow = 0;
 static void nabu_nursery_report(void);
 /* Lock-free: more than one thread can be in here (a thread that runs C code while another holds the GIL), and a growing
  * buffer that is reallocated corrupted the heap. The buffer is reserved once (untouched pages cost nothing). */
+static uintptr_t nabu_remember_cache[4096];   /* the last slot that was remembered for each hash: a loop that stores into the same field again and again fills the buffer once (races only let a duplicate through) */
 void nabu_remember(void **slot) {
     if ((uintptr_t) slot - nabu_nursery_lo < nabu_nursery_span) return;   /* a young holder: found by the collector as it copies */
+    {
+        const size_t h = (((uintptr_t) slot) >> 3) & 4095;
+        if (nabu_remember_cache[h] == (uintptr_t) slot) return;
+        nabu_remember_cache[h] = (uintptr_t) slot;
+    }
     const size_t i = __atomic_fetch_add(&nabu_remset_count, 1, __ATOMIC_RELAXED);
     if (i >= NABU_REMSET_MAX) { nabu_remset_overflow = 1; return; }
     nabu_remset[i] = (uintptr_t) slot;
@@ -1041,14 +1050,25 @@ static void nabu_remset_verify(unsigned long gc_no) {
     nabu_rs_sorted = NULL;
 }
 
-/* Dry run of a nursery collection (NABU_NURSERY_VERIFY=1, nothing is moved or freed): walk the used nursery object by object
- * (type info or array header give the extent), mark what the remembered set, the stack of this thread and the writable image
- * sections reach, trace through the nursery, and report live bytes against used bytes. It answers: does the layout allow
- * walking, and how much of the nursery would a collection reclaim. Other threads' stacks are not scanned, so "live" is a
- * lower bound; remembered slots of dead old holders count as roots, which makes it an upper bound: the two bracket it. */
-static uint64_t *nabu_dr_start = NULL, *nabu_dr_mark = NULL;
+/* The nursery collection (NABU_NURSERY_COLLECT=1, needs the vendored collector) and its dry run (NABU_NURSERY_VERIFY=1).
+ *
+ * Both walk the nursery object by object (type info or array header give the extent), mark from the roots and trace through
+ * the maps of reference fields. The dry run only reports. The collection frees the objects that were not reached, **without
+ * moving anything**: a dead object is zeroed, a block of 4 KB with no live object becomes free space again, and the free blocks
+ * are handed out as runs of the bump allocator. Not moving means that an address, an identity hash code, a monitor or a pointer
+ * of the C runtime stays valid; the price is that a block with one live object stays used (the fragmentation that Boehm has
+ * too, but only in a region that is reused all the time). Mistakes cannot be fixed by a later pass: an object that is not
+ * reached is gone, so every root has to be there: stacks and registers of all threads (conservative: they only mark), the data
+ * of the executable, the extra roots of the runtime (fibers), the remembered set (old objects that point into the nursery,
+ * precise) and, for an allocation in flight (a hole inside the space that was handed out), everything that it may contain.
+ *
+ * It runs with the world stopped by GC_stop_world_external from the slow path of the allocator, so no collection of Boehm is
+ * needed; nothing may be allocated with malloc while the world is stopped (a stopped thread can hold the lock of the C heap),
+ * so every buffer is reserved before. */
+static uint64_t *nabu_dr_start = NULL, *nabu_dr_mark = NULL, *nabu_dr_opaque = NULL;
 static uintptr_t *nabu_dr_stack = NULL;
 static size_t nabu_dr_sp = 0, nabu_dr_cap = 0;
+static int nabu_dr_fixed = 0, nabu_dr_overflow = 0;   /* collecting: the mark stack is reserved, it cannot grow */
 static unsigned long nabu_dr_live_objs, nabu_dr_live_bytes;
 
 static size_t nabu_dr_extent(const uintptr_t *w, size_t room, const nabu_gc_type_info **tip) {
@@ -1093,17 +1113,78 @@ static void nabu_dr_push(uintptr_t w) {
     nabu_dr_mark[g >> 6] |= (uint64_t) 1 << (g & 63);
     nabu_dr_pushed++;
     if (nabu_dr_sp == nabu_dr_cap) {
+        if (nabu_dr_fixed) { nabu_dr_overflow = 1; return; }
         nabu_dr_cap = nabu_dr_cap ? nabu_dr_cap * 2 : 65536;
         nabu_dr_stack = (uintptr_t *) realloc(nabu_dr_stack, nabu_dr_cap * sizeof *nabu_dr_stack);
     }
     nabu_dr_stack[nabu_dr_sp++] = o;
 }
 
+static void nabu_dr_scan_range(const void *lo, const void *hi) {
+    for (const uintptr_t *p = (const uintptr_t *) (((uintptr_t) lo + 7) & ~(uintptr_t) 7); (const void *) (p + 1) <= hi; p++) nabu_dr_push(*p);
+}
+
+/* A thread that is stopped between the store of a reference into an old object and the barrier that remembers the slot (or
+ * between the reservation of an entry of the remembered set and its filling) has the address of the slot, or of its holder, in a
+ * register or on its stack, and the object that it stored is referenced from nowhere else. So every word of a stack or a
+ * register that points into an object of the heap makes that whole object a holder to look at: what it holds that points into the
+ * nursery is a root, and its slot is remembered (the entry that the thread has not made yet would be lost for later collections). */
+static void nabu_dr_scan_holder_of(uintptr_t w) {
+    if (w < 4096) return;
+    void *base = GC_base((void *) w);
+    if (base == NULL) return;
+    size_t size;
+    if (GC_get_kind_and_size(base, &size) == 0) return;   /* no pointers in it */
+    for (uintptr_t *p = (uintptr_t *) base; (char *) (p + 1) <= (char *) base + size; p++) {
+        if (*p - nabu_nursery_lo < nabu_nursery_span) {
+            nabu_dr_push(*p);
+            if (nabu_remset_count < NABU_REMSET_MAX) nabu_remset[nabu_remset_count++] = (uintptr_t) p;
+        }
+    }
+}
+
+/* a stack or a register: conservative roots, and the holders they point to */
+static void nabu_dr_scan_stack_range(const void *lo, const void *hi) {
+    for (const uintptr_t *p = (const uintptr_t *) (((uintptr_t) lo + 7) & ~(uintptr_t) 7); (const void *) (p + 1) <= hi; p++) {
+        nabu_dr_push(*p);
+        nabu_dr_scan_holder_of(*p);
+    }
+}
+
+/* the writable data of the executable, as conservative roots */
+static void nabu_dr_scan_image_data(void) {
+#ifdef _WIN32
+    const char *base = (const char *) GetModuleHandle(NULL);
+    const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *) (base + ((const IMAGE_DOS_HEADER *) base)->e_lfanew);
+    const IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+        if (!(sec[i].Characteristics & IMAGE_SCN_MEM_WRITE)) continue;
+        nabu_dr_scan_range(base + sec[i].VirtualAddress, base + sec[i].VirtualAddress + sec[i].Misc.VirtualSize);
+    }
+#elif defined(__linux__)
+    extern char __data_start[], _end[];
+    nabu_dr_scan_range(__data_start, _end);
+#elif defined(__APPLE__)
+    extern const char _mh_execute_header;   /* the Mach-O header of the executable, typed as in nabu_prof_dump */
+    static const char *const sections[] = { "__data", "__bss", "__common" };
+    for (int i = 0; i < 3; i++) {
+        unsigned long size = 0;
+        const char *base = (const char *) getsectiondata((const struct mach_header_64 *) &_mh_execute_header, "__DATA", sections[i], &size);
+        if (base != NULL) nabu_dr_scan_range(base, base + size);
+    }
+#endif
+}
+
+/* the extra roots of the runtime (the stacks of fibers), see nabu_gc_add_root_scanner */
+static void nabu_dr_scan_other_roots(void);
+
 /* marks everything that the objects on the stack of pending objects reach, through the maps of reference fields and the elements of reference arrays */
 static void nabu_dr_trace(void) {
     while (nabu_dr_sp > 0) {
         const uintptr_t o = nabu_dr_stack[--nabu_dr_sp];
         const uintptr_t *w = (const uintptr_t *) o;
+        const size_t g = (o - nabu_nursery_lo) >> 4;
+        if (nabu_dr_opaque != NULL && ((nabu_dr_opaque[g >> 6] >> (g & 63)) & 1)) continue;   /* scanned when it was found */
         const nabu_gc_type_info *ti;
         const size_t ext = nabu_dr_extent(w, (size_t) (nabu_nursery_limit - (char *) o), &ti);
         nabu_dr_live_objs++;
@@ -1117,31 +1198,128 @@ static void nabu_dr_trace(void) {
     }
 }
 
+/* ---- the runs of free space that the allocator hands out ---- */
+
+typedef struct nabu_run { char *start; char *volatile cursor; char *limit; struct nabu_run *next; } nabu_run;
+static nabu_run *volatile nabu_cur_run = NULL;
+static nabu_run *nabu_runs[2] = { NULL, NULL };          /* two generations: the one that was handed out, and the one that is built */
+static size_t nabu_run_count[2] = { 0, 0 }, nabu_run_cap = 0;
+static int nabu_run_gen = 0;
+static int nabu_collect_disabled = 0, nabu_poison_on = 0, nabu_collect_stats = 0;
+static unsigned long nabu_collections = 0, nabu_collected_bytes = 0;
+static uint8_t *nabu_live_block = NULL;
+/* the unit of reuse: a line of 256 bytes is free when no live object touches it, and a run of free lines is handed out when it is
+ * at least NABU_MIN_RUN long (a shorter one is not worth a switch of runs). With 4 KB blocks the survivors, spread over the region,
+ * left no free block after a few collections on the petstore (67% freed, then 57, 50, ..., 7). */
+#define NABU_BLOCK 256
+#define NABU_MIN_RUN 512
+
+/* whether the address was handed out by the allocator and is not yet known to hold an object: inside [start, cursor) of a run */
+static int nabu_in_alloc_zone(const char *a) {
+    const nabu_run *rs = nabu_runs[nabu_run_gen];
+    size_t lo = 0, hi = nabu_run_count[nabu_run_gen];
+    while (lo < hi) {
+        const size_t mid = (lo + hi) / 2;
+        if (rs[mid].start > a) hi = mid; else lo = mid + 1;
+    }
+    if (lo == 0) return 0;
+    const nabu_run *r = &rs[lo - 1];
+    const char *cur = r->cursor < r->limit ? r->cursor : r->limit;
+    return a >= r->start && a < cur;
+}
+
+/* free space: two zero words (dead objects are zeroed), or in poison mode two words of the pattern that dead objects are filled with */
+#define NABU_POISON_WORD ((uintptr_t) 0xDDDDDDDDDDDDDDDDull)
+static inline int nabu_is_hole(const uintptr_t *w) {
+    return (w[0] == 0 && w[1] == 0) || (w[0] == NABU_POISON_WORD && w[1] == NABU_POISON_WORD);
+}
+
+/* the end of the hole that starts at off: zero pairs inside the space that was handed out (an allocation in flight) */
+static size_t nabu_dr_hole_end(size_t off, size_t used) {
+    size_t end = off + 16;
+    while (end < used && nabu_in_alloc_zone(nabu_nursery_base + end)) {
+        const uintptr_t *w = (const uintptr_t *) (nabu_nursery_base + end);
+        if (w[0] != 0 || w[1] != 0) break;
+        end += 16;
+    }
+    return end;
+}
+
+/* builds the start bitmap; with collect != 0 a hole in the handed out space becomes an "opaque" object, a bad header fails.
+ * Returns 0 on failure (collect only). */
+static int nabu_dr_walk(size_t used, int collect, unsigned long *objects, unsigned long *bad, unsigned long *bad_at, unsigned long *zero_gaps) {
+    size_t off = 0;
+    while (off < used) {
+        const uintptr_t *w = (const uintptr_t *) (nabu_nursery_base + off);
+        if (nabu_is_hole(w)) {
+            (*zero_gaps)++;
+            if (collect && w[0] == 0 && nabu_in_alloc_zone(nabu_nursery_base + off)) {
+                const size_t end = nabu_dr_hole_end(off, used), g = off >> 4;
+                nabu_dr_start[g >> 6] |= (uint64_t) 1 << (g & 63);
+                nabu_dr_opaque[g >> 6] |= (uint64_t) 1 << (g & 63);
+                (*objects)++;
+                off = end;
+                continue;
+            }
+            off += 16;
+            continue;
+        }
+        const nabu_gc_type_info *ti;
+        const size_t ext = nabu_dr_extent(w, used - off, &ti);
+        if (ext == 0) {
+            if ((*bad)++ == 0) *bad_at = off;
+            if (collect) return 0;
+            off += 16;   /* resynchronize */
+            continue;
+        }
+        const size_t g = off >> 4;
+        nabu_dr_start[g >> 6] |= (uint64_t) 1 << (g & 63);
+        (*objects)++;
+        off += ext;
+    }
+    return 1;
+}
+
+static void nabu_heapsort(uintptr_t *a, size_t n) {
+    if (n < 2) return;
+    for (size_t start = n / 2; start-- > 0;) {
+        size_t root = start;
+        for (;;) {
+            size_t child = 2 * root + 1;
+            if (child >= n) break;
+            if (child + 1 < n && a[child] < a[child + 1]) child++;
+            if (a[root] >= a[child]) break;
+            const uintptr_t t = a[root]; a[root] = a[child]; a[child] = t;
+            root = child;
+        }
+    }
+    for (size_t end = n - 1; end > 0; end--) {
+        const uintptr_t t = a[0]; a[0] = a[end]; a[end] = t;
+        size_t root = 0;
+        for (;;) {
+            size_t child = 2 * root + 1;
+            if (child >= end) break;
+            if (child + 1 < end && a[child] < a[child + 1]) child++;
+            if (a[root] >= a[child]) break;
+            const uintptr_t u = a[root]; a[root] = a[child]; a[child] = u;
+            root = child;
+        }
+    }
+}
+
 static void nabu_nursery_dryrun(unsigned long gc_no) {
-    if (nabu_nursery_span == 0 || nabu_nursery_cur <= nabu_nursery_base) return;
-    const char *top = nabu_nursery_cur < nabu_nursery_limit ? nabu_nursery_cur : nabu_nursery_limit;   /* a full region keeps counting up */
+    if (nabu_nursery_span == 0 || nabu_runs[0] == NULL) return;
+    /* without collections there is one run, the whole region, and its cursor is how far the allocator has come */
+    const char *cursor = nabu_runs[nabu_run_gen][0].cursor;
+    if (cursor <= nabu_nursery_base) return;
+    const char *top = cursor < nabu_nursery_limit ? cursor : nabu_nursery_limit;
     const size_t used = (size_t) (top - nabu_nursery_base);
     const size_t granules = (used >> 4) + 1, words64 = (granules >> 6) + 1;
     nabu_dr_start = (uint64_t *) calloc(words64, 8);
     nabu_dr_mark = (uint64_t *) calloc(words64, 8);
     nabu_dr_sp = 0;
     unsigned long objects = 0, bad = 0, bad_at = 0, zero_gaps = 0;
-    size_t off = 0;
-    while (off < used) {
-        const uintptr_t *w = (const uintptr_t *) (nabu_nursery_base + off);
-        if (w[0] == 0 && w[1] == 0) { off += 16; zero_gaps++; continue; }   /* a hole: an allocation in flight or padding */
-        const nabu_gc_type_info *ti;
-        const size_t ext = nabu_dr_extent(w, used - off, &ti);
-        if (ext == 0) {
-            if (bad++ == 0) bad_at = off;
-            off += 16;   /* resynchronize */
-            continue;
-        }
-        const size_t g = off >> 4;
-        nabu_dr_start[g >> 6] |= (uint64_t) 1 << (g & 63);
-        objects++;
-        off += ext;
-    }
+    nabu_dr_walk(used, 0, &objects, &bad, &bad_at, &zero_gaps);
     nabu_dr_live_objs = nabu_dr_live_bytes = 0;
     nabu_dr_pushed = 0;
     /* first the roots that are conservative (stacks, registers, data): what they point to cannot move, it is pinned; then the
@@ -1165,7 +1343,7 @@ static void nabu_nursery_dryrun(unsigned long gc_no) {
                 nabu_dr_push(r->lo);
             } else {
                 if (r->kind == 0) roots_stack_bytes += (unsigned long) (r->hi - r->lo); else roots_reg_words += (unsigned long) ((r->hi - r->lo) / sizeof(uintptr_t));
-                for (const uintptr_t *p = (const uintptr_t *) ((r->lo + 7) & ~(uintptr_t) 7); (const void *) (p + 1) <= (const void *) r->hi; p++) nabu_dr_push(*p);
+                nabu_dr_scan_range((const void *) r->lo, (const void *) r->hi);
             }
             const unsigned long hits = nabu_dr_live_objs_marked_count() - before;
             roots_hits += hits;
@@ -1181,32 +1359,10 @@ static void nabu_nursery_dryrun(unsigned long gc_no) {
 #endif
                 ;
         volatile char here;
-        if (own_stack) for (const uintptr_t *p = (const uintptr_t *) (((uintptr_t) &here + 7) & ~(uintptr_t) 7); (const void *) (p + 1) <= (const void *) __readgsqword(0x08); p++) nabu_dr_push(*p);
-        const char *base = (const char *) GetModuleHandle(NULL);
-        const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *) (base + ((const IMAGE_DOS_HEADER *) base)->e_lfanew);
-        const IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
-        for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
-            if (!(sec[i].Characteristics & IMAGE_SCN_MEM_WRITE)) continue;
-            const uintptr_t *lo = (const uintptr_t *) (base + sec[i].VirtualAddress);
-            for (const uintptr_t *p = lo; (const void *) (p + 1) <= (const void *) (base + sec[i].VirtualAddress + sec[i].Misc.VirtualSize); p++) nabu_dr_push(*p);
-        }
-    }
-#elif defined(__linux__)
-    {   /* initialized and zero-initialized data of the executable */
-        extern char __data_start[], _end[];
-        for (const uintptr_t *p = (const uintptr_t *) (((uintptr_t) __data_start + 7) & ~(uintptr_t) 7); (const void *) (p + 1) <= (const void *) _end; p++) nabu_dr_push(*p);
-    }
-#elif defined(__APPLE__)
-    {
-        extern const char _mh_execute_header;   /* the Mach-O header of the executable, typed as in nabu_prof_dump */
-        static const char *const sections[] = { "__data", "__bss", "__common" };
-        for (int i = 0; i < 3; i++) {
-            unsigned long size = 0;
-            const char *base = (const char *) getsectiondata((const struct mach_header_64 *) &_mh_execute_header, "__DATA", sections[i], &size);
-            if (base != NULL) for (const uintptr_t *p = (const uintptr_t *) (((uintptr_t) base + 7) & ~(uintptr_t) 7); (const void *) (p + 1) <= (const void *) (base + size); p++) nabu_dr_push(*p);
-        }
+        if (own_stack) nabu_dr_scan_range((const void *) &here, (const void *) __readgsqword(0x08));
     }
 #endif
+    nabu_dr_scan_image_data();
     /* what the conservative roots pin: the objects themselves, and the pages (4 KB, and 64 KB blocks) that they sit in, because a
      * collector that copies the rest and keeps the pinned objects where they are cannot give those pages back */
     unsigned long pinned_objs = 0, pinned_bytes = 0, pinned_pages4k = 0, pinned_blocks64k = 0;
@@ -1249,6 +1405,164 @@ static void nabu_nursery_dryrun(unsigned long gc_no) {
     nabu_dr_start = nabu_dr_mark = NULL;
 }
 
+/* ---- the collection ---- */
+
+#ifdef NABU_VENDORED_GC
+/* Called with nabu_nursery_mutex held. Stops the world, collects, starts the world; builds the runs of the next generation.
+ * Returns 1 when the allocator can go on (nabu_cur_run is the first run, or NULL when there is no free space), 0 when nothing
+ * was done (it failed before anything was freed; the caller stops using the nursery). */
+static int nabu_nursery_collect(void) {
+    const double started = nabu_gc_now_ms();
+    const size_t used = (size_t) (nabu_nursery_registered - nabu_nursery_base);
+    const size_t words64 = ((used >> 4) >> 6) + 2;
+    if (nabu_remset_overflow) {
+        fprintf(stderr, "[nabu/gc] nursery: the remembered set overflowed, no more collections\n");
+        return 0;
+    }
+    GC_stop_world_external();
+    int ok = 1;
+    unsigned long objects = 0, bad = 0, bad_at = 0, zero_gaps = 0;
+    memset(nabu_dr_start, 0, words64 * 8);
+    memset(nabu_dr_mark, 0, words64 * 8);
+    memset(nabu_dr_opaque, 0, words64 * 8);
+    nabu_dr_sp = 0;
+    nabu_dr_overflow = 0;
+    nabu_dr_pushed = 0;
+    nabu_dr_live_objs = nabu_dr_live_bytes = 0;
+    size_t remset_before = nabu_remset_count, remset_dropped = 0;
+    if (!nabu_dr_walk(used, 1, &objects, &bad, &bad_at, &zero_gaps)) {
+        ok = 0;
+        fprintf(stderr, "[nabu/gc] nursery: a header that cannot be read at +%lu, no collection\n", bad_at);
+    }
+    if (ok) {
+        /* roots that are conservative: the stacks and registers of every thread, the data of the executable, the stacks of fibers */
+        nabu_thread_root_count = 0;
+        GC_nabu_enumerate_stacks(nabu_thread_root_hook);
+        if (nabu_thread_root_count == 0 || nabu_thread_root_count >= NABU_THREAD_ROOT_MAX) ok = 0;   /* no threads found, or too many to be sure */
+        for (int i = 0; ok && i < nabu_thread_root_count; i++) {
+            const nabu_thread_root *r = &nabu_thread_roots[i];
+            if (r->kind == 2) { nabu_dr_push(r->lo); nabu_dr_scan_holder_of(r->lo); } else nabu_dr_scan_stack_range((const void *) r->lo, (const void *) r->hi);
+        }
+        nabu_dr_scan_image_data();
+        nabu_dr_scan_other_roots();
+        /* an allocation in flight: everything in it may be a reference */
+        for (size_t g = 0; g < (used >> 4); g++) {
+            if (!((nabu_dr_opaque[g >> 6] >> (g & 63)) & 1)) continue;
+            const size_t off = g << 4, end = nabu_dr_hole_end(off, used);
+            nabu_dr_mark[g >> 6] |= (uint64_t) 1 << (g & 63);
+            nabu_dr_scan_range(nabu_nursery_base + off, nabu_nursery_base + end);
+        }
+        /* the precise roots: slots of old objects that were given a pointer into the nursery. A slot in memory that is not in
+         * an object of the heap (the holder is gone) is dropped. */
+        for (size_t i = 0; i < nabu_remset_count; i++) {
+            if (GC_base((void *) nabu_remset[i]) == NULL) { nabu_remset[i] = 0; remset_dropped++; continue; }
+            nabu_dr_push(*(const uintptr_t *) nabu_remset[i]);
+        }
+        nabu_dr_trace();
+        if (nabu_dr_overflow) {
+            ok = 0;
+            fprintf(stderr, "[nabu/gc] nursery: the mark stack overflowed, no collection\n");
+        }
+    }
+    size_t freed = 0, live_bytes = 0, runs = 0;
+    if (ok) {
+        /* sweep: zero (or poison) the objects that were not reached, note the blocks that hold a live object */
+        const size_t blocks = used / NABU_BLOCK + 1;
+        memset(nabu_live_block, 0, blocks);
+        size_t off = 0;
+        while (off < used) {
+            const uintptr_t *w = (const uintptr_t *) (nabu_nursery_base + off);
+            const size_t g = off >> 4;
+            size_t ext;
+            int live;
+            if ((nabu_dr_opaque[g >> 6] >> (g & 63)) & 1) {
+                ext = nabu_dr_hole_end(off, used) - off;
+                live = 1;
+            } else if (nabu_is_hole(w)) {
+                off += 16;
+                continue;
+            } else {
+                const nabu_gc_type_info *ti;
+                ext = nabu_dr_extent(w, used - off, &ti);
+                live = (nabu_dr_mark[g >> 6] >> (g & 63)) & 1;
+            }
+            if (live) {
+                live_bytes += ext;
+                for (size_t b = off / NABU_BLOCK; b <= (off + ext - 1) / NABU_BLOCK; b++) nabu_live_block[b] = 1;
+            } else {
+                memset(nabu_nursery_base + off, nabu_poison_on ? 0xDD : 0, ext);
+            }
+            off += ext;
+        }
+        /* the free blocks become the runs of the next generation */
+        const int gen = 1 - nabu_run_gen;
+        nabu_run *rs = nabu_runs[gen];
+        size_t count = 0;
+        for (size_t b = 0; b < blocks;) {
+            if (nabu_live_block[b]) { b++; continue; }
+            size_t e = b;
+            while (e < blocks && !nabu_live_block[e]) e++;
+            char *lo = nabu_nursery_base + b * NABU_BLOCK, *hi = nabu_nursery_base + e * NABU_BLOCK;
+            if (hi > nabu_nursery_limit) hi = nabu_nursery_limit;
+            if (count < nabu_run_cap && (size_t) (hi - lo) >= NABU_MIN_RUN) {
+                rs[count].start = lo; rs[count].cursor = lo; rs[count].limit = hi; rs[count].next = NULL;
+                if (count > 0) rs[count - 1].next = &rs[count];
+                freed += (size_t) (hi - lo);
+                count++;
+            }
+            b = e;
+        }
+        runs = count;
+        nabu_run_count[gen] = count;
+        nabu_run_gen = gen;
+        nabu_cur_run = count > 0 ? &rs[0] : NULL;
+        /* the remembered set: only the slots that still point at a live object of the nursery, each once */
+        size_t kept = 0;
+        for (size_t i = 0; i < nabu_remset_count; i++) {
+            const uintptr_t slot = nabu_remset[i];
+            if (slot == 0) continue;
+            const uintptr_t o = nabu_dr_find(*(const uintptr_t *) slot);
+            if (o == 0) { remset_dropped++; continue; }
+            const size_t og = (o - nabu_nursery_lo) >> 4;
+            if (!((nabu_dr_mark[og >> 6] >> (og & 63)) & 1)) { remset_dropped++; continue; }
+            nabu_remset[kept++] = slot;
+        }
+        nabu_heapsort(nabu_remset, kept);
+        size_t unique = 0;
+        for (size_t i = 0; i < kept; i++) if (i == 0 || nabu_remset[i] != nabu_remset[i - 1]) nabu_remset[unique++] = nabu_remset[i];
+        remset_dropped += kept - unique;
+        nabu_remset_count = unique;
+        memset(nabu_remember_cache, 0, sizeof nabu_remember_cache);
+        nabu_collections++;
+        nabu_collected_bytes += freed;
+    }
+    GC_start_world_external();
+    if (nabu_collect_stats) {
+        char line[400];
+        const int n = snprintf(line, sizeof line, "[nursery] collection #%lu: %s, used %zu KB, %lu objects, live %zu KB, freed %zu KB in %zu runs (%.1f%%), remembered set %zu -> %zu, %.1f ms\n",
+                nabu_collections, ok ? "done" : "failed", used / 1024, objects, live_bytes / 1024, freed / 1024, runs, 100.0 * (double) freed / (double) (used ? used : 1),
+                remset_before, nabu_remset_count, nabu_gc_now_ms() - started);
+        nabu_census_write(line, n);
+    }
+    if (!ok) return 0;
+    if (freed < used / 20) {
+        fprintf(stderr, "[nabu/gc] nursery: a collection freed only %zu KB of %zu KB, no more collections\n", freed / 1024, used / 1024);
+        nabu_collect_disabled = 1;
+    }
+    return 1;
+}
+#endif
+
+/* zeroed memory that is not of the collector and not of the C heap (the world is stopped when it is used), committed when touched */
+static void *nabu_reserve_zeroed(size_t bytes) {
+#ifdef _WIN32
+    return VirtualAlloc(NULL, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    void *p = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    return p == MAP_FAILED ? NULL : p;
+#endif
+}
+
 static void nabu_nursery_init(void) {
     const char *mb = getenv("NABU_NURSERY_MB");
     size_t size = ((size_t) (mb != NULL && atol(mb) > 0 ? atol(mb) : 64)) << 20;
@@ -1272,6 +1586,44 @@ static void nabu_nursery_init(void) {
     if (nabu_remset == NULL) { fprintf(stderr, "[nabu/gc] remembered set could not be reserved\n"); abort(); }
     nabu_nursery_lo = (uint64_t) (uintptr_t) nabu_nursery_base;
     nabu_nursery_span = size;
+    nabu_collect_on = getenv("NABU_NURSERY_COLLECT") != NULL;
+    nabu_poison_on = getenv("NABU_NURSERY_POISON") != NULL;
+    nabu_collect_stats = getenv("NABU_NURSERY_STATS") != NULL;
+#ifndef NABU_VENDORED_GC
+    if (nabu_collect_on) {
+        fprintf(stderr, "[nabu/gc] NABU_NURSERY_COLLECT needs the vendored collector (-Dnabu.gc.vendored=true): the nursery does not collect\n");
+        nabu_collect_on = 0;
+    }
+#endif
+    nabu_run_cap = size / NABU_BLOCK / 2 + 2;
+    nabu_runs[0] = (nabu_run *) nabu_reserve_zeroed(nabu_run_cap * sizeof(nabu_run));
+    nabu_runs[1] = (nabu_run *) nabu_reserve_zeroed(nabu_run_cap * sizeof(nabu_run));
+    if (nabu_runs[0] == NULL || nabu_runs[1] == NULL) { fprintf(stderr, "[nabu/gc] the runs of the nursery could not be reserved\n"); abort(); }
+    nabu_runs[0][0].start = nabu_runs[0][0].cursor = nabu_nursery_base;
+    nabu_runs[0][0].limit = nabu_nursery_limit;
+    nabu_run_count[0] = 1;
+    nabu_run_gen = 0;
+    nabu_cur_run = &nabu_runs[0][0];
+    if (nabu_collect_on) {
+        const size_t words64 = ((size >> 4) >> 6) + 2;
+        nabu_dr_start = (uint64_t *) nabu_reserve_zeroed(words64 * 8);
+        nabu_dr_mark = (uint64_t *) nabu_reserve_zeroed(words64 * 8);
+        nabu_dr_opaque = (uint64_t *) nabu_reserve_zeroed(words64 * 8);
+        nabu_live_block = (uint8_t *) nabu_reserve_zeroed(size / NABU_BLOCK + 2);
+        nabu_dr_cap = (size_t) 1 << 22;
+        nabu_dr_stack = (uintptr_t *) nabu_reserve_zeroed(nabu_dr_cap * sizeof(uintptr_t));
+        nabu_dr_fixed = 1;
+        if (nabu_dr_start == NULL || nabu_dr_mark == NULL || nabu_dr_opaque == NULL || nabu_live_block == NULL || nabu_dr_stack == NULL) {
+            fprintf(stderr, "[nabu/gc] the buffers of the nursery collection could not be reserved: no collections\n");
+            nabu_collect_on = 0;
+        }
+#ifdef NABU_VENDORED_GC
+        else {
+            nabu_thread_roots_on = 1;
+            GC_set_push_thread_hook(nabu_thread_root_hook);
+        }
+#endif
+    }
     if (getenv("NABU_GC_ALLOC_STATS") != NULL) {
         atexit(nabu_nursery_report);
         fprintf(stderr, "[nabu/gc] nursery of %zu bytes reserved\n", size);
@@ -1292,6 +1644,28 @@ static void *nabu_nursery_slow(char *start, size_t n) {
     return start + n <= nabu_nursery_registered ? start : NULL;
 }
 
+/* The run that is handed out has no space for n bytes: the next run that has, or, when all are used, a collection that makes new
+ * runs (NABU_NURSERY_COLLECT=1), or none (the rest of the allocations go to the heap). */
+static nabu_run *nabu_nursery_next_run(nabu_run *exhausted, size_t n) {
+    pthread_mutex_lock(&nabu_nursery_mutex);
+    nabu_run *r = nabu_cur_run;
+    if (r != exhausted) { pthread_mutex_unlock(&nabu_nursery_mutex); return r; }   /* another thread moved on */
+    for (r = exhausted->next; r != NULL; r = r->next) {
+        if ((size_t) (r->limit - r->start) >= n) { nabu_cur_run = r; pthread_mutex_unlock(&nabu_nursery_mutex); return r; }
+    }
+#ifdef NABU_VENDORED_GC
+    if (nabu_collect_on && !nabu_collect_disabled) {
+        if (!nabu_nursery_collect()) nabu_collect_disabled = 1;
+        for (r = nabu_cur_run; r != NULL; r = r->next) {
+            if ((size_t) (r->limit - r->start) >= n) { nabu_cur_run = r; pthread_mutex_unlock(&nabu_nursery_mutex); return r; }
+        }
+    }
+#endif
+    nabu_cur_run = NULL;
+    pthread_mutex_unlock(&nabu_nursery_mutex);
+    return NULL;
+}
+
 void *nabu_nursery_alloc(size_t n) {
     if (nabu_nursery_base == NULL) {
         pthread_mutex_lock(&nabu_nursery_mutex);
@@ -1300,11 +1674,19 @@ void *nabu_nursery_alloc(size_t n) {
         pthread_mutex_unlock(&nabu_nursery_mutex);
     }
     n = (n + 15) & ~(size_t) 15;
-    char *start = __atomic_fetch_add(&nabu_nursery_cur, n, __ATOMIC_RELAXED);
-    if (start >= nabu_nursery_base && start + n <= nabu_nursery_limit) {
-        if (start + n <= nabu_nursery_registered) return start;
-        void *r = nabu_nursery_slow(start, n);
-        if (r != NULL) return r;
+    nabu_run *r = nabu_cur_run;
+    while (r != NULL) {
+        char *cur = __atomic_load_n(&r->cursor, __ATOMIC_RELAXED);
+        int got = 0;
+        while ((size_t) (r->limit - cur) >= n) {
+            if (__atomic_compare_exchange_n(&r->cursor, &cur, cur + n, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) { got = 1; break; }
+        }
+        if (got) {
+            if (cur + n > nabu_nursery_registered && nabu_nursery_slow(cur, n) == NULL) break;
+            if (nabu_poison_on) memset(cur, 0, n);   /* the space of a collection is poisoned until it is handed out again */
+            return cur;
+        }
+        r = nabu_nursery_next_run(r, n);
     }
     return GC_malloc(n);
 }
@@ -1610,6 +1992,11 @@ static pthread_mutex_t nabu_boehm_lock = PTHREAD_MUTEX_INITIALIZER;
 #endif
 
 static void nabu_boehm_scan_region(void *lo, void *hi) { GC_push_all_eager(lo, hi); }
+
+static void nabu_dr_scan_region(void *lo, void *hi) { nabu_dr_scan_stack_range(lo, hi); }
+static void nabu_dr_scan_other_roots(void) {
+    for (int i = 0; i < nabu_boehm_scanner_count; i++) nabu_boehm_scanners[i](nabu_dr_scan_region);
+}
 
 static void nabu_boehm_push_other_roots(void) {
     for (int i = 0; i < nabu_boehm_scanner_count; i++) nabu_boehm_scanners[i](nabu_boehm_scan_region);

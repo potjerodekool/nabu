@@ -65,6 +65,21 @@ class RuntimeObjectsTest {
     }
 
     @Test
+    void aChangeInTheSourcesOfTheVendoredCollectorIsAnotherEntry() throws Exception {
+        final String gcc = NativeToolchain.assumeGcc();
+        // gc_bdwgc.c includes the collector from bdwgc/: its text does not change when a file in there does
+        final Path wrapper = source("gc_bdwgc.c", "#include \"bdwgc/inner.c\"\n");
+        final Path inner = Files.createDirectories(temp.resolve("src/bdwgc")).resolve("inner.c");
+        Files.writeString(inner, "int inner(void) { return 1; }\n");
+        final List<Path> one = RuntimeObjects.get(List.of(wrapper), gcc, List.of("-g"), "x");
+
+        Files.writeString(inner, "int inner(void) { return 2; }\n");
+        final List<Path> changed = RuntimeObjects.get(List.of(wrapper), gcc, List.of("-g"), "x");
+
+        assertNotEquals(one, changed, "a patch of the collector has to give other objects");
+    }
+
+    @Test
     void anotherSourceFlagsOrTargetIsAnotherEntry() throws Exception {
         final String gcc = NativeToolchain.assumeGcc();
         final Path c = source("part.c", "int part(void) { return 1; }\n");

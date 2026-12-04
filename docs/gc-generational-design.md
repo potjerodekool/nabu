@@ -540,3 +540,64 @@ leave a forwarding pointer in the old copy), the update of the pointers (fields 
 remembered slots, array elements), keeping the pinned objects and their pages (the nursery becomes a list of free runs of pages
 instead of one bump region), the weak links of nursery objects (none today: classes that can get one are allocated old), poisoning
 the from-space in debug mode to find a missed pointer, and the interplay with the Boehm marking that follows.
+
+## Step 3b: a collecting nursery that does not move (2026-12-04)
+
+`NABU_NURSERY_COLLECT=1` (run time; the program is built with `-Dnabu.gc.nursery=true -Dnabu.gc.vendored=true`; off by default,
+`NABU_NURSERY_STATS=1` prints a line per collection, `NABU_NURSERY_POISON=1` fills what a collection frees with `0xDD` until the
+space is handed out again) makes the nursery collect itself. It does **not copy**. Reading the runtime for what moving would break
+gave: `System.identityHashCode` is the address (a moved object has another hash, `IdentityHashMap` and every `hashCode` of an
+object without its own break), the wait sets of monitors are keyed by address, the C structures of the runtime keep pointers,
+and a thread-local or register that was not found is a dangling pointer. Not moving keeps all of that valid, and a collector that
+only frees does not need the roots to be exact, it needs them to be complete.
+
+How it works (`nabu_nursery_collect` in `gc_boehm.c`): the slow path of the allocator, when every run of free space is used, takes
+the lock, stops the world with `GC_stop_world_external`, collects, starts the world. No collection of Boehm is needed.
+- **Walk:** the region object by object (type info or array header give the extent) into a start bitmap. Space that was handed out
+  and has no header yet (an allocation in flight: zero words inside `[start, cursor)` of a run) is an *opaque* object: live, and
+  scanned for pointers as a whole.
+- **Roots, all conservative (they only mark):** stacks and registers of all threads (`GC_nabu_enumerate_stacks`), the data of the
+  executable, the stacks of fibers (the runtime's root scanners). **Precise:** the remembered set (slots of old objects that were
+  given a pointer into the nursery), a slot whose holder is gone (`GC_base` is NULL) is dropped.
+- **A thread that is stopped between a store and its barrier** (or between taking an entry of the remembered set and filling it)
+  has the slot, or its holder, in a register or on its stack, and the stored object is referenced from nowhere else. So every
+  stack or register word that points into a heap object makes that object a holder to look at: what it holds that points into the
+  nursery is a root and its slot is remembered. Without this the collection loses objects with a probability of a percent or so.
+- **Sweep:** an object that was not reached is zeroed (poisoned); a line of 256 bytes with no live object is free; runs of at least
+  512 bytes of free lines are handed out by the bump allocator (a run has its own cursor, so a thread never gets space of another
+  run). With 4 KB blocks the survivors, spread over the region, left no free block after a few collections on the petstore.
+- **Remembered set:** compacted, sorted and deduplicated, only slots that still point at a live nursery object stay. The barrier has
+  a small cache of the last slot per hash, so a loop that stores into one field again and again does not fill it (1.5 million entries
+  between two collections of the petstore otherwise).
+
+Measured, Windows, the petstore built with `-Opt NONE`, nursery 64 MB, 30000 requests on keep-alive connections, with and without
+poison: 14-15 collections of 50-110 ms (about 1 million objects, 8-19 MB live, 30-80% freed), **0 failed collections, 0 wrong
+answers**, also for `POST /pet` followed by `GET /pet/{id}`. Speed is the same as the nursery without collections (the same
+within noise). The stress program with 4 threads: the same total as a JVM, 35-45 collections of 24 MB, 8 runs.
+
+**What it does not do: it does not save memory.** Working set of the petstore, same build options:
+
+| | working set | /pet/2, findByStatus, inventory (req/s) |
+|---|---|---|
+| Boehm only (vendored) | **315 MB** | 980, 780, 630 |
+| nursery, no collection | 513 MB | 935, 753, 603 |
+| nursery with collection (16-64 MB nursery) | 483-518 MB | 880-950, 750-760, 590-610 |
+
+The size of the nursery hardly matters. `NABU_GC_STATS=1` shows why: the Boehm heap is still 136 MB and still allocates 1.9 GB
+during the run (after 6000 requests), against 2.3 GB without the nursery. Most of the allocation never reaches the nursery: the C runtime (`jcl_lite.c`,
+`nabu_runtime.c`) allocates its strings, maps and lists with `GC_malloc` (blocks without a type), and the classes that can get a
+finalizer or a weak link, and the objects that the runtime initializes, are allocated old on purpose. So the nursery adds its own
+64 MB on top of a heap that is almost as busy as before. Copying survivors would not change this; what would is to get the C
+runtime's allocations into the nursery (they have no type information, so a collector could only scan them conservatively) or to
+make most of the objects of the program typed and young. That is a bigger question than the collector, and it is the next one to
+answer before more is built on this.
+
+Two defects found on the way, both fixed here:
+- `GC_nabu_enumerate_stacks` (step 3a, #46) was not free of side effects: `GC_push_all_stacks` marks the objects that registers
+  point to the moment it sees them, and the mark stack was put back, so the mark phase that followed took them for scanned. With
+  `NABU_NURSERY_VERIFY=1` the program lost objects and printed a wrong total in 19 of 30 runs. A test at the top of
+  `GC_mark_and_push_stack` (`GC_nabu_enumerating`) makes the enumeration mark nothing. Only that debug mode was affected;
+  `GcThreadRootsE2eIT` now checks the total of the program against a plain JVM.
+- The cache of the compiled runtime objects (`RuntimeObjects`) hashed `gc_bdwgc.c` and the headers next to it, not the files in
+  `runtime/bdwgc/` that it includes: a patch of the collector gave the objects of before the patch. The key now includes them
+  (`RuntimeObjectsTest`). Anyone who patched bdwgc between #44 and this change should clear `~/.nabu/cache/runtime`.

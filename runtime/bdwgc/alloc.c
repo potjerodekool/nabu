@@ -1121,16 +1121,19 @@ GC_INLINE int GC_compute_heap_usage_percent(void)
 /* held, but the world is otherwise running.                            */
 #ifdef THREADS
   /* NABU PATCH: see GC_nabu_enumerate_stacks() in gc.h.  The stacks are    */
-  /* pushed as usual (the hook sees every range), then the mark stack is    */
-  /* put back as it was.  Only for the callbacks of a collection, when the  */
-  /* world is stopped, before the mark phase.                               */
+  /* walked as usual (the hook sees every range), but nothing is marked     */
+  /* (GC_mark_and_push_stack returns at once, a register would otherwise    */
+  /* be marked and never scanned: the objects behind it were freed), and    */
+  /* the mark stack is put back as it was.  The world has to be stopped.    */
   GC_API void GC_CALL GC_nabu_enumerate_stacks(GC_push_thread_hook_proc fn)
   {
     mse *saved_top = GC_mark_stack_top;
     GC_push_thread_hook_proc saved_hook = GC_push_thread_hook;
 
     GC_push_thread_hook = fn;
+    GC_nabu_enumerating = TRUE;
     GC_push_all_stacks();
+    GC_nabu_enumerating = FALSE;
     GC_push_thread_hook = saved_hook;
     GC_mark_stack_top = saved_top;
   }

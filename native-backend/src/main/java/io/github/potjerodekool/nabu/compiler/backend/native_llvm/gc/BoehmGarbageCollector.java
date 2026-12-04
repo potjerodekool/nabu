@@ -60,10 +60,21 @@ public final class BoehmGarbageCollector implements GarbageCollector {
         return "gc_boehm.c";
     }
 
+    /**
+     * -Dnabu.gc.vendored=true: the collector is built from the sources in runtime/bdwgc/ (runtime/gc_bdwgc.c) and linked in
+     * as part of the runtime, instead of linking the libgc of the machine. Off by default.
+     */
+    public static boolean vendored() {
+        return Boolean.getBoolean("nabu.gc.vendored");
+    }
+
     @Override
     public List<String> compileFlags() {
         final List<String> flags = new ArrayList<>();
         flags.add("-DNABU_GC_BOEHM");
+        if (vendored()) {
+            flags.add("-DNABU_VENDORED_GC");
+        }
         Linker.homebrewPrefix().ifPresent(prefix -> flags.add("-I" + prefix + "/include"));
         return flags;
     }
@@ -71,6 +82,11 @@ public final class BoehmGarbageCollector implements GarbageCollector {
     @Override
     public List<String> linkFlags() {
         final List<String> flags = new ArrayList<>();
+        if (vendored()) {
+            // the collector is in the runtime objects
+            flags.add("-lpthread");
+            return flags;
+        }
         Linker.homebrewPrefix().ifPresent(prefix -> flags.add("-L" + prefix + "/lib"));
         final String staticLibrary = staticLibrary();
         if (staticLibrary == null) {

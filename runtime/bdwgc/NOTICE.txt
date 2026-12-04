@@ -1,0 +1,5 @@
+bdwgc 8.2.12 (https://github.com/ivmai/bdwgc/releases/tag/v8.2.12), the sources that the collector needs, unchanged.
+The license is licenses/Boehm-GC-8.2.12-license.txt. Built by the runtime when -Dnabu.gc.vendored=true (see runtime/gc_bdwgc.c).
+Any change to these files has to say so here, as the license asks.
+
+Changes: none.

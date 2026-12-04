@@ -121,6 +121,8 @@
                     <include>nabu_gc.h</include>
                     <include>gc_boehm.c</include>
                     <include>gc_none.c</include>
+                    <include>gc_bdwgc.c</include>
+                    <include>bdwgc/**</include>
                     <include>nabu_profile_rt.c</include>
                     <include>nabu_interpreter.c</include>
                     <include>nabu_interpreter.h</include>

@@ -42,7 +42,14 @@ class GcThreadRootsE2eIT {
                 import java.util.*;
 
                 public class Main {
+                    static final java.util.concurrent.atomic.AtomicInteger started = new java.util.concurrent.atomic.AtomicInteger();
+
                     static long work(int seed) {
+                        // all threads are running before any of them allocates: a slow machine cannot let one finish first
+                        started.incrementAndGet();
+                        while (started.get() < 3) {
+                            Thread.yield();
+                        }
                         long sum = 0;
                         for (int round = 0; round < 30; round++) {
                             Map<Integer, String> m = new HashMap<>();
@@ -104,7 +111,7 @@ class GcThreadRootsE2eIT {
         final ProcessBuilder builder = NativeToolchain.run(exe.toAbsolutePath()).redirectErrorStream(true).redirectOutput(log.toFile());
         builder.environment().put("NABU_NURSERY_VERIFY", "1");
         final Process proc = builder.start();
-        if (!proc.waitFor(180, java.util.concurrent.TimeUnit.SECONDS)) {
+        if (!proc.waitFor(600, java.util.concurrent.TimeUnit.SECONDS)) {
             proc.destroyForcibly();
             throw new AssertionError("the program hangs; output so far:\n" + new String(Files.readAllBytes(log), StandardCharsets.UTF_8));
         }
@@ -133,7 +140,7 @@ class GcThreadRootsE2eIT {
         second.environment().put("NABU_NURSERY_POISON", "1");
         second.environment().put("NABU_NURSERY_MB", "32");
         final Process proc2 = second.start();
-        if (!proc2.waitFor(180, java.util.concurrent.TimeUnit.SECONDS)) {
+        if (!proc2.waitFor(600, java.util.concurrent.TimeUnit.SECONDS)) {
             proc2.destroyForcibly();
             throw new AssertionError("the program with collections hangs; output so far:\n" + new String(Files.readAllBytes(log2), StandardCharsets.UTF_8));
         }

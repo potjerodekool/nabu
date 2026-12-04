@@ -172,6 +172,14 @@ public class ClassSymbol extends TypeSymbol implements TypeElement {
         this.qualifiedName = null;
     }
 
+    private int localIndex;
+
+    /** The number of a local class in its outer class ({@code Outer$1Local}). */
+    public void setLocalIndex(final int localIndex) {
+        this.localIndex = localIndex;
+        this.qualifiedName = null;
+    }
+
     private void resolveQualifiedName() {
         if (qualifiedName != null) {
             return;
@@ -187,9 +195,13 @@ public class ClassSymbol extends TypeSymbol implements TypeElement {
             // Ook een anonieme klasse krijgt de binaire vorm (Outer$1), zoals
             // javac: die naam belandt in descriptors en module-namen.
             final var separator = nestingKind == NestingKind.MEMBER
-                    || nestingKind == NestingKind.ANONYMOUS ? "$" : ".";
+                    || nestingKind == NestingKind.ANONYMOUS
+                    || nestingKind == NestingKind.LOCAL ? "$" : ".";
 
-            qualifiedName = enclosingName + separator + getSimpleName();
+            // A local class is Outer$1Local, like javac, so that it is in the package of the outer class
+            // and two local classes with the same name do not meet.
+            final var index = nestingKind == NestingKind.LOCAL && localIndex > 0 ? Integer.toString(localIndex) : "";
+            qualifiedName = enclosingName + separator + index + getSimpleName();
         } else {
             qualifiedName = getSimpleName();
         }

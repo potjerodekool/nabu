@@ -131,6 +131,19 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
     private final List<ClassDeclaration> pendingLocalClasses = new ArrayList<>();
 
     /**
+     * The local variables and parameters a local class (JLS 14.3) captures, by qualified name of the class. They
+     * become synthetic {@code val$x} fields, filled by every constructor from extra constructor parameters that
+     * come right after the receiver (the same way as for an anonymous class).
+     */
+    private final Map<String, List<Element>> localClassCaptures = new HashMap<>();
+
+    /** The local classes that are declared in a non-static context: they have an enclosing instance. */
+    private final Set<String> localClassesWithOuter = new HashSet<>();
+
+    /** The captured variables of the (anonymous or local) class that is emitted now. */
+    private List<Element> currentCaptures = List.of();
+
+    /**
      * De class-declaratie die nu via {@link #emitClassModule} als eigen
      * module wordt geëmitteerd. Een lokale klasse die als statement wordt
      * bezocht (dispath buiten een eigen module-emissie) wordt uitgesteld.
@@ -339,6 +352,9 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
             final var info = anonymousClasses.get(qualifiedNameOf(typeElement));
             return info != null && info.hasOuter();
         }
+        if (isLocalWithOuter(typeElement)) {
+            return true;
+        }
         if (typeElement == null
                 || typeElement.getNestingKind() != elementNestingMember
                 || typeElement.isStatic()
@@ -350,6 +366,13 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
         }
         final var outer = outerOf(typeElement);
         return outer != null;
+    }
+
+    private boolean isLocalWithOuter(final TypeElement typeElement) {
+        return typeElement != null
+                && typeElement.getNestingKind() == io.github.potjerodekool.nabu.lang.model.element.NestingKind.LOCAL
+                && localClassesWithOuter.contains(qualifiedNameOf(typeElement))
+                && outerOf(typeElement) != null;
     }
 
     /**
@@ -366,6 +389,9 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
         final var declaring = executableElement.getEnclosingElement();
         if (!(declaring instanceof TypeElement typeElement)) {
             return false;
+        }
+        if (isLocalWithOuter(typeElement)) {
+            return true;
         }
         if (typeElement.getNestingKind() != elementNestingMember
                 || typeElement.isStatic()
@@ -546,6 +572,12 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
                 && localTypeElement.getNestingKind()
                         == io.github.potjerodekool.nabu.lang.model.element.NestingKind.LOCAL
                 && classDeclaration != currentModuleClass) {
+            if (classDeclaration.getKind() == Kind.CLASS) {
+                if (scope.lookup("this").isPresent()) {
+                    localClassesWithOuter.add(qualifiedNameOf(localTypeElement));
+                }
+                localClassCaptures.put(qualifiedNameOf(localTypeElement), computeCaptures(classDeclaration));
+            }
             pendingLocalClasses.add(classDeclaration);
             return null;
         }
@@ -650,10 +682,11 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
                 acceptTree(variableDeclaratorTree, builder);
             }
         }
-        if (anonymous != null) {
+        if (anonymous != null || !localCapturesOf(currentTypeElement).isEmpty()) {
             // Gevangen lokale variabelen als synthetische velden, ná de
             // gedeclareerde velden (computeFieldIndex telt alleen die laatste).
-            for (final Element captured : anonymous.captures()) {
+            for (final Element captured : anonymous != null
+                    ? anonymous.captures() : localCapturesOf(currentTypeElement)) {
                 module.emitField(IRField.field(
                         Flags.PRIVATE | Flags.FINAL | Flags.SYNTHETIC,
                         capturedFieldName(captured),
@@ -704,9 +737,15 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
             final ClassDeclaration local = pendingLocalClasses.removeFirst();
             final String previousClassName = currentClassName;
             final TypeElement previousTypeElement = currentTypeElement;
-            emitClassModule(local);
-            currentClassName = previousClassName;
-            currentTypeElement = previousTypeElement;
+            final var previousCaptures = currentCaptures;
+            currentCaptures = localCapturesOf((TypeElement) local.getClassSymbol());
+            try {
+                emitClassModule(local);
+            } finally {
+                currentCaptures = previousCaptures;
+                currentClassName = previousClassName;
+                currentTypeElement = previousTypeElement;
+            }
         }
     }
 
@@ -738,6 +777,14 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
     // Anonieme klassen (JLS §15.9.5)
     // -------------------------------------------------------
 
+    /** The variables a local class captures, empty for other classes. */
+    private List<Element> localCapturesOf(final TypeElement typeElement) {
+        if (typeElement == null) {
+            return List.of();
+        }
+        return localClassCaptures.getOrDefault(qualifiedNameOf(typeElement), List.of());
+    }
+
     private static String capturedFieldName(final Element captured) {
         return "val$" + captured.getSimpleName();
     }
@@ -750,9 +797,12 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
             final String previousClassName = currentClassName;
             final TypeElement previousTypeElement = currentTypeElement;
             currentAnonymous = info;
+            final var previousCaptures = currentCaptures;
+            currentCaptures = info.captures();
             try {
                 emitClassModule(info.declaration());
             } finally {
+                currentCaptures = previousCaptures;
                 currentAnonymous = previous;
                 currentClassName = previousClassName;
                 currentTypeElement = previousTypeElement;
@@ -1012,6 +1062,22 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
         return obj;
     }
 
+    /**
+     * The value of a captured variable to pass to a constructor of a local class: inside a constructor of a local
+     * class the constructor parameter, otherwise the variable itself.
+     */
+    private IRValue captureValue(final Element captured) {
+        final var param = scope.lookup("cap$" + captured.getSimpleName());
+        if (param.isPresent()) {
+            final IRValue ptr = param.get();
+            if (ptr.type() instanceof IRType.Ptr ptrType && ptrType.jvmDescriptor() == null) {
+                return builder.emitLoad(ptr);
+            }
+            return ptr;
+        }
+        return readVariable(captured);
+    }
+
     /** De huidige waarde van een lokale variabele/parameter (of haar gevangen kopie). */
     private IRValue readVariable(final Element symbol) {
         final var local = scope.lookup(symbol.getSimpleName());
@@ -1028,7 +1094,7 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
 
     /** De waarde van een gevangen variabele binnen de body van de huidige anonieme klasse, of null. */
     private IRValue loadCapturedVariable(final Element symbol) {
-        if (currentAnonymous == null || !currentAnonymous.captures().contains(symbol)) {
+        if (!currentCaptures.contains(symbol)) {
             return null;
         }
         final IRValue thisVal = scope.lookup("this").orElse(null);
@@ -1287,6 +1353,19 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
             outerCtorParam = null;
         }
 
+        // A constructor of a local class takes the captured variables after the receiver (and the outer instance).
+        final List<IRValue> captureCtorParams = new ArrayList<>();
+        if (methodSymbol.getKind() == ElementKind.CONSTRUCTOR
+                && methodSymbol.getEnclosingElement() instanceof TypeElement ctorClass) {
+            int insertAt = outerCtorParam != null ? 2 : 1;
+            for (final Element captured : localCapturesOf(ctorClass)) {
+                final IRValue capParam = new IRValue.Temp("%cap$" + captured.getSimpleName(),
+                        TypeMirrorToIRType.map(captured.asType()));
+                params.add(insertAt++, capParam);
+                captureCtorParams.add(capParam);
+            }
+        }
+
         // Functienaam: klasse + methode (JVM-stijl intern)
         String fnName = currentClassName + "_" + function.getSimpleName();
         if (methodSymbol.getKind() == ElementKind.CONSTRUCTOR) {
@@ -1379,6 +1458,19 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
                 if (thisTemp != null) {
                     final var fieldNamed = syntheticOuterFieldNamed();
                     builder.emitStore(new IRValue.Values(thisTemp, fieldNamed), outerCtorParam);
+                }
+            }
+
+            if (!captureCtorParams.isEmpty() && builder.currentFunction() != null) {
+                final var thisTemp = builder.currentFunction().params.getFirst();
+                final var captures = localCapturesOf((TypeElement) methodSymbol.getEnclosingElement());
+                for (int i = 0; i < captures.size(); i++) {
+                    final Element captured = captures.get(i);
+                    builder.emitStore(new IRValue.Values(thisTemp, new IRValue.Named(
+                            capturedFieldName(captured),
+                            TypeMirrorToIRType.map(captured.asType()),
+                            thisTemp.type(),
+                            false)), captureCtorParams.get(i));
                 }
             }
 
@@ -3152,6 +3244,20 @@ if (argVal == null) continue;
             paramTypes.add(0, outerType);
         }
 
+        // this(...) or super(...) of a constructor of a local class: pass the captured variables on.
+        if (callKind == CallKind.SPECIAL
+                && invocation.getMethodType().getMethodSymbol() != null
+                && invocation.getMethodType().getMethodSymbol().getKind() == ElementKind.CONSTRUCTOR
+                && owner instanceof TypeElement calleeLocal
+                && !localCapturesOf(calleeLocal).isEmpty()) {
+            final var captures = localCapturesOf(calleeLocal);
+            paramTypes = new ArrayList<>(paramTypes);
+            for (int i = 0; i < captures.size(); i++) {
+                args.add(Math.min(1, args.size()) + i, captureValue(captures.get(i)));
+                paramTypes.add(i, TypeMirrorToIRType.map(captures.get(i).asType()));
+            }
+        }
+
         // Lower-Boxer-fix: een resolution-level `.doubleValue()`/etc.-unbox
         // op een receiver-tree die (na phi/minerale promotie) een
         // PRIMITIEF IR-type wijst is geen wrapper-unbox maar een
@@ -3467,6 +3573,14 @@ if (argVal != null) args.add(argVal);
                     : new IRValue.ConstNull(outerType));
         }
 
+        // A local class takes the variables it captures right after the enclosing instance.
+        final boolean outerPrefix = targetClassElement != null && needsOuterInstance(targetClassElement);
+        final var localCaptures = localCapturesOf(targetClassElement);
+        for (int i = 0; i < localCaptures.size(); i++) {
+            args.add((outerPrefix ? 1 : 0) + i, captureValue(localCaptures.get(i)));
+        }
+        final int prefixCount = (outerPrefix ? 1 : 0) + localCaptures.size();
+
         final var paramTypes = args.stream()
                 .map(IRValue::type)
                 .toList();
@@ -3477,25 +3591,23 @@ if (argVal != null) args.add(argVal);
         // niet (NoSuchMethodError op run-time). De DECLARATIE bevat de
         // synthetic outer-parameters niet, dus de match lopen met de
         // arguments zonder die outer-slot.
-        final boolean outerPrepended = targetClassElement != null
-                && needsOuterInstance(targetClassElement);
-        final var argMirrors = newClass.getArguments().size() == (outerPrepended ? args.size() - 1 : args.size())
+        final var argMirrors = newClass.getArguments().size() == args.size() - prefixCount
                 ? newClass.getArguments().stream().map(IrGeneratingVisitor::argumentType).toList()
                 : null;
         List<IRType> declaredParamTypes = resolveDeclaredCtorParamTypes(
                 classMirror,
-                outerPrepended ? args.size() - 1 : args.size(),
-                outerPrepended ? paramTypes.subList(1, paramTypes.size()) : paramTypes,
+                args.size() - prefixCount,
+                paramTypes.subList(prefixCount, paramTypes.size()),
                 argMirrors);
         if (declaredParamTypes == null) {
             declaredParamTypes = varArgsConstructorParamTypes(classMirror, newClass.getArguments().size());
         }
-        declaredParamTypes = packConstructorVarArgs(newClass, args, declaredParamTypes, outerPrepended ? 1 : 0);
+        declaredParamTypes = packConstructorVarArgs(newClass, args, declaredParamTypes, prefixCount);
         final IRType[] effectiveParamTypes;
         if (declaredParamTypes != null) {
-            if (outerPrepended) {
+            if (prefixCount > 0) {
                 final var merged = new ArrayList<IRType>();
-                merged.add(paramTypes.getFirst());
+                merged.addAll(paramTypes.subList(0, prefixCount));
                 merged.addAll(declaredParamTypes);
                 effectiveParamTypes = merged.toArray(IRType[]::new);
             } else {
@@ -3507,7 +3619,7 @@ if (argVal != null) args.add(argVal);
             // unboxen). `new Random(42)` verbindt een int-constante met
             // Random(long); zonder verbreding verifieert de JVM het INIT
             // niet ("expected J, but found I").
-            final int offset = outerPrepended ? 1 : 0;
+            final int offset = prefixCount;
             for (int i = 0; i < declaredParamTypes.size(); i++) {
                 final IRValue argValue = args.get(offset + i);
                 final var argumentTrees = newClass.getArguments();

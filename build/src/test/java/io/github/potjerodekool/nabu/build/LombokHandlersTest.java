@@ -753,12 +753,18 @@ class LombokHandlersTest {
 
     @Test
     void builderAccessLevelIsApplied() throws Exception {
-        // PACKAGE is not tested: Nabu gives a member without a modifier the access public
         java("Hidden", "@Builder(access = AccessLevel.PRIVATE) public class Hidden { int a; }");
+        java("Shy", "@Builder(access = AccessLevel.PACKAGE) public class Shy { int a; void plain() { } }");
         try (URLClassLoader loader = build()) {
             final Class<?> hidden = loader.loadClass("app.Hidden");
             assertTrue(java.lang.reflect.Modifier.isPrivate(hidden.getDeclaredMethod("builder").getModifiers()));
             assertTrue(java.lang.reflect.Modifier.isPrivate(loader.loadClass("app.Hidden$HiddenBuilder").getModifiers()));
+            // a method without a modifier of a Java class is package-private
+            final Class<?> shy = loader.loadClass("app.Shy");
+            final int open = java.lang.reflect.Modifier.PUBLIC | java.lang.reflect.Modifier.PRIVATE | java.lang.reflect.Modifier.PROTECTED;
+            assertEquals(0, shy.getDeclaredMethod("plain").getModifiers() & open);
+            assertEquals(0, shy.getDeclaredMethod("builder").getModifiers() & open);
+            assertEquals(0, loader.loadClass("app.Shy$ShyBuilder").getModifiers() & java.lang.reflect.Modifier.PUBLIC);
         }
     }
 

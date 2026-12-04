@@ -51,8 +51,9 @@ class LombokHandlersTest {
         Files.writeString(source.resolve("SneakyThrows.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface SneakyThrows { Class<? extends Throwable>[] value() default {}; }");
         final Path experimental = Files.createDirectories(dir.resolve("lombok-src/lombok/experimental"));
         Files.writeString(experimental.resolve("Accessors.java"), "package lombok.experimental; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Accessors { boolean fluent() default false; boolean chain() default false; String[] prefix() default {}; }");
-        Files.writeString(source.resolve("Builder.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Builder { String builderClassName() default \"\"; String builderMethodName() default \"builder\"; String buildMethodName() default \"build\"; String setterPrefix() default \"\"; boolean toBuilder() default false; @interface Default {} }");
-        Files.writeString(source.resolve("SuperBuilder.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface SuperBuilder { }");
+        Files.writeString(source.resolve("Builder.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Builder { AccessLevel access() default AccessLevel.PUBLIC; String builderClassName() default \"\"; String builderMethodName() default \"builder\"; String buildMethodName() default \"build\"; String setterPrefix() default \"\"; boolean toBuilder() default false; @interface Default {} }");
+        Files.writeString(source.resolve("SuperBuilder.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface SuperBuilder { boolean toBuilder() default false; }");
+        Files.writeString(source.resolve("FieldNameConstants.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface FieldNameConstants { boolean asEnum() default false; String innerTypeName() default \"\"; boolean onlyExplicitlyIncluded() default false; @interface Include {} @interface Exclude {} }");
         Files.writeString(source.resolve("Singular.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Singular { String value() default \"\"; }");
         Files.writeString(source.resolve("ToString.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface ToString { String[] exclude() default {}; String[] of() default {}; boolean callSuper() default false; boolean includeFieldNames() default true; boolean onlyExplicitlyIncluded() default false; @interface Exclude {} @interface Include {} }");
         Files.writeString(source.resolve("EqualsAndHashCode.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface EqualsAndHashCode { String[] exclude() default {}; String[] of() default {}; boolean callSuper() default false; boolean onlyExplicitlyIncluded() default false; @interface Exclude {} @interface Include {} }");
@@ -627,6 +628,46 @@ class LombokHandlersTest {
     }
 
     @Test
+    void lombokVarIsALocalVariable() throws Exception {
+        java("Vary", "public class Vary { public static int f() { var x = 1; x += 2; return x; } }");
+        try (URLClassLoader loader = build()) {
+            assertEquals(3, loader.loadClass("app.Vary").getMethod("f").invoke(null));
+        }
+    }
+
+    @Test
+    void fieldNameConstantsAsClassAndAsEnum() throws Exception {
+        java("Cols", "@FieldNameConstants public class Cols { String first; int second; static int skip; @FieldNameConstants.Exclude String hidden; }");
+        java("Kinds", "@FieldNameConstants(asEnum = true, innerTypeName = \"K\") public class Kinds { String one; int two; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> fields = loader.loadClass("app.Cols$Fields");
+            assertEquals("first", fields.getField("first").get(null));
+            assertEquals("second", fields.getField("second").get(null));
+            assertThrows(NoSuchFieldException.class, () -> fields.getField("hidden"));
+            assertThrows(NoSuchFieldException.class, () -> fields.getField("skip"));
+            final Class<?> kinds = loader.loadClass("app.Kinds$K");
+            assertEquals(2, kinds.getEnumConstants().length);
+        }
+    }
+
+    @Test
+    void lombokConfigOnlyExplicitlyIncludedAndBuilderClassName() throws Exception {
+        Files.writeString(ws.resolve("lombok.config"), String.join(System.lineSeparator(),
+                "lombok.toString.onlyExplicitlyIncluded = true",
+                "lombok.builder.className = Make*"));
+        java("Cat", "@ToString @Builder public class Cat { @ToString.Include String name; String secret; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> cat = loader.loadClass("app.Cat");
+            final Class<?> make = loader.loadClass("app.Cat$MakeCat");
+            Object b = cat.getMethod("builder").invoke(null);
+            b = make.getMethod("name", String.class).invoke(b, "Tom");
+            b = make.getMethod("secret", String.class).invoke(b, "x");
+            final String text = make.getMethod("build").invoke(b).toString();
+            assertTrue(text.contains("Tom") && !text.contains("x)") && !text.contains("secret"), text);
+        }
+    }
+
+    @Test
     void onMethodOnConstructorAndOnParam() throws Exception {
         java("Lynx", "@AllArgsConstructor(onConstructor_ = @Deprecated) public class Lynx { @Getter(onMethod_ = {@Deprecated}) @Setter(onParam_ = @Deprecated) private String name; }");
         try (URLClassLoader loader = build()) {
@@ -669,6 +710,55 @@ class LombokHandlersTest {
             assertEquals(5, named.getMethod("length").invoke(n));
             assertEquals('e', named.getMethod("charAt", int.class).invoke(n, 1));
             assertThrows(NoSuchMethodException.class, () -> named.getMethod("trim"), "types limits the methods");
+        }
+    }
+
+    @Test
+    void superBuilderToBuilderCopiesTheValuesOfTheClassAndItsSuperclass() throws Exception {
+        java("Animal", "@SuperBuilder(toBuilder = true) @Getter public class Animal { private final String name; @Singular private final java.util.List<String> tags; }");
+        java("Dog", "@SuperBuilder(toBuilder = true) @Getter public class Dog extends Animal { private final int age; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> dog = loader.loadClass("app.Dog");
+            Object b = dog.getMethod("builder").invoke(null);
+            b = loader.loadClass("app.Dog$DogBuilder").getMethod("age", int.class).invoke(b, 4);
+            b = loader.loadClass("app.Animal$AnimalBuilder").getMethod("name", String.class).invoke(b, "Rex");
+            b = loader.loadClass("app.Animal$AnimalBuilder").getMethod("tag", String.class).invoke(b, "good");
+            final Object first = loader.loadClass("app.Dog$DogBuilder").getMethod("build").invoke(b);
+            final Object builder = dog.getMethod("toBuilder").invoke(first);
+            b = loader.loadClass("app.Animal$AnimalBuilder").getMethod("name", String.class).invoke(builder, "Max");
+            final Object second = loader.loadClass("app.Dog$DogBuilder").getMethod("build").invoke(b);
+            assertEquals("Max", loader.loadClass("app.Animal").getMethod("getName").invoke(second));
+            assertEquals(4, dog.getMethod("getAge").invoke(second));
+            assertEquals(java.util.List.of("good"), loader.loadClass("app.Animal").getMethod("getTags").invoke(second));
+            assertEquals("Rex", loader.loadClass("app.Animal").getMethod("getName").invoke(first));
+        }
+    }
+
+    @Test
+    void builderOnARecordUsesTheComponents() throws Exception {
+        java("Point", "@Builder(toBuilder = true) public record Point(int x, String label, @Singular java.util.List<String> notes) { }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> point = loader.loadClass("app.Point");
+            final Class<?> builderClass = loader.loadClass("app.Point$PointBuilder");
+            Object b = point.getMethod("builder").invoke(null);
+            b = builderClass.getMethod("x", int.class).invoke(b, 3);
+            b = builderClass.getMethod("label", String.class).invoke(b, "p");
+            b = builderClass.getMethod("note", String.class).invoke(b, "n1");
+            final Object built = builderClass.getMethod("build").invoke(b);
+            assertEquals(3, point.getMethod("x").invoke(built));
+            assertEquals("p", point.getMethod("label").invoke(built));
+            assertEquals(java.util.List.of("n1"), point.getMethod("notes").invoke(built));
+        }
+    }
+
+    @Test
+    void builderAccessLevelIsApplied() throws Exception {
+        // PACKAGE is not tested: Nabu gives a member without a modifier the access public
+        java("Hidden", "@Builder(access = AccessLevel.PRIVATE) public class Hidden { int a; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> hidden = loader.loadClass("app.Hidden");
+            assertTrue(java.lang.reflect.Modifier.isPrivate(hidden.getDeclaredMethod("builder").getModifiers()));
+            assertTrue(java.lang.reflect.Modifier.isPrivate(loader.loadClass("app.Hidden$HiddenBuilder").getModifiers()));
         }
     }
 

@@ -33,7 +33,7 @@ public class JavaLanguageSupport implements LanguageSupport {
             final var cu = (CompilationUnit) compilationUnitContext.accept(visitor);
             // @Builder adds a nested class: that has to be there before the classes are entered
             io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.LombokTrees.apply(cu, compilerContext, fileObject.getFileName());
-            io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.LombokBuilder.apply(cu);
+            io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.LombokBuilder.apply(cu, fileObject.getFileName());
             return cu;
         } catch (final IOException e) {
             throw new RuntimeException(e);

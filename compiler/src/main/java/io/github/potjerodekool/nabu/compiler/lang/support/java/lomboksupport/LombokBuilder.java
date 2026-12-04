@@ -41,7 +41,7 @@ import java.util.stream.Collectors;
  * Supported: {@code builderClassName}, {@code builderMethodName}, {@code buildMethodName}, {@code setterPrefix},
  * {@code toBuilder}, {@code @Builder.Default} and {@code @Singular} on a {@code List}, {@code Set}, {@code Collection}
  * or {@code Map} (the singular name is the {@code @Singular("name")}, or the plural without its {@code s}/{@code ies}).
- * Not supported: the {@code access} option and {@code @Builder} on a record.
+ * Also {@code access} and a record (its components are the fields).
  */
 public final class LombokBuilder {
 
@@ -56,7 +56,19 @@ public final class LombokBuilder {
                         String singularKind, String singularName, List<String> typeArguments) {
     }
 
-    public static void apply(final CompilationUnit unit) {
+    /** The lombok.config of the file that is being handled (the builders are made while parsing, on one thread per file). */
+    private static final ThreadLocal<LombokConfig> CONFIG = ThreadLocal.withInitial(() -> LombokConfig.EMPTY);
+
+    public static void apply(final CompilationUnit unit, final String fileName) {
+        CONFIG.set(fileName != null ? LombokConfig.forFile(fileName) : LombokConfig.EMPTY);
+        try {
+            apply(unit);
+        } finally {
+            CONFIG.remove();
+        }
+    }
+
+    private static void apply(final CompilationUnit unit) {
         final var lombokImported = unit.getImportItems().stream()
                 .anyMatch(item -> item.getQualified() != null && item.getQualified().toString().startsWith("lombok."));
         for (final var declaration : unit.getClasses()) {
@@ -71,13 +83,21 @@ public final class LombokBuilder {
                 visit(nested, lombokImported);
             }
         }
-        if (!(declaration instanceof CClassDeclaration target) || declaration.getKind() != Kind.CLASS) {
+        if (!(declaration instanceof CClassDeclaration target)
+                || (declaration.getKind() != Kind.CLASS && declaration.getKind() != Kind.RECORD)) {
             return;
         }
 
         final var onClass = LombokTrees.annotation(declaration.getModifiers().getAnnotations(), "Builder", lombokImported);
         if (onClass != null) {
-            addClassBuilder(target, onClass, lombokImported);
+            if (declaration.getKind() == Kind.RECORD) {
+                addRecordBuilder(target, onClass, lombokImported);
+            } else {
+                addClassBuilder(target, onClass, lombokImported);
+            }
+        }
+        if (declaration.getKind() == Kind.RECORD) {
+            return;
         }
         final var superBuilder = LombokTrees.annotation(declaration.getModifiers().getAnnotations(), "SuperBuilder", lombokImported);
         if (superBuilder != null) {
@@ -193,6 +213,28 @@ public final class LombokBuilder {
                 fields, "true".equals(option(annotation, "toBuilder")), constructor.toString(), true);
     }
 
+    /** {@code @Builder} on a record: the components are the fields of the builder. */
+    private static void addRecordBuilder(final CClassDeclaration target,
+                                         final AnnotationTree annotation,
+                                         final boolean lombokImported) {
+        final var canonical = TreeFilter.constructorsIn(target.getEnclosedElements()).stream()
+                .filter(constructor -> constructor.hasFlag(Flags.COMPACT_RECORD_CONSTRUCTOR))
+                .findFirst();
+        if (canonical.isEmpty()) {
+            return;
+        }
+        final var name = target.getSimpleName();
+        final var items = canonical.get().getParameters().stream()
+                .map(parameter -> item(parameter.getName().getName(), parameter.getVariableType(),
+                        parameter.getAnnotations(), null, lombokImported))
+                .toList();
+        final var parameters = target.getTypeParameters();
+        emit(target, annotation, name, name + typeParameters(parameters, false), name + "Builder",
+                typeParameters(parameters, true), typeParameters(parameters, false),
+                "new " + name + typeArgumentsOrDiamond(parameters) + "(",
+                items, "true".equals(option(annotation, "toBuilder")), "", true);
+    }
+
     private static String typeArgumentsOrDiamond(final List<TypeParameterTree> parameters) {
         return parameters.isEmpty() ? "" : "<>";
     }
@@ -250,10 +292,16 @@ public final class LombokBuilder {
                              final String constructorSource,
                              final boolean classLevel) {
         final var configuredName = option(annotation, "builderClassName");
-        final var builderName = configuredName != null ? configuredName : defaultBuilderName;
+        // lombok.builder.className: a pattern in which * is the name of the built type
+        final var pattern = CONFIG.get().get("lombok.builder.className");
+        final var builderName = configuredName != null ? configuredName
+                : pattern != null && pattern.contains("*") && defaultBuilderName.endsWith("Builder")
+                ? pattern.replace("*", defaultBuilderName.substring(0, defaultBuilderName.length() - "Builder".length()))
+                : defaultBuilderName;
         final var builderMethod = optionOr(annotation, "builderMethodName", "builder");
         final var buildMethod = optionOr(annotation, "buildMethodName", "build");
         final var setterPrefix = optionOr(annotation, "setterPrefix", "");
+        final var access = accessModifier(option(annotation, "access"));
 
         final var alreadyThere = TreeFilter.classesIn(target.getEnclosedElements()).stream()
                 .anyMatch(nested -> builderName.equals(nested.getSimpleName()));
@@ -265,13 +313,13 @@ public final class LombokBuilder {
         final var self = builderName + generic;
         final var host = new StringBuilder();
         if (!builderMethod.isEmpty()) {
-            host.append("public static ").append(declaredParameters.isEmpty() ? "" : declaredParameters + " ")
+            host.append(access).append("static ").append(declaredParameters.isEmpty() ? "" : declaredParameters + " ")
                     .append(self).append(' ').append(builderMethod).append("() { return new ").append(builderName)
                     .append(generic.isEmpty() ? "" : "<>").append("(); }\n");
         }
         host.append(constructorSource);
         if (toBuilder) {
-            host.append("public ").append(self).append(" toBuilder() { return new ").append(builderName)
+            host.append(access).append(self).append(" toBuilder() { return new ").append(builderName)
                     .append(generic.isEmpty() ? "" : "<>").append("()");
             for (final var item : items) {
                 host.append('.').append(setterName(setterPrefix, item.singularKind() != null ? item.name() : item.name()))
@@ -287,7 +335,7 @@ public final class LombokBuilder {
         }
 
         final var source = new StringBuilder();
-        source.append("public static class ").append(builderName).append(declaredParameters).append(" {\n");
+        source.append(access).append("static class ").append(builderName).append(declaredParameters).append(" {\n");
         for (final var item : items) {
             if (item.singularKind() == null) {
                 source.append("private ").append(item.type()).append(' ').append(item.name()).append(";\n");
@@ -357,7 +405,8 @@ public final class LombokBuilder {
      * {@code @SuperBuilder}: builders that can be extended. The class gets a constructor that takes its builder, a
      * {@code builder()} method and the abstract {@code NameBuilder<C, B>} (with the fields of the class), and the
      * private {@code NameBuilderImpl} that makes the object. The superclass has to have a {@code @SuperBuilder} too;
-     * its builder is the class that the new builder extends. {@code toBuilder} is not supported.
+     * its builder is the class that the new builder extends. {@code toBuilder = true} adds {@code toBuilder()} and
+     * {@code $fillValuesFrom}; the superclass needs {@code toBuilder = true} too.
      */
     private static void addSuperBuilder(final CClassDeclaration target,
                                         final AnnotationTree annotation,
@@ -396,6 +445,11 @@ public final class LombokBuilder {
         }
         host.append("}\n");
         host.append("public static ").append(builderName).append("<?, ?> builder() { return new ").append(implName).append("(); }\n");
+        final boolean toBuilder = "true".equals(option(annotation, "toBuilder"));
+        if (toBuilder) {
+            host.append("public ").append(builderName).append("<?, ?> toBuilder() { return new ").append(implName)
+                    .append("().$fillValuesFrom").append(name).append("(this); }\n");
+        }
         for (final var item : items) {
             if (item.hasDefault()) {
                 host.append("private static ").append(item.type()).append(" $default$").append(item.name()).append("() { return null; }\n");
@@ -420,6 +474,20 @@ public final class LombokBuilder {
         }
         for (final var item : items) {
             addSetters(source, item, "B", "", "self()");
+        }
+        if (toBuilder) {
+            // every class has its own name: a method with the same name in the subclass would be an overload that
+            // the `super.` call of the subclass could run into
+            source.append("protected B $fillValuesFrom").append(name).append("(C instance) {\n");
+            if (parentBuilder != null) {
+                final var parent = text(target.getExtending()).replaceAll("<.*", "");
+                source.append("super.$fillValuesFrom").append(parent.substring(parent.lastIndexOf('.') + 1)).append("(instance);\n");
+            }
+            source.append(name).append(" source = (").append(name).append(") instance;\n");
+            for (final var item : items) {
+                fillFrom(source, item);
+            }
+            source.append("return self();\n}\n");
         }
         source.append("protected abstract B self();\npublic abstract C build();\n}\n");
         source.append("private static final class ").append(implName).append(" extends ").append(builderName).append("<").append(name)
@@ -446,6 +514,42 @@ public final class LombokBuilder {
                         .forEach(field -> field.setValue(null));
             }
         }
+    }
+
+    /** Statements that copy the value of the item from {@code source} to the builder (for {@code toBuilder}). */
+    private static void fillFrom(final StringBuilder out, final Item item) {
+        final var name = item.name();
+        if (item.singularKind() == null) {
+            out.append("this.").append(name).append(" = source.").append(name).append(";\n");
+            if (item.hasDefault()) {
+                out.append("this.").append(name).append("$set = true;\n");
+            }
+        } else if ("map".equals(item.singularKind())) {
+            final var key = item.typeArguments().get(0);
+            final var value = item.typeArguments().get(1);
+            out.append("if (source.").append(name).append(" != null) {\nthis.").append(name).append("$key = new java.util.ArrayList<")
+                    .append(key).append(">();\nthis.").append(name).append("$value = new java.util.ArrayList<").append(value)
+                    .append(">();\nfor (java.util.Map.Entry<").append(key).append(", ").append(value).append("> entry : source.")
+                    .append(name).append(".entrySet()) {\nthis.").append(name).append("$key.add(entry.getKey());\nthis.")
+                    .append(name).append("$value.add(entry.getValue());\n}\n}\n");
+        } else {
+            final var element = item.typeArguments().get(0);
+            out.append("if (source.").append(name).append(" != null) {\nthis.").append(name).append(" = new java.util.ArrayList<")
+                    .append(element).append(">();\nthis.").append(name).append(".addAll(source.").append(name).append(");\n}\n");
+        }
+    }
+
+    /** The modifiers (with a trailing space) of an {@code access} option such as {@code AccessLevel.PACKAGE}. */
+    private static String accessModifier(final String option) {
+        if (option == null) {
+            return "public ";
+        }
+        return switch (option.substring(option.lastIndexOf('.') + 1).trim()) {
+            case "PRIVATE" -> "private ";
+            case "PROTECTED" -> "protected ";
+            case "PACKAGE" -> "";
+            default -> "public ";
+        };
     }
 
     private static String optionOr(final AnnotationTree annotation, final String key, final String fallback) {

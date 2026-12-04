@@ -47,7 +47,7 @@ final class ObjectMethods {
         final var prefix = annotationName.equals("lombok.ToString") ? "lombok.toString" : "lombok.equalsAndHashCode";
         final var exclude = new ArrayList<String>();
         final var of = new ArrayList<String>();
-        boolean only = false;
+        boolean only = config.bool(prefix + ".onlyExplicitlyIncluded", false);
         boolean callSuper = "CALL".equalsIgnoreCase(config.get(prefix + ".callSuper"));
         boolean includeFieldNames = config.bool("lombok.toString.includeFieldNames", true);
         for (final var mirror : clazz.getAnnotationMirrors()) {

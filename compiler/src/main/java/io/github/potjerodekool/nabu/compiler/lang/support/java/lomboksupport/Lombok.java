@@ -141,7 +141,8 @@ public class Lombok {
                 .toList();
         final var makesConstructor = names.stream().anyMatch(CONSTRUCTOR_ANNOTATIONS::contains)
                 || (names.contains("lombok.Data") && ElementFilter.fieldsIn(classSymbol.getEnclosedElements()).stream()
-                .anyMatch(field -> field.isFinal()
+                .anyMatch(field -> (field.isFinal() || field.getAnnotationMirrors().stream().anyMatch(mirror ->
+                                "lombok.NonNull".equals(mirror.getAnnotationType().asTypeElement().getQualifiedName())))
                         && !field.hasFlag(io.github.potjerodekool.nabu.lang.Flags.STATIC)
                         && !initialized.contains(field.getSimpleName())));
         if (!makesConstructor) {

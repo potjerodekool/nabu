@@ -264,14 +264,29 @@ public class LombokAccessUtils {
     public static void addConstructor(final List<? extends VariableElement> fields,
                                       final ClassSymbol classSymbol,
                                       final CompilerContext compilerContext) {
+        addConstructor(fields, classSymbol, compilerContext, Flags.PUBLIC);
+    }
+
+    public static void addConstructor(final List<? extends VariableElement> fields,
+                                      final ClassSymbol classSymbol,
+                                      final CompilerContext compilerContext,
+                                      final long access) {
+        addConstructor(fields, classSymbol, compilerContext, access, LombokMembers.Kind.CONSTRUCTOR);
+    }
+
+    static void addConstructor(final List<? extends VariableElement> fields,
+                               final ClassSymbol classSymbol,
+                               final CompilerContext compilerContext,
+                               final long access,
+                               final LombokMembers.Kind kind) {
         final var types = compilerContext.getTypes();
         final var builder = compilerContext.getElementBuilders().executableElementBuilder();
         final var constructor = (Symbol) builder
                 .kind(ElementKind.CONSTRUCTOR)
                 .simpleName(Constants.INIT)
                 .returnType(types.getNoType(TypeKind.VOID))
-                .flags(Flags.PUBLIC)
-                .parameters(fields.stream()
+                .flags(access)
+                .parameters(kind == LombokMembers.Kind.FORCED_CONSTRUCTOR ? List.of() : fields.stream()
                         .map(field -> (VariableElement) compilerContext.getElementBuilders().variableElementBuilder()
                                 .kind(ElementKind.PARAMETER)
                                 .type(field.asType())
@@ -284,7 +299,90 @@ public class LombokAccessUtils {
 
         classSymbol.addEnclosedElement(constructor);
         LombokMembers.of(compilerContext).register((ExecutableElement) constructor,
-                new LombokMembers.Member(LombokMembers.Kind.CONSTRUCTOR, List.copyOf(fields)));
+                new LombokMembers.Member(kind, List.copyOf(fields)));
+    }
+
+    /** The value of an option of an annotation on the class (an enum constant as its name), or null. */
+    public static Object option(final ClassSymbol clazz,
+                                final String annotationName,
+                                final String key) {
+        for (final var mirror : clazz.getAnnotationMirrors()) {
+            if (mirror.getAnnotationType().asTypeElement() == null
+                    || !annotationName.equals(mirror.getAnnotationType().asTypeElement().getQualifiedName())) {
+                continue;
+            }
+            for (final var entry : mirror.getElementValues().entrySet()) {
+                if (key.equals(entry.getKey().getSimpleName())) {
+                    final var value = entry.getValue();
+                    return value instanceof EnumAttribute enumAttribute
+                            ? enumAttribute.getValue().getSimpleName()
+                            : value.getValue();
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The access of a generated constructor or factory: the {@code access} option of the annotation. */
+    public static long accessOption(final ClassSymbol clazz,
+                                    final String annotationName) {
+        return switch (String.valueOf(option(clazz, annotationName, "access"))) {
+            case "PROTECTED" -> Flags.PROTECTED;
+            case "PACKAGE" -> 0;
+            case "PRIVATE" -> Flags.PRIVATE;
+            default -> Flags.PUBLIC;
+        };
+    }
+
+    /**
+     * The constructor of a Lombok constructor annotation: with {@code access}, and with {@code staticName} a private
+     * constructor and a static factory method of that name.
+     */
+    public static void addConstructorFor(final ClassSymbol clazz,
+                                         final String annotationName,
+                                         final List<? extends VariableElement> fields,
+                                         final CompilerContext compilerContext) {
+        final var access = accessOption(clazz, annotationName);
+        final var staticName = option(clazz, annotationName, "staticName");
+        if (staticName instanceof String name && !name.isEmpty()) {
+            addConstructor(fields, clazz, compilerContext, Flags.PRIVATE);
+            addStaticFactory(name, fields, access, clazz, compilerContext);
+        } else {
+            addConstructor(fields, clazz, compilerContext, access);
+        }
+    }
+
+    private static void addStaticFactory(final String name,
+                                         final List<? extends VariableElement> fields,
+                                         final long access,
+                                         final ClassSymbol clazz,
+                                         final CompilerContext compilerContext) {
+        final var factory = (Symbol) compilerContext.getElementBuilders().executableElementBuilder()
+                .kind(ElementKind.METHOD)
+                .simpleName(name)
+                .returnType(clazz.asType())
+                .flags(access | Flags.STATIC)
+                .parameters(fields.stream()
+                        .map(field -> (VariableElement) compilerContext.getElementBuilders().variableElementBuilder()
+                                .kind(ElementKind.PARAMETER)
+                                .type(field.asType())
+                                .simpleName("p$" + field.getSimpleName())
+                                .build())
+                        .toList())
+                .build();
+        clazz.addEnclosedElement(factory);
+        LombokMembers.of(compilerContext).register((ExecutableElement) factory,
+                new LombokMembers.Member(LombokMembers.Kind.STATIC_FACTORY, List.copyOf(fields)));
+    }
+
+    /** The fields that {@code @RequiredArgsConstructor} takes: final fields and {@code @NonNull} fields without initializer. */
+    public static List<VariableElement> requiredFields(final ClassSymbol classSymbol,
+                                                       final CompilerContext compilerContext) {
+        return instanceFields(classSymbol, false, compilerContext).stream()
+                .filter(field -> field.isFinal() || field.getAnnotationMirrors().stream()
+                        .anyMatch(mirror -> mirror.getAnnotationType().asTypeElement() != null
+                                && "lombok.NonNull".equals(mirror.getAnnotationType().asTypeElement().getQualifiedName())))
+                .toList();
     }
 
     /** The non-static fields; with {@code skipInitializedFinals} the final fields that have an initializer are left out. */

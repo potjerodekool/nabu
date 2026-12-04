@@ -44,7 +44,7 @@ class LombokHandlersTest {
         // the annotation types of Lombok
         final Path source = Files.createDirectories(dir.resolve("lombok-src/lombok"));
         Files.writeString(source.resolve("AccessLevel.java"), "package lombok; public enum AccessLevel { PUBLIC, PROTECTED, PACKAGE, PRIVATE }\n");
-        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "NonFinal", "UtilityClass", "SneakyThrows", "NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
+        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "NonFinal", "UtilityClass", "SneakyThrows")) {
             Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " {}\n");
         }
         Files.writeString(source.resolve("FieldDefaults.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface FieldDefaults { AccessLevel level() default AccessLevel.PACKAGE; boolean makeFinal() default false; }");
@@ -55,6 +55,9 @@ class LombokHandlersTest {
         Files.writeString(source.resolve("Singular.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Singular { String value() default \"\"; }");
         Files.writeString(source.resolve("ToString.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface ToString { String[] exclude() default {}; String[] of() default {}; boolean callSuper() default false; boolean includeFieldNames() default true; boolean onlyExplicitlyIncluded() default false; @interface Exclude {} @interface Include {} }");
         Files.writeString(source.resolve("EqualsAndHashCode.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface EqualsAndHashCode { String[] exclude() default {}; String[] of() default {}; boolean callSuper() default false; boolean onlyExplicitlyIncluded() default false; @interface Exclude {} @interface Include {} }");
+        for (final String name : List.of("NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
+            Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " { AccessLevel access() default AccessLevel.PUBLIC; String staticName() default \"\"; boolean force() default false; }");
+        }
         Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; }\n");
         // the annotations of the loggers, and a small slf4j
         final Path extern = Files.createDirectories(dir.resolve("lombok-src/lombok/extern/slf4j"));
@@ -500,6 +503,31 @@ class LombokHandlersTest {
             final var mctor = mole.getConstructor(String.class, String.class);
             assertEquals("Mole(Moley)", mctor.newInstance("Moley", "x").toString());
             assertEquals(mctor.newInstance("Moley", "x"), mctor.newInstance("Moley", "y"));
+        }
+    }
+
+    @Test
+    void constructorOptionsAccessStaticNameAndForce() throws Exception {
+        java("Crab", "@AllArgsConstructor(staticName = \"of\") @Getter public class Crab { private final String name; private int claws; }");
+        java("Seal", "@NoArgsConstructor(force = true, access = AccessLevel.PROTECTED) @Getter public class Seal { private final String name; private final int age; private final boolean wet; }");
+        java("Eel", "@RequiredArgsConstructor @Getter public class Eel { @NonNull private String name; private int length; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> crab = loader.loadClass("app.Crab");
+            assertTrue(Modifier.isPrivate(crab.getDeclaredConstructor(String.class, int.class).getModifiers()));
+            final Object c = crab.getMethod("of", String.class, int.class).invoke(null, "Sebastian", 2);
+            assertEquals(2, crab.getMethod("getClaws").invoke(c));
+            final Class<?> seal = loader.loadClass("app.Seal");
+            final var ctor = seal.getDeclaredConstructor();
+            assertTrue(Modifier.isProtected(ctor.getModifiers()));
+            ctor.setAccessible(true);
+            final Object s = ctor.newInstance();
+            assertNull(seal.getMethod("getName").invoke(s));
+            assertEquals(0, seal.getMethod("getAge").invoke(s));
+            assertEquals(false, seal.getMethod("isWet").invoke(s));
+            final Class<?> eel = loader.loadClass("app.Eel");
+            final Object e = eel.getConstructor(String.class).newInstance("Sparky");
+            assertEquals("Sparky", eel.getMethod("getName").invoke(e));
+            assertThrows(java.lang.reflect.InvocationTargetException.class, () -> eel.getConstructor(String.class).newInstance((Object) null));
         }
     }
 

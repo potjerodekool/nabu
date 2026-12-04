@@ -31,7 +31,9 @@ public final class LombokMembers {
         /** {@code return new C(parameters);}: the static factory of {@code staticName} */
         STATIC_FACTORY,
         /** {@code super(); this.field = 0/false/null;} for each field: {@code @NoArgsConstructor(force = true)} */
-        FORCED_CONSTRUCTOR
+        FORCED_CONSTRUCTOR,
+        /** {@code return this.field.method(parameters);}: a method of {@code @Delegate} */
+        DELEGATE
     }
 
     /** A generated member and the fields it reads or assigns. */
@@ -52,6 +54,17 @@ public final class LombokMembers {
 
     public Map<String, List<io.github.potjerodekool.nabu.tree.expression.AnnotationTree>> onAnnotations(final Object annotationTree) {
         return onAnnotations.getOrDefault(annotationTree, Map.of());
+    }
+
+    private final Map<ExecutableElement, ExecutableElement> delegateTargets = new IdentityHashMap<>();
+
+    /** The method of the delegate type that a generated {@code @Delegate} method calls. */
+    public void setDelegateTarget(final ExecutableElement generated, final ExecutableElement original) {
+        delegateTargets.put(generated, original);
+    }
+
+    public ExecutableElement delegateTarget(final ExecutableElement generated) {
+        return delegateTargets.get(generated);
     }
 
     private final Map<Object, Set<String>> initializedFinals = new IdentityHashMap<>();

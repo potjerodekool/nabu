@@ -96,6 +96,7 @@ public class Lombok {
         registerHandler(new ValueHandler(context));
         registerHandler(new WithHandler(context));
         registerHandler(new CustomLogHandler(context));
+        registerHandler(new DelegateHandler(context));
         registerHandler(new ToStringHandler(context));
         registerHandler(new EqualsAndHashCodeHandler(context));
         registerHandler(new LoggerHandler(context, "lombok.extern.slf4j.Slf4j", "org.slf4j.Logger", "org.slf4j.LoggerFactory", "getLogger", false));

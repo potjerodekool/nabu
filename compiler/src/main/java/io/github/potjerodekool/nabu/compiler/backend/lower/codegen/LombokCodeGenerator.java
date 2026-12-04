@@ -159,6 +159,38 @@ public class LombokCodeGenerator {
                 }
                 statements.add(new CReturnStatementTree(null, -1, -1));
             }
+            case DELEGATE -> {
+                kind = Kind.METHOD;
+                returnType = method.getReturnType().accept(new TypeExpressionCreator(), null);
+                final var original = LombokMembers.of(compilerContext).delegateTarget(method);
+                final var arguments = new ArrayList<ExpressionTree>();
+                for (final var parameter : method.getParameters()) {
+                    final var value = new CIdentifierTree(parameter.getSimpleName());
+                    value.setSymbol(parameter);
+                    value.setType(parameter.asType());
+                    arguments.add(value);
+                }
+                final var selector = new CFieldAccessExpressionTree(
+                        fieldAccess(clazz, member.fields().getFirst()),
+                        new CIdentifierTree(original.getSimpleName()));
+                selector.setType(member.fields().getFirst().asType());
+                final var invocation = TreeMaker.methodInvocationTree(selector, List.of(), arguments, -1, -1);
+                invocation.setMethodType((ExecutableType) original.asType());
+                if (method.getReturnType().getKind() == TypeKind.VOID) {
+                    statements.add(new CExpressionStatementTree(invocation));
+                    statements.add(new CReturnStatementTree(null, -1, -1));
+                } else if (method.getReturnType().getKind().isPrimitive()
+                        || compilerContext.getTypes().isSameType(compilerContext.getTypes().erasure(original.getReturnType()),
+                        compilerContext.getTypes().erasure(method.getReturnType()))) {
+                    statements.add(new CReturnStatementTree(invocation));
+                } else {
+                    // the delegate method returns a type variable: a cast to the type of this method
+                    final var target = method.getReturnType().accept(new TypeExpressionCreator(), null);
+                    final var cast = new io.github.potjerodekool.nabu.tree.expression.impl.CCastExpressionTree(target, invocation);
+                    cast.setType(method.getReturnType());
+                    statements.add(new CReturnStatementTree(cast));
+                }
+            }
             case STATIC_FACTORY -> {
                 kind = Kind.METHOD;
                 returnType = method.getReturnType().accept(new TypeExpressionCreator(), null);

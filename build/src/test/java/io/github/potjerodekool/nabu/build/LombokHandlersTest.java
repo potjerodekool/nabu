@@ -60,6 +60,7 @@ class LombokHandlersTest {
         }
         Files.writeString(source.resolve("Locked.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Locked { String value() default \"\"; @interface Read { String value() default \"\"; } @interface Write { String value() default \"\"; } }");
         Files.writeString(source.resolve("CustomLog.java"), "package lombok; public @interface CustomLog {}");
+        Files.writeString(experimental.resolve("Delegate.java"), "package lombok.experimental; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Delegate { Class<?>[] types() default {}; Class<?>[] excludes() default {}; }");
         Files.writeString(experimental.resolve("ExtensionMethod.java"), "package lombok.experimental; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface ExtensionMethod { Class<?>[] value(); boolean suppressBaseMethods() default true; }");
         Files.writeString(source.resolve("Cleanup.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Cleanup { String value() default \"close\"; }");
         Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; boolean lazy() default false; }\n");
@@ -648,6 +649,25 @@ class LombokHandlersTest {
             assertEquals(2, speaker.getMethod("length", String.class).invoke(o, "ab"), "a real method still wins");
             assertEquals("a-", speaker.getMethod("joined", String.class).invoke(o, "a"));
             assertEquals("HI!!", speaker.getMethod("twiceShout", String.class).invoke(o, "hi"));
+        }
+    }
+
+    @Test
+    void delegateForwardsTheMethodsOfAField() throws Exception {
+        java("Playlist", "public class Playlist { @lombok.experimental.Delegate private final List<String> songs = new ArrayList<>(); public int count() { return size(); } }");
+        java("Named", "public class Named { @lombok.experimental.Delegate(types = CharSequence.class) private final String text; public Named(String text) { this.text = text; } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> playlist = loader.loadClass("app.Playlist");
+            final Object p = playlist.getConstructor().newInstance();
+            assertEquals(true, playlist.getMethod("add", String.class).invoke(p, "song"));
+            assertEquals("song", playlist.getMethod("get", int.class).invoke(p, 0));
+            assertEquals(1, playlist.getMethod("count").invoke(p));
+            assertEquals(false, playlist.getMethod("isEmpty").invoke(p));
+            final Class<?> named = loader.loadClass("app.Named");
+            final Object n = named.getConstructor(String.class).newInstance("hello");
+            assertEquals(5, named.getMethod("length").invoke(n));
+            assertEquals('e', named.getMethod("charAt", int.class).invoke(n, 1));
+            assertThrows(NoSuchMethodException.class, () -> named.getMethod("trim"), "types limits the methods");
         }
     }
 

@@ -1965,6 +1965,7 @@ public class ResolverPhase extends AbstractTreeVisitor<Object, Scope> {
         for (var i = 0; i < arguments.size() && i < parameterTypes.size(); i++) {
             final var parameterType = parameterTypes.get(i);
             if (arguments.get(i) instanceof LambdaExpressionTree lambdaExpression) {
+                lambdaCheck(lambdaExpression, parameterType);
                 postResolve(lambdaExpression, parameterType, scope);
             } else if (arguments.get(i) instanceof MemberReference memberReference) {
                 final var lambda = memberReferenceToLambda(memberReference, parameterType);

@@ -84,6 +84,12 @@ public class Lombok {
         registerHandler(new AllArgsConstructorHandler(context));
         registerHandler(new ValueHandler(context));
         registerHandler(new WithHandler(context));
+        registerHandler(new LoggerHandler(context, "lombok.extern.slf4j.Slf4j", "org.slf4j.Logger", "org.slf4j.LoggerFactory", "getLogger", false));
+        registerHandler(new LoggerHandler(context, "lombok.extern.slf4j.XSlf4j", "org.slf4j.ext.XLogger", "org.slf4j.ext.XLoggerFactory", "getXLogger", false));
+        registerHandler(new LoggerHandler(context, "lombok.extern.log4j.Log4j2", "org.apache.logging.log4j.Logger", "org.apache.logging.log4j.LogManager", "getLogger", false));
+        registerHandler(new LoggerHandler(context, "lombok.extern.apachecommons.CommonsLog", "org.apache.commons.logging.Log", "org.apache.commons.logging.LogFactory", "getLog", false));
+        registerHandler(new LoggerHandler(context, "lombok.extern.jbosslog.JBossLog", "org.jboss.logging.Logger", "org.jboss.logging.Logger", "getLogger", false));
+        registerHandler(new LoggerHandler(context, "lombok.extern.java.Log", "java.util.logging.Logger", "java.util.logging.Logger", "getLogger", true));
         registerHandler(new DataHandler(
                 getterHandler,
                 setterHandler,
@@ -99,7 +105,7 @@ public class Lombok {
     private void acceptTree(final Tree tree) {
         if (Objects.requireNonNull(tree) instanceof ClassDeclaration classDeclaration) {
             prepareClass(classDeclaration);
-            processClass((ClassSymbol) classDeclaration.getClassSymbol());
+            processClass(classDeclaration, (ClassSymbol) classDeclaration.getClassSymbol());
             processFields((ClassSymbol) classDeclaration.getClassSymbol());
             TreeFilter.fieldsIn(classDeclaration.getEnclosedElements()).forEach(this::acceptTree);
         }
@@ -174,7 +180,8 @@ public class Lombok {
         });
     }
 
-    private void processClass(final ClassSymbol classSymbol) {
+    private void processClass(final ClassDeclaration classDeclaration,
+                              final ClassSymbol classSymbol) {
         classSymbol.getAnnotationMirrors().forEach(annotation -> {
             final var annotationClass = annotation.getAnnotationType().asTypeElement();
             final var annotationName = annotationClass.getQualifiedName();
@@ -184,6 +191,7 @@ public class Lombok {
 
                 if (handler != null) {
                     handler.handle(classSymbol);
+                    handler.handle(classDeclaration, classSymbol);
                 }
             }
         });

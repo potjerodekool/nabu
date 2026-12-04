@@ -46,8 +46,16 @@ class LombokHandlersTest {
             Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " {}\n");
         }
         Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; }\n");
+        // the annotations of the loggers, and a small slf4j
+        final Path extern = Files.createDirectories(dir.resolve("lombok-src/lombok/extern/slf4j"));
+        Files.writeString(extern.resolve("Slf4j.java"), "package lombok.extern.slf4j; public @interface Slf4j {}");
+        final Path jul = Files.createDirectories(dir.resolve("lombok-src/lombok/extern/java"));
+        Files.writeString(jul.resolve("Log.java"), "package lombok.extern.java; public @interface Log {}");
+        final Path slf4j = Files.createDirectories(dir.resolve("lombok-src/org/slf4j"));
+        Files.writeString(slf4j.resolve("Logger.java"), "package org.slf4j; public class Logger { private final String name; Logger(String name) { this.name = name; } public String getName() { return name; } }");
+        Files.writeString(slf4j.resolve("LoggerFactory.java"), "package org.slf4j; public class LoggerFactory { public static Logger getLogger(Class<?> c) { return new Logger(c.getName()); } public static Logger getLogger(String n) { return new Logger(\"by name \" + n); } }");
         final Path classes = Files.createDirectories(dir.resolve("lombok-classes"));
-        final var files = Files.list(source).map(Path::toString).toList();
+        final var files = Files.walk(dir.resolve("lombok-src")).filter(f -> f.toString().endsWith(".java")).map(Path::toString).toList();
         final var args = new java.util.ArrayList<String>(List.of("-d", classes.toString()));
         args.addAll(files);
         assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, args.toArray(new String[0])));
@@ -83,7 +91,10 @@ class LombokHandlersTest {
         Files.writeString(ws.resolve("app/module.toml"), "[module]\nname = \"app\"\nversion = \"1\"\n\n[dependencies]\n\"lombok:lombok\" = { version = \"1\" }\n");
         final var outcome = new WorkspaceBuilder(dir.resolve("cache"), new Transport.Default())
                 .build(ws.resolve("project.toml"), List.of(), WorkspaceBuilder.Options.defaults());
-        return new URLClassLoader(new URL[]{outcome.modules().get(0).jar().toUri().toURL()});
+        // the jar of the fake lombok has the slf4j classes that the loggers of the tests use
+        return new URLClassLoader(new URL[]{
+                outcome.modules().get(0).jar().toUri().toURL(),
+                dir.resolve("repo/lombok/lombok/1/lombok-1.jar").toUri().toURL()});
     }
 
     @Test
@@ -213,6 +224,25 @@ class LombokHandlersTest {
             assertThrows(java.lang.reflect.InvocationTargetException.class,
                     () -> goat.getMethod("withName", String.class).invoke(g, new Object[]{null}));
             goat.getMethod("setNote", String.class).invoke(g, new Object[]{null});
+        }
+    }
+
+    @Test
+    void slf4jGivesTheClassALogField() throws Exception {
+        java("Crow", "@lombok.extern.slf4j.Slf4j public class Crow { public String who() { return log.getName(); } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> crow = loader.loadClass("app.Crow");
+            assertEquals("app.Crow", crow.getMethod("who").invoke(crow.getConstructor().newInstance()));
+            assertTrue(Modifier.isStatic(crow.getDeclaredField("log").getModifiers()));
+        }
+    }
+
+    @Test
+    void javaUtilLoggingLogUsesTheNameOfTheClass() throws Exception {
+        java("Hen", "@lombok.extern.java.Log public class Hen { public String who() { return log.getName(); } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> hen = loader.loadClass("app.Hen");
+            assertEquals("app.Hen", hen.getMethod("who").invoke(hen.getConstructor().newInstance()));
         }
     }
 

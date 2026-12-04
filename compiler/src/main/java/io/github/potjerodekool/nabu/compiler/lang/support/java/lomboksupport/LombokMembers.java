@@ -36,6 +36,21 @@ public final class LombokMembers {
 
     private final Map<ExecutableElement, Member> members = new IdentityHashMap<>();
     private final Map<Object, Set<String>> initializedFinals = new IdentityHashMap<>();
+    private final Map<Object, io.github.potjerodekool.nabu.tree.element.Function> implicitConstructors = new IdentityHashMap<>();
+
+    /**
+     * The default constructor that the compiler made for a class whose constructors Lombok makes: its symbol is gone,
+     * but its tree stays until the lowering phase. Its body has {@code super();} and the field initializers and the
+     * instance initializers (resolved like the rest of the class), which the constructors of Lombok start with.
+     */
+    public void setImplicitConstructor(final Object classSymbol,
+                                       final io.github.potjerodekool.nabu.tree.element.Function constructor) {
+        implicitConstructors.put(classSymbol, constructor);
+    }
+
+    public io.github.potjerodekool.nabu.tree.element.Function implicitConstructor(final Object classSymbol) {
+        return implicitConstructors.get(classSymbol);
+    }
 
     /** The registry of a compilation (it lives in the compiler context); a context of another kind gets a loose one. */
     public static LombokMembers of(final CompilerContext context) {

@@ -328,6 +328,17 @@ class LombokHandlersTest {
     }
 
     @Test
+    void instanceInitializersRunInAGeneratedConstructor() throws Exception {
+        java("Bee", "@AllArgsConstructor @Getter public class Bee { private String name; private int hive; private final List<String> log = new ArrayList<>(); { log.add(\"init\"); hive = hive + 100; } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> bee = loader.loadClass("app.Bee");
+            final Object b = bee.getConstructor(String.class, int.class).newInstance("Maya", 1);
+            assertEquals(List.of("init"), bee.getMethod("getLog").invoke(b));
+            assertEquals(1, bee.getMethod("getHive").invoke(b), "the block runs before the assignments of the constructor");
+        }
+    }
+
+    @Test
     void aGetterThatTheClassHasItselfIsNotReplaced() throws Exception {
         java("Owl", "@Getter public class Owl { private String name = \"n\"; public String getName() { return \"mine\"; } }");
         try (URLClassLoader loader = build()) {

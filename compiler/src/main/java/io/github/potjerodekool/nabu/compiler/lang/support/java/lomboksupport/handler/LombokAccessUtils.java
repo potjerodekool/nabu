@@ -187,7 +187,9 @@ public class LombokAccessUtils {
                         .map(field -> (VariableElement) compilerContext.getElementBuilders().variableElementBuilder()
                                 .kind(ElementKind.PARAMETER)
                                 .type(field.asType())
-                                .simpleName(field.getSimpleName())
+                                // not the name of the field: the initializers of the class that run in this
+                                // constructor use that name, and the IR generation finds a parameter first
+                                .simpleName("p$" + field.getSimpleName())
                                 .build())
                         .toList())
                 .build();

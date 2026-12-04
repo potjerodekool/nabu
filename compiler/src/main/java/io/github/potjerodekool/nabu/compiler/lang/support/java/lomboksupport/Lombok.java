@@ -154,10 +154,13 @@ public class Lombok {
                 .filter(constructor -> constructor.getLineNumber() < 0 && constructor.getParameters().isEmpty())
                 .toList();
         if (implicit.size() == constructors.size() && classDeclaration instanceof CClassDeclaration declaration) {
-            declaration.removeEnclosedElements(implicit);
+            // the tree stays until the lowering phase (see LombokMembers.setImplicitConstructor): the resolver needs
+            // it, and it needs the enclosing class of its symbol, which is no member of the class any more
             implicit.forEach(constructor -> {
+                LombokMembers.of(context).setImplicitConstructor(classSymbol, constructor);
                 if (constructor.getMethodSymbol() instanceof Symbol symbol) {
                     classSymbol.removeEnclosedElement(symbol);
+                    symbol.setEnclosingElement(classSymbol);
                 }
             });
         }

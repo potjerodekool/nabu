@@ -14,6 +14,8 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.jar.Attributes;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
@@ -42,13 +44,17 @@ class LombokHandlersTest {
         // the annotation types of Lombok
         final Path source = Files.createDirectories(dir.resolve("lombok-src/lombok"));
         Files.writeString(source.resolve("AccessLevel.java"), "package lombok; public enum AccessLevel { PUBLIC, PROTECTED, PACKAGE, PRIVATE }\n");
-        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "ToString", "EqualsAndHashCode", "Builder", "NonFinal", "UtilityClass", "SneakyThrows", "NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
+        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "NonFinal", "UtilityClass", "SneakyThrows", "NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
             Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " {}\n");
         }
         Files.writeString(source.resolve("FieldDefaults.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface FieldDefaults { AccessLevel level() default AccessLevel.PACKAGE; boolean makeFinal() default false; }");
         Files.writeString(source.resolve("SneakyThrows.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface SneakyThrows { Class<? extends Throwable>[] value() default {}; }");
         final Path experimental = Files.createDirectories(dir.resolve("lombok-src/lombok/experimental"));
         Files.writeString(experimental.resolve("Accessors.java"), "package lombok.experimental; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Accessors { boolean fluent() default false; boolean chain() default false; String[] prefix() default {}; }");
+        Files.writeString(source.resolve("Builder.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Builder { String builderClassName() default \"\"; String builderMethodName() default \"builder\"; String buildMethodName() default \"build\"; String setterPrefix() default \"\"; boolean toBuilder() default false; @interface Default {} }");
+        Files.writeString(source.resolve("Singular.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Singular { String value() default \"\"; }");
+        Files.writeString(source.resolve("ToString.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface ToString { String[] exclude() default {}; String[] of() default {}; boolean callSuper() default false; boolean includeFieldNames() default true; boolean onlyExplicitlyIncluded() default false; @interface Exclude {} @interface Include {} }");
+        Files.writeString(source.resolve("EqualsAndHashCode.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface EqualsAndHashCode { String[] exclude() default {}; String[] of() default {}; boolean callSuper() default false; boolean onlyExplicitlyIncluded() default false; @interface Exclude {} @interface Include {} }");
         Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; }\n");
         // the annotations of the loggers, and a small slf4j
         final Path extern = Files.createDirectories(dir.resolve("lombok-src/lombok/extern/slf4j"));
@@ -419,6 +425,81 @@ class LombokHandlersTest {
             assertEquals("Nick", newt.getMethod("getName").invoke(n));
             assertEquals(3, newt.getMethod("getSize").invoke(n));
             assertThrows(NoSuchMethodException.class, () -> newt.getMethod("getOther"), "no prefix: no accessor");
+        }
+    }
+
+    @Test
+    void builderOptionsDefaultSingularAndToBuilder() throws Exception {
+        java("Cow", "@Builder(builderClassName = \"CowMaker\", builderMethodName = \"maker\", buildMethodName = \"make\", setterPrefix = \"with\", toBuilder = true) @Getter public class Cow { private final String name; @Builder.Default private final int legs = 4; @Singular private final List<String> tags; @Singular(\"mark\") private final Map<String, Integer> marks; @Singular private final Set<String> friends; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> cow = loader.loadClass("app.Cow");
+            final Class<?> maker = loader.loadClass("app.Cow$CowMaker");
+            Object b = cow.getMethod("maker").invoke(null);
+            b = maker.getMethod("withName", String.class).invoke(b, "Bessie");
+            b = maker.getMethod("withTag", String.class).invoke(b, "a");
+            b = maker.getMethod("withTag", String.class).invoke(b, "b");
+            b = maker.getMethod("withMark", String.class, Integer.class).invoke(b, "x", 1);
+            final Object c = maker.getMethod("make").invoke(b);
+            assertEquals("Bessie", cow.getMethod("getName").invoke(c));
+            assertEquals(4, cow.getMethod("getLegs").invoke(c), "the default");
+            assertEquals(List.of("a", "b"), cow.getMethod("getTags").invoke(c));
+            assertEquals(Map.of("x", 1), cow.getMethod("getMarks").invoke(c));
+            assertEquals(Set.of(), cow.getMethod("getFriends").invoke(c));
+            assertThrows(UnsupportedOperationException.class, () -> ((List<String>) cow.getMethod("getTags").invoke(c)).add("c"));
+            final Object again = maker.getMethod("withLegs", int.class).invoke(cow.getMethod("toBuilder").invoke(c), 3);
+            final Object d = maker.getMethod("make").invoke(again);
+            assertEquals(3, cow.getMethod("getLegs").invoke(d));
+            assertEquals("Bessie", cow.getMethod("getName").invoke(d));
+            assertEquals(List.of("a", "b"), cow.getMethod("getTags").invoke(d));
+        }
+    }
+
+    @Test
+    void builderOnAConstructorAndOnAStaticMethodAndOnAGenericClass() throws Exception {
+        java("Wolf", "@Getter public class Wolf { private final String name; private final int age; @Builder public Wolf(String name, int age) { this.name = name; this.age = age; } }");
+        java("Fox", "public class Fox { @Builder public static String describe(String colour, int tails) { return colour + tails; } }");
+        java("Box", "@Builder @Getter public class Box<T> { private final T content; private final int size; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> wolf = loader.loadClass("app.Wolf");
+            final Class<?> wolfBuilder = loader.loadClass("app.Wolf$WolfBuilder");
+            Object b = wolf.getMethod("builder").invoke(null);
+            wolfBuilder.getMethod("name", String.class).invoke(b, "Akela");
+            wolfBuilder.getMethod("age", int.class).invoke(b, 5);
+            assertEquals("Akela", wolf.getMethod("getName").invoke(wolfBuilder.getMethod("build").invoke(b)));
+
+            final Class<?> fox = loader.loadClass("app.Fox");
+            final Class<?> foxBuilder = loader.loadClass("app.Fox$StringBuilder");
+            final Object f = fox.getMethod("builder").invoke(null);
+            foxBuilder.getMethod("colour", String.class).invoke(f, "red");
+            foxBuilder.getMethod("tails", int.class).invoke(f, 1);
+            assertEquals("red1", foxBuilder.getMethod("build").invoke(f));
+
+            final Class<?> box = loader.loadClass("app.Box");
+            final Class<?> boxBuilder = loader.loadClass("app.Box$BoxBuilder");
+            final Object x = box.getMethod("builder").invoke(null);
+            boxBuilder.getMethod("content", Object.class).invoke(x, "stuff");
+            boxBuilder.getMethod("size", int.class).invoke(x, 2);
+            assertEquals("stuff", box.getMethod("getContent").invoke(boxBuilder.getMethod("build").invoke(x)));
+        }
+    }
+
+    @Test
+    void toStringAndEqualsOptions() throws Exception {
+        java("Base1", "@ToString @EqualsAndHashCode @AllArgsConstructor public class Base1 { String id; }");
+        java("Hare", "@ToString(callSuper = true, exclude = \"secret\") @EqualsAndHashCode(callSuper = true, of = {\"name\", \"age\"}) public class Hare extends Base1 { String name; int age; String secret; String ignored; public Hare(String id, String name, int age, String secret) { super(id); this.name = name; this.age = age; this.secret = secret; } }");
+        java("Mole", "@ToString(onlyExplicitlyIncluded = true, includeFieldNames = false) @EqualsAndHashCode(onlyExplicitlyIncluded = true) public class Mole { @ToString.Include @EqualsAndHashCode.Include String name; @ToString.Exclude String other; public Mole(String name, String other) { this.name = name; this.other = other; } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> hare = loader.loadClass("app.Hare");
+            final var ctor = hare.getConstructor(String.class, String.class, int.class, String.class);
+            final Object h1 = ctor.newInstance("i", "Harry", 3, "s1");
+            final Object h2 = ctor.newInstance("i", "Harry", 3, "s2");
+            assertEquals("Hare(super=Base1(id=i), name=Harry, age=3, ignored=null)", h1.toString());
+            assertEquals(h1, h2);
+            assertNotEquals(h1, ctor.newInstance("other", "Harry", 3, "s1"), "callSuper");
+            final Class<?> mole = loader.loadClass("app.Mole");
+            final var mctor = mole.getConstructor(String.class, String.class);
+            assertEquals("Mole(Moley)", mctor.newInstance("Moley", "x").toString());
+            assertEquals(mctor.newInstance("Moley", "x"), mctor.newInstance("Moley", "y"));
         }
     }
 

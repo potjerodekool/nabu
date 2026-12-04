@@ -207,7 +207,7 @@ public final class LombokTrees {
     }
 
     /** The source text of an annotation argument: {@code name = value}, a name, a literal. */
-    private static String argumentText(final Tree argument) {
+    static String argumentText(final Tree argument) {
         return switch (argument) {
             case io.github.potjerodekool.nabu.tree.expression.AssignmentExpressionTree assignment ->
                     argumentText(assignment.getLeft()) + " = " + argumentText(assignment.getRight());

@@ -1,0 +1,242 @@
+package io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport;
+
+import io.github.potjerodekool.nabu.compiler.lang.support.java.JavaCompilerParser;
+import io.github.potjerodekool.nabu.compiler.lang.support.java.JavaCompilerVisitor;
+import io.github.potjerodekool.nabu.lang.Flags;
+import io.github.potjerodekool.nabu.tree.CompilationUnit;
+import io.github.potjerodekool.nabu.tree.Modifiers;
+import io.github.potjerodekool.nabu.tree.Tree;
+import io.github.potjerodekool.nabu.tree.TreeFilter;
+import io.github.potjerodekool.nabu.tree.element.ClassDeclaration;
+import io.github.potjerodekool.nabu.tree.element.Function;
+import io.github.potjerodekool.nabu.tree.element.Kind;
+import io.github.potjerodekool.nabu.tree.element.impl.CClassDeclaration;
+import io.github.potjerodekool.nabu.tree.expression.AnnotationTree;
+import io.github.potjerodekool.nabu.tree.expression.ExpressionTree;
+import io.github.potjerodekool.nabu.tree.expression.PrimitiveTypeTree;
+import io.github.potjerodekool.nabu.tree.statement.StatementTree;
+import io.github.potjerodekool.nabu.tree.statement.impl.CBlockStatementTree;
+import io.github.potjerodekool.nabu.tree.statement.impl.CVariableDeclaratorTree;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The Lombok annotations that change the tree of the source file right after parsing, before the classes are entered
+ * (so that the symbols are made from the changed tree): {@code @NonNull} on parameters, {@code @SneakyThrows},
+ * {@code @UtilityClass}, the flags of {@code @Value} and {@code @FieldDefaults}. Statements are written as Java source
+ * and parsed. Like {@link LombokBuilder} it only does something for a file that imports from lombok.
+ */
+public final class LombokTrees {
+
+    private LombokTrees() {
+    }
+
+    public static void apply(final CompilationUnit unit) {
+        final var lombokImported = unit.getImportItems().stream()
+                .anyMatch(item -> item.getQualified() != null && item.getQualified().toString().startsWith("lombok."));
+        for (final var declaration : unit.getClasses()) {
+            visit(declaration, lombokImported);
+        }
+    }
+
+    static boolean has(final List<? extends AnnotationTree> annotations,
+                       final String simpleName,
+                       final boolean lombokImported) {
+        return annotation(annotations, simpleName, lombokImported) != null;
+    }
+
+    static AnnotationTree annotation(final List<? extends AnnotationTree> annotations,
+                                     final String simpleName,
+                                     final boolean lombokImported) {
+        for (final var annotation : annotations) {
+            final var name = annotation.getName().toString();
+            if (("lombok." + simpleName).equals(name) || (lombokImported && simpleName.equals(name))) {
+                return annotation;
+            }
+        }
+        return null;
+    }
+
+    private static void visit(final ClassDeclaration declaration,
+                              final boolean lombokImported) {
+        final var annotations = declaration.getModifiers().getAnnotations();
+
+        if (has(annotations, "UtilityClass", lombokImported)) {
+            utilityClass(declaration, lombokImported);
+        }
+        if (has(annotations, "Value", lombokImported) && !has(annotations, "NonFinal", lombokImported)) {
+            declaration.getModifiers().addFlags(Flags.FINAL);
+        }
+        final boolean makeFinal = has(annotations, "Value", lombokImported);
+        final var fieldDefaults = annotation(annotations, "FieldDefaults", lombokImported);
+        if (makeFinal || fieldDefaults != null) {
+            fieldDefaults(declaration, fieldDefaults, makeFinal, lombokImported);
+        }
+
+        for (final var member : List.copyOf(declaration.getEnclosedElements())) {
+            if (member instanceof ClassDeclaration nested) {
+                visit(nested, lombokImported);
+            } else if (member instanceof Function function) {
+                function(declaration, function, lombokImported);
+            }
+        }
+    }
+
+    private static void utilityClass(final ClassDeclaration declaration,
+                                     final boolean lombokImported) {
+        declaration.getModifiers().addFlags(Flags.FINAL);
+        for (final var member : declaration.getEnclosedElements()) {
+            switch (member) {
+                case Function function when function.getKind() == Kind.METHOD ->
+                        function.getModifiers().addFlags(Flags.STATIC);
+                case CVariableDeclaratorTree field when field.getKind() == Kind.FIELD ->
+                        field.getModifiers().addFlags(Flags.STATIC);
+                case ClassDeclaration nested -> nested.getModifiers().addFlags(Flags.STATIC);
+                default -> {
+                }
+            }
+        }
+        if (TreeFilter.constructorsIn(declaration.getEnclosedElements()).isEmpty()
+                && declaration instanceof CClassDeclaration target) {
+            for (final var member : parse("private " + declaration.getSimpleName() + "() { throw new java.lang.UnsupportedOperationException("
+                    + "\"This is a utility class and cannot be instantiated\"); }")) {
+                target.enclosedElement(member);
+            }
+        }
+    }
+
+    /** {@code @Value} makes the fields private and final, {@code @FieldDefaults(level, makeFinal)} what it says. */
+    private static void fieldDefaults(final ClassDeclaration declaration,
+                                      final AnnotationTree fieldDefaults,
+                                      final boolean value,
+                                      final boolean lombokImported) {
+        long add = 0;
+        if (value) {
+            add = Flags.PRIVATE | Flags.FINAL;
+        }
+        if (fieldDefaults != null) {
+            final var text = fieldDefaults.getArguments().stream().map(LombokTrees::argumentText).collect(java.util.stream.Collectors.joining(", "));
+            if (text.contains("PRIVATE")) {
+                add |= Flags.PRIVATE;
+            } else if (text.contains("PROTECTED")) {
+                add |= Flags.PROTECTED;
+            } else if (text.contains("PUBLIC")) {
+                add |= Flags.PUBLIC;
+            }
+            if (text.contains("makeFinal") && text.contains("true")) {
+                add |= Flags.FINAL;
+            }
+        }
+        for (final var member : declaration.getEnclosedElements()) {
+            if (member instanceof CVariableDeclaratorTree field
+                    && field.getKind() == Kind.FIELD
+                    && !field.hasFlag(Flags.STATIC)) {
+                final var modifiers = field.getModifiers();
+                if (has(modifiers.getAnnotations(), "NonFinal", lombokImported)) {
+                    modifiers.addFlags(add & ~Flags.FINAL);
+                } else {
+                    modifiers.addFlags(modifiers.hasAccessModifier() ? add & Flags.FINAL : add);
+                }
+            }
+        }
+    }
+
+    /** The null checks of {@code @NonNull} parameters, and {@code @SneakyThrows}. */
+    private static void function(final ClassDeclaration declaration,
+                                 final Function function,
+                                 final boolean lombokImported) {
+        if (function.getBody() == null || !(function.getBody() instanceof CBlockStatementTree body)) {
+            return;
+        }
+
+        final var checks = new ArrayList<StatementTree>();
+        for (final var parameter : function.getParameters()) {
+            if (has(parameter.getAnnotations(), "NonNull", lombokImported)
+                    && !(parameter.getVariableType() instanceof PrimitiveTypeTree)) {
+                final var name = parameter.getName().getName();
+                checks.addAll(statements("if (" + name + " == null) { throw new java.lang.NullPointerException(\""
+                        + name + " is marked non-null but is null\"); }"));
+            }
+        }
+        if (!checks.isEmpty()) {
+            // after this(...) or super(...)
+            int index = 0;
+            if (!body.getStatements().isEmpty()
+                    && body.getStatements().getFirst().toString().matches("(?s)\\s*(this|super)\\s*\\(.*")) {
+                index = 1;
+            }
+            body.getStatements().addAll(index, checks);
+        }
+
+        final var sneaky = annotation(function.getModifiers().getAnnotations(), "SneakyThrows", lombokImported);
+        if (sneaky != null && declaration instanceof CClassDeclaration target) {
+            sneakyThrows(target, body, sneaky);
+        }
+    }
+
+    private static void sneakyThrows(final CClassDeclaration target,
+                                     final CBlockStatementTree body,
+                                     final AnnotationTree annotation) {
+        final var caught = new ArrayList<String>();
+        for (final var argument : annotation.getArguments()) {
+            collectClassLiterals(argument, caught);
+        }
+        if (caught.isEmpty()) {
+            caught.add("java.lang.Throwable");
+        }
+
+        final var helper = "lombok$sneakyThrow";
+        if (TreeFilter.methodsIn(target.getEnclosedElements()).stream().noneMatch(m -> helper.equals(m.getSimpleName()))) {
+            for (final var member : parse("private static <T extends java.lang.Throwable> java.lang.RuntimeException " + helper
+                    + "(java.lang.Throwable t) throws T { throw (T) t; }")) {
+                target.enclosedElement(member);
+            }
+        }
+
+        final var original = new ArrayList<>(body.getStatements());
+        final var wrapper = statements("try { } catch (" + String.join(" | ", caught) + " t$) { throw "
+                + target.getSimpleName() + ".<java.lang.RuntimeException>" + helper + "(t$); }");
+        final var tryStatement = (io.github.potjerodekool.nabu.tree.statement.impl.CTryStatementTree) wrapper.getFirst();
+        ((CBlockStatementTree) tryStatement.getBody()).statement(original);
+        body.getStatements().clear();
+        body.getStatements().add(tryStatement);
+    }
+
+    /** The source text of an annotation argument: {@code name = value}, a name, a literal. */
+    private static String argumentText(final Tree argument) {
+        return switch (argument) {
+            case io.github.potjerodekool.nabu.tree.expression.AssignmentExpressionTree assignment ->
+                    argumentText(assignment.getLeft()) + " = " + argumentText(assignment.getRight());
+            case io.github.potjerodekool.nabu.tree.expression.LiteralExpressionTree literal -> String.valueOf(literal.getLiteral());
+            default -> LombokBuilder.text(argument);
+        };
+    }
+
+    private static void collectClassLiterals(final Tree argument,
+                                             final List<String> into) {
+        final var text = argumentText(argument);
+        for (final var match : java.util.regex.Pattern.compile("([\\w.]+)\\.class").matcher(text).results().toList()) {
+            into.add(match.group(1));
+        }
+    }
+
+    private static List<StatementTree> statements(final String source) {
+        final var methods = parse("void snippet$() { " + source + " }");
+        final var function = (Function) methods.getFirst();
+        return new ArrayList<>(function.getBody().getStatements());
+    }
+
+    private static List<Tree> parse(final String members) {
+        try {
+            final var input = new ByteArrayInputStream(("class Snippet { " + members + " }").getBytes(StandardCharsets.UTF_8));
+            final var unit = (CompilationUnit) JavaCompilerParser.parse(input).accept(new JavaCompilerVisitor(null, false));
+            return List.copyOf(unit.getClasses().getFirst().getEnclosedElements());
+        } catch (final IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+}

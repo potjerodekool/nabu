@@ -58,6 +58,7 @@ class LombokHandlersTest {
         for (final String name : List.of("NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
             Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " { AccessLevel access() default AccessLevel.PUBLIC; String staticName() default \"\"; boolean force() default false; }");
         }
+        Files.writeString(source.resolve("Locked.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Locked { String value() default \"\"; @interface Read { String value() default \"\"; } @interface Write { String value() default \"\"; } }");
         Files.writeString(source.resolve("Cleanup.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Cleanup { String value() default \"close\"; }");
         Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; boolean lazy() default false; }\n");
         // the annotations of the loggers, and a small slf4j
@@ -574,6 +575,25 @@ class LombokHandlersTest {
         try (URLClassLoader loader = build()) {
             final Class<?> dove = loader.loadClass("app.Dove");
             assertEquals("flogger", dove.getMethod("who").invoke(dove.getConstructor().newInstance()));
+        }
+    }
+
+    @Test
+    void lockedAndValInNestedStatements() throws Exception {
+        java("Vault", "public class Vault { int n; @Locked public int bump() { return ++n; } @Locked public static String s() { return \"static\"; } }");
+        java("Silo", "public class Silo { int n; @Locked.Read public int peek() { return n; } @Locked.Write public void set(int v) { n = v; } }");
+        java("Looper", "public class Looper { public static int sum(java.util.List<Integer> items) { int total = 0; for (val item : items) { val doubled = item * 2; if (doubled > 0) { val plus = doubled + 1; total += plus; } } return total; } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> vault = loader.loadClass("app.Vault");
+            final Object v = vault.getConstructor().newInstance();
+            assertEquals(1, vault.getMethod("bump").invoke(v));
+            final Class<?> silo = loader.loadClass("app.Silo");
+            final Object sv = silo.getConstructor().newInstance();
+            silo.getMethod("set", int.class).invoke(sv, 7);
+            assertEquals(7, silo.getMethod("peek").invoke(sv));
+            assertEquals("static", vault.getMethod("s").invoke(null));
+            assertTrue(vault.getDeclaredField("$lock") != null && vault.getDeclaredField("$LOCK") != null);
+            assertEquals(15, loader.loadClass("app.Looper").getMethod("sum", List.class).invoke(null, List.of(1, 2, 3)));
         }
     }
 

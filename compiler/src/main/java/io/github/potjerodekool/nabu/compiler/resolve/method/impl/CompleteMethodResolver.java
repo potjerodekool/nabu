@@ -120,7 +120,15 @@ public class CompleteMethodResolver implements MethodResolver {
                 && (Constants.SUPER.equals(identifierTree.getName())
                 || Constants.THIS.equals(identifierTree.getName()))
                 && identifierTree.getSymbol() == null) {
-            return resolveTargetType(null, currentElement);
+            final var current = resolveTargetType(null, currentElement);
+            if (Constants.SUPER.equals(identifierTree.getName())
+                    && current.asTypeElement() != null
+                    && current.asTypeElement().getSuperclass() instanceof DeclaredType superType
+                    && !(superType instanceof io.github.potjerodekool.nabu.type.ErrorType)) {
+                // super.m(): the methods of the superclass, not an overload of the class itself
+                return superType;
+            }
+            return current;
         }
 
         if (selected == null) {

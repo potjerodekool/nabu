@@ -11,14 +11,12 @@ import java.util.List;
 public class JTypeParameterElement extends JElement<TypeParameterElement> implements javax.lang.model.element.TypeParameterElement {
 
     private final Element genericElement;
-    private final List<TypeMirror> bounds;
+    // wrapped when asked for: the bound of B extends P<C, B> contains B again
+    private List<TypeMirror> bounds;
 
     protected JTypeParameterElement(final TypeParameterElement original) {
         super(original);
         this.genericElement = ElementWrapperFactory.wrap(original.getGenericElement());
-        this.bounds = original.getBounds().stream()
-                .map(TypeWrapperFactory::wrap)
-                .toList();
     }
 
     @Override
@@ -28,6 +26,11 @@ public class JTypeParameterElement extends JElement<TypeParameterElement> implem
 
     @Override
     public List<? extends TypeMirror> getBounds() {
+        if (bounds == null) {
+            bounds = getOriginal().getBounds().stream()
+                    .map(TypeWrapperFactory::wrap)
+                    .toList();
+        }
         return bounds;
     }
 

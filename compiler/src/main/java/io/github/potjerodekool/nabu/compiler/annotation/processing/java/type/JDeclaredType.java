@@ -11,13 +11,11 @@ import java.util.List;
 
 public class JDeclaredType extends JAbstractType<io.github.potjerodekool.nabu.type.DeclaredType> implements DeclaredType {
 
-    private final List<? extends TypeMirror> typeArguments;
+    // wrapped when asked for: with F-bounded type parameters (B extends P<C, B>) wrapping at once never ends
+    private List<? extends TypeMirror> typeArguments;
 
     public JDeclaredType(final io.github.potjerodekool.nabu.type.DeclaredType typeMirror) {
         super(TypeKind.DECLARED, typeMirror, ElementWrapperFactory.wrap(typeMirror.asElement()));
-        this.typeArguments = getOriginal().getTypeArguments().stream()
-                .map(TypeWrapperFactory::wrap)
-                .toList();
     }
 
     @Override
@@ -31,6 +29,11 @@ public class JDeclaredType extends JAbstractType<io.github.potjerodekool.nabu.ty
 
     @Override
     public List<? extends TypeMirror> getTypeArguments() {
+        if (typeArguments == null) {
+            typeArguments = getOriginal().getTypeArguments().stream()
+                    .map(TypeWrapperFactory::wrap)
+                    .toList();
+        }
         return typeArguments;
     }
 

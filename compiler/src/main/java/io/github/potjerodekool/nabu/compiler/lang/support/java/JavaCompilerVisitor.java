@@ -1117,6 +1117,11 @@ public class JavaCompilerVisitor extends Java25ParserBaseVisitor<Object> {
                         || ".".equals(text)) {
                     continue;
                 }
+                if ("super".equals(text) && expression == null) {
+                    // super.m(): the receiver super was dropped, so that the call ran the method of the class itself
+                    expression = IdentifierTree.create(Constants.SUPER);
+                    continue;
+                }
             } else if (child instanceof Java25Parser.ArgumentListContext) {
                 arguments.addAll((List<ExpressionTree>) child.accept(this));
                 continue;

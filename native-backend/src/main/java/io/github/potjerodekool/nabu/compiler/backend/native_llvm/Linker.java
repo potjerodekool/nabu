@@ -243,6 +243,7 @@ public class Linker {
         flags.addAll(runtimeOptimizationFlags());
         final GarbageCollector gc = GarbageCollectors.of(gcStrategy);
         flags.addAll(gc.compileFlags());
+        flags.addAll(vendoredCollectorIncludes(gc));
         return RuntimeObjects.get(runtimeSources(gc), compiler, flags, triple);
     }
 
@@ -271,7 +272,26 @@ public class Linker {
         final GarbageCollector gc = GarbageCollectors.of(gcStrategy);
         cmd.addAll(runtimeOptimizationFlags());
         cmd.addAll(gc.compileFlags());
+        cmd.addAll(vendoredCollectorIncludes(gc));
         runtimeSources(gc).forEach(src -> cmd.add(src.toString()));
+    }
+
+    /**
+     * With -Dnabu.gc.vendored=true the include paths of runtime/bdwgc: {@code include} for {@code <gc.h>} and
+     * {@code <gc/gc_mark.h>} as the headers of an installed libgc have them, {@code include/gc} for the {@code private/}
+     * headers of the collector's own sources.
+     */
+    private static List<String> vendoredCollectorIncludes(final GarbageCollector gc) {
+        if (!(gc instanceof io.github.potjerodekool.nabu.compiler.backend.native_llvm.gc.BoehmGarbageCollector)
+                || !io.github.potjerodekool.nabu.compiler.backend.native_llvm.gc.BoehmGarbageCollector.vendored()) {
+            return List.of();
+        }
+        final Path main = runtimeSource();
+        if (main == null) {
+            return List.of();
+        }
+        final Path include = main.resolveSibling("bdwgc").resolve("include");
+        return List.of("-I" + include, "-I" + include.resolve("gc"));
     }
 
     /**
@@ -329,6 +349,11 @@ public class Linker {
         // the collector: a file of its own next to the others
         Path collector = main.resolveSibling(gc.runtimeSource());
         if (java.nio.file.Files.exists(collector)) srcs.add(collector);
+        if (gc instanceof io.github.potjerodekool.nabu.compiler.backend.native_llvm.gc.BoehmGarbageCollector
+                && io.github.potjerodekool.nabu.compiler.backend.native_llvm.gc.BoehmGarbageCollector.vendored()) {
+            Path bdwgc = main.resolveSibling("gc_bdwgc.c");
+            if (java.nio.file.Files.exists(bdwgc)) srcs.add(bdwgc);
+        }
         // Open world: the bytecode interpreter loads classes that are not part of the program (-Dnabu.interpreter=true)
         if (Boolean.getBoolean("nabu.interpreter")) {
             for (String name : new String[] {"nabu_interpreter.c", "nabu_classfile.c"}) {
@@ -369,12 +394,25 @@ public class Linker {
                 java.nio.file.Files.copy(in, src,
                         java.nio.file.StandardCopyOption.REPLACE_EXISTING);
 
-                for (final String extra : new String[] {"nabu_runtime.c", "nabu_runtime.h", "jcl_lite.c", "nabu_gc.h",
-                        "gc_boehm.c", "gc_none.c", "nabu_profile_rt.c", "nabu_interpreter.c", "nabu_interpreter.h",
-                        "nabu_classfile.c"}) {
+                final List<String> extras = new ArrayList<>(List.of("nabu_runtime.c", "nabu_runtime.h", "jcl_lite.c", "nabu_gc.h",
+                        "gc_boehm.c", "gc_none.c", "gc_bdwgc.c", "nabu_profile_rt.c", "nabu_interpreter.c", "nabu_interpreter.h",
+                        "nabu_classfile.c"));
+                // the sources of the collector (-Dnabu.gc.vendored=true), listed in bdwgc/FILES
+                try (var list = loader.getResourceAsStream("nabu/runtime/bdwgc/FILES")) {
+                    if (list != null) {
+                        extras.add("bdwgc/FILES");
+                        for (final String line : new String(list.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).split("\\R")) {
+                            if (!line.isBlank()) {
+                                extras.add("bdwgc/" + line.trim());
+                            }
+                        }
+                    }
+                }
+                for (final String extra : extras) {
                     if (extra.equals(fileName)) continue;
                     try (var e = loader.getResourceAsStream("nabu/runtime/" + extra)) {
                         if (e != null) {
+                            java.nio.file.Files.createDirectories(dir.resolve(extra).getParent());
                             java.nio.file.Files.copy(e, dir.resolve(extra),
                                     java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                         }

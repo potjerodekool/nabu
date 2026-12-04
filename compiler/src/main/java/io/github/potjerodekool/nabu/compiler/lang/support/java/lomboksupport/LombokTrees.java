@@ -15,6 +15,7 @@ import io.github.potjerodekool.nabu.tree.expression.AnnotationTree;
 import io.github.potjerodekool.nabu.tree.expression.ExpressionTree;
 import io.github.potjerodekool.nabu.tree.expression.PrimitiveTypeTree;
 import io.github.potjerodekool.nabu.tree.statement.StatementTree;
+import io.github.potjerodekool.nabu.tree.statement.VariableDeclaratorTree;
 import io.github.potjerodekool.nabu.tree.statement.impl.CBlockStatementTree;
 import io.github.potjerodekool.nabu.tree.statement.impl.CVariableDeclaratorTree;
 
@@ -35,13 +36,72 @@ public final class LombokTrees {
     private LombokTrees() {
     }
 
-    public static void apply(final CompilationUnit unit) {
+    public static void apply(final CompilationUnit unit,
+                             final io.github.potjerodekool.nabu.tools.CompilerContext context,
+                             final String fileName) {
         final var lombokImported = unit.getImportItems().stream()
                 .anyMatch(item -> item.getQualified() != null && item.getQualified().toString().startsWith("lombok."));
+        final var config = LombokConfig.forFile(fileName);
+        final var pkg = unit.getPackageDeclaration() == null ? "" : unit.getPackageDeclaration().getIdentifier().toString() + ".";
         for (final var declaration : unit.getClasses()) {
-            visit(declaration, lombokImported);
+            LombokConfig.register(context, pkg + declaration.getSimpleName(), config);
+            visit(declaration, lombokImported, config);
+            extractOn(declaration, context);
         }
     }
+
+    /**
+     * Takes {@code onMethod_}, {@code onConstructor_} and {@code onParam_} (also {@code onX = @__({...})}) out of the
+     * annotations of the class and its fields; the handlers put them on the members they make.
+     */
+    private static void extractOn(final ClassDeclaration declaration,
+                                  final io.github.potjerodekool.nabu.tools.CompilerContext context) {
+        declaration.getModifiers().getAnnotations().forEach(annotation -> extractOn(annotation, context));
+        for (final var member : declaration.getEnclosedElements()) {
+            if (member instanceof ClassDeclaration nested) {
+                extractOn(nested, context);
+            } else if (member instanceof VariableDeclaratorTree field) {
+                field.getAnnotations().forEach(annotation -> extractOn(annotation, context));
+            }
+        }
+    }
+
+    private static void extractOn(final AnnotationTree annotation,
+                                  final io.github.potjerodekool.nabu.tools.CompilerContext context) {
+        java.util.Map<String, List<AnnotationTree>> found = null;
+        for (final var argument : List.copyOf(annotation.getArguments())) {
+            if (argument instanceof io.github.potjerodekool.nabu.tree.expression.AssignmentExpressionTree assignment
+                    && assignment.getLeft() instanceof io.github.potjerodekool.nabu.tree.expression.IdentifierTree name
+                    && name.getName().matches("on(Method|Constructor|Param)_?")) {
+                final var key = name.getName().replaceAll("_$", "");
+                final var trees = new ArrayList<AnnotationTree>();
+                collectAnnotations(assignment.getRight(), trees);
+                if (found == null) {
+                    found = new java.util.HashMap<>();
+                }
+                found.computeIfAbsent(key, k -> new ArrayList<>()).addAll(trees);
+                annotation.getArguments().remove(argument);
+            }
+        }
+        if (found != null) {
+            LombokMembers.of(context).setOnAnnotations(annotation, found);
+        }
+    }
+
+    /** The annotations in a value: one annotation, an array of them, and the {@code @__(...)} wrapper of Java 7. */
+    private static void collectAnnotations(final Tree value,
+                                           final List<AnnotationTree> into) {
+        if (value instanceof AnnotationTree annotation) {
+            if ("__".equals(annotation.getName().toString())) {
+                annotation.getArguments().forEach(argument -> collectAnnotations(argument, into));
+            } else {
+                into.add(annotation);
+            }
+        } else if (value instanceof io.github.potjerodekool.nabu.tree.expression.NewArrayExpression array) {
+            array.getElements().forEach(element -> collectAnnotations(element, into));
+        }
+    }
+
 
     static boolean has(final List<? extends AnnotationTree> annotations,
                        final String simpleName,
@@ -62,7 +122,8 @@ public final class LombokTrees {
     }
 
     private static void visit(final ClassDeclaration declaration,
-                              final boolean lombokImported) {
+                              final boolean lombokImported,
+                              final LombokConfig config) {
         final var annotations = declaration.getModifiers().getAnnotations();
 
         if (has(annotations, "UtilityClass", lombokImported)) {
@@ -72,6 +133,9 @@ public final class LombokTrees {
             declaration.getModifiers().addFlags(Flags.FINAL);
         }
         final boolean makeFinal = has(annotations, "Value", lombokImported);
+        if (config.bool("lombok.fieldDefaults.defaultPrivate", false) || config.bool("lombok.fieldDefaults.defaultFinal", false)) {
+            configuredFieldDefaults(declaration, config, lombokImported);
+        }
         final var fieldDefaults = annotation(annotations, "FieldDefaults", lombokImported);
         if (makeFinal || fieldDefaults != null) {
             fieldDefaults(declaration, fieldDefaults, makeFinal, lombokImported);
@@ -86,9 +150,28 @@ public final class LombokTrees {
 
         for (final var member : List.copyOf(declaration.getEnclosedElements())) {
             if (member instanceof ClassDeclaration nested) {
-                visit(nested, lombokImported);
+                visit(nested, lombokImported, config);
             } else if (member instanceof Function function) {
-                function(declaration, function, lombokImported);
+                function(declaration, function, lombokImported, config);
+            }
+        }
+    }
+
+    /** {@code lombok.fieldDefaults.defaultPrivate} and {@code defaultFinal}: for all fields without an access modifier. */
+    private static void configuredFieldDefaults(final ClassDeclaration declaration,
+                                                final LombokConfig config,
+                                                final boolean lombokImported) {
+        for (final var member : declaration.getEnclosedElements()) {
+            if (member instanceof CVariableDeclaratorTree field
+                    && field.getKind() == Kind.FIELD
+                    && !field.hasFlag(Flags.STATIC)
+                    && !has(field.getModifiers().getAnnotations(), "NonFinal", lombokImported)) {
+                if (config.bool("lombok.fieldDefaults.defaultPrivate", false) && !field.getModifiers().hasAccessModifier()) {
+                    field.getModifiers().addFlags(Flags.PRIVATE);
+                }
+                if (config.bool("lombok.fieldDefaults.defaultFinal", false)) {
+                    field.getModifiers().addFlags(Flags.FINAL);
+                }
             }
         }
     }
@@ -152,6 +235,12 @@ public final class LombokTrees {
         }
     }
 
+    /** {@code lombok.nonNull.exceptionType}: NullPointerException (the default) or IllegalArgumentException. */
+    public static String nonNullException(final LombokConfig config) {
+        return "IllegalArgumentException".equals(config.get("lombok.nonNull.exceptionType"))
+                ? "java.lang.IllegalArgumentException" : "java.lang.NullPointerException";
+    }
+
     /** {@code @StandardException}: the four constructors of an exception. */
     private static void standardException(final ClassDeclaration declaration) {
         if (!(declaration instanceof CClassDeclaration target)
@@ -208,7 +297,8 @@ public final class LombokTrees {
     /** The null checks of {@code @NonNull} parameters, and {@code @SneakyThrows}. */
     private static void function(final ClassDeclaration declaration,
                                  final Function function,
-                                 final boolean lombokImported) {
+                                 final boolean lombokImported,
+                                 final LombokConfig config) {
         if (function.getBody() == null || !(function.getBody() instanceof CBlockStatementTree body)) {
             return;
         }
@@ -218,7 +308,7 @@ public final class LombokTrees {
             if (has(parameter.getAnnotations(), "NonNull", lombokImported)
                     && !(parameter.getVariableType() instanceof PrimitiveTypeTree)) {
                 final var name = parameter.getName().getName();
-                checks.addAll(statements("if (" + name + " == null) { throw new java.lang.NullPointerException(\""
+                checks.addAll(statements("if (" + name + " == null) { throw new " + nonNullException(config) + "(\""
                         + name + " is marked non-null but is null\"); }"));
             }
         }
@@ -237,6 +327,10 @@ public final class LombokTrees {
         final var sneaky = annotation(function.getModifiers().getAnnotations(), "SneakyThrows", lombokImported);
         if (sneaky != null && declaration instanceof CClassDeclaration target) {
             sneakyThrows(target, body, sneaky);
+        }
+
+        if (declaration instanceof CClassDeclaration target) {
+            lockedBody(target, function, body, lombokImported);
         }
 
         if (has(function.getModifiers().getAnnotations(), "Synchronized", lombokImported)
@@ -267,33 +361,24 @@ public final class LombokTrees {
 
     /**
      * Local variables in a block: {@code @Cleanup x = ...;} closes {@code x} after the rest of the block (try/finally),
-     * and {@code val x = ...} / {@code var x = ...} of Lombok become {@code final var} / {@code var}.
-     * Only the statements of blocks are looked at, not those of the bodies of if, for or while.
+     * and {@code val x = ...} of Lombok becomes {@code final var} (also in the header of a for loop). The bodies of
+     * if, for, while, try and synchronized statements are looked at too.
      */
     private static void locals(final CBlockStatementTree block,
                                final boolean lombokImported) {
         final var statements = block.getStatements();
         for (int i = 0; i < statements.size(); i++) {
-            var statement = statements.get(i);
-            if (statement instanceof CBlockStatementTree nested) {
-                locals(nested, lombokImported);
+            final var statement = statements.get(i);
+            walk(statement, lombokImported);
+            if (statement instanceof ClassDeclaration helper
+                    && has(helper.getModifiers().getAnnotations(), "Helper", lombokImported)) {
+                helper(statements, i, helper);
+                continue;
             }
             if (!(statement instanceof CVariableDeclaratorTree local) || local.getKind() == Kind.FIELD) {
                 continue;
             }
-            if (local.getVariableType() instanceof io.github.potjerodekool.nabu.tree.expression.IdentifierTree type
-                    && lombokImported && ("val".equals(type.getName()) || "var".equals(type.getName()))
-                    && local.getValue() != null) {
-                final var varType = ((CVariableDeclaratorTree) ((Function) parse("void s$() { var v = 1; }").getFirst())
-                        .getBody().getStatements().getFirst()).getVariableType();
-                final var flags = local.getFlags() | ("val".equals(type.getName()) ? Flags.FINAL : 0);
-                final var replacement = new CVariableDeclaratorTree(local.getKind(), new Modifiers(local.getAnnotations(), flags),
-                        (ExpressionTree) varType, local.getName(), local.getNameExpression(), local.getValue(),
-                        local.getLineNumber(), local.getColumnNumber());
-                statements.set(i, replacement);
-                statement = replacement;
-                local = replacement;
-            }
+            lombokVal(local, lombokImported);
             final var cleanup = annotation(local.getAnnotations(), "Cleanup", lombokImported);
             if (cleanup != null) {
                 final var method = cleanup.getArguments().stream().map(LombokTrees::argumentText)
@@ -311,6 +396,169 @@ public final class LombokTrees {
                 return;
             }
         }
+    }
+
+    /**
+     * {@code @Helper} on a local class: its methods can be called without a receiver in the rest of the block. The
+     * class gets an instance after its declaration, and the calls get that instance as receiver.
+     */
+    private static void helper(final List<StatementTree> statements,
+                               final int index,
+                               final ClassDeclaration helper) {
+        final var name = helper.getSimpleName();
+        final var instance = "$" + name;
+        final var methods = new java.util.HashSet<String>();
+        TreeFilter.methodsIn(helper.getEnclosedElements()).forEach(method -> methods.add(method.getSimpleName()));
+        statements.addAll(index + 1, statements("final " + name + " " + instance + " = new " + name + "();"));
+
+        final var translator = new io.github.potjerodekool.nabu.compiler.backend.lower.AbstractTreeTranslator<Void>() {
+            @Override
+            public Tree visitMethodInvocation(final io.github.potjerodekool.nabu.tree.expression.MethodInvocationTree invocation,
+                                              final Void param) {
+                final var translated = (io.github.potjerodekool.nabu.tree.expression.MethodInvocationTree) super.visitMethodInvocation(invocation, param);
+                if (invocation.getMethodSelector() instanceof io.github.potjerodekool.nabu.tree.expression.IdentifierTree selector
+                        && methods.contains(selector.getName())) {
+                    return translated.builder()
+                            .methodSelector(new io.github.potjerodekool.nabu.tree.expression.impl.CFieldAccessExpressionTree(
+                                    new io.github.potjerodekool.nabu.tree.expression.impl.CIdentifierTree(instance),
+                                    new io.github.potjerodekool.nabu.tree.expression.impl.CIdentifierTree(selector.getName())))
+                            .build();
+                }
+                return translated;
+            }
+
+            // the translator does not go into these
+            @Override
+            public Tree visitBinaryExpression(final io.github.potjerodekool.nabu.tree.expression.BinaryExpressionTree binary,
+                                              final Void param) {
+                final var left = (ExpressionTree) acceptTree(binary.getLeft(), param);
+                final var right = (ExpressionTree) acceptTree(binary.getRight(), param);
+                return left == binary.getLeft() && right == binary.getRight()
+                        ? binary : binary.builder().left(left).right(right).build();
+            }
+
+            @Override
+            public Tree visitParenthesizedExpression(final io.github.potjerodekool.nabu.tree.expression.ParenthesizedExpression parenthesized,
+                                                     final Void param) {
+                final var inner = (ExpressionTree) acceptTree(parenthesized.getExpression(), param);
+                return inner == parenthesized.getExpression() ? parenthesized
+                        : new io.github.potjerodekool.nabu.tree.expression.impl.CParenthesizedExpressionTree(inner,
+                        parenthesized.getLineNumber(), parenthesized.getColumnNumber());
+            }
+
+            @Override
+            public Tree visitCastExpression(final io.github.potjerodekool.nabu.tree.expression.CastExpressionTree cast,
+                                            final Void param) {
+                final var inner = (ExpressionTree) acceptTree(cast.getExpression(), param);
+                return inner == cast.getExpression() ? cast : new io.github.potjerodekool.nabu.tree.expression.impl.CCastExpressionTree(
+                        cast.getTargetType(), inner, cast.getLineNumber(), cast.getColumnNumber());
+            }
+        };
+        for (int i = index + 2; i < statements.size(); i++) {
+            final var original = statements.get(i);
+            final var translated = translator.acceptTree(original, null);
+            // a kind of tree that the translator does not know gives null: the statement stays as it is
+            if (translated instanceof StatementTree statement) {
+                statements.set(i, statement);
+            }
+        }
+    }
+
+    /** {@code val} (and, as it is the same for the parser, {@code var}) becomes {@code final var}. */
+    private static void lombokVal(final VariableDeclaratorTree local,
+                                  final boolean lombokImported) {
+        if (lombokImported
+                && local instanceof CVariableDeclaratorTree declarator
+                && declarator.getVariableType() instanceof io.github.potjerodekool.nabu.tree.expression.IdentifierTree type
+                && "val".equals(type.getName())) {
+            declarator.setVariableType(((VariableDeclaratorTree) ((Function) parse("void s$() { var v = 1; }").getFirst())
+                    .getBody().getStatements().getFirst()).getVariableType());
+            declarator.getModifiers().addFlags(Flags.FINAL);
+        }
+    }
+
+    private static void walk(final StatementTree statement,
+                             final boolean lombokImported) {
+        if (statement == null) {
+            return;
+        }
+        switch (statement) {
+            case CBlockStatementTree block -> locals(block, lombokImported);
+            case io.github.potjerodekool.nabu.tree.statement.IfStatementTree ifStatement -> {
+                walk(ifStatement.getThenStatement(), lombokImported);
+                if (ifStatement.getElseStatement() != null) {
+                    walk(ifStatement.getElseStatement(), lombokImported);
+                }
+            }
+            case io.github.potjerodekool.nabu.tree.statement.ForStatementTree forStatement -> {
+                java.util.Optional.ofNullable(forStatement.getForInit()).orElse(List.of()).forEach(init -> {
+                    if (init instanceof VariableDeclaratorTree local) {
+                        lombokVal(local, lombokImported);
+                    }
+                });
+                walk(forStatement.getStatement(), lombokImported);
+            }
+            case io.github.potjerodekool.nabu.tree.statement.EnhancedForStatementTree forEach -> {
+                lombokVal(forEach.getLocalVariable(), lombokImported);
+                walk(forEach.getStatement(), lombokImported);
+            }
+            case io.github.potjerodekool.nabu.tree.statement.WhileStatementTree whileStatement -> walk(whileStatement.getBody(), lombokImported);
+            case io.github.potjerodekool.nabu.tree.statement.DoWhileStatementTree doWhile -> walk(doWhile.getBody(), lombokImported);
+            case io.github.potjerodekool.nabu.tree.statement.TryStatementTree tryStatement -> {
+                walk(tryStatement.getBody(), lombokImported);
+                tryStatement.getCatchers().forEach(catcher -> walk(catcher.getBody(), lombokImported));
+                if (tryStatement.getFinalizer() != null) {
+                    walk(tryStatement.getFinalizer(), lombokImported);
+                }
+            }
+            case io.github.potjerodekool.nabu.tree.statement.SynchronizedStatement sync -> walk(sync.getBody(), lombokImported);
+            default -> {
+            }
+        }
+    }
+
+    /** {@code @Locked}, {@code @Locked.Read} and {@code @Locked.Write}: the method runs with a lock held. */
+    private static void lockedBody(final CClassDeclaration target,
+                                   final Function function,
+                                   final CBlockStatementTree body,
+                                   final boolean lombokImported) {
+        final var annotations = function.getModifiers().getAnnotations();
+        String kind = null;
+        AnnotationTree annotation = null;
+        for (final var candidate : new String[]{"Locked", "Locked.Read", "Locked.Write"}) {
+            final var found = annotation(annotations, candidate, lombokImported);
+            if (found != null) {
+                kind = candidate;
+                annotation = found;
+            }
+        }
+        if (annotation == null) {
+            return;
+        }
+        final boolean shared = !"Locked".equals(kind);
+        final boolean isStatic = function.hasFlag(Flags.STATIC);
+        final var named = annotation.getArguments().stream().map(LombokTrees::argumentText)
+                .map(text -> text.replaceAll("^value\\s*=\\s*", "")).filter(text -> !text.isBlank()).findFirst().orElse(null);
+        final var field = named != null ? named : (isStatic ? "$LOCK" : "$lock");
+        if (named == null && TreeFilter.fieldsIn(target.getEnclosedElements()).stream()
+                .noneMatch(f -> field.equals(f.getName().getName()))) {
+            final var implementation = shared ? "java.util.concurrent.locks.ReentrantReadWriteLock" : "java.util.concurrent.locks.ReentrantLock";
+            // the interface as the type: readLock() then returns Lock, not the nested class ReentrantReadWriteLock.ReadLock
+            final var type = shared ? "java.util.concurrent.locks.ReadWriteLock" : "java.util.concurrent.locks.Lock";
+            for (final var member : parse("private " + (isStatic ? "static " : "") + "final " + type + " " + field + " = new " + implementation + "();")) {
+                target.enclosedElement(member);
+            }
+        }
+        // a local variable for the lock of a read/write lock: a call on the result of a call is not resolved here
+        final var held = shared ? "lock$held" : field;
+        final var prefix = shared
+                ? "java.util.concurrent.locks.Lock lock$held = " + field + ("Locked.Read".equals(kind) ? ".readLock(); " : ".writeLock(); ")
+                : "";
+        final var original = new ArrayList<>(body.getStatements());
+        final var wrapper = statements(prefix + held + ".lock(); try { } finally { " + held + ".unlock(); }");
+        ((CBlockStatementTree) ((io.github.potjerodekool.nabu.tree.statement.impl.CTryStatementTree) wrapper.getLast()).getBody()).statement(original);
+        body.getStatements().clear();
+        body.getStatements().addAll(wrapper);
     }
 
     private static void sneakyThrows(final CClassDeclaration target,

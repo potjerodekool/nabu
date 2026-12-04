@@ -42,12 +42,14 @@ final class ObjectMethods {
                            boolean includeFieldNames) {
     }
 
-    private static Options options(final ClassSymbol clazz, final String annotationName) {
+    private static Options options(final ClassSymbol clazz, final String annotationName, final CompilerContext context) {
+        final var config = io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.LombokConfig.of(context, clazz);
+        final var prefix = annotationName.equals("lombok.ToString") ? "lombok.toString" : "lombok.equalsAndHashCode";
         final var exclude = new ArrayList<String>();
         final var of = new ArrayList<String>();
         boolean only = false;
-        boolean callSuper = false;
-        boolean includeFieldNames = true;
+        boolean callSuper = "CALL".equalsIgnoreCase(config.get(prefix + ".callSuper"));
+        boolean includeFieldNames = config.bool("lombok.toString.includeFieldNames", true);
         for (final var mirror : clazz.getAnnotationMirrors()) {
             if (mirror.getAnnotationType().asTypeElement() == null
                     || !annotationName.equals(mirror.getAnnotationType().asTypeElement().getQualifiedName())) {
@@ -96,7 +98,7 @@ final class ObjectMethods {
         if (hasMethod(clazz, "toString", 0)) {
             return;
         }
-        final var options = options(clazz, "lombok.ToString");
+        final var options = options(clazz, "lombok.ToString", context);
         final var fields = fields(clazz, options, "lombok.ToString");
         final var text = new StringBuilder("\"" + clazz.getSimpleName() + "(\"");
         boolean first = true;
@@ -119,7 +121,7 @@ final class ObjectMethods {
     static void addEqualsAndHashCode(final ClassDeclaration declaration,
                                      final ClassSymbol clazz,
                                      final CompilerContext context) {
-        final var options = options(clazz, "lombok.EqualsAndHashCode");
+        final var options = options(clazz, "lombok.EqualsAndHashCode", context);
         final var fields = fields(clazz, options, "lombok.EqualsAndHashCode");
         final var name = clazz.getSimpleName();
         final boolean canEqual = !clazz.hasFlag(Flags.FINAL);

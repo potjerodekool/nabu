@@ -2,6 +2,7 @@ package io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.ha
 
 import io.github.potjerodekool.nabu.compiler.ast.symbol.impl.ClassSymbol;
 import io.github.potjerodekool.nabu.compiler.ast.symbol.impl.Symbol;
+import io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.LombokConfig;
 import io.github.potjerodekool.nabu.compiler.lang.support.java.lomboksupport.LombokMembers;
 import io.github.potjerodekool.nabu.lang.model.element.*;
 import io.github.potjerodekool.nabu.lang.Flags;
@@ -75,13 +76,16 @@ public class LombokAccessUtils {
         static final Accessors DEFAULT = new Accessors(false, false, List.of());
     }
 
-    public static Accessors accessors(final VariableElement field) {
+    public static Accessors accessors(final VariableElement field, final CompilerContext context) {
         var annotation = findAccessors(field.getAnnotationMirrors());
         if (annotation == null && field.getEnclosingElement() != null) {
             annotation = findAccessors(field.getEnclosingElement().getAnnotationMirrors());
         }
         if (annotation == null) {
-            return Accessors.DEFAULT;
+            // lombok.accessors.fluent / chain / prefix
+            final var config = LombokConfig.of(context, field);
+            final boolean configuredFluent = config.bool("lombok.accessors.fluent", false);
+            return new Accessors(configuredFluent, config.bool("lombok.accessors.chain", configuredFluent), config.list("lombok.accessors.prefix"));
         }
         boolean fluent = false;
         Boolean chain = null;
@@ -116,8 +120,8 @@ public class LombokAccessUtils {
      * The name of the field without its {@code @Accessors} prefix, or null when prefixes are given and the field has
      * none of them (then it gets no accessors).
      */
-    public static String baseName(final VariableElement field) {
-        final var accessors = accessors(field);
+    public static String baseName(final VariableElement field, final CompilerContext context) {
+        final var accessors = accessors(field, context);
         final var name = field.getSimpleName();
         if (accessors.prefixes().isEmpty()) {
             return name;
@@ -135,24 +139,29 @@ public class LombokAccessUtils {
     }
 
     /** The name of the getter of the field, or null when the field gets none (see {@link #baseName}). */
-    public static String getterName(final VariableElement field) {
-        final var base = baseName(field);
+    public static String getterName(final VariableElement field, final CompilerContext context) {
+        final var base = baseName(field, context);
         if (base == null) {
             return null;
         }
-        return accessors(field).fluent() ? base : createGetterName(base, field.asType());
+        if (accessors(field, context).fluent()) {
+            return base;
+        }
+        // lombok.getter.noIsPrefix: a boolean getter is getX, not isX
+        return LombokConfig.of(context, field).bool("lombok.getter.noIsPrefix", false)
+                ? createGetterName(base) : createGetterName(base, field.asType());
     }
 
-    public static String setterName(final VariableElement field) {
-        final var base = baseName(field);
+    public static String setterName(final VariableElement field, final CompilerContext context) {
+        final var base = baseName(field, context);
         if (base == null) {
             return null;
         }
-        return accessors(field).fluent() ? base : createSetterName(base);
+        return accessors(field, context).fluent() ? base : createSetterName(base);
     }
 
-    public static String withName(final VariableElement field) {
-        final var base = baseName(field);
+    public static String withName(final VariableElement field, final CompilerContext context) {
+        final var base = baseName(field, context);
         return base == null ? null : "with" + upperFirst(base);
     }
 
@@ -188,7 +197,7 @@ public class LombokAccessUtils {
                                        final CompilerContext compilerContext) {
         final var builder = compilerContext.getElementBuilders().executableElementBuilder();
 
-        final var getterName = getterName(field);
+        final var getterName = getterName(field, compilerContext);
 
         final var getter = (Symbol) builder
                 .returnType(field.asType())
@@ -217,9 +226,9 @@ public class LombokAccessUtils {
 
         final var executableElementBuilder = compilerContext.getElementBuilders().executableElementBuilder();
 
-        final var setterName = setterName(field);
+        final var setterName = setterName(field, compilerContext);
         // with chain = true the setter returns the object itself
-        final var chain = accessors(field).chain();
+        final var chain = accessors(field, compilerContext).chain();
 
         final var setter = (Symbol) executableElementBuilder
                 .returnType(chain ? classDeclaration.asType() : types.getNoType(TypeKind.VOID))
@@ -246,7 +255,7 @@ public class LombokAccessUtils {
 
         final var method = (Symbol) compilerContext.getElementBuilders().executableElementBuilder()
                 .returnType(classSymbol.asType())
-                .simpleName(withName(field))
+                .simpleName(withName(field, compilerContext))
                 .kind(ElementKind.METHOD)
                 .flags(accessLevel)
                 .parameter(parameter)

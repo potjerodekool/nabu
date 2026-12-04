@@ -29,7 +29,7 @@ public class WithHandler extends AbstractAccessorAnnotationHandler {
 
     @Override
     protected String accessorName(final VariableElement field) {
-        return LombokAccessUtils.withName(field);
+        return LombokAccessUtils.withName(field, compilerContext);
     }
 
     @Override

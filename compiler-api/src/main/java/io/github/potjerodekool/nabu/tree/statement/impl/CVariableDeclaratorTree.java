@@ -21,7 +21,7 @@ public class CVariableDeclaratorTree extends CStatementTree implements VariableD
 
     private final Kind kind;
     private final Modifiers modifiers;
-    private final ExpressionTree variableType;
+    private ExpressionTree variableType;
     private final IdentifierTree name;
     private final ExpressionTree nameExpression;
     private Tree value;
@@ -66,6 +66,11 @@ public class CVariableDeclaratorTree extends CStatementTree implements VariableD
     @Override
     public Kind getKind() {
         return kind;
+    }
+
+    /** For a transformation of the tree before the classes are entered (Lombok's {@code val}). */
+    public void setVariableType(final ExpressionTree variableType) {
+        this.variableType = variableType;
     }
 
     public Modifiers getModifiers() {

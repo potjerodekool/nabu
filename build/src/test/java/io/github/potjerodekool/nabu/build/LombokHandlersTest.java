@@ -44,7 +44,7 @@ class LombokHandlersTest {
         // the annotation types of Lombok
         final Path source = Files.createDirectories(dir.resolve("lombok-src/lombok"));
         Files.writeString(source.resolve("AccessLevel.java"), "package lombok; public enum AccessLevel { PUBLIC, PROTECTED, PACKAGE, PRIVATE }\n");
-        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "NonFinal", "Synchronized", "StandardException", "Jacksonized", "val", "UtilityClass", "SneakyThrows")) {
+        for (final String name : List.of("Setter", "Data", "Value", "With", "NonNull", "NonFinal", "Synchronized", "Helper", "StandardException", "Jacksonized", "val", "UtilityClass", "SneakyThrows")) {
             Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " {}\n");
         }
         Files.writeString(source.resolve("FieldDefaults.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface FieldDefaults { AccessLevel level() default AccessLevel.PACKAGE; boolean makeFinal() default false; }");
@@ -52,12 +52,17 @@ class LombokHandlersTest {
         final Path experimental = Files.createDirectories(dir.resolve("lombok-src/lombok/experimental"));
         Files.writeString(experimental.resolve("Accessors.java"), "package lombok.experimental; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Accessors { boolean fluent() default false; boolean chain() default false; String[] prefix() default {}; }");
         Files.writeString(source.resolve("Builder.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Builder { String builderClassName() default \"\"; String builderMethodName() default \"builder\"; String buildMethodName() default \"build\"; String setterPrefix() default \"\"; boolean toBuilder() default false; @interface Default {} }");
+        Files.writeString(source.resolve("SuperBuilder.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface SuperBuilder { }");
         Files.writeString(source.resolve("Singular.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Singular { String value() default \"\"; }");
         Files.writeString(source.resolve("ToString.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface ToString { String[] exclude() default {}; String[] of() default {}; boolean callSuper() default false; boolean includeFieldNames() default true; boolean onlyExplicitlyIncluded() default false; @interface Exclude {} @interface Include {} }");
         Files.writeString(source.resolve("EqualsAndHashCode.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface EqualsAndHashCode { String[] exclude() default {}; String[] of() default {}; boolean callSuper() default false; boolean onlyExplicitlyIncluded() default false; @interface Exclude {} @interface Include {} }");
         for (final String name : List.of("NoArgsConstructor", "RequiredArgsConstructor", "AllArgsConstructor")) {
             Files.writeString(source.resolve(name + ".java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface " + name + " { AccessLevel access() default AccessLevel.PUBLIC; String staticName() default \"\"; boolean force() default false; }");
         }
+        Files.writeString(source.resolve("Locked.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Locked { String value() default \"\"; @interface Read { String value() default \"\"; } @interface Write { String value() default \"\"; } }");
+        Files.writeString(source.resolve("CustomLog.java"), "package lombok; public @interface CustomLog {}");
+        Files.writeString(experimental.resolve("Delegate.java"), "package lombok.experimental; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Delegate { Class<?>[] types() default {}; Class<?>[] excludes() default {}; }");
+        Files.writeString(experimental.resolve("ExtensionMethod.java"), "package lombok.experimental; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface ExtensionMethod { Class<?>[] value(); boolean suppressBaseMethods() default true; }");
         Files.writeString(source.resolve("Cleanup.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Cleanup { String value() default \"close\"; }");
         Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; boolean lazy() default false; }\n");
         // the annotations of the loggers, and a small slf4j
@@ -574,6 +579,134 @@ class LombokHandlersTest {
         try (URLClassLoader loader = build()) {
             final Class<?> dove = loader.loadClass("app.Dove");
             assertEquals("flogger", dove.getMethod("who").invoke(dove.getConstructor().newInstance()));
+        }
+    }
+
+    @Test
+    void lockedAndValInNestedStatements() throws Exception {
+        java("Vault", "public class Vault { int n; @Locked public int bump() { return ++n; } @Locked public static String s() { return \"static\"; } }");
+        java("Silo", "public class Silo { int n; @Locked.Read public int peek() { return n; } @Locked.Write public void set(int v) { n = v; } }");
+        java("Looper", "public class Looper { public static int sum(java.util.List<Integer> items) { int total = 0; for (val item : items) { val doubled = item * 2; if (doubled > 0) { val plus = doubled + 1; total += plus; } } return total; } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> vault = loader.loadClass("app.Vault");
+            final Object v = vault.getConstructor().newInstance();
+            assertEquals(1, vault.getMethod("bump").invoke(v));
+            final Class<?> silo = loader.loadClass("app.Silo");
+            final Object sv = silo.getConstructor().newInstance();
+            silo.getMethod("set", int.class).invoke(sv, 7);
+            assertEquals(7, silo.getMethod("peek").invoke(sv));
+            assertEquals("static", vault.getMethod("s").invoke(null));
+            assertTrue(vault.getDeclaredField("$lock") != null && vault.getDeclaredField("$LOCK") != null);
+            assertEquals(15, loader.loadClass("app.Looper").getMethod("sum", List.class).invoke(null, List.of(1, 2, 3)));
+        }
+    }
+
+    @Test
+    void lombokConfigAccessorsLoggerNoIsPrefixNonNullAndCustomLog() throws Exception {
+        Files.writeString(ws.resolve("lombok.config"), String.join(System.lineSeparator(),
+                "# project wide",
+                "lombok.accessors.fluent = true",
+                "lombok.log.fieldName = LOGGER",
+                "lombok.log.custom.declaration = org.slf4j.Logger org.slf4j.LoggerFactory.getLogger(TYPE)",
+                "lombok.nonNull.exceptionType = IllegalArgumentException",
+                "lombok.getter.noIsPrefix = true",
+                "lombok.fieldDefaults.defaultPrivate = true"));
+        java("Panda", "@Getter @Setter @CustomLog public class Panda { String name; boolean cute; public String who() { return LOGGER.getName(); } public void eat(@NonNull String food) { } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> panda = loader.loadClass("app.Panda");
+            final Object p = panda.getConstructor().newInstance();
+            panda.getMethod("name", String.class).invoke(p, "Po");
+            assertEquals("Po", panda.getMethod("name").invoke(p));
+            panda.getMethod("cute", boolean.class).invoke(p, true);
+            assertEquals(true, panda.getMethod("cute").invoke(p));
+            assertEquals("app.Panda", panda.getMethod("who").invoke(p));
+            assertTrue(Modifier.isPrivate(panda.getDeclaredField("name").getModifiers()), "defaultPrivate");
+            final var e = assertThrows(java.lang.reflect.InvocationTargetException.class, () -> panda.getMethod("eat", String.class).invoke(p, new Object[]{null}));
+            assertInstanceOf(IllegalArgumentException.class, e.getCause());
+        }
+    }
+
+    @Test
+    void onMethodOnConstructorAndOnParam() throws Exception {
+        java("Lynx", "@AllArgsConstructor(onConstructor_ = @Deprecated) public class Lynx { @Getter(onMethod_ = {@Deprecated}) @Setter(onParam_ = @Deprecated) private String name; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> lynx = loader.loadClass("app.Lynx");
+            assertTrue(lynx.getDeclaredConstructor(String.class).isAnnotationPresent(Deprecated.class));
+            assertTrue(lynx.getMethod("getName").isAnnotationPresent(Deprecated.class));
+            assertFalse(lynx.getMethod("setName", String.class).isAnnotationPresent(Deprecated.class));
+            assertTrue(lynx.getMethod("setName", String.class).getParameters()[0].isAnnotationPresent(Deprecated.class));
+        }
+    }
+
+    @Test
+    void extensionMethods() throws Exception {
+        java("Strings2", "public class Strings2 { public static String shout(String s) { return s.toUpperCase() + \"!\"; } public static int twice(int n) { return n * 2; } public static String glue(String a, String b) { return a + b; } }");
+        java("Speaker", "@lombok.experimental.ExtensionMethod(Strings2.class) public class Speaker { public String run(String s) { return s.shout(); } public String both(String a) { return a.glue(\"-\").shout(); } public int length(String s) { return s.length(); } public String joined(String a) { return a.glue(\"-\"); } public String twiceShout(String a) { return a.shout().shout(); } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> speaker = loader.loadClass("app.Speaker");
+            final Object o = speaker.getConstructor().newInstance();
+            assertEquals("HI!", speaker.getMethod("run", String.class).invoke(o, "hi"));
+            assertEquals("A-!", speaker.getMethod("both", String.class).invoke(o, "a"));
+            assertEquals(2, speaker.getMethod("length", String.class).invoke(o, "ab"), "a real method still wins");
+            assertEquals("a-", speaker.getMethod("joined", String.class).invoke(o, "a"));
+            assertEquals("HI!!", speaker.getMethod("twiceShout", String.class).invoke(o, "hi"));
+        }
+    }
+
+    @Test
+    void delegateForwardsTheMethodsOfAField() throws Exception {
+        java("Playlist", "public class Playlist { @lombok.experimental.Delegate private final List<String> songs = new ArrayList<>(); public int count() { return size(); } }");
+        java("Named", "public class Named { @lombok.experimental.Delegate(types = CharSequence.class) private final String text; public Named(String text) { this.text = text; } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> playlist = loader.loadClass("app.Playlist");
+            final Object p = playlist.getConstructor().newInstance();
+            assertEquals(true, playlist.getMethod("add", String.class).invoke(p, "song"));
+            assertEquals("song", playlist.getMethod("get", int.class).invoke(p, 0));
+            assertEquals(1, playlist.getMethod("count").invoke(p));
+            assertEquals(false, playlist.getMethod("isEmpty").invoke(p));
+            final Class<?> named = loader.loadClass("app.Named");
+            final Object n = named.getConstructor(String.class).newInstance("hello");
+            assertEquals(5, named.getMethod("length").invoke(n));
+            assertEquals('e', named.getMethod("charAt", int.class).invoke(n, 1));
+            assertThrows(NoSuchMethodException.class, () -> named.getMethod("trim"), "types limits the methods");
+        }
+    }
+
+    @Test
+    void superBuilderBuildsAClassAndItsSubclass() throws Exception {
+        java("Vehicle", "@SuperBuilder @Getter public class Vehicle { private final String name; @Builder.Default private final int wheels = 4; }");
+        java("Truck", "@SuperBuilder @Getter public class Truck extends Vehicle { private final int load; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> vehicle = loader.loadClass("app.Vehicle");
+            final Class<?> truck = loader.loadClass("app.Truck");
+            final Class<?> truckBuilder = loader.loadClass("app.Truck$TruckBuilder");
+            Object b = truck.getMethod("builder").invoke(null);
+            b = truckBuilder.getMethod("load", int.class).invoke(b, 9);
+            b = loader.loadClass("app.Vehicle$VehicleBuilder").getMethod("name", String.class).invoke(b, "Big");
+            final Object t = truckBuilder.getMethod("build").invoke(b);
+            assertEquals(9, truck.getMethod("getLoad").invoke(t));
+            assertEquals("Big", vehicle.getMethod("getName").invoke(t));
+            assertEquals(4, vehicle.getMethod("getWheels").invoke(t), "the default of the superclass");
+            assertInstanceOf(truck, t);
+        }
+    }
+
+    @Test
+    void aClassThatExtendsAGenericClassWithItselfAsTypeArgument() throws Exception {
+        java("Crtp", "public class Crtp { public static abstract class Base<A extends CharSequence, B extends Base<A, B>> { public abstract B self(); } public static final class Impl extends Base<String, Impl> { public Impl self() { return this; } } public static Base<?, ?> make() { return new Impl(); } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> impl = loader.loadClass("app.Crtp$Impl");
+            assertEquals("app.Crtp$Base", impl.getSuperclass().getName());
+            final Class<?> crtp = loader.loadClass("app.Crtp");
+            assertNotNull(crtp.getMethod("make").invoke(null));
+        }
+    }
+
+    @Test
+    void helperMakesTheMethodsOfALocalClassCallable() throws Exception {
+        java("Chef", "public class Chef { public static String cook(int base) { @Helper class Helpers { int add(int a) { return a + 3; } String twice(String s) { return s + s; } } return twice(\"x\") + add(base) + add(1); } }");
+        try (URLClassLoader loader = build()) {
+            assertEquals("xx104", loader.loadClass("app.Chef").getMethod("cook", int.class).invoke(null, 7) + "");
         }
     }
 

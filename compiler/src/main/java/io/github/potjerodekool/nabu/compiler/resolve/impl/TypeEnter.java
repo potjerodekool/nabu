@@ -252,7 +252,7 @@ public class TypeEnter extends AbstractTreeVisitor<Object, Scope> implements Com
                         final Scope scope) {
         final var file = scope.getCompilationUnit().getFileObject();
         if (".java".equals(file.getKind().extension())) {
-            lombok.apply(classDeclaration);
+            lombok.apply(classDeclaration, annotation -> (AnnotationMirror) acceptTree(annotation, scope));
         }
     }
 
@@ -277,7 +277,6 @@ public class TypeEnter extends AbstractTreeVisitor<Object, Scope> implements Com
             completeEnclosingTypes(currentClass, scope);
             acceptTree(classDeclaration.getExtending(), scope);
             superType = classDeclaration.getExtending().getType();
-
             superType = reResolveNestedSuperClass(currentClass, classDeclaration, superType);
         } else {
             final var superClassName = switch (currentClass.getKind()) {
@@ -385,7 +384,7 @@ public class TypeEnter extends AbstractTreeVisitor<Object, Scope> implements Com
                 }
             }
             if (!typeArguments.isEmpty()) {
-                return compilerContext.getTypes().getDeclaredType(
+                return declaredType(
                         (ClassSymbol) realSymbol,
                         typeArguments.toArray(new TypeMirror[0]));
             }
@@ -1368,15 +1367,33 @@ public class TypeEnter extends AbstractTreeVisitor<Object, Scope> implements Com
                     .map(typeParam -> (Tree) typeParam)
                     .map(Tree::getType)
                     .toArray(TypeMirror[]::new);
-            type = types.getDeclaredType(
-                    type.asTypeElement(),
-                    typeParams
-            );
+            type = declaredType(type.asTypeElement(), typeParams);
         }
 
         typeIdentifier.setType(type);
 
         return typeIdentifier;
+    }
+
+    /**
+     * {@code element<typeArguments>}. While a class is being completed its type parameters are not all known yet, and
+     * {@link Types#getDeclaredType} gives an error type for the right number of arguments
+     * (`Impl extends Base<String, Impl>` while Base<A extends CharSequence, B extends Base<A, B>> is completed): then
+     * the number of type parameters of the declaration is used.
+     */
+    private DeclaredType declaredType(final TypeElement element,
+                                      final TypeMirror... typeArguments) {
+        final var type = types.getDeclaredType(element, typeArguments);
+        if (type instanceof ErrorType
+                && element != null
+                && types instanceof io.github.potjerodekool.nabu.compiler.util.impl.TypesImpl typesImpl
+                && Arrays.stream(typeArguments).allMatch(Objects::nonNull)) {
+            final var declaration = sourceDeclaration(element);
+            if (declaration != null && declaration.getTypeParameters().size() == typeArguments.length) {
+                return typesImpl.getDeclaredTypeUnchecked(element, typeArguments);
+            }
+        }
+        return type;
     }
 
     private static void unflagResolvedPlaceholder(final DeclaredType type) {

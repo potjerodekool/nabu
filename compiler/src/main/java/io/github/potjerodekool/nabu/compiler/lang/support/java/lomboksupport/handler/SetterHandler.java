@@ -33,7 +33,7 @@ public class SetterHandler extends AbstractAccessorAnnotationHandler {
 
     @Override
     protected String accessorName(final VariableElement field) {
-        return LombokAccessUtils.setterName(field);
+        return LombokAccessUtils.setterName(field, compilerContext);
     }
 
     @Override

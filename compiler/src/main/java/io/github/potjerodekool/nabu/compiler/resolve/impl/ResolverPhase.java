@@ -31,6 +31,7 @@ import io.github.potjerodekool.nabu.util.Types;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 public class ResolverPhase extends AbstractTreeVisitor<Object, Scope> {
@@ -1987,7 +1988,10 @@ public class ResolverPhase extends AbstractTreeVisitor<Object, Scope> {
         methodInvocation.getTypeArguments().forEach(typeArgument ->
                 acceptTree(typeArgument, scope));
 
-        final var resolvedMethodTypeOptional = methodResolver.resolveMethod(methodInvocation, scope);
+        var resolvedMethodTypeOptional = methodResolver.resolveMethod(methodInvocation, scope);
+        if (resolvedMethodTypeOptional.isEmpty()) {
+            resolvedMethodTypeOptional = extensionMethod(methodInvocation, scope);
+        }
 
         resolvedMethodTypeOptional.ifPresent(resolvedMethodType -> {
             methodSelector.setType(resolvedMethodType.getOwner().asType());
@@ -2024,6 +2028,73 @@ public class ResolverPhase extends AbstractTreeVisitor<Object, Scope> {
         }
 
         return null;
+    }
+
+    /**
+     * {@code @ExtensionMethod} (Lombok): {@code x.m(args)} where the type of {@code x} has no such method is
+     * {@code Ext.m(x, args)} for a static method of one of the classes of the annotation on the current class or the
+     * classes around it. The tree is changed in place when a method is found.
+     */
+    private Optional<ExecutableType> extensionMethod(final MethodInvocationTree methodInvocation,
+                                                     final Scope scope) {
+        if (!(methodInvocation.getMethodSelector() instanceof FieldAccessExpressionTree access)
+                || !(methodInvocation instanceof io.github.potjerodekool.nabu.tree.expression.impl.CMethodInvocationTree invocation)) {
+            return Optional.empty();
+        }
+        Element current = scope.getCurrentClass();
+        while (current != null) {
+            if (current instanceof TypeElement type) {
+                for (final var extension : extensionClasses(type)) {
+                    final var name = access.getField().getName();
+                    final boolean hasMethod = ElementFilter.methodsIn(extension.getEnclosedElements()).stream()
+                            .anyMatch(method -> name.equals(method.getSimpleName()) && method.isStatic());
+                    if (!hasMethod) {
+                        continue;
+                    }
+                    final var receiver = access.getSelected();
+                    final var saved = new ArrayList<>(invocation.getArguments());
+                    final var arguments = new ArrayList<ExpressionTree>();
+                    arguments.add(receiver);
+                    arguments.addAll(saved);
+                    invocation.setArguments(arguments);
+                    final var owner = extension.asType().accept(new io.github.potjerodekool.nabu.compiler.frontend.desugar.lambda.TypeExpressionCreator(), null);
+                    owner.setType(extension.asType());
+                    access.selected(owner);
+                    final var resolved = methodResolver.resolveMethod(invocation, scope);
+                    if (resolved.isPresent()) {
+                        return resolved;
+                    }
+                    invocation.setArguments(saved);
+                    access.selected(receiver);
+                }
+            }
+            current = current.getEnclosingElement();
+        }
+        return Optional.empty();
+    }
+
+    private static List<TypeElement> extensionClasses(final TypeElement type) {
+        final var result = new ArrayList<TypeElement>();
+        for (final var mirror : type.getAnnotationMirrors()) {
+            if (mirror.getAnnotationType().asTypeElement() == null
+                    || !"lombok.experimental.ExtensionMethod".equals(mirror.getAnnotationType().asTypeElement().getQualifiedName())) {
+                continue;
+            }
+            for (final var entry : mirror.getElementValues().entrySet()) {
+                if (!"value".equals(entry.getKey().getSimpleName())) {
+                    continue;
+                }
+                final Object value = entry.getValue().getValue();
+                final var values = value instanceof List<?> list ? list : List.of(value);
+                for (final var item : values) {
+                    final Object inner = item instanceof AnnotationValue annotationValue ? annotationValue.getValue() : item;
+                    if (inner instanceof io.github.potjerodekool.nabu.type.DeclaredType declared && declared.asTypeElement() != null) {
+                        result.add(declared.asTypeElement());
+                    }
+                }
+            }
+        }
+        return result;
     }
 
     /**

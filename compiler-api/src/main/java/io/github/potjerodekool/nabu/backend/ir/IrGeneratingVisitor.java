@@ -3005,11 +3005,39 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
                 obj = acceptTree(selected, builder);
             }
             if (obj != null && fieldSymbol != null) {
-                return builder.emitLoad(emitFieldLoad(obj, fieldSymbol));
+                return castFieldIfSubstituted(builder.emitLoad(emitFieldLoad(obj, fieldSymbol)), fieldSymbol, selected.getType());
             }
         }
 
         return null;
+    }
+
+    // Een veld van type T (`Box<Integer>.v`) wordt erased als Object geladen; het gesubstitueerde type komt van de typeargumenten
+    // van de receiver. Zonder CHECKCAST klopt de stack niet met wat de context (ontboxing, returntype, aanroep) verwacht.
+    private IRValue castFieldIfSubstituted(final IRValue loaded, final Element fieldSymbol, final TypeMirror selectedType) {
+        if (loaded == null
+                || !(fieldSymbol.asType() instanceof io.github.potjerodekool.nabu.type.TypeVariable typeVariable)
+                || !(selectedType instanceof io.github.potjerodekool.nabu.type.DeclaredType declared)
+                || !(fieldSymbol.getEnclosingElement() instanceof TypeElement owner)
+                || declared.asElement() != owner) {
+            return loaded;
+        }
+        final var parameters = owner.getTypeParameters();
+        final var arguments = declared.getTypeArguments();
+        if (parameters.size() != arguments.size()) {
+            return loaded;
+        }
+        for (int i = 0; i < parameters.size(); i++) {
+            if (parameters.get(i).getSimpleName().equals(typeVariable.asElement().getSimpleName())) {
+                final var argument = arguments.get(i);
+                final var kind = argument.getKind();
+                if (kind == TypeKind.DECLARED || kind == TypeKind.ARRAY) {
+                    return builder.emitCast(loaded, TypeMirrorToIRType.mapReturnType(argument));
+                }
+                break;
+            }
+        }
+        return loaded;
     }
 
     @Override
@@ -3452,6 +3480,18 @@ if (argVal == null) continue;
 
         if (call == null || erasedReturnType == null || resolvedReturnType == null) {
             return call;
+        }
+
+        // Function<? super T, ? extends Integer>.apply: the value is of the upper bound of the wildcard
+        while (resolvedReturnType instanceof io.github.potjerodekool.nabu.type.WildcardType wildcard
+                && wildcard.isExtendsBound() && wildcard.getExtendsBound() != null) {
+            resolvedReturnType = wildcard.getExtendsBound();
+            // ? extends T with T extends Number: the erasure of T is Number
+            if (resolvedReturnType instanceof io.github.potjerodekool.nabu.type.TypeVariable typeVariable
+                    && typeVariable.getUpperBound() instanceof io.github.potjerodekool.nabu.type.DeclaredType bound
+                    && !"java.lang.Object".equals(bound.asTypeElement() != null ? bound.asTypeElement().getQualifiedName() : null)) {
+                return builder.emitCast(call, TypeMirrorToIRType.mapReturnType(bound));
+            }
         }
 
         // JLS 10.7: clone() van een array T[] geeft T[], maar de aanroep van

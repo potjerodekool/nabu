@@ -944,6 +944,13 @@ public class CompleteMethodResolver implements MethodResolver {
             type = expressionTree.getSymbol().asType();
         }
 
+        // the result of Function<? super T, ? extends T>.apply: a value of the upper bound of the wildcard
+        while (type instanceof WildcardType wildcard) {
+            type = wildcard.isExtendsBound() && wildcard.getExtendsBound() != null
+                    ? wildcard.getExtendsBound()
+                    : types.getObjectType();
+        }
+
         if (type instanceof VariableType variableType) {
             final var interferedType = variableType.getInterferedType();
             if (interferedType instanceof DeclaredType declaredType) {
@@ -1252,7 +1259,13 @@ public class CompleteMethodResolver implements MethodResolver {
                 } else if (returnsVoid && !isStatementExpression(lambda.getBody())) {
                     return false;
                 }
+            } else {
+                return false;   // an interface without a single abstract method
             }
+        } else if (argument instanceof LambdaExpressionTree
+                && targetType instanceof DeclaredType declared
+                && declared.asTypeElement() != null) {
+            return false;   // a lambda has a functional interface as its type, not a class (new Thread(() -> ...) is not Thread(String))
         }
         return isPotentiallyCompatible(sourceType, targetType);
     }
@@ -1260,6 +1273,7 @@ public class CompleteMethodResolver implements MethodResolver {
     private static boolean isStatementExpression(final Tree body) {
         return body instanceof MethodInvocationTree
                 || body instanceof AssignmentExpressionTree
+                || body instanceof io.github.potjerodekool.nabu.tree.expression.BinaryExpressionTree binary && binary.getTag().name().endsWith("ASSIGN")
                 || body instanceof NewClassExpression
                 || body instanceof UnaryExpressionTree unary && isIncrementOrDecrement(unary.getTag())
                 || body instanceof ExpressionStatementTree;

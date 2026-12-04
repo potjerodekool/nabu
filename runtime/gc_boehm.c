@@ -26,6 +26,32 @@
 #include <gc/gc_mark.h>
 #include "nabu_gc.h"
 
+#ifdef NABU_VENDORED_GC
+/* The roots of all threads: the patched bdwgc of runtime/bdwgc (GC_set_push_thread_hook) tells, while it pushes the stacks as
+ * roots with the world stopped, which range of memory of which thread it scans: kind 0 a stack, kind 1 the saved registers
+ * as an array, kind 2 one register value. They are kept here for the dry run of the nursery collection, which reads them at
+ * the end of the mark phase (still stopped). Without the vendored collector the table stays empty. */
+typedef struct { uintptr_t thread, lo, hi; int kind; } nabu_thread_root;
+#define NABU_THREAD_ROOT_MAX 4096
+static nabu_thread_root nabu_thread_roots[NABU_THREAD_ROOT_MAX];
+static int nabu_thread_root_count = 0;
+static int nabu_thread_roots_on = 0;
+extern void GC_set_push_thread_hook(void (*hook)(void *thread_id, void *lo, void *hi, int kind));
+
+static void nabu_thread_root_hook(void *thread_id, void *lo, void *hi, int kind) {
+    if (kind == 0) {
+        /* a stack that is already there: the roots are pushed again (a restarted mark phase), start a new list */
+        for (int i = 0; i < nabu_thread_root_count; i++) {
+            if (nabu_thread_roots[i].kind == 0 && nabu_thread_roots[i].thread == (uintptr_t) thread_id) { nabu_thread_root_count = 0; break; }
+        }
+    }
+    if (nabu_thread_root_count < NABU_THREAD_ROOT_MAX) {
+        nabu_thread_root *r = &nabu_thread_roots[nabu_thread_root_count++];
+        r->thread = (uintptr_t) thread_id; r->lo = (uintptr_t) lo; r->hi = (uintptr_t) hi; r->kind = kind;
+    }
+}
+#endif
+
 /* the soft references (further down) are set up by nabu_gc_init */
 extern void GC_push_all_eager(void *bottom, void *top);
 extern void (*GC_get_push_other_roots(void))(void);
@@ -826,6 +852,12 @@ __attribute__((constructor(103))) static void nabu_gc_stats_init(void) {
         if (topEnv != NULL && atoi(topEnv) > 0) nabu_census_top = atoi(topEnv);
     }
     if (nabu_gc_stats_on || nabu_prof_path != NULL || nabu_census_at > 0 || nabu_card_stats_on || nabu_verify_on || nabu_nursery_verify_on) GC_set_on_collection_event(nabu_gc_on_event);
+#ifdef NABU_VENDORED_GC
+    if (nabu_nursery_verify_on) {
+        nabu_thread_roots_on = 1;
+        GC_set_push_thread_hook(nabu_thread_root_hook);
+    }
+#endif
 }
 
 static volatile size_t nabu_gc_alloc_bytes = 0;
@@ -906,6 +938,7 @@ void nabu_remember_range(void *start, size_t bytes) {
  * points into the used part of the nursery has to be in the remembered set. A word that is not is a store the barrier did
  * not see (a store from C, or a store with no barrier), or a number that looks like an address. Reported per holder. */
 static void nabu_nursery_dryrun(unsigned long gc_no);
+
 static uintptr_t *nabu_rs_sorted = NULL;
 static size_t nabu_rs_count = 0;
 static unsigned long nabu_rs_misses, nabu_rs_words, nabu_rs_objects, nabu_rs_untyped, nabu_rs_bytes_all, nabu_rs_bytes_untyped;
@@ -1044,12 +1077,16 @@ static uintptr_t nabu_dr_find(uintptr_t w) {
     return 0;
 }
 
+static unsigned long nabu_dr_pushed = 0;   /* distinct nursery objects reached so far in this dry run */
+static unsigned long nabu_dr_live_objs_marked_count(void) { return nabu_dr_pushed; }
+
 static void nabu_dr_push(uintptr_t w) {
     const uintptr_t o = nabu_dr_find(w);
     if (o == 0) return;
     const size_t g = (o - nabu_nursery_lo) >> 4;
     if ((nabu_dr_mark[g >> 6] >> (g & 63)) & 1) return;
     nabu_dr_mark[g >> 6] |= (uint64_t) 1 << (g & 63);
+    nabu_dr_pushed++;
     if (nabu_dr_sp == nabu_dr_cap) {
         nabu_dr_cap = nabu_dr_cap ? nabu_dr_cap * 2 : 65536;
         nabu_dr_stack = (uintptr_t *) realloc(nabu_dr_stack, nabu_dr_cap * sizeof *nabu_dr_stack);
@@ -1083,13 +1120,44 @@ static void nabu_nursery_dryrun(unsigned long gc_no) {
         off += ext;
     }
     nabu_dr_live_objs = nabu_dr_live_bytes = 0;
+    nabu_dr_pushed = 0;
     for (size_t i = 0; i < nabu_remset_count && i < NABU_REMSET_MAX; i++) nabu_dr_push(*(const uintptr_t *) nabu_remset[i]);
     const unsigned long from_remset = 0;
     (void) from_remset;
+    unsigned long roots_threads = 0, roots_stack_bytes = 0, roots_reg_words = 0, roots_hits = 0, roots_threads_hit = 0;
+#ifdef NABU_VENDORED_GC
+    if (nabu_thread_roots_on) {
+        /* the stacks and registers of every thread, as the collector scanned them */
+        uintptr_t seen[NABU_THREAD_ROOT_MAX];
+        int seen_count = 0;
+        for (int i = 0; i < nabu_thread_root_count; i++) {
+            const nabu_thread_root *r = &nabu_thread_roots[i];
+            int known = 0;
+            for (int k = 0; k < seen_count; k++) if (seen[k] == r->thread) { known = 1; break; }
+            if (!known) { seen[seen_count++] = r->thread; roots_threads++; }
+            const unsigned long before = nabu_dr_live_objs_marked_count();
+            if (r->kind == 2) {
+                roots_reg_words++;
+                nabu_dr_push(r->lo);
+            } else {
+                if (r->kind == 0) roots_stack_bytes += (unsigned long) (r->hi - r->lo); else roots_reg_words += (unsigned long) ((r->hi - r->lo) / sizeof(uintptr_t));
+                for (const uintptr_t *p = (const uintptr_t *) ((r->lo + 7) & ~(uintptr_t) 7); (const void *) (p + 1) <= (const void *) r->hi; p++) nabu_dr_push(*p);
+            }
+            const unsigned long hits = nabu_dr_live_objs_marked_count() - before;
+            roots_hits += hits;
+            if (hits > 0) roots_threads_hit++;
+        }
+    }
+#endif
 #ifdef _WIN32
     {
+        const int own_stack = 1
+#ifdef NABU_VENDORED_GC
+                && !nabu_thread_roots_on
+#endif
+                ;
         volatile char here;
-        for (const uintptr_t *p = (const uintptr_t *) (((uintptr_t) &here + 7) & ~(uintptr_t) 7); (const void *) (p + 1) <= (const void *) __readgsqword(0x08); p++) nabu_dr_push(*p);
+        if (own_stack) for (const uintptr_t *p = (const uintptr_t *) (((uintptr_t) &here + 7) & ~(uintptr_t) 7); (const void *) (p + 1) <= (const void *) __readgsqword(0x08); p++) nabu_dr_push(*p);
         const char *base = (const char *) GetModuleHandle(NULL);
         const IMAGE_NT_HEADERS *nt = (const IMAGE_NT_HEADERS *) (base + ((const IMAGE_DOS_HEADER *) base)->e_lfanew);
         const IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
@@ -1118,6 +1186,13 @@ static void nabu_nursery_dryrun(unsigned long gc_no) {
     const int n = snprintf(line, sizeof line, "[nursery] collection %lu dry run: used %zu KB, %lu objects walked (%lu bad headers, first at +%lu, %lu zero gaps), live %lu objects %lu KB (%.1f%% of used)\n",
             gc_no, used / 1024, objects, bad, bad_at, zero_gaps, nabu_dr_live_objs, nabu_dr_live_bytes / 1024, 100.0 * (double) nabu_dr_live_bytes / (double) used);
     nabu_census_write(line, n);
+#ifdef NABU_VENDORED_GC
+    if (nabu_thread_roots_on) {
+        const int n2 = snprintf(line, sizeof line, "[nursery] collection %lu thread roots: %lu threads, %lu KB of stack, %lu register words, %lu nursery objects directly referenced from them, in %lu threads\n",
+                gc_no, roots_threads, roots_stack_bytes / 1024, roots_reg_words, roots_hits, roots_threads_hit);
+        nabu_census_write(line, n2);
+    }
+#endif
     free(nabu_dr_start); free(nabu_dr_mark);
     nabu_dr_start = nabu_dr_mark = NULL;
 }

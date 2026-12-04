@@ -1792,8 +1792,12 @@ STATIC word GC_push_stack_for(GC_thread thread, DWORD me)
 #   endif
 
 #   ifndef WOW64_THREAD_CONTEXT_WORKAROUND
+      GC_NABU_PUSH_HOOK(thread -> id, regs, regs + PUSHED_REGS_COUNT, 1);
+                                                /* NABU PATCH */
       GC_push_many_regs(regs, PUSHED_REGS_COUNT);
 #   else
+      GC_NABU_PUSH_HOOK(thread -> id, regs + 2, regs + PUSHED_REGS_COUNT, 1);
+                                                /* NABU PATCH */
       GC_push_many_regs(regs + 2, PUSHED_REGS_COUNT - 2);
                                         /* skip ContextFlags and SegFs */
 
@@ -1926,6 +1930,8 @@ STATIC word GC_push_stack_for(GC_thread thread, DWORD me)
                     (int)thread->id, (void *)sp, (void *)thread->stack_base,
                     (int)me);
 #   endif
+    GC_NABU_PUSH_HOOK(thread -> id, sp, thread -> stack_base, 0);
+                                                /* NABU PATCH */
     GC_push_all_stack_sections(sp, thread->stack_base, traced_stack_sect);
   } else {
     /* If not current thread then it is possible for sp to point to     */
@@ -1941,6 +1947,8 @@ STATIC word GC_push_stack_for(GC_thread thread, DWORD me)
                     (void *)thread->stack_base, (int)me);
 #   endif
     /* Push everything - ignore "traced stack section" data.            */
+    GC_NABU_PUSH_HOOK(thread -> id, stack_min, thread -> stack_base, 0);
+                                                /* NABU PATCH */
     GC_push_all_stack(stack_min, thread->stack_base);
   }
   return thread->stack_base - sp; /* stack grows down */

@@ -4,6 +4,7 @@ import io.github.potjerodekool.nabu.compiler.ast.symbol.impl.ClassSymbol;
 import io.github.potjerodekool.nabu.lang.Flags;
 import io.github.potjerodekool.nabu.lang.model.element.ElementFilter;
 import io.github.potjerodekool.nabu.tools.CompilerContext;
+import io.github.potjerodekool.nabu.tree.element.ClassDeclaration;
 import io.github.potjerodekool.nabu.type.TypeKind;
 
 import java.util.Collections;
@@ -79,5 +80,12 @@ public class DataHandler extends AbstractAnnotationHandler {
     @Override
     public String getAnnotationName() {
         return "lombok.Data";
+    }
+
+    @Override
+    public void handle(final ClassDeclaration classDeclaration,
+                       final ClassSymbol classSymbol) {
+        ObjectMethods.addToString(classDeclaration, classSymbol, compilerContext);
+        ObjectMethods.addEqualsAndHashCode(classDeclaration, classSymbol, compilerContext);
     }
 }

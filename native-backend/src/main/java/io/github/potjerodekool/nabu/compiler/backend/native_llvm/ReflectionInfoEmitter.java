@@ -790,7 +790,7 @@ public class ReflectionInfoEmitter {
 
     private void reflectionInfoType() {
         if (reflectionInfoType == null) {
-            final PointerPointer<Pointer> t = new PointerPointer<>(6);
+            final PointerPointer<Pointer> t = new PointerPointer<>(7);
             t.put(0, LLVMPointerTypeInContext(ctx, 0));
             t.put(1, LLVMInt32TypeInContext(ctx));
             t.put(2, LLVMPointerTypeInContext(ctx, 0));

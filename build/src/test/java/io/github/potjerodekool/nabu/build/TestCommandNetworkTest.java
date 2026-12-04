@@ -88,6 +88,23 @@ class TestCommandNetworkTest {
     }
 
     @Test
+    void tagsSelectTheTestsThatRun() throws Exception {
+        taggedTest("FastTest", "fast", "assertEquals(5, Calc.add(2, 3));");
+        taggedTest("SlowTest", "slow", "fail();");
+        assertEquals(1, run("test"), out() + err());
+        assertEquals(0, run("test", "--tag", "fast"), out() + err());
+        assertEquals(0, run("test", "--exclude-tag", "slow"), out() + err());
+        assertEquals(1, run("test", "--tag", "slow"), out() + err());
+    }
+
+    private void taggedTest(final String name, final String tag, final String body) throws Exception {
+        final Path file = ws.resolve("calc/src/test/java/calc/" + name + ".java");
+        Files.writeString(file, String.join(System.lineSeparator(), "package calc;", "import org.junit.jupiter.api.Tag;",
+                "import org.junit.jupiter.api.Test;", "import static org.junit.jupiter.api.Assertions.*;",
+                "@Tag(\"" + tag + "\") class " + name + " { @Test void t() { " + body + " } }"));
+    }
+
+    @Test
     void buildDoesNotRunTheTests() throws Exception {
         test("BadTest", "fail();");
         assertEquals(0, run("build"), out() + err());

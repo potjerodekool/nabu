@@ -65,6 +65,10 @@ class LombokHandlersTest {
         Files.writeString(extern.resolve("Slf4j.java"), "package lombok.extern.slf4j; public @interface Slf4j {}");
         final Path jul = Files.createDirectories(dir.resolve("lombok-src/lombok/extern/java"));
         Files.writeString(jul.resolve("Log.java"), "package lombok.extern.java; public @interface Log {}");
+        final Path flogger = Files.createDirectories(dir.resolve("lombok-src/lombok/extern/flogger"));
+        Files.writeString(flogger.resolve("Flogger.java"), "package lombok.extern.flogger; public @interface Flogger {}");
+        final Path floggerLib = Files.createDirectories(dir.resolve("lombok-src/com/google/common/flogger"));
+        Files.writeString(floggerLib.resolve("FluentLogger.java"), "package com.google.common.flogger; public class FluentLogger { public static FluentLogger forEnclosingClass() { return new FluentLogger(); } public String hello() { return \"flogger\"; } }");
         final Path slf4j = Files.createDirectories(dir.resolve("lombok-src/org/slf4j"));
         Files.writeString(slf4j.resolve("Logger.java"), "package org.slf4j; public class Logger { private final String name; Logger(String name) { this.name = name; } public String getName() { return name; } }");
         Files.writeString(slf4j.resolve("LoggerFactory.java"), "package org.slf4j; public class LoggerFactory { public static Logger getLogger(Class<?> c) { return new Logger(c.getName()); } public static Logger getLogger(String n) { return new Logger(\"by name \" + n); } }");
@@ -561,6 +565,15 @@ class LombokHandlersTest {
             final Class<?> error = loader.loadClass("app.PlainError");
             assertEquals("boom", ((Exception) error.getConstructor(String.class).newInstance("boom")).getMessage());
             assertEquals(4, error.getConstructors().length);
+        }
+    }
+
+    @Test
+    void floggerUsesTheFactoryWithoutArguments() throws Exception {
+        java("Dove", "@lombok.extern.flogger.Flogger public class Dove { public String who() { return log.hello(); } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> dove = loader.loadClass("app.Dove");
+            assertEquals("flogger", dove.getMethod("who").invoke(dove.getConstructor().newInstance()));
         }
     }
 

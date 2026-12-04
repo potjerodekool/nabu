@@ -33,6 +33,7 @@ public class LoggerHandler extends AbstractAnnotationHandler {
     private final String factoryType;
     private final String factoryMethod;
     private final boolean byName;
+    private final boolean noArgument;
 
     public LoggerHandler(final CompilerContext compilerContext,
                          final String annotationName,
@@ -40,6 +41,18 @@ public class LoggerHandler extends AbstractAnnotationHandler {
                          final String factoryType,
                          final String factoryMethod,
                          final boolean byName) {
+        this(compilerContext, annotationName, loggerType, factoryType, factoryMethod, byName, false);
+    }
+
+    /** {@code noArgument}: the factory method has no parameter (Flogger: {@code forEnclosingClass()}). */
+    public LoggerHandler(final CompilerContext compilerContext,
+                         final String annotationName,
+                         final String loggerType,
+                         final String factoryType,
+                         final String factoryMethod,
+                         final boolean byName,
+                         final boolean noArgument) {
+        this.noArgument = noArgument;
         this.compilerContext = compilerContext;
         this.annotationName = annotationName;
         this.loggerType = loggerType;
@@ -70,8 +83,10 @@ public class LoggerHandler extends AbstractAnnotationHandler {
         }
         final var wanted = byName ? "java.lang.String" : "java.lang.Class";
         final var method = ElementFilter.methodsIn(factory.getEnclosedElements()).stream()
-                .filter(it -> factoryMethod.equals(it.getSimpleName()) && it.getParameters().size() == 1
-                        && wanted.equals(String.valueOf(it.getParameters().getFirst().asType().getClassName()).replace('/', '.')))
+                .filter(it -> factoryMethod.equals(it.getSimpleName())
+                        && (noArgument ? it.getParameters().isEmpty()
+                        : it.getParameters().size() == 1
+                        && wanted.equals(String.valueOf(it.getParameters().getFirst().asType().getClassName()).replace('/', '.'))))
                 .findFirst()
                 .orElse(null);
         if (method == null) {
@@ -103,7 +118,7 @@ public class LoggerHandler extends AbstractAnnotationHandler {
         factoryTree.setType(factory.asType());
         final var selector = new CFieldAccessExpressionTree(factoryTree, new CIdentifierTree(factoryMethod));
         selector.setType(factory.asType());
-        final var invocation = TreeMaker.methodInvocationTree(selector, List.of(), List.of(argument), -1, -1);
+        final var invocation = TreeMaker.methodInvocationTree(selector, List.of(), noArgument ? List.<ExpressionTree>of() : List.of(argument), -1, -1);
         invocation.setMethodType((ExecutableType) method.asType());
         invocation.setType(method.getReturnType());
 

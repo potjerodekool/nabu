@@ -28,7 +28,7 @@ public class NoArgsConstructorHandler extends AbstractAnnotationHandler {
 
     @Override
     public void handle(final ClassSymbol classSymbol) {
-        if (ElementFilter.constructorsIn(classSymbol.getEnclosedElements()).stream()
+        if (ElementFilter.constructorsIn(LombokAccessUtils.declared(classSymbol)).stream()
                 .anyMatch(constructor -> constructor.getParameters().isEmpty())) {
             //Already has a no-arg constructor
             return;

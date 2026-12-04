@@ -38,7 +38,7 @@ public class SetterHandler extends AbstractAccessorAnnotationHandler {
 
     @Override
     protected Optional<ExecutableElement> findAccessorMethod(final String setterName, final TypeMirror fieldType, final ClassSymbol classDeclaration) {
-        return ElementFilter.methodsIn(classDeclaration.getEnclosedElements()).stream()
+        return ElementFilter.methodsIn(LombokAccessUtils.declared(classDeclaration)).stream()
                 .filter(method -> setterName.equals(method.getSimpleName()))
                 .filter(method -> method.getParameters().size() == 1)
                 .filter(method -> types.isSameType(method.getParameters().getFirst().asType(), fieldType))

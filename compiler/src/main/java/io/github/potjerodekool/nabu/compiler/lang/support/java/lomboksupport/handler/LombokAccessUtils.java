@@ -17,12 +17,25 @@ import java.util.Optional;
 
 public class LombokAccessUtils {
 
+    /**
+     * The members of the class as the handlers see them: a member with {@code @Tolerate} does not exist for Lombok,
+     * so a method of the same name does not stop it from generating one.
+     */
+    public static java.util.List<? extends io.github.potjerodekool.nabu.lang.model.element.Element> declared(
+            final io.github.potjerodekool.nabu.lang.model.element.TypeElement type) {
+        return type.getEnclosedElements().stream()
+                .filter(element -> element.getAnnotationMirrors().stream().noneMatch(mirror ->
+                        mirror.getAnnotationType().asTypeElement() != null
+                                && "lombok.experimental.Tolerate".equals(mirror.getAnnotationType().asTypeElement().getQualifiedName())))
+                .toList();
+    }
+
     public static Optional<ExecutableElement> findMethod(final String methodName,
                                                          final TypeMirror returnType,
                                                          final List<TypeMirror> parameterTypes,
                                                          final TypeElement classDeclaration,
                                                          final Types types) {
-        return ElementFilter.methodsIn(classDeclaration.getEnclosedElements()).stream()
+        return ElementFilter.methodsIn(LombokAccessUtils.declared(classDeclaration)).stream()
                 .filter(method -> methodName.equals(method.getSimpleName()))
                 .filter(method -> {
                     if (method.getParameters().size() != parameterTypes.size()) {
@@ -51,7 +64,7 @@ public class LombokAccessUtils {
                                                                final Types types) {
         final var getterName = createGetterName(fieldName, fieldType);
 
-        return ElementFilter.methodsIn(classDeclaration.getEnclosedElements()).stream()
+        return ElementFilter.methodsIn(LombokAccessUtils.declared(classDeclaration)).stream()
                 .filter(method -> getterName.equals(method.getSimpleName()))
                 .filter(method -> method.getParameters().isEmpty())
                 .filter(method -> types.isSameType(method.getReturnType(), fieldType))
@@ -64,7 +77,7 @@ public class LombokAccessUtils {
                                                                final Types types) {
         final var setterName = createSetterName(fieldName);
 
-        return ElementFilter.methodsIn(classDeclaration.getEnclosedElements()).stream()
+        return ElementFilter.methodsIn(LombokAccessUtils.declared(classDeclaration)).stream()
                 .filter(method -> setterName.equals(method.getSimpleName()))
                 .filter(method -> method.getParameters().size() == 1)
                 .filter(method -> types.isSameType(method.getParameters().getFirst().asType(), fieldType))

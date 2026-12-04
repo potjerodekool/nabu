@@ -36,7 +36,7 @@ public class WithHandler extends AbstractAccessorAnnotationHandler {
     protected Optional<ExecutableElement> findAccessorMethod(final String name,
                                                              final TypeMirror fieldType,
                                                              final ClassSymbol classDeclaration) {
-        return ElementFilter.methodsIn(classDeclaration.getEnclosedElements()).stream()
+        return ElementFilter.methodsIn(LombokAccessUtils.declared(classDeclaration)).stream()
                 .filter(method -> name.equals(method.getSimpleName()))
                 .filter(method -> method.getParameters().size() == 1)
                 .findFirst();

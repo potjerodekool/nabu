@@ -46,7 +46,7 @@ public class ValueHandler extends AbstractAnnotationHandler {
                 });
 
         // unless the class has a constructor of its own
-        if (ElementFilter.constructorsIn(classSymbol.getEnclosedElements()).isEmpty()) {
+        if (ElementFilter.constructorsIn(LombokAccessUtils.declared(classSymbol)).isEmpty()) {
             LombokAccessUtils.addConstructor(
                     LombokAccessUtils.instanceFields(classSymbol, false, compilerContext),
                     classSymbol,

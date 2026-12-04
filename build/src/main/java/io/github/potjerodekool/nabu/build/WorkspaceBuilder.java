@@ -84,9 +84,17 @@ public final class WorkspaceBuilder {
             return new Options(offline, update, locked, release, test, jobs, selection);
         }
 
-        /** The number of modules that are compiled at the same time: the processors, at most 4 (every javac wants memory). */
+        /**
+         * The number of modules that are compiled at the same time: the processors, at most 4, and at most one per 512 MB of
+         * heap. Measured with 8 modules of 1500 classes: 4 jobs finish in 151 s with a 2 GB heap (1 job: 206 s, needs 1 GB), but
+         * with 1 GB or 1.5 GB the 4 jobs did not finish in 10 minutes (the collector runs all the time). {@code -j} overrides this.
+         */
         int effectiveJobs() {
-            return jobs > 0 ? jobs : Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors()));
+            if (jobs > 0) {
+                return jobs;
+            }
+            final long byHeap = Math.max(1, Runtime.getRuntime().maxMemory() / (512L * 1024 * 1024));
+            return (int) Math.max(1, Math.min(Math.min(4, byHeap), Runtime.getRuntime().availableProcessors()));
         }
     }
 

@@ -39,7 +39,7 @@ public class GetterHandler extends AbstractAccessorAnnotationHandler {
     protected Optional<ExecutableElement> findAccessorMethod(final String getterName,
                                                              final TypeMirror fieldType,
                                                              final ClassSymbol classDeclaration) {
-        return ElementFilter.methodsIn(classDeclaration.getEnclosedElements()).stream()
+        return ElementFilter.methodsIn(LombokAccessUtils.declared(classDeclaration)).stream()
                 .filter(method -> getterName.equals(method.getSimpleName()))
                 .filter(method -> method.getParameters().isEmpty())
                 .filter(method -> types.isSameType(method.getReturnType(), fieldType))

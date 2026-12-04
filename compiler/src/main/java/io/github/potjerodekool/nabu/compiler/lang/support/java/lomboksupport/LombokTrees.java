@@ -114,7 +114,7 @@ public final class LombokTrees {
                                      final boolean lombokImported) {
         for (final var annotation : annotations) {
             final var name = annotation.getName().toString();
-            if (("lombok." + simpleName).equals(name) || (lombokImported && simpleName.equals(name))) {
+            if (("lombok." + simpleName).equals(name) || ("lombok.experimental." + simpleName).equals(name) || (lombokImported && simpleName.equals(name))) {
                 return annotation;
             }
         }
@@ -146,6 +146,7 @@ public final class LombokTrees {
         }
         if (declaration instanceof CClassDeclaration target) {
             lazyGetters(target, lombokImported);
+            withBy(target, lombokImported);
             final var fieldNames = annotation(annotations, "FieldNameConstants", lombokImported);
             if (fieldNames != null) {
                 fieldNameConstants(target, fieldNames, lombokImported);
@@ -281,6 +282,74 @@ public final class LombokTrees {
         for (final var member : parse(source.toString())) {
             target.enclosedElement(member);
         }
+    }
+
+    /**
+     * {@code @WithBy} (on the class or on a field): {@code withXBy(transformer)} returns a copy in which x is what the
+     * transformer makes of it ({@code Function}, or {@code IntUnaryOperator}, {@code LongUnaryOperator} and
+     * {@code DoubleUnaryOperator} for the primitive types). The class needs a constructor with all the fields.
+     */
+    private static void withBy(final CClassDeclaration target, final boolean lombokImported) {
+        final boolean onClass = has(target.getModifiers().getAnnotations(), "WithBy", lombokImported);
+        final var fields = TreeFilter.fieldsIn(target.getEnclosedElements()).stream()
+                .filter(field -> !field.hasFlag(Flags.STATIC))
+                .filter(field -> !(field.hasFlag(Flags.FINAL) && field.getValue() != null))
+                .toList();
+        final var parameters = target.getTypeParameters();
+        final var typeParameters = LombokBuilder.typeParameters(parameters, false);
+        final var self = target.getSimpleName() + typeParameters;
+        for (final var field : fields) {
+            if (!onClass && !has(field.getAnnotations(), "WithBy", lombokImported)) {
+                continue;
+            }
+            final var name = field.getName().getName();
+            final var type = LombokBuilder.text(field.getVariableType());
+            final String operator;
+            final String apply;
+            switch (type) {
+                case "int" -> { operator = "java.util.function.IntUnaryOperator"; apply = "applyAsInt"; }
+                case "long" -> { operator = "java.util.function.LongUnaryOperator"; apply = "applyAsLong"; }
+                case "double" -> { operator = "java.util.function.DoubleUnaryOperator"; apply = "applyAsDouble"; }
+                default -> {
+                    final var boxed = switch (type) {
+                        case "boolean" -> "java.lang.Boolean";
+                        case "char" -> "java.lang.Character";
+                        case "byte" -> "java.lang.Byte";
+                        case "short" -> "java.lang.Short";
+                        case "float" -> "java.lang.Float";
+                        default -> type;
+                    };
+                    operator = "java.util.function.Function<? super " + boxed + ", ? extends " + boxed + ">";
+                    apply = "apply";
+                }
+            }
+            final var arguments = fields.stream()
+                    .map(other -> other == field ? transformed(type, apply, name) : "this." + other.getName().getName())
+                    .collect(java.util.stream.Collectors.joining(", "));
+            final var methodName = "with" + Character.toUpperCase(name.charAt(0)) + name.substring(1) + "By";
+            if (TreeFilter.methodsIn(target.getEnclosedElements()).stream().anyMatch(method -> methodName.equals(method.getSimpleName()))) {
+                continue;
+            }
+            for (final var member : parse("public " + self + " " + methodName + "(" + operator + " transformer) { return new "
+                    + target.getSimpleName() + (parameters.isEmpty() ? "" : "<>") + "(" + arguments + "); }")) {
+                target.enclosedElement(member);
+            }
+        }
+    }
+
+    /** The expression with the new value of the field; the result of a {@code Function} is unboxed by hand for the other primitives. */
+    private static String transformed(final String type, final String apply, final String name) {
+        final var call = "transformer." + apply + "(this." + name + ")";
+        return switch (type) {
+            case "boolean" -> "((java.lang.Boolean) " + call + ").booleanValue()";
+            case "char" -> "((java.lang.Character) " + call + ").charValue()";
+            case "byte" -> "((java.lang.Byte) " + call + ").byteValue()";
+            case "short" -> "((java.lang.Short) " + call + ").shortValue()";
+            case "float" -> "((java.lang.Float) " + call + ").floatValue()";
+            case "int", "long", "double" -> call;
+            // the cast: the result of a Function with a ? extends bound is not cast by the compiler itself
+            default -> "((" + type + ") " + call + ")";
+        };
     }
 
     private static boolean hasNested(final List<? extends AnnotationTree> annotations, final String name) {

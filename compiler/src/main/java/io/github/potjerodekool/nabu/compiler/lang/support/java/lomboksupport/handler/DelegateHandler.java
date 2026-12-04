@@ -58,7 +58,7 @@ public class DelegateHandler extends AbstractAnnotationHandler {
                 continue;
             }
             final var parameterTypes = member.getParameterTypes();
-            final boolean exists = ElementFilter.methodsIn(classSymbol.getEnclosedElements()).stream()
+            final boolean exists = ElementFilter.methodsIn(LombokAccessUtils.declared(classSymbol)).stream()
                     .anyMatch(method -> method.getSimpleName().equals(original.getSimpleName())
                             && method.getParameters().size() == parameterTypes.size()
                             && sameParameters(method, parameterTypes));
@@ -111,7 +111,7 @@ public class DelegateHandler extends AbstractAnnotationHandler {
         final boolean taken = (restrict.isEmpty() || restrict.stream().anyMatch(r -> r.getQualifiedName().equals(type.getQualifiedName())))
                 && excluded.stream().noneMatch(e -> e.getQualifiedName().equals(type.getQualifiedName()));
         if (taken) {
-            for (final var method : ElementFilter.methodsIn(type.getEnclosedElements())) {
+            for (final var method : ElementFilter.methodsIn(LombokAccessUtils.declared(type))) {
                 final boolean visible = method.getFlags() == (method.getFlags() & ~Flags.PRIVATE)
                         && !method.hasFlag(Flags.STATIC)
                         && (method.hasFlag(Flags.PUBLIC) || type.getKind().isInterface())

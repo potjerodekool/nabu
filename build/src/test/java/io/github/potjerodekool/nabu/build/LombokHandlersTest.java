@@ -50,8 +50,10 @@ class LombokHandlersTest {
         Files.writeString(source.resolve("FieldDefaults.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface FieldDefaults { AccessLevel level() default AccessLevel.PACKAGE; boolean makeFinal() default false; }");
         Files.writeString(source.resolve("SneakyThrows.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface SneakyThrows { Class<? extends Throwable>[] value() default {}; }");
         final Path experimental = Files.createDirectories(dir.resolve("lombok-src/lombok/experimental"));
+        Files.writeString(experimental.resolve("Tolerate.java"), "package lombok.experimental; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Tolerate { }");
+        Files.writeString(experimental.resolve("WithBy.java"), "package lombok.experimental; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface WithBy { }");
         Files.writeString(experimental.resolve("Accessors.java"), "package lombok.experimental; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Accessors { boolean fluent() default false; boolean chain() default false; String[] prefix() default {}; }");
-        Files.writeString(source.resolve("Builder.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Builder { AccessLevel access() default AccessLevel.PUBLIC; String builderClassName() default \"\"; String builderMethodName() default \"builder\"; String buildMethodName() default \"build\"; String setterPrefix() default \"\"; boolean toBuilder() default false; @interface Default {} }");
+        Files.writeString(source.resolve("Builder.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Builder { AccessLevel access() default AccessLevel.PUBLIC; String builderClassName() default \"\"; String builderMethodName() default \"builder\"; String buildMethodName() default \"build\"; String setterPrefix() default \"\"; boolean toBuilder() default false; @interface ObtainVia { String field() default \"\"; String method() default \"\"; boolean isStatic() default false; } @interface Default {} }");
         Files.writeString(source.resolve("SuperBuilder.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface SuperBuilder { boolean toBuilder() default false; }");
         Files.writeString(source.resolve("FieldNameConstants.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface FieldNameConstants { boolean asEnum() default false; String innerTypeName() default \"\"; boolean onlyExplicitlyIncluded() default false; @interface Include {} @interface Exclude {} }");
         Files.writeString(source.resolve("Singular.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Singular { String value() default \"\"; }");
@@ -624,6 +626,50 @@ class LombokHandlersTest {
             assertTrue(Modifier.isPrivate(panda.getDeclaredField("name").getModifiers()), "defaultPrivate");
             final var e = assertThrows(java.lang.reflect.InvocationTargetException.class, () -> panda.getMethod("eat", String.class).invoke(p, new Object[]{null}));
             assertInstanceOf(IllegalArgumentException.class, e.getCause());
+        }
+    }
+
+    @Test
+    void tolerateLetsLombokGenerateNextToAMethodOfTheSameName() throws Exception {
+        java("Quokka", "@Setter public class Quokka { String name; @lombok.experimental.Tolerate public void setName(int n) { name = \"n\" + n; } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> quokka = loader.loadClass("app.Quokka");
+            final Object q = quokka.getConstructor().newInstance();
+            quokka.getMethod("setName", String.class).invoke(q, "x");
+            final var nameField = quokka.getDeclaredField("name"); nameField.setAccessible(true);
+            assertEquals("x", nameField.get(q));
+            quokka.getMethod("setName", int.class).invoke(q, 2);
+            assertEquals("n2", nameField.get(q));
+        }
+    }
+
+    @Test
+    void withByTransformsOneField() throws Exception {
+        java("Pt", "@lombok.experimental.WithBy @AllArgsConstructor @Getter public class Pt { private final int x; private final String label; private final boolean on; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> pt = loader.loadClass("app.Pt");
+            final Object p = pt.getConstructor(int.class, String.class, boolean.class).newInstance(1, "a", true);
+            final Object q = pt.getMethod("withXBy", java.util.function.IntUnaryOperator.class).invoke(p, (java.util.function.IntUnaryOperator) v -> v + 5);
+            assertEquals(6, pt.getMethod("getX").invoke(q));
+            assertEquals("a", pt.getMethod("getLabel").invoke(q));
+            final Object r = pt.getMethod("withLabelBy", java.util.function.Function.class).invoke(p, (java.util.function.Function<String, String>) v -> v + "!");
+            assertEquals("a!", pt.getMethod("getLabel").invoke(r));
+            assertEquals(true, pt.getMethod("isOn").invoke(r));
+        }
+    }
+
+    @Test
+    void obtainViaGivesToBuilderAnotherSource() throws Exception {
+        java("Scoop", "@Builder(toBuilder = true) @Getter public class Scoop { private final String name; @Builder.ObtainVia(method = \"shout\") private final String loud; String shout() { return loud + \"!\"; } }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> scoop = loader.loadClass("app.Scoop");
+            Object b = scoop.getMethod("builder").invoke(null);
+            final Class<?> builderClass = loader.loadClass("app.Scoop$ScoopBuilder");
+            b = builderClass.getMethod("name", String.class).invoke(b, "n");
+            b = builderClass.getMethod("loud", String.class).invoke(b, "hey");
+            final Object first = builderClass.getMethod("build").invoke(b);
+            final Object copy = builderClass.getMethod("build").invoke(scoop.getMethod("toBuilder").invoke(first));
+            assertEquals("hey!", scoop.getMethod("getLoud").invoke(copy));
         }
     }
 

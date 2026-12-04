@@ -53,7 +53,8 @@ public final class LombokBuilder {
 
     /** A field of the class, or a parameter of the constructor or method, that is set through the builder. */
     private record Item(String name, Tree typeTree, String type, boolean hasDefault, Tree defaultValue,
-                        String singularKind, String singularName, List<String> typeArguments) {
+                        String singularKind, String singularName, List<String> typeArguments,
+                        AnnotationTree obtainVia) {
     }
 
     /** The lombok.config of the file that is being handled (the builders are made while parsing, on one thread per file). */
@@ -131,7 +132,7 @@ public final class LombokBuilder {
         return matcher.find() ? matcher.group(1).trim() : null;
     }
 
-    private static String typeParameters(final List<TypeParameterTree> parameters, final boolean withBounds) {
+    static String typeParameters(final List<TypeParameterTree> parameters, final boolean withBounds) {
         if (parameters.isEmpty()) {
             return "";
         }
@@ -170,7 +171,11 @@ public final class LombokBuilder {
                 kind = null;
             }
         }
-        return new Item(name, typeTree, type, hasDefault, value, kind, singularName, typeArguments);
+        final var obtainVia = annotations.stream()
+                .filter(annotation -> annotation.getName().toString().equals("Builder.ObtainVia")
+                        || annotation.getName().toString().equals("lombok.Builder.ObtainVia"))
+                .findFirst().orElse(null);
+        return new Item(name, typeTree, type, hasDefault, value, kind, singularName, typeArguments, obtainVia);
     }
 
     private static String singularOf(final String plural) {
@@ -322,8 +327,8 @@ public final class LombokBuilder {
             host.append(access).append(self).append(" toBuilder() { return new ").append(builderName)
                     .append(generic.isEmpty() ? "" : "<>").append("()");
             for (final var item : items) {
-                host.append('.').append(setterName(setterPrefix, item.singularKind() != null ? item.name() : item.name()))
-                        .append("(this.").append(item.name()).append(')');
+                host.append('.').append(setterName(setterPrefix, item.name()))
+                        .append('(').append(obtain(item, className)).append(')');
             }
             host.append("; }\n");
         }
@@ -537,6 +542,22 @@ public final class LombokBuilder {
             out.append("if (source.").append(name).append(" != null) {\nthis.").append(name).append(" = new java.util.ArrayList<")
                     .append(element).append(">();\nthis.").append(name).append(".addAll(source.").append(name).append(");\n}\n");
         }
+    }
+
+    /** The value of the item for {@code toBuilder}: the field, or what {@code @Builder.ObtainVia} says. */
+    private static String obtain(final Item item, final String className) {
+        if (item.obtainVia() != null) {
+            final var field = option(item.obtainVia(), "field");
+            final var method = option(item.obtainVia(), "method");
+            final boolean isStatic = "true".equals(option(item.obtainVia(), "isStatic"));
+            if (field != null && !field.isEmpty()) {
+                return "this." + field;
+            }
+            if (method != null && !method.isEmpty()) {
+                return isStatic ? className + "." + method + "(this)" : "this." + method + "()";
+            }
+        }
+        return "this." + item.name();
     }
 
     /** The modifiers (with a trailing space) of an {@code access} option such as {@code AccessLevel.PACKAGE}. */

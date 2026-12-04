@@ -198,7 +198,7 @@ final class ObjectMethods {
     private static boolean hasMethod(final ClassSymbol clazz,
                                      final String name,
                                      final int parameters) {
-        return ElementFilter.methodsIn(clazz.getEnclosedElements()).stream()
+        return ElementFilter.methodsIn(LombokAccessUtils.declared(clazz)).stream()
                 .anyMatch(method -> name.equals(method.getSimpleName()) && method.getParameters().size() == parameters);
     }
 

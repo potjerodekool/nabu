@@ -181,7 +181,7 @@ public class LombokAccessUtils {
         final var members = LombokMembers.of(compilerContext);
         return ElementFilter.fieldsIn(classSymbol.getEnclosedElements()).stream()
                 .filter(field -> !field.hasFlag(Flags.STATIC))
-                .filter(field -> !(field.isFinal() && members.isInitializedFinal(classSymbol, field.getSimpleName())))
+                .filter(field -> !members.isInitializedFinal(classSymbol, field.getSimpleName()))
                 .filter(field -> !onlyFinal || field.isFinal())
                 .map(field -> (VariableElement) field)
                 .toList();

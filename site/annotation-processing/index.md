@@ -36,8 +36,9 @@ The real Lombok is a javac plugin and does not run in the Nabu compiler. Instead
 
 | Annotation | What the class gets |
 |---|---|
-| `@Getter` | a getter for each field (`isX` for a `boolean`), with the access level of `@Getter(AccessLevel.…)` |
-| `@Setter` | a setter for each field that is not `final` |
+| `@Getter` | a getter for each field (`isX` for a `boolean`), with the access level of `@Getter(AccessLevel.…)`; on a single field: a getter for that field |
+| `@Setter` | a setter for each field that is not `final`; on a single field: a setter for that field |
+| `@Value` | getters and a constructor for all fields (a field with an initializer is not a parameter), no setters; the class is not made `final`, the fields are not made `private final`, and `toString`, `equals` and `hashCode` are not made |
 | `@Data` | getters, setters, and a constructor for the final fields without an initializer (unless the class has a constructor) |
 | `@NoArgsConstructor` | a constructor without parameters |
 | `@RequiredArgsConstructor` | a constructor for the final fields without an initializer |
@@ -45,5 +46,5 @@ The real Lombok is a javac plugin and does not run in the Nabu compiler. Instead
 
 The members are in the class file: the handlers make them known to the type checker, and the lowering phase (`LombokCodeGenerator`) gives them their bodies (`return this.f;`, `this.f = p;`, and `super();` with the initializers of the fields and the assignments). A class with one of the constructor annotations has no default constructor of the compiler. A method that the class has itself is not replaced.
 
-Not there yet: `@Value`, `@Builder`, `@With`, `@ToString`, `@EqualsAndHashCode`, `@NonNull`, `@Accessors`, `@Log` and the other loggers, `@UtilityClass`, `@SneakyThrows`, annotations on a field (`@Getter` on one field), and the `{ ... }` instance initializer blocks of a class with a generated constructor. For these the `[annotation-processors]` of a module with only Java sources can run the real Lombok.
+Not there yet: `@Builder`, `@With`, `@ToString`, `@EqualsAndHashCode`, `@NonNull`, `@Accessors`, `@Log` and the other loggers, `@UtilityClass`, `@SneakyThrows`, annotations on a field (`@Getter` on one field), and the `{ ... }` instance initializer blocks of a class with a generated constructor. For these the `[annotation-processors]` of a module with only Java sources can run the real Lombok.
 

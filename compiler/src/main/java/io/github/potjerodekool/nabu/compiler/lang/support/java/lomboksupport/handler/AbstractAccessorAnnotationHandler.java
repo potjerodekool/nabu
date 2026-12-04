@@ -33,6 +33,9 @@ public abstract class AbstractAccessorAnnotationHandler extends AbstractAnnotati
     @Override
     public void handle(final VariableSymbol field,
                        final ClassSymbol classSymbol) {
+        if (!appliesTo(field)) {
+            return;
+        }
         final var accessorOptional = findAccessorMethod(field.getSimpleName(), field.asType(), classSymbol);
         if (accessorOptional.isEmpty()) {
             final var accessLevel = accessLevel(field, classSymbol);

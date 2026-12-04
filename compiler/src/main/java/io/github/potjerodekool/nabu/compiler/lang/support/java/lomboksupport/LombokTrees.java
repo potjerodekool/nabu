@@ -146,6 +146,10 @@ public final class LombokTrees {
         }
         if (declaration instanceof CClassDeclaration target) {
             lazyGetters(target, lombokImported);
+            final var fieldNames = annotation(annotations, "FieldNameConstants", lombokImported);
+            if (fieldNames != null) {
+                fieldNameConstants(target, fieldNames, lombokImported);
+            }
         }
 
         for (final var member : List.copyOf(declaration.getEnclosedElements())) {
@@ -242,6 +246,48 @@ public final class LombokTrees {
     }
 
     /** {@code @StandardException}: the four constructors of an exception. */
+    /**
+     * {@code @FieldNameConstants}: the nested class {@code Fields} with a constant for the name of every field
+     * (with {@code asEnum = true} an enum, {@code innerTypeName} renames the class).
+     */
+    private static void fieldNameConstants(final CClassDeclaration target,
+                                           final AnnotationTree annotation,
+                                           final boolean lombokImported) {
+        final var text = annotation.getArguments().stream().map(LombokTrees::argumentText)
+                .collect(java.util.stream.Collectors.joining(", ")).replace(" ", "");
+        final boolean asEnum = text.contains("asEnum=true");
+        final boolean onlyExplicit = text.contains("onlyExplicitlyIncluded=true");
+        final var matcher = java.util.regex.Pattern.compile("innerTypeName=\"?(\\w+)").matcher(text);
+        final var innerName = matcher.find() ? matcher.group(1) : "Fields";
+        if (TreeFilter.classesIn(target.getEnclosedElements()).stream().anyMatch(nested -> innerName.equals(nested.getSimpleName()))) {
+            return;
+        }
+        final var names = TreeFilter.fieldsIn(target.getEnclosedElements()).stream()
+                .filter(field -> !field.hasFlag(Flags.STATIC) && !field.getName().getName().startsWith("$"))
+                .filter(field -> !hasNested(field.getAnnotations(), "FieldNameConstants.Exclude"))
+                .filter(field -> !onlyExplicit || hasNested(field.getAnnotations(), "FieldNameConstants.Include"))
+                .map(field -> field.getName().getName())
+                .toList();
+        final var source = new StringBuilder();
+        if (asEnum) {
+            source.append("public enum ").append(innerName).append(" { ").append(String.join(", ", names)).append(" }");
+        } else {
+            source.append("public static final class ").append(innerName).append(" { private ").append(innerName).append("() { } ");
+            for (final var name : names) {
+                source.append("public static final java.lang.String ").append(name).append(" = \"").append(name).append("\"; ");
+            }
+            source.append("}");
+        }
+        for (final var member : parse(source.toString())) {
+            target.enclosedElement(member);
+        }
+    }
+
+    private static boolean hasNested(final List<? extends AnnotationTree> annotations, final String name) {
+        return annotations.stream().map(annotation -> annotation.getName().toString())
+                .anyMatch(candidate -> candidate.equals(name) || candidate.equals("lombok." + name));
+    }
+
     private static void standardException(final ClassDeclaration declaration) {
         if (!(declaration instanceof CClassDeclaration target)
                 || !TreeFilter.constructorsIn(target.getEnclosedElements()).isEmpty()) {

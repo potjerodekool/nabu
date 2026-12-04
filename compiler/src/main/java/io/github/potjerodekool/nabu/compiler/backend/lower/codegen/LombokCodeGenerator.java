@@ -130,7 +130,7 @@ public class LombokCodeGenerator {
                         ? new CReturnStatementTree(null, -1, -1)
                         : new CReturnStatementTree(thisExpression(clazz)));
             }
-            case CONSTRUCTOR -> {
+            case CONSTRUCTOR, FORCED_CONSTRUCTOR -> {
                 kind = Kind.CONSTRUCTOR;
                 final var voidTree = TreeMaker.primitiveTypeTree(PrimitiveTypeTree.Kind.VOID, -1, -1);
                 voidTree.setType(compilerContext.getTypes().getNoType(TypeKind.VOID));
@@ -145,13 +145,31 @@ public class LombokCodeGenerator {
                     statements.add(superCall(clazz));
                     statements.addAll(fieldInitializers(clazz, declaration));
                 }
-                for (int i = 0; i < member.fields().size(); i++) {
-                    statements.addAll(nullCheck(clazz, member.fields().get(i), method.getParameters().get(i)));
-                }
-                for (int i = 0; i < member.fields().size(); i++) {
-                    statements.add(assign(clazz, member.fields().get(i), method.getParameters().get(i)));
+                if (member.kind() == LombokMembers.Kind.FORCED_CONSTRUCTOR) {
+                    for (final var field : member.fields()) {
+                        statements.add(assignDefault(clazz, field));
+                    }
+                } else {
+                    for (int i = 0; i < member.fields().size(); i++) {
+                        statements.addAll(nullCheck(clazz, member.fields().get(i), method.getParameters().get(i)));
+                    }
+                    for (int i = 0; i < member.fields().size(); i++) {
+                        statements.add(assign(clazz, member.fields().get(i), method.getParameters().get(i)));
+                    }
                 }
                 statements.add(new CReturnStatementTree(null, -1, -1));
+            }
+            case STATIC_FACTORY -> {
+                kind = Kind.METHOD;
+                returnType = method.getReturnType().accept(new TypeExpressionCreator(), null);
+                final var arguments = new ArrayList<ExpressionTree>();
+                for (final var parameter : method.getParameters()) {
+                    final var value = new CIdentifierTree(parameter.getSimpleName());
+                    value.setSymbol(parameter);
+                    value.setType(parameter.asType());
+                    arguments.add(value);
+                }
+                statements.add(new CReturnStatementTree(construct(clazz, arguments)));
             }
             case WITH -> {
                 kind = Kind.METHOD;
@@ -275,11 +293,33 @@ public class LombokCodeGenerator {
             throw new IllegalStateException("Lombok: @With on " + clazz.getQualifiedName()
                     + " needs a constructor of all " + fields.size() + " fields");
         }
+        return construct(clazz, arguments);
+    }
+
+    private static ExpressionTree construct(final ClassSymbol clazz,
+                                            final List<ExpressionTree> arguments) {
         final var name = clazz.asType().accept(new TypeExpressionCreator(), null);
         name.setType(clazz.asType());
         final var creation = TreeMaker.newClassExpression(name, List.of(), arguments, null, -1, -1);
         creation.setType(clazz.asType());
         return creation;
+    }
+
+    /** {@code this.f = 0;}, {@code false} or {@code null}: the value of a field that {@code force = true} sets. */
+    private StatementTree assignDefault(final ClassSymbol clazz,
+                                        final VariableElement field) {
+        final Object value = switch (field.asType().getKind()) {
+            case BOOLEAN -> Boolean.FALSE;
+            case LONG -> 0L;
+            case FLOAT -> 0f;
+            case DOUBLE -> 0d;
+            case CHAR -> ' ';
+            case BYTE, SHORT, INT -> 0;
+            default -> null;
+        };
+        final var literal = TreeMaker.literalExpressionTree(value, -1, -1);
+        literal.setType(value == null ? compilerContext.getTypes().getNullType() : field.asType());
+        return new CExpressionStatementTree(new CBinaryExpressionTree(fieldAccess(clazz, field), Tag.ASSIGN, literal));
     }
 
     private static IdentifierTree thisExpression(final ClassSymbol clazz) {

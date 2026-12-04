@@ -28,6 +28,6 @@ public class AllArgsConstructorHandler extends AbstractAnnotationHandler {
     @Override
     public void handle(final ClassSymbol classSymbol) {
         final var fields = LombokAccessUtils.instanceFields(classSymbol, false, compilerContext);
-        LombokAccessUtils.addConstructor(fields, classSymbol, compilerContext);
+        LombokAccessUtils.addConstructorFor(classSymbol, getAnnotationName(), fields, compilerContext);
     }
 }

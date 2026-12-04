@@ -321,6 +321,9 @@ public final class LombokBuilder {
                 body.getStatements().add(new CReturnStatementTree((ExpressionTree) field.defaultValue()));
             }
         }
+        if (classLevel && has(target, "Jacksonized")) {
+            jacksonized(target, className, builderName);
+        }
         // the initializer of a @Builder.Default field moved to its $default$ method
         if (classLevel) {
             for (final var item : items) {
@@ -329,6 +332,19 @@ public final class LombokBuilder {
                             .filter(field -> field.getName().getName().equals(item.name()))
                             .forEach(field -> field.setValue(null));
                 }
+            }
+        }
+    }
+
+    /** {@code @Jacksonized}: Jackson uses the builder to deserialize the class. */
+    private static void jacksonized(final CClassDeclaration target, final String className, final String builderName) {
+        final var onClass = parse("@com.fasterxml.jackson.databind.annotation.JsonDeserialize(builder = " + className + "." + builderName
+                + ".class) class Snippet2 { }");
+        final var onBuilder = parse("@com.fasterxml.jackson.databind.annotation.JsonPOJOBuilder(withPrefix = \"\", buildMethodName = \"build\") class Snippet3 { }");
+        target.getModifiers().getAnnotations().addAll(((ClassDeclaration) onClass.getFirst()).getModifiers().getAnnotations());
+        for (final var member : target.getEnclosedElements()) {
+            if (member instanceof ClassDeclaration nested && builderName.equals(nested.getSimpleName())) {
+                nested.getModifiers().getAnnotations().addAll(((ClassDeclaration) onBuilder.getFirst()).getModifiers().getAnnotations());
             }
         }
     }

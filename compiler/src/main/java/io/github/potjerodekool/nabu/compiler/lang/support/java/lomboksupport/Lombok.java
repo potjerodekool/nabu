@@ -91,6 +91,7 @@ public class Lombok {
         registerHandler(new LoggerHandler(context, "lombok.extern.log4j.Log4j2", "org.apache.logging.log4j.Logger", "org.apache.logging.log4j.LogManager", "getLogger", false));
         registerHandler(new LoggerHandler(context, "lombok.extern.apachecommons.CommonsLog", "org.apache.commons.logging.Log", "org.apache.commons.logging.LogFactory", "getLog", false));
         registerHandler(new LoggerHandler(context, "lombok.extern.jbosslog.JBossLog", "org.jboss.logging.Logger", "org.jboss.logging.Logger", "getLogger", false));
+        registerHandler(new LoggerHandler(context, "lombok.extern.flogger.Flogger", "com.google.common.flogger.FluentLogger", "com.google.common.flogger.FluentLogger", "forEnclosingClass", false, true));
         registerHandler(new LoggerHandler(context, "lombok.extern.java.Log", "java.util.logging.Logger", "java.util.logging.Logger", "getLogger", true));
         registerHandler(new DataHandler(
                 getterHandler,
@@ -141,7 +142,8 @@ public class Lombok {
                 .toList();
         final var makesConstructor = names.stream().anyMatch(CONSTRUCTOR_ANNOTATIONS::contains)
                 || (names.contains("lombok.Data") && ElementFilter.fieldsIn(classSymbol.getEnclosedElements()).stream()
-                .anyMatch(field -> field.isFinal()
+                .anyMatch(field -> (field.isFinal() || field.getAnnotationMirrors().stream().anyMatch(mirror ->
+                                "lombok.NonNull".equals(mirror.getAnnotationType().asTypeElement().getQualifiedName())))
                         && !field.hasFlag(io.github.potjerodekool.nabu.lang.Flags.STATIC)
                         && !initialized.contains(field.getSimpleName())));
         if (!makesConstructor) {

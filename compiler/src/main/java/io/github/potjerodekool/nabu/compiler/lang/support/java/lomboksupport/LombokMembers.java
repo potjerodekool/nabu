@@ -27,7 +27,11 @@ public final class LombokMembers {
         /** {@code super(); this.field = parameter; ...} for each field, in the order of the parameters */
         CONSTRUCTOR,
         /** {@code return new C(this.a, ..., parameter, ...);}: the constructor of all fields, with this one replaced */
-        WITH
+        WITH,
+        /** {@code return new C(parameters);}: the static factory of {@code staticName} */
+        STATIC_FACTORY,
+        /** {@code super(); this.field = 0/false/null;} for each field: {@code @NoArgsConstructor(force = true)} */
+        FORCED_CONSTRUCTOR
     }
 
     /** A generated member and the fields it reads or assigns. */

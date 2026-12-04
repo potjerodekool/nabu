@@ -28,7 +28,7 @@ public class RequiredArgsConstructorHandler extends AbstractAnnotationHandler {
 
     @Override
     public void handle(final ClassSymbol classSymbol) {
-        final var finalFields = LombokAccessUtils.instanceFields(classSymbol, true, compilerContext);
-        LombokAccessUtils.addConstructor(finalFields, classSymbol, compilerContext);
+        final var required = LombokAccessUtils.requiredFields(classSymbol, compilerContext);
+        LombokAccessUtils.addConstructorFor(classSymbol, getAnnotationName(), required, compilerContext);
     }
 }

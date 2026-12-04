@@ -70,7 +70,7 @@ public class DataHandler extends AbstractAnnotationHandler {
         // @Data includes @RequiredArgsConstructor, unless the class has a constructor of its own
         if (ElementFilter.constructorsIn(classSymbol.getEnclosedElements()).isEmpty()) {
             LombokAccessUtils.addConstructor(
-                    LombokAccessUtils.instanceFields(classSymbol, true, compilerContext),
+                    LombokAccessUtils.requiredFields(classSymbol, compilerContext),
                     classSymbol,
                     compilerContext
             );

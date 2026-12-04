@@ -479,6 +479,9 @@ public final class LombokTrees {
 
     private static void walk(final StatementTree statement,
                              final boolean lombokImported) {
+        if (statement == null) {
+            return;
+        }
         switch (statement) {
             case CBlockStatementTree block -> locals(block, lombokImported);
             case io.github.potjerodekool.nabu.tree.statement.IfStatementTree ifStatement -> {
@@ -488,7 +491,7 @@ public final class LombokTrees {
                 }
             }
             case io.github.potjerodekool.nabu.tree.statement.ForStatementTree forStatement -> {
-                forStatement.getForInit().forEach(init -> {
+                java.util.Optional.ofNullable(forStatement.getForInit()).orElse(List.of()).forEach(init -> {
                     if (init instanceof VariableDeclaratorTree local) {
                         lombokVal(local, lombokImported);
                     }

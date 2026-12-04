@@ -714,6 +714,21 @@ class LombokHandlersTest {
     }
 
     @Test
+    void lombokConfigFieldNameConstants() throws Exception {
+        Files.writeString(ws.resolve("lombok.config"), String.join(System.lineSeparator(),
+                "lombok.fieldNameConstants.uppercase = true",
+                "lombok.fieldNameConstants.prefix = F_",
+                "lombok.fieldNameConstants.suffix = _X",
+                "lombok.fieldNameConstants.innerTypeName = Names"));
+        java("Cfg", "@FieldNameConstants public class Cfg { String firstName; int age; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> names = loader.loadClass("app.Cfg$Names");
+            assertEquals("firstName", names.getField("F_FIRST_NAME_X").get(null));
+            assertEquals("age", names.getField("F_AGE_X").get(null));
+        }
+    }
+
+    @Test
     void onMethodOnConstructorAndOnParam() throws Exception {
         java("Lynx", "@AllArgsConstructor(onConstructor_ = @Deprecated) public class Lynx { @Getter(onMethod_ = {@Deprecated}) @Setter(onParam_ = @Deprecated) private String name; }");
         try (URLClassLoader loader = build()) {

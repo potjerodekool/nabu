@@ -601,3 +601,16 @@ Two defects found on the way, both fixed here:
 - The cache of the compiled runtime objects (`RuntimeObjects`) hashed `gc_bdwgc.c` and the headers next to it, not the files in
   `runtime/bdwgc/` that it includes: a patch of the collector gave the objects of before the patch. The key now includes them
   (`RuntimeObjectsTest`). Anyone who patched bdwgc between #44 and this change should clear `~/.nabu/cache/runtime`.
+
+## Decision (2026-12-04): the nursery line stops, Boehm stays the collector
+
+After step 3b the nursery is correct but costs memory instead of saving it (315 MB Boehm only against 483-518 MB). The
+alternative that would change this, getting the allocations of the C runtime into the nursery as conservatively scanned
+objects, is larger than the collector itself and has no measured payoff. Chosen: **stop here.**
+
+- The default is Boehm without nursery, as before. Nothing about the default changes.
+- `-Dnabu.gc.nursery=true`, `-Dnabu.gc.vendored=true` and `NABU_NURSERY_COLLECT=1` stay in the tree as experiments (off by default,
+  covered by `GcThreadRootsE2eIT`), without further work. They are the base if the C runtime ever allocates typed objects.
+- For a process that has to stay small, `GC_ENABLE_INCREMENTAL=1` is the opt-in (measured earlier in this document: RSS -15 to
+  -27%, speed -5 to -10%). No code change is needed; it works with the bundled and with the vendored libgc.
+- Not done, and not planned: copying, a reduction of the 50-110 ms pauses of the nursery collection.

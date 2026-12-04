@@ -786,6 +786,21 @@ public class TypeEnter extends AbstractTreeVisitor<Object, Scope> implements Com
                 : scope;
     }
 
+    /**
+     * In Java a method of a class without an access modifier is package-private; in the Nabu language it is public.
+     * Interface and annotation members are public in both, and records get the public canonical constructor of
+     * {@code createCompactConstructor}.
+     */
+    private static boolean isPackagePrivateByDefault(final Scope scope, final ClassSymbol owner) {
+        final var file = scope.getCompilationUnit() != null ? scope.getCompilationUnit().getFileObject() : null;
+        return file != null
+                && ".java".equals(file.getKind().extension())
+                && owner != null
+                && !owner.getKind().isInterface()
+                && owner.getKind() != ElementKind.ANNOTATION_TYPE
+                && owner.getKind() != ElementKind.RECORD;
+    }
+
     @Override
     public Object visitFunction(final Function function,
                                 final Scope scope) {
@@ -793,11 +808,11 @@ public class TypeEnter extends AbstractTreeVisitor<Object, Scope> implements Com
 
         var flags = function.getModifiers().getFlags();
 
-        if (!Flags.hasAccessModifier(flags)) {
+        final var currentClass = (ClassSymbol) scope.getCurrentClass();
+
+        if (!Flags.hasAccessModifier(flags) && !isPackagePrivateByDefault(scope, currentClass)) {
             flags += Flags.PUBLIC;
         }
-
-        final var currentClass = (ClassSymbol) scope.getCurrentClass();
 
         final TypeMirror receiverType;
 

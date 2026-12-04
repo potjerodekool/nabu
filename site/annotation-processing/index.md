@@ -75,5 +75,5 @@ The real Lombok is a javac plugin and does not run in the Nabu compiler. Instead
 
 The members are in the class file: the handlers make them known to the type checker, and the lowering phase (`LombokCodeGenerator`) gives them their bodies (`return this.f;`, `this.f = p;`, and `super();` with the initializers of the fields and the assignments). A class with one of the constructor annotations has no default constructor of the compiler. A method that the class has itself is not replaced.
 
-Not there yet: `toBuilder` for a `@SuperBuilder` whose superclass has no `toBuilder = true`, `@Builder(access = AccessLevel.PACKAGE)` (Nabu gives a member without a modifier the access public, so the builder stays public), a `@Delegate` method that has type parameters, `@ExtensionMethod` for `suppressBaseMethods = false` and for a call without a receiver, and the other keys of `lombok.config`. For these the `[annotation-processors]` of a module with only Java sources can run the real Lombok.
+Not there yet: `toBuilder` for a `@SuperBuilder` whose superclass has no `toBuilder = true`, a `@Delegate` method that has type parameters, `@ExtensionMethod` for `suppressBaseMethods = false` and for a call without a receiver, and the other keys of `lombok.config`. For these the `[annotation-processors]` of a module with only Java sources can run the real Lombok.
 

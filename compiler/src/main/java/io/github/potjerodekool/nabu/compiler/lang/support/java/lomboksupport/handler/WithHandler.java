@@ -28,10 +28,14 @@ public class WithHandler extends AbstractAccessorAnnotationHandler {
     }
 
     @Override
-    protected Optional<ExecutableElement> findAccessorMethod(final String fieldName,
+    protected String accessorName(final VariableElement field) {
+        return LombokAccessUtils.withName(field);
+    }
+
+    @Override
+    protected Optional<ExecutableElement> findAccessorMethod(final String name,
                                                              final TypeMirror fieldType,
                                                              final ClassSymbol classDeclaration) {
-        final var name = "with" + upperFirst(fieldName);
         return ElementFilter.methodsIn(classDeclaration.getEnclosedElements()).stream()
                 .filter(method -> name.equals(method.getSimpleName()))
                 .filter(method -> method.getParameters().size() == 1)

@@ -125,7 +125,10 @@ public class LombokCodeGenerator {
                 returnType = method.getReturnType().accept(new TypeExpressionCreator(), null);
                 statements.addAll(nullCheck(clazz, member.fields().getFirst(), method.getParameters().getFirst()));
                 statements.add(assign(clazz, member.fields().getFirst(), method.getParameters().getFirst()));
-                statements.add(new CReturnStatementTree(null, -1, -1));
+                // @Accessors(chain = true): the setter returns the object itself
+                statements.add(method.getReturnType().getKind() == TypeKind.VOID
+                        ? new CReturnStatementTree(null, -1, -1)
+                        : new CReturnStatementTree(thisExpression(clazz)));
             }
             case CONSTRUCTOR -> {
                 kind = Kind.CONSTRUCTOR;

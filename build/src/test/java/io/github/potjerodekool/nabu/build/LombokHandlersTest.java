@@ -47,6 +47,8 @@ class LombokHandlersTest {
         }
         Files.writeString(source.resolve("FieldDefaults.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface FieldDefaults { AccessLevel level() default AccessLevel.PACKAGE; boolean makeFinal() default false; }");
         Files.writeString(source.resolve("SneakyThrows.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface SneakyThrows { Class<? extends Throwable>[] value() default {}; }");
+        final Path experimental = Files.createDirectories(dir.resolve("lombok-src/lombok/experimental"));
+        Files.writeString(experimental.resolve("Accessors.java"), "package lombok.experimental; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Accessors { boolean fluent() default false; boolean chain() default false; String[] prefix() default {}; }");
         Files.writeString(source.resolve("Getter.java"), "package lombok; import java.lang.annotation.*; @Retention(RetentionPolicy.SOURCE) public @interface Getter { AccessLevel value() default AccessLevel.PUBLIC; }\n");
         // the annotations of the loggers, and a small slf4j
         final Path extern = Files.createDirectories(dir.resolve("lombok-src/lombok/extern/slf4j"));
@@ -390,6 +392,33 @@ class LombokHandlersTest {
             final Class<?> note = loader.loadClass("app.Note");
             assertEquals(Modifier.PRIVATE | Modifier.FINAL, note.getDeclaredField("amount").getModifiers());
             assertEquals(Modifier.PUBLIC | Modifier.STATIC, note.getDeclaredField("x").getModifiers());
+        }
+    }
+
+    @Test
+    void accessorsFluentChainAndPrefix() throws Exception {
+        java("Frog", "@Getter @Setter @lombok.experimental.Accessors(fluent = true) public class Frog { private String name; private int legs; }");
+        java("Toad", "@Getter @Setter @lombok.experimental.Accessors(chain = true) public class Toad { private String name; private int warts; }");
+        java("Newt", "@Getter @Setter @lombok.experimental.Accessors(prefix = {\"m\", \"f_\"}) public class Newt { private String mName; private int f_size; private int other; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> frog = loader.loadClass("app.Frog");
+            final Object f = frog.getConstructor().newInstance();
+            assertSame(f, frog.getMethod("name", String.class).invoke(f, "Kermit"), "fluent is chained");
+            assertEquals("Kermit", frog.getMethod("name").invoke(f));
+            assertThrows(NoSuchMethodException.class, () -> frog.getMethod("getName"));
+
+            final Class<?> toad = loader.loadClass("app.Toad");
+            final Object t = toad.getConstructor().newInstance();
+            assertSame(t, toad.getMethod("setName", String.class).invoke(t, "Tad"));
+            assertEquals("Tad", toad.getMethod("getName").invoke(t));
+
+            final Class<?> newt = loader.loadClass("app.Newt");
+            final Object n = newt.getConstructor().newInstance();
+            newt.getMethod("setName", String.class).invoke(n, "Nick");
+            newt.getMethod("setSize", int.class).invoke(n, 3);
+            assertEquals("Nick", newt.getMethod("getName").invoke(n));
+            assertEquals(3, newt.getMethod("getSize").invoke(n));
+            assertThrows(NoSuchMethodException.class, () -> newt.getMethod("getOther"), "no prefix: no accessor");
         }
     }
 

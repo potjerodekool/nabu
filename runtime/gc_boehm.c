@@ -25,6 +25,9 @@
 #include <gc.h>
 #include <gc/gc_mark.h>
 #include "nabu_gc.h"
+#if defined(__APPLE__)
+#include <mach-o/getsect.h>
+#endif
 
 #ifdef NABU_VENDORED_GC
 /* The roots of all threads: the patched bdwgc of runtime/bdwgc (GC_set_push_thread_hook) tells, while it pushes the stacks as
@@ -37,6 +40,7 @@ static nabu_thread_root nabu_thread_roots[NABU_THREAD_ROOT_MAX];
 static int nabu_thread_root_count = 0;
 static int nabu_thread_roots_on = 0;
 extern void GC_set_push_thread_hook(void (*hook)(void *thread_id, void *lo, void *hi, int kind));
+extern void GC_nabu_enumerate_stacks(void (*hook)(void *thread_id, void *lo, void *hi, int kind));
 
 static void nabu_thread_root_hook(void *thread_id, void *lo, void *hi, int kind) {
     if (kind == 0) {
@@ -795,7 +799,9 @@ static void nabu_pin_stats(unsigned long gc_no) {
 static int nabu_nursery_verify_on = 0;
 static void nabu_remset_verify(unsigned long gc_no);
 
+static void nabu_nursery_dryrun(unsigned long gc_no);
 static void nabu_gc_on_event(GC_EventType e) {
+    if (e == GC_EVENT_POST_STOP_WORLD && nabu_nursery_verify_on) nabu_nursery_dryrun((unsigned long) GC_get_gc_no() + 1);
     if (e == GC_EVENT_MARK_END && nabu_nursery_verify_on) nabu_remset_verify((unsigned long) GC_get_gc_no());
     if (e == GC_EVENT_MARK_END && nabu_verify_on) nabu_verify_mark_end((unsigned long) GC_get_gc_no());
     if (e == GC_EVENT_MARK_END && nabu_card_stats_on) {
@@ -1033,7 +1039,6 @@ static void nabu_remset_verify(unsigned long gc_no) {
     }
     free(nabu_rs_sorted);
     nabu_rs_sorted = NULL;
-    nabu_nursery_dryrun(gc_no);
 }
 
 /* Dry run of a nursery collection (NABU_NURSERY_VERIFY=1, nothing is moved or freed): walk the used nursery object by object
@@ -1094,6 +1099,24 @@ static void nabu_dr_push(uintptr_t w) {
     nabu_dr_stack[nabu_dr_sp++] = o;
 }
 
+/* marks everything that the objects on the stack of pending objects reach, through the maps of reference fields and the elements of reference arrays */
+static void nabu_dr_trace(void) {
+    while (nabu_dr_sp > 0) {
+        const uintptr_t o = nabu_dr_stack[--nabu_dr_sp];
+        const uintptr_t *w = (const uintptr_t *) o;
+        const nabu_gc_type_info *ti;
+        const size_t ext = nabu_dr_extent(w, (size_t) (nabu_nursery_limit - (char *) o), &ti);
+        nabu_dr_live_objs++;
+        nabu_dr_live_bytes += ext;
+        if (ti != NULL) {
+            for (int k = 0; k < ti->ref_count; k++) nabu_dr_push(*(const uintptr_t *) (o + (size_t) ti->ref_offsets[k]));
+        } else if (((w[0] >> 32) & 0xff) == 8) {
+            const uint32_t length = (uint32_t) w[0];
+            for (uint32_t k = 0; k < length; k++) nabu_dr_push(w[1 + k]);
+        }
+    }
+}
+
 static void nabu_nursery_dryrun(unsigned long gc_no) {
     if (nabu_nursery_span == 0 || nabu_nursery_cur <= nabu_nursery_base) return;
     const char *top = nabu_nursery_cur < nabu_nursery_limit ? nabu_nursery_cur : nabu_nursery_limit;   /* a full region keeps counting up */
@@ -1121,13 +1144,14 @@ static void nabu_nursery_dryrun(unsigned long gc_no) {
     }
     nabu_dr_live_objs = nabu_dr_live_bytes = 0;
     nabu_dr_pushed = 0;
-    for (size_t i = 0; i < nabu_remset_count && i < NABU_REMSET_MAX; i++) nabu_dr_push(*(const uintptr_t *) nabu_remset[i]);
-    const unsigned long from_remset = 0;
-    (void) from_remset;
+    /* first the roots that are conservative (stacks, registers, data): what they point to cannot move, it is pinned; then the
+     * precise ones, the remembered set */
     unsigned long roots_threads = 0, roots_stack_bytes = 0, roots_reg_words = 0, roots_hits = 0, roots_threads_hit = 0;
 #ifdef NABU_VENDORED_GC
     if (nabu_thread_roots_on) {
-        /* the stacks and registers of every thread, as the collector scanned them */
+        /* the stacks and registers of every thread, as the collector scans them (the world has just been stopped) */
+        nabu_thread_root_count = 0;
+        GC_nabu_enumerate_stacks(nabu_thread_root_hook);
         uintptr_t seen[NABU_THREAD_ROOT_MAX];
         int seen_count = 0;
         for (int i = 0; i < nabu_thread_root_count; i++) {
@@ -1167,25 +1191,53 @@ static void nabu_nursery_dryrun(unsigned long gc_no) {
             for (const uintptr_t *p = lo; (const void *) (p + 1) <= (const void *) (base + sec[i].VirtualAddress + sec[i].Misc.VirtualSize); p++) nabu_dr_push(*p);
         }
     }
-#endif
-    while (nabu_dr_sp > 0) {
-        const uintptr_t o = nabu_dr_stack[--nabu_dr_sp];
-        const uintptr_t *w = (const uintptr_t *) o;
-        const nabu_gc_type_info *ti;
-        const size_t ext = nabu_dr_extent(w, (size_t) (nabu_nursery_limit - (char *) o), &ti);
-        nabu_dr_live_objs++;
-        nabu_dr_live_bytes += ext;
-        if (ti != NULL) {
-            for (int k = 0; k < ti->ref_count; k++) nabu_dr_push(*(const uintptr_t *) (o + (size_t) ti->ref_offsets[k]));
-        } else if (((w[0] >> 32) & 0xff) == 8) {
-            const uint32_t length = (uint32_t) w[0];
-            for (uint32_t k = 0; k < length; k++) nabu_dr_push(w[1 + k]);
+#elif defined(__linux__)
+    {   /* initialized and zero-initialized data of the executable */
+        extern char __data_start[], _end[];
+        for (const uintptr_t *p = (const uintptr_t *) (((uintptr_t) __data_start + 7) & ~(uintptr_t) 7); (const void *) (p + 1) <= (const void *) _end; p++) nabu_dr_push(*p);
+    }
+#elif defined(__APPLE__)
+    {
+        extern const char _mh_execute_header;   /* the Mach-O header of the executable, typed as in nabu_prof_dump */
+        static const char *const sections[] = { "__data", "__bss", "__common" };
+        for (int i = 0; i < 3; i++) {
+            unsigned long size = 0;
+            const char *base = (const char *) getsectiondata((const struct mach_header_64 *) &_mh_execute_header, "__DATA", sections[i], &size);
+            if (base != NULL) for (const uintptr_t *p = (const uintptr_t *) (((uintptr_t) base + 7) & ~(uintptr_t) 7); (const void *) (p + 1) <= (const void *) (base + size); p++) nabu_dr_push(*p);
         }
     }
+#endif
+    /* what the conservative roots pin: the objects themselves, and the pages (4 KB, and 64 KB blocks) that they sit in, because a
+     * collector that copies the rest and keeps the pinned objects where they are cannot give those pages back */
+    unsigned long pinned_objs = 0, pinned_bytes = 0, pinned_pages4k = 0, pinned_blocks64k = 0;
+    {
+        uint8_t *p4 = (uint8_t *) calloc(used / 4096 + 2, 1), *p64 = (uint8_t *) calloc(used / 65536 + 2, 1);
+        for (size_t i = 0; i < nabu_dr_sp; i++) {
+            const uintptr_t o = nabu_dr_stack[i];
+            const nabu_gc_type_info *ti;
+            const size_t ext = nabu_dr_extent((const uintptr_t *) o, (size_t) (nabu_nursery_limit - (char *) o), &ti);
+            pinned_objs++;
+            pinned_bytes += ext;
+            for (size_t a = (o - nabu_nursery_lo) / 4096; a <= (o - nabu_nursery_lo + (ext ? ext - 1 : 0)) / 4096; a++) p4[a] = 1;
+            for (size_t a = (o - nabu_nursery_lo) / 65536; a <= (o - nabu_nursery_lo + (ext ? ext - 1 : 0)) / 65536; a++) p64[a] = 1;
+        }
+        for (size_t a = 0; a < used / 4096 + 1; a++) pinned_pages4k += p4[a];
+        for (size_t a = 0; a < used / 65536 + 1; a++) pinned_blocks64k += p64[a];
+        free(p4); free(p64);
+    }
+    nabu_dr_trace();
+    const unsigned long live_from_pins = nabu_dr_live_objs, live_from_pins_bytes = nabu_dr_live_bytes;
+    for (size_t i = 0; i < nabu_remset_count && i < NABU_REMSET_MAX; i++) nabu_dr_push(*(const uintptr_t *) nabu_remset[i]);
+    nabu_dr_trace();
     char line[300];
     const int n = snprintf(line, sizeof line, "[nursery] collection %lu dry run: used %zu KB, %lu objects walked (%lu bad headers, first at +%lu, %lu zero gaps), live %lu objects %lu KB (%.1f%% of used)\n",
             gc_no, used / 1024, objects, bad, bad_at, zero_gaps, nabu_dr_live_objs, nabu_dr_live_bytes / 1024, 100.0 * (double) nabu_dr_live_bytes / (double) used);
     nabu_census_write(line, n);
+    {
+        const int n3 = snprintf(line, sizeof line, "[nursery] collection %lu pins: %lu objects %lu KB pinned by stacks, registers and data; in %lu pages of 4 KB (%lu KB) and %lu blocks of 64 KB (%lu KB); live from the pins %lu objects %lu KB\n",
+                gc_no, pinned_objs, pinned_bytes / 1024, pinned_pages4k, pinned_pages4k * 4, pinned_blocks64k, pinned_blocks64k * 64, live_from_pins, live_from_pins_bytes / 1024);
+        nabu_census_write(line, n3);
+    }
 #ifdef NABU_VENDORED_GC
     if (nabu_thread_roots_on) {
         const int n2 = snprintf(line, sizeof line, "[nursery] collection %lu thread roots: %lu threads, %lu KB of stack, %lu register words, %lu nursery objects directly referenced from them, in %lu threads\n",

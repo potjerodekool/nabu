@@ -517,3 +517,26 @@ What this means for step 3: the pinned set of the other threads is small here (a
 stack pins a lot is not borne out by this test; the petstore, with its 100+ threads, is the real check. Not covered: "traced stack
 sections" (stacks between `GC_do_blocking` and `GC_call_with_gc_active`, the runtime does not use them), a thread on an alternate
 signal stack (bdwgc itself has a FIXME there), fibers (they are scanned by the runtime's own root scanner, see `nabu_gc_add_root_scanner`).
+
+## Step 3a: the pins at the point where a collection would run (2026-12-04)
+
+A nursery collection has to run with the world stopped and before the mark phase of Boehm, so that Boehm's mark sees an emptied
+nursery instead of treating every dead nursery object as a root. `GC_EVENT_POST_STOP_WORLD` is that point (alloc.c: stop the
+world, this event, `GC_EVENT_MARK_START`, `GC_initiate_gc`, the mark phase), and the collector holds its lock there, so a
+promotion can allocate with the collector's internal allocator. The thread hook of step 2 fires only inside the mark phase, so
+there is a second patch: `GC_nabu_enumerate_stacks(fn)` runs `GC_push_all_stacks` with the hook set to `fn` and puts the mark stack
+back as it was (`alloc.c`).
+
+The dry run (`NABU_NURSERY_VERIFY=1`, nursery and vendored collector on) now runs at that point. It marks the conservative roots first
+(stacks and registers of all threads, the data sections of the executable on Windows, Linux (`__data_start`.. `_end`) and macOS
+(`getsectiondata`)), counts what they pin, then traces from the pins, then adds the remembered set and traces again. Result of
+the 4-thread test on Windows (collections 2-5): **41-44 objects, 3 KB pinned; in 3-6 pages of 4 KB (12-24 KB) and 1-3 blocks of
+64 KB (64-192 KB); the objects reachable from the pins are 327-329 objects, 45 KB.** The live set of the whole nursery is 10 MB
+(15% of 64 MB). So in this program the pinned part is negligible next to what a copying collection reclaims (54 MB). The
+petstore, with 100+ threads, is the check that matters; it has not been run.
+
+Left for step 3b, the collection itself: the promotion (copy a live, unpinned object with the collector's internal allocator,
+leave a forwarding pointer in the old copy), the update of the pointers (fields of copied objects through `ref_offsets`, the
+remembered slots, array elements), keeping the pinned objects and their pages (the nursery becomes a list of free runs of pages
+instead of one bump region), the weak links of nursery objects (none today: classes that can get one are allocated old), poisoning
+the from-space in debug mode to find a missed pointer, and the interplay with the Boehm marking that follows.

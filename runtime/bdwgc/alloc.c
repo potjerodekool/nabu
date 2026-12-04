@@ -1119,6 +1119,23 @@ GC_INLINE int GC_compute_heap_usage_percent(void)
 
 /* Finish up a collection.  Assumes mark bits are consistent, lock is   */
 /* held, but the world is otherwise running.                            */
+#ifdef THREADS
+  /* NABU PATCH: see GC_nabu_enumerate_stacks() in gc.h.  The stacks are    */
+  /* pushed as usual (the hook sees every range), then the mark stack is    */
+  /* put back as it was.  Only for the callbacks of a collection, when the  */
+  /* world is stopped, before the mark phase.                               */
+  GC_API void GC_CALL GC_nabu_enumerate_stacks(GC_push_thread_hook_proc fn)
+  {
+    mse *saved_top = GC_mark_stack_top;
+    GC_push_thread_hook_proc saved_hook = GC_push_thread_hook;
+
+    GC_push_thread_hook = fn;
+    GC_push_all_stacks();
+    GC_push_thread_hook = saved_hook;
+    GC_mark_stack_top = saved_top;
+  }
+#endif
+
 STATIC void GC_finish_collection(void)
 {
 #   ifndef NO_CLOCK

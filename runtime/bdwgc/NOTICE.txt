@@ -10,3 +10,6 @@ Changes (every one is marked "NABU PATCH" in the source):
   the stack. Without a hook set nothing changes.
   Files: include/gc/gc.h (declaration), include/gc/private/gc_priv.h (macro GC_NABU_PUSH_HOOK, variable), misc.c (variable and
   setter), pthread_stop_world.c, win32_threads.c, darwin_stop_world.c (the calls).
+- GC_nabu_enumerate_stacks (include/gc/gc.h, alloc.c): calls a function for every stack and register range that the collector would
+  scan, from the callbacks of a collection (the world stopped, before the mark phase), without making them roots (the mark stack is
+  put back as it was).

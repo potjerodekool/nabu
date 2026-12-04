@@ -149,7 +149,7 @@ public final class LombokTrees {
             withBy(target, lombokImported);
             final var fieldNames = annotation(annotations, "FieldNameConstants", lombokImported);
             if (fieldNames != null) {
-                fieldNameConstants(target, fieldNames, lombokImported);
+                fieldNameConstants(target, fieldNames, lombokImported, config);
             }
         }
 
@@ -253,13 +253,16 @@ public final class LombokTrees {
      */
     private static void fieldNameConstants(final CClassDeclaration target,
                                            final AnnotationTree annotation,
-                                           final boolean lombokImported) {
+                                           final boolean lombokImported,
+                                           final LombokConfig config) {
         final var text = annotation.getArguments().stream().map(LombokTrees::argumentText)
                 .collect(java.util.stream.Collectors.joining(", ")).replace(" ", "");
         final boolean asEnum = text.contains("asEnum=true");
-        final boolean onlyExplicit = text.contains("onlyExplicitlyIncluded=true");
+        final boolean onlyExplicit = text.contains("onlyExplicitlyIncluded=true")
+                || config.bool("lombok.fieldNameConstants.onlyExplicitlyIncluded", false) && !text.contains("onlyExplicitlyIncluded=false");
         final var matcher = java.util.regex.Pattern.compile("innerTypeName=\"?(\\w+)").matcher(text);
-        final var innerName = matcher.find() ? matcher.group(1) : "Fields";
+        final var configuredName = config.get("lombok.fieldNameConstants.innerTypeName");
+        final var innerName = matcher.find() ? matcher.group(1) : configuredName != null ? configuredName : "Fields";
         if (TreeFilter.classesIn(target.getEnclosedElements()).stream().anyMatch(nested -> innerName.equals(nested.getSimpleName()))) {
             return;
         }
@@ -275,13 +278,24 @@ public final class LombokTrees {
         } else {
             source.append("public static final class ").append(innerName).append(" { private ").append(innerName).append("() { } ");
             for (final var name : names) {
-                source.append("public static final java.lang.String ").append(name).append(" = \"").append(name).append("\"; ");
+                source.append("public static final java.lang.String ").append(constantName(name, config)).append(" = \"").append(name).append("\"; ");
             }
             source.append("}");
         }
         for (final var member : parse(source.toString())) {
             target.enclosedElement(member);
         }
+    }
+
+    /** The name of the constant of a field: {@code lombok.fieldNameConstants.uppercase} (camelCase to CAMEL_CASE), prefix and suffix. */
+    private static String constantName(final String field, final LombokConfig config) {
+        var name = field;
+        if (config.bool("lombok.fieldNameConstants.uppercase", false)) {
+            name = field.replaceAll("([a-z0-9])([A-Z])", "$1_$2").toUpperCase(java.util.Locale.ROOT);
+        }
+        final var prefix = config.get("lombok.fieldNameConstants.prefix");
+        final var suffix = config.get("lombok.fieldNameConstants.suffix");
+        return (prefix != null ? prefix : "") + name + (suffix != null ? suffix : "");
     }
 
     /**

@@ -118,6 +118,7 @@ class GcThreadRootsE2eIT {
             most = Math.max(most, Integer.parseInt(matcher.group(1)));
         }
         assertTrue(any, "no 'thread roots' line in:\n" + output);
+        assertTrue(output.contains(" pins: "), "no pins line in:\n" + output);
         assertTrue(most >= 4, "the most threads in one collection: " + most + "\n" + output);
     }
 }

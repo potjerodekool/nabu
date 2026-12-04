@@ -1634,6 +1634,14 @@ GC_API void GC_CALL GC_start_mark_threads(void);
   typedef void (GC_CALLBACK * GC_push_thread_hook_proc)(void * /* thread_id */,
                         void * /* lo */, void * /* hi */, int /* kind */);
   GC_API void GC_CALL GC_set_push_thread_hook(GC_push_thread_hook_proc);
+
+  /* NABU PATCH: calls fn (as the hook above, but only for this call)    */
+  /* for every range the collector would scan as the stacks and          */
+  /* registers of the threads, without making them roots.  For the       */
+  /* callbacks of a collection (GC_EVENT_POST_STOP_WORLD or              */
+  /* GC_EVENT_MARK_START): the world has to be stopped and the GC lock   */
+  /* held.                                                               */
+  GC_API void GC_CALL GC_nabu_enumerate_stacks(GC_push_thread_hook_proc fn);
 #endif /* GC_THREADS */
 
 /* Wrapper for functions that are likely to block (or, at least, do not */

@@ -27,7 +27,6 @@
 #include "nabu_gc.h"
 #if defined(__APPLE__)
 #include <mach-o/getsect.h>
-#include <mach-o/ldsyms.h>
 #endif
 
 #ifdef NABU_VENDORED_GC
@@ -1199,10 +1198,11 @@ static void nabu_nursery_dryrun(unsigned long gc_no) {
     }
 #elif defined(__APPLE__)
     {
+        extern const char _mh_execute_header;   /* the Mach-O header of the executable, typed as in nabu_prof_dump */
         static const char *const sections[] = { "__data", "__bss", "__common" };
         for (int i = 0; i < 3; i++) {
             unsigned long size = 0;
-            const char *base = getsectiondata(&_mh_execute_header, "__DATA", sections[i], &size);
+            const char *base = (const char *) getsectiondata((const struct mach_header_64 *) &_mh_execute_header, "__DATA", sections[i], &size);
             if (base != NULL) for (const uintptr_t *p = (const uintptr_t *) (((uintptr_t) base + 7) & ~(uintptr_t) 7); (const void *) (p + 1) <= (const void *) (base + size); p++) nabu_dr_push(*p);
         }
     }

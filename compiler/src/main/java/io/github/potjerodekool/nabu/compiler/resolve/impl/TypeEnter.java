@@ -252,7 +252,7 @@ public class TypeEnter extends AbstractTreeVisitor<Object, Scope> implements Com
                         final Scope scope) {
         final var file = scope.getCompilationUnit().getFileObject();
         if (".java".equals(file.getKind().extension())) {
-            lombok.apply(classDeclaration);
+            lombok.apply(classDeclaration, annotation -> (AnnotationMirror) acceptTree(annotation, scope));
         }
     }
 

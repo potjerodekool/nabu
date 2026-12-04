@@ -46,8 +46,62 @@ public final class LombokTrees {
         for (final var declaration : unit.getClasses()) {
             LombokConfig.register(context, pkg + declaration.getSimpleName(), config);
             visit(declaration, lombokImported, config);
+            extractOn(declaration, context);
         }
     }
+
+    /**
+     * Takes {@code onMethod_}, {@code onConstructor_} and {@code onParam_} (also {@code onX = @__({...})}) out of the
+     * annotations of the class and its fields; the handlers put them on the members they make.
+     */
+    private static void extractOn(final ClassDeclaration declaration,
+                                  final io.github.potjerodekool.nabu.tools.CompilerContext context) {
+        declaration.getModifiers().getAnnotations().forEach(annotation -> extractOn(annotation, context));
+        for (final var member : declaration.getEnclosedElements()) {
+            if (member instanceof ClassDeclaration nested) {
+                extractOn(nested, context);
+            } else if (member instanceof VariableDeclaratorTree field) {
+                field.getAnnotations().forEach(annotation -> extractOn(annotation, context));
+            }
+        }
+    }
+
+    private static void extractOn(final AnnotationTree annotation,
+                                  final io.github.potjerodekool.nabu.tools.CompilerContext context) {
+        java.util.Map<String, List<AnnotationTree>> found = null;
+        for (final var argument : List.copyOf(annotation.getArguments())) {
+            if (argument instanceof io.github.potjerodekool.nabu.tree.expression.AssignmentExpressionTree assignment
+                    && assignment.getLeft() instanceof io.github.potjerodekool.nabu.tree.expression.IdentifierTree name
+                    && name.getName().matches("on(Method|Constructor|Param)_?")) {
+                final var key = name.getName().replaceAll("_$", "");
+                final var trees = new ArrayList<AnnotationTree>();
+                collectAnnotations(assignment.getRight(), trees);
+                if (found == null) {
+                    found = new java.util.HashMap<>();
+                }
+                found.computeIfAbsent(key, k -> new ArrayList<>()).addAll(trees);
+                annotation.getArguments().remove(argument);
+            }
+        }
+        if (found != null) {
+            LombokMembers.of(context).setOnAnnotations(annotation, found);
+        }
+    }
+
+    /** The annotations in a value: one annotation, an array of them, and the {@code @__(...)} wrapper of Java 7. */
+    private static void collectAnnotations(final Tree value,
+                                           final List<AnnotationTree> into) {
+        if (value instanceof AnnotationTree annotation) {
+            if ("__".equals(annotation.getName().toString())) {
+                annotation.getArguments().forEach(argument -> collectAnnotations(argument, into));
+            } else {
+                into.add(annotation);
+            }
+        } else if (value instanceof io.github.potjerodekool.nabu.tree.expression.NewArrayExpression array) {
+            array.getElements().forEach(element -> collectAnnotations(element, into));
+        }
+    }
+
 
     static boolean has(final List<? extends AnnotationTree> annotations,
                        final String simpleName,

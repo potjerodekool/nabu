@@ -624,6 +624,18 @@ class LombokHandlersTest {
     }
 
     @Test
+    void onMethodOnConstructorAndOnParam() throws Exception {
+        java("Lynx", "@AllArgsConstructor(onConstructor_ = @Deprecated) public class Lynx { @Getter(onMethod_ = {@Deprecated}) @Setter(onParam_ = @Deprecated) private String name; }");
+        try (URLClassLoader loader = build()) {
+            final Class<?> lynx = loader.loadClass("app.Lynx");
+            assertTrue(lynx.getDeclaredConstructor(String.class).isAnnotationPresent(Deprecated.class));
+            assertTrue(lynx.getMethod("getName").isAnnotationPresent(Deprecated.class));
+            assertFalse(lynx.getMethod("setName", String.class).isAnnotationPresent(Deprecated.class));
+            assertTrue(lynx.getMethod("setName", String.class).getParameters()[0].isAnnotationPresent(Deprecated.class));
+        }
+    }
+
+    @Test
     void aGetterThatTheClassHasItselfIsNotReplaced() throws Exception {
         java("Owl", "@Getter public class Owl { private String name = \"n\"; public String getName() { return \"mine\"; } }");
         try (URLClassLoader loader = build()) {

@@ -39,6 +39,21 @@ public final class LombokMembers {
     }
 
     private final Map<ExecutableElement, Member> members = new IdentityHashMap<>();
+    private final Map<Object, Map<String, List<io.github.potjerodekool.nabu.tree.expression.AnnotationTree>>> onAnnotations = new IdentityHashMap<>();
+
+    /**
+     * The {@code onMethod_}, {@code onConstructor_} and {@code onParam_} arguments of a Lombok annotation, taken out of
+     * the annotation when the file is parsed (the annotation type has no such element: the resolver would reject them).
+     */
+    public void setOnAnnotations(final Object annotationTree,
+                                 final Map<String, List<io.github.potjerodekool.nabu.tree.expression.AnnotationTree>> annotations) {
+        onAnnotations.put(annotationTree, annotations);
+    }
+
+    public Map<String, List<io.github.potjerodekool.nabu.tree.expression.AnnotationTree>> onAnnotations(final Object annotationTree) {
+        return onAnnotations.getOrDefault(annotationTree, Map.of());
+    }
+
     private final Map<Object, Set<String>> initializedFinals = new IdentityHashMap<>();
     private final Map<Object, io.github.potjerodekool.nabu.tree.element.Function> implicitConstructors = new IdentityHashMap<>();
 

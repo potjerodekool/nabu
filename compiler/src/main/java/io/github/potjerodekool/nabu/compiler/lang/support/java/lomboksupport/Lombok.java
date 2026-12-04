@@ -30,6 +30,17 @@ public class Lombok {
         this.context = context;
     }
 
+    /** Makes the annotation mirror of an annotation tree (for {@code onMethod_} and the like). */
+    private java.util.function.Function<io.github.potjerodekool.nabu.tree.expression.AnnotationTree,
+            io.github.potjerodekool.nabu.lang.model.element.AnnotationMirror> annotationResolver;
+
+    public void apply(final ClassDeclaration classDeclaration,
+                      final java.util.function.Function<io.github.potjerodekool.nabu.tree.expression.AnnotationTree,
+                              io.github.potjerodekool.nabu.lang.model.element.AnnotationMirror> annotationResolver) {
+        this.annotationResolver = annotationResolver;
+        apply(classDeclaration);
+    }
+
     public void apply(final ClassDeclaration classDeclaration) {
         detectLombok(context);
 
@@ -110,7 +121,7 @@ public class Lombok {
         if (Objects.requireNonNull(tree) instanceof ClassDeclaration classDeclaration) {
             prepareClass(classDeclaration);
             processClass(classDeclaration, (ClassSymbol) classDeclaration.getClassSymbol());
-            processFields((ClassSymbol) classDeclaration.getClassSymbol());
+            processFields(classDeclaration, (ClassSymbol) classDeclaration.getClassSymbol());
             TreeFilter.fieldsIn(classDeclaration.getEnclosedElements()).forEach(this::acceptTree);
         }
     }
@@ -169,7 +180,7 @@ public class Lombok {
         }
     }
 
-    private void processFields(final ClassSymbol classSymbol) {
+    private void processFields(final ClassDeclaration classDeclaration, final ClassSymbol classSymbol) {
         // the handlers add members to the class: walk a copy
         new ArrayList<>(ElementFilter.fieldsIn(classSymbol.getEnclosedElements())).forEach(field -> {
             if (field.hasFlag(io.github.potjerodekool.nabu.lang.Flags.STATIC)
@@ -181,11 +192,75 @@ public class Lombok {
                 if (annotationName.startsWith("lombok.")) {
                     final var handler = this.handlerMap.get(annotationName);
                     if (handler != null) {
+                        final var before = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Object, Boolean>());
+                        before.addAll(classSymbol.getEnclosedElements());
                         handler.handle(variable, classSymbol);
+                        final var fieldTree = TreeFilter.fieldsIn(classDeclaration.getEnclosedElements()).stream()
+                                .filter(tree -> tree.getName().getName().equals(variable.getSimpleName()))
+                                .findFirst().orElse(null);
+                        if (fieldTree != null) {
+                            onAnnotations(classSymbol, before, annotationTree(fieldTree.getAnnotations(), annotationName));
+                        }
                     }
                 }
             });
         });
+    }
+
+    private static io.github.potjerodekool.nabu.tree.expression.AnnotationTree annotationTree(
+            final List<? extends io.github.potjerodekool.nabu.tree.expression.AnnotationTree> annotations,
+            final String qualifiedName) {
+        final var simple = qualifiedName.substring(qualifiedName.lastIndexOf('.') + 1);
+        return annotations.stream()
+                .filter(annotation -> {
+                    final var name = annotation.getName().toString();
+                    return name.equals(qualifiedName) || name.equals(simple);
+                })
+                .findFirst().orElse(null);
+    }
+
+    /**
+     * {@code onConstructor_}, {@code onMethod_} and {@code onParam_} (or {@code onX = @__({...})}) of a Lombok
+     * annotation: the annotations are put on the members that the handler just added, and on their parameters.
+     */
+    private void onAnnotations(final ClassSymbol classSymbol,
+                               final java.util.Set<Object> before,
+                               final io.github.potjerodekool.nabu.tree.expression.AnnotationTree tree) {
+        if (tree == null || annotationResolver == null) {
+            return;
+        }
+        for (final var element : List.copyOf(classSymbol.getEnclosedElements())) {
+            if (before.contains(element) || !(element instanceof Symbol symbol)
+                    || !(element instanceof io.github.potjerodekool.nabu.lang.model.element.ExecutableElement executable)) {
+                continue;
+            }
+            final var key = element.getKind() == io.github.potjerodekool.nabu.lang.model.element.ElementKind.CONSTRUCTOR
+                    ? "onConstructor" : "onMethod";
+            addAnnotations(symbol, onTrees(tree, key));
+            for (final var parameter : executable.getParameters()) {
+                if (parameter instanceof Symbol parameterSymbol) {
+                    addAnnotations(parameterSymbol, onTrees(tree, "onParam"));
+                }
+            }
+        }
+    }
+
+    private void addAnnotations(final Symbol symbol,
+                                final List<io.github.potjerodekool.nabu.tree.expression.AnnotationTree> trees) {
+        if (trees.isEmpty()) {
+            return;
+        }
+        final var all = new ArrayList<io.github.potjerodekool.nabu.lang.model.element.AnnotationMirror>(symbol.getAnnotationMirrors());
+        for (final var tree : trees) {
+            all.add(annotationResolver.apply(tree));
+        }
+        symbol.setAnnotations(all);
+    }
+
+    private List<io.github.potjerodekool.nabu.tree.expression.AnnotationTree> onTrees(
+            final io.github.potjerodekool.nabu.tree.expression.AnnotationTree annotation,
+            final String key) {
+        return LombokMembers.of(context).onAnnotations(annotation).getOrDefault(key, List.of());
     }
 
     private void processClass(final ClassDeclaration classDeclaration,
@@ -198,8 +273,11 @@ public class Lombok {
                 final var handler = this.handlerMap.get(annotationName);
 
                 if (handler != null) {
+                    final var before = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<Object, Boolean>());
+                    before.addAll(classSymbol.getEnclosedElements());
                     handler.handle(classSymbol);
                     handler.handle(classDeclaration, classSymbol);
+                    onAnnotations(classSymbol, before, annotationTree(classDeclaration.getModifiers().getAnnotations(), annotationName));
                 }
             }
         });

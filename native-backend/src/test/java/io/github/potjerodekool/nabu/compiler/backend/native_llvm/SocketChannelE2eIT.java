@@ -26,6 +26,42 @@ class SocketChannelE2eIT {
 
     @Test
     void serverClientAndSelector() throws Exception {
+        assertEquals("1 true 5 hello
+bye
+", build(SERVER_CLIENT_AND_SELECTOR));
+    }
+
+    /**
+     * A wakeup of a selector is read when the selector returns. When it was not (IOUtil.drain used recv, which fails on
+     * the eventfd of Linux and the pipe of macOS), the selector reports the wakeup again at once and a poller thread
+     * spins at 100% of a core while the server is idle.
+     */
+    @Test
+    void aWakeupOfTheSelectorIsReadOnce() throws Exception {
+        assertEquals("1 true true
+", build("""
+                package app;
+
+                import java.nio.channels.*;
+
+                public class Main {
+                    public static void main(String[] args) throws Exception {
+                        Selector selector = Selector.open();
+                        selector.wakeup();
+                        long t0 = System.nanoTime();
+                        selector.select(5000);
+                        boolean woken = System.nanoTime() - t0 < 2_000_000_000L;
+                        long t1 = System.nanoTime();
+                        selector.select(300);
+                        boolean waited = System.nanoTime() - t1 >= 250_000_000L;
+                        selector.close();
+                        System.out.println("1 " + woken + " " + waited);
+                    }
+                }
+                """));
+    }
+
+    private String build(final String mainSource) throws Exception {
         NativeToolchain.assumeGcc();
         var root = new File(".").getAbsoluteFile();
         while (!root.isDirectory() || !"nabu".equals(root.getName())) root = root.getParentFile();
@@ -35,43 +71,7 @@ class SocketChannelE2eIT {
 
         final Path srcDir = tempDir.resolve("src");
         Files.createDirectories(srcDir.resolve("app"));
-        Files.writeString(srcDir.resolve("app/Main.java"), """
-                package app;
-
-                import java.net.*;
-                import java.nio.ByteBuffer;
-                import java.nio.channels.*;
-
-                public class Main {
-                    public static void main(String[] args) throws Exception {
-                        ServerSocketChannel server = ServerSocketChannel.open();
-                        server.bind(new InetSocketAddress(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), 0));
-                        int port = ((InetSocketAddress) server.getLocalAddress()).getPort();
-                        Selector selector = Selector.open();
-                        server.configureBlocking(false);
-                        server.register(selector, SelectionKey.OP_ACCEPT);
-                        SocketChannel client = SocketChannel.open(new InetSocketAddress("127.0.0.1", port));
-                        client.setOption(StandardSocketOptions.TCP_NODELAY, true);
-                        boolean nodelay = client.getOption(StandardSocketOptions.TCP_NODELAY);
-                        int selected = selector.select(5000);
-                        SocketChannel peer = server.accept();
-                        client.write(ByteBuffer.wrap("hello".getBytes()));
-                        peer.configureBlocking(true);
-                        ByteBuffer buffer = ByteBuffer.allocate(16);
-                        int read = peer.read(buffer);
-                        System.out.println(selected + " " + (port > 0 && nodelay) + " " + read + " "
-                                + new String(buffer.array(), 0, buffer.position()));
-                        peer.write(ByteBuffer.wrap("bye".getBytes()));
-                        ByteBuffer back = ByteBuffer.allocate(8);
-                        client.read(back);
-                        System.out.println(new String(back.array(), 0, back.position()));
-                        client.close();
-                        peer.close();
-                        server.close();
-                        selector.close();
-                    }
-                }
-                """, StandardCharsets.UTF_8);
+        Files.writeString(srcDir.resolve("app/Main.java"), mainSource, StandardCharsets.UTF_8);
 
         final Path out = tempDir.resolve("out");
         final Path config = out.resolve("META-INF/native-image/test");

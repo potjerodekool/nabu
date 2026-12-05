@@ -8108,12 +8108,26 @@ BIND(int32_t, jcl_IOUtil_write1, "sun.nio.ch.IOUtil_write1", (int32_t fd, int8_t
     }
     return n;
 }
+/* Reads from a descriptor that is a socket on Windows (the wakeup of a selector is a socket pair there) and an eventfd or a
+ * pipe elsewhere: recv fails on those with ENOTSOCK, so the wakeup was never read, a selector that is level triggered
+ * reported it again at once and the poller thread of Tomcat went round the loop 44000 times a second. */
+static int jcl_drain_read(jcl_sock fd, char *buffer, int length) {
+#ifdef _WIN32
+    return (int)recv(fd, buffer, length, 0);
+#else
+    int n = (int)recv(fd, buffer, (size_t)length, 0);
+    if (n < 0 && errno == ENOTSOCK) {
+        n = (int)read(fd, buffer, (size_t)length);
+    }
+    return n;
+#endif
+}
 /* Reads and drops what is there; whether anything was. */
 BIND(uint8_t, jcl_IOUtil_drain, "sun.nio.ch.IOUtil_drain", (int32_t fd)) {
     char buffer[128];
     int any = 0;
     for (;;) {
-        const int n = (int)recv((jcl_sock)fd, buffer, sizeof buffer, 0);
+        const int n = jcl_drain_read((jcl_sock)fd, buffer, sizeof buffer);
         if (n <= 0) break;
         any = 1;
         if (n < (int)sizeof buffer) break;
@@ -8121,8 +8135,8 @@ BIND(uint8_t, jcl_IOUtil_drain, "sun.nio.ch.IOUtil_drain", (int32_t fd)) {
     return (uint8_t)any;
 }
 BIND(int32_t, jcl_IOUtil_drain1, "sun.nio.ch.IOUtil_drain1", (int32_t fd)) {
-    char b;
-    const int n = (int)recv((jcl_sock)fd, &b, 1, 0);
+    char b[8];
+    const int n = jcl_drain_read((jcl_sock)fd, b, 1);
     return n > 0 ? 1 : 0;
 }
 

@@ -5,6 +5,7 @@ keep-alive connections each) to the others, so the load generator does not take 
 Prints per endpoint: requests per second, the CPU use of the server in cores (utime+stime) and p50/p99 latency."""
 import http.client, os, subprocess, sys, threading, time, multiprocessing
 
+multiprocessing.set_start_method('fork')  # Python 3.14 defaults to forkserver, which runs this script again
 exe, cwd = sys.argv[1], sys.argv[2]
 k = int(sys.argv[3])
 conns, secs = int(sys.argv[4]), float(sys.argv[5])

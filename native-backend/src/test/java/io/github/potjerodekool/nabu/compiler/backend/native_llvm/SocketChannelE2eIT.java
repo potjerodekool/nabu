@@ -26,9 +26,7 @@ class SocketChannelE2eIT {
 
     @Test
     void serverClientAndSelector() throws Exception {
-        assertEquals("1 true 5 hello
-bye
-", build(SERVER_CLIENT_AND_SELECTOR));
+        assertEquals("1 true 5 hello\nbye\n", build(SERVER_CLIENT_AND_SELECTOR));
     }
 
     /**
@@ -38,8 +36,7 @@ bye
      */
     @Test
     void aWakeupOfTheSelectorIsReadOnce() throws Exception {
-        assertEquals("1 true true
-", build("""
+        assertEquals("1 true true\n", build("""
                 package app;
 
                 import java.nio.channels.*;
@@ -121,7 +118,46 @@ bye
         }
         final String output = new String(Files.readAllBytes(log), StandardCharsets.UTF_8).replace("\r\n", "\n");
         final int exit = proc.exitValue();
-        assertEquals("1 true 5 hello\nbye\n", output, "exit=" + exit);
         assertEquals(0, exit, output);
+        return output;
     }
+
+    private static final String SERVER_CLIENT_AND_SELECTOR = """
+                package app;
+
+                import java.net.*;
+                import java.nio.ByteBuffer;
+                import java.nio.channels.*;
+
+                public class Main {
+                    public static void main(String[] args) throws Exception {
+                        ServerSocketChannel server = ServerSocketChannel.open();
+                        server.bind(new InetSocketAddress(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), 0));
+                        int port = ((InetSocketAddress) server.getLocalAddress()).getPort();
+                        Selector selector = Selector.open();
+                        server.configureBlocking(false);
+                        server.register(selector, SelectionKey.OP_ACCEPT);
+                        SocketChannel client = SocketChannel.open(new InetSocketAddress("127.0.0.1", port));
+                        client.setOption(StandardSocketOptions.TCP_NODELAY, true);
+                        boolean nodelay = client.getOption(StandardSocketOptions.TCP_NODELAY);
+                        int selected = selector.select(5000);
+                        SocketChannel peer = server.accept();
+                        client.write(ByteBuffer.wrap("hello".getBytes()));
+                        peer.configureBlocking(true);
+                        ByteBuffer buffer = ByteBuffer.allocate(16);
+                        int read = peer.read(buffer);
+                        System.out.println(selected + " " + (port > 0 && nodelay) + " " + read + " "
+                                + new String(buffer.array(), 0, buffer.position()));
+                        peer.write(ByteBuffer.wrap("bye".getBytes()));
+                        ByteBuffer back = ByteBuffer.allocate(8);
+                        client.read(back);
+                        System.out.println(new String(back.array(), 0, back.position()));
+                        client.close();
+                        peer.close();
+                        server.close();
+                        selector.close();
+                    }
+                }
+                """;
 }
+

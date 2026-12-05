@@ -8115,8 +8115,10 @@ static int jcl_drain_read(jcl_sock fd, char *buffer, int length) {
 #ifdef _WIN32
     return (int)recv(fd, buffer, length, 0);
 #else
+    static int old = -1;
+    if (old < 0) old = getenv("NABU_DRAIN_OLD") != NULL; /* A/B measurement only, not for main */
     int n = (int)recv(fd, buffer, (size_t)length, 0);
-    if (n < 0 && errno == ENOTSOCK) {
+    if (n < 0 && errno == ENOTSOCK && !old) {
         n = (int)read(fd, buffer, (size_t)length);
     }
     return n;

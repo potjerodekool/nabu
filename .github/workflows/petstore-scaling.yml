@@ -28,6 +28,9 @@ on:
         description: 'Count the system calls and context switches per request (strace)'
         type: boolean
         default: false
+      ab:
+        description: 'Environment of variant B: rounds alternate between runenv (A) and runenv + ab (B)'
+        default: ''
       perf:
         description: 'Profile every run with perf and print the flat profile per number of cores'
         type: boolean
@@ -88,6 +91,19 @@ jobs:
       working-directory: petstore-demo
       run: |
         set -o pipefail
+        if [ -n "${{ inputs.ab }}" ]; then
+          for r in 1 2 3; do
+            for v in A B; do
+              E="${{ inputs.runenv }}"; [ $v = B ] && E="$E ${{ inputs.ab }}"
+              for k in ${{ inputs.cores }}; do
+                echo "round $r variant $v"
+                env $E python3 ci/scale.py $PWD/target/nabu-native/plain/petstore target/nabu-native/plain $k ${{ inputs.connections }} ${{ inputs.seconds }} | grep -E "req/s|rss" | sed "s/^/$r $v /" | tee -a target/scale.txt
+              done
+            done
+          done
+          { echo '### A/B'; echo '```'; cat target/scale.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+        fi
         for k in ${{ inputs.cores }}; do
           export PATH=$HOME/bin:$PATH
           P=""; [ "${{ inputs.perf }}" = true ] && P="--perf $PWD/target/perf-$k.data"

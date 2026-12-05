@@ -67,6 +67,27 @@ try:
                 calls = int(f[3])
                 if calls / n >= 0.2:
                     print(f'  {f[-1]:16} {calls / n:7.2f} per request, {f[0]}% of the time in them, {f[2]} s/call')
+    # idle: the calls per second of a server that gets no request (a thread that polls on a clock shows up here)
+    out = os.path.join(cwd, 'strace-idle.txt')
+    st = subprocess.Popen(['strace', '-f', '-c', '-o', out, '-p', str(p.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(10)
+    st.send_signal(signal.SIGINT); st.wait()
+    print('idle, calls per second (10 s, no requests):')
+    for l in open(out):
+        f = l.split()
+        if len(f) >= 5 and f[0].replace('.', '').isdigit() and f[3].isdigit() and int(f[3]) / 10 >= 1:
+            print(f'  {f[-1]:16} {int(f[3]) / 10:8.1f} per second')
+    # the sequence of three requests, per thread, with times
+    out = os.path.join(cwd, 'strace-seq.txt')
+    st = subprocess.Popen(['strace', '-f', '-tt', '-e', 'trace=recvfrom,sendto,epoll_wait,epoll_ctl,futex,write,read', '-o', out, '-p', str(p.pid)],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(2)
+    run('/pet/2', 3)
+    time.sleep(1)
+    st.send_signal(signal.SIGINT); st.wait()
+    print('sequence of three requests of /pet/2 (pid, time, call):')
+    for l in list(open(out))[:160]:
+        print('  ' + l.rstrip()[:150])
 finally:
     p.terminate()
     try:

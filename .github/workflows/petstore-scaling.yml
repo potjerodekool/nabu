@@ -1,0 +1,87 @@
+name: Petstore scaling (Linux)
+
+# Measures how the throughput of the petstore scales with the number of server cores (scale.py). Builds the petstore demo (petstore-demo/, Spring Boot + JPA + Tomcat, written in Nabu) with nabu-native-image on Linux x64,
+# measures keep-alive requests per second per endpoint and, when perf works on the runner, profiles the run.
+# By hand (Actions, Run workflow); about 40 minutes.
+on:
+  workflow_dispatch:
+    inputs:
+      opt:
+        description: 'Optimization level (NONE, DEFAULT, AGGRESSIVE)'
+        default: 'DEFAULT'
+      jvmargs:
+        description: 'Extra JVM arguments of the compiler'
+        default: ''
+      runenv:
+        description: 'Environment of the measured runs, e.g. GC_MARKERS=2'
+        default: ''
+      connections:
+        description: 'Concurrent keep-alive connections'
+        default: '8'
+      seconds:
+        description: 'Seconds per endpoint and number of cores'
+        default: '20'
+      cores:
+        description: 'Numbers of server cores to measure'
+        default: '1 2 3'
+
+permissions:
+  contents: read
+
+jobs:
+  petstore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v5
+
+    - name: Setup Java
+      uses: actions/setup-java@v5
+      with:
+        distribution: 'temurin'
+        java-version: '25'
+        cache: 'maven'
+
+    - name: Install native toolchain and LLVM 22
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y gcc libgc-dev unzip zip lsb-release wget gnupg
+        wget -q https://apt.llvm.org/llvm.sh
+        sudo bash llvm.sh 22
+        sudo apt-get install -y llvm-22
+        free -m; nproc
+
+    - name: Build and install nabu
+      timeout-minutes: 25
+      # 'install' would also run the native integration tests of native-backend (they build native programs: an hour).
+      run: |
+        mvn -B -ntp -q -DskipTests -Dmaven.javadoc.skip=true install -pl maven-plugin -am
+        mvn -B -ntp -q -DskipTests -Dmaven.javadoc.skip=true package -pl native-image -am
+
+    - name: Build the petstore
+      working-directory: petstore-demo
+      env:
+        NABU_OPT: ${{ inputs.opt }}
+      run: bash ci/build.sh plain ${{ inputs.jvmargs }}
+
+    - name: Measure the scaling
+      working-directory: petstore-demo
+      run: |
+        set -o pipefail
+        for k in ${{ inputs.cores }}; do
+          env ${{ inputs.runenv }} python3 ci/scale.py $PWD/target/nabu-native/plain/petstore target/nabu-native/plain $k ${{ inputs.connections }} ${{ inputs.seconds }} | tee -a target/scale.txt
+        done
+        { echo '### Petstore scaling on Linux'; echo '```'; cat target/scale.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Keep the logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: petstore-scaling-logs
+        path: |
+          petstore-demo/target/nabu-native/*/build.log
+          petstore-demo/target/scale.txt
+          petstore-demo/target/nabu-native/*/run-*.log
+        if-no-files-found: ignore

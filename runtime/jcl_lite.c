@@ -6525,15 +6525,21 @@ static int jcl_stack_reserve(void) {
     }
     if (__atomic_add_fetch(&jcl_stack_count, 1, __ATOMIC_SEQ_CST) > jcl_stack_limit) {
         __atomic_sub_fetch(&jcl_stack_count, 1, __ATOMIC_SEQ_CST);
-        /* the stacks are not collector memory, so they do not make it collect: abandoned ones may be waiting for a cycle */
-        nabu_gc_collect();
-        if (__atomic_add_fetch(&jcl_stack_count, 1, __ATOMIC_SEQ_CST) <= jcl_stack_limit) return 1;
-        __atomic_sub_fetch(&jcl_stack_count, 1, __ATOMIC_SEQ_CST);
+        /* the stacks are not collector memory, so they do not make it collect: abandoned ones may be waiting for a cycle.
+         * A continuation that only another abandoned one refers to is found in the cycle after that one (finalization
+         * order), so a few cycles: one is not always enough (a macOS CI run of abandonedParkedVirtualThreads ended here). */
+        const long before = __atomic_load_n(&jcl_stack_count, __ATOMIC_SEQ_CST);
+        for (int cycle = 0; cycle < 4; cycle++) {
+            nabu_gc_collect();
+            if (__atomic_add_fetch(&jcl_stack_count, 1, __ATOMIC_SEQ_CST) <= jcl_stack_limit) return 1;
+            __atomic_sub_fetch(&jcl_stack_count, 1, __ATOMIC_SEQ_CST);
+        }
         static int told = 0;
         if (!__atomic_exchange_n(&told, 1, __ATOMIC_SEQ_CST)) {
             fprintf(stderr, "nabu: no stack for another virtual thread: the limit of %ld stacks that the memory mappings "
-                    "(vm.max_map_count) allow is reached; raise it with sysctl vm.max_map_count=262144\n",
-                    jcl_stack_limit);
+                    "(vm.max_map_count) allow is reached (%ld in use before 4 collections, %ld after); raise it with "
+                    "sysctl vm.max_map_count=262144\n",
+                    jcl_stack_limit, before, __atomic_load_n(&jcl_stack_count, __ATOMIC_SEQ_CST));
         }
         return 0;
     }

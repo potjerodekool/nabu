@@ -24,6 +24,10 @@ on:
       cores:
         description: 'Numbers of server cores to measure'
         default: '1 2 3 p2'
+      syscalls:
+        description: 'Count the system calls and context switches per request (strace)'
+        type: boolean
+        default: false
       perf:
         description: 'Profile every run with perf and print the flat profile per number of cores'
         type: boolean
@@ -94,6 +98,16 @@ jobs:
         for f in target/perf-flat-*.txt; do [ -f "$f" ] && { echo "### $f"; echo '```'; head -35 "$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; done
         { echo '### Petstore scaling on Linux'; echo '```'; cat target/scale.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+    - name: System calls per request
+      if: inputs.syscalls
+      working-directory: petstore-demo
+      run: |
+        sudo apt-get install -y strace
+        sudo sysctl -w kernel.yama.ptrace_scope=0 || true
+        set -o pipefail
+        env ${{ inputs.runenv }} python3 ci/syscalls.py $PWD/target/nabu-native/plain/petstore target/nabu-native/plain 2000 | tee target/syscalls.txt
+        { echo '### System calls per request'; echo '```'; cat target/syscalls.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
     - name: Keep the logs
       if: always()
       uses: actions/upload-artifact@v4
@@ -102,6 +116,7 @@ jobs:
         path: |
           petstore-demo/target/nabu-native/*/build.log
           petstore-demo/target/scale.txt
+          petstore-demo/target/syscalls.txt
           petstore-demo/target/perf-flat-*.txt
           petstore-demo/target/perf-dso-*.txt
           petstore-demo/target/nabu-native/*/run-*.log

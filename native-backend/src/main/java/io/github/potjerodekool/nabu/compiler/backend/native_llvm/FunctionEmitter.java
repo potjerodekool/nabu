@@ -27,6 +27,15 @@ import static org.bytedeco.llvm.global.LLVM.*;
  */
 public class FunctionEmitter {
 
+    /** -Dnabu.framePointers=true: every function keeps its frame pointer, so perf -g can walk the stacks. */
+    private static final boolean FRAME_POINTERS = Boolean.getBoolean("nabu.framePointers");
+
+    private void keepFramePointer(final LLVMValueRef llvmFn) {
+        if (FRAME_POINTERS) {
+            LLVMAddAttributeAtIndex(llvmFn, -1, LLVMCreateStringAttribute(ctx, "frame-pointer", 13, "all", 3));
+        }
+    }
+
     private final LLVMContextRef              ctx;
     private final LLVMModuleRef               mod;
     private final LLVMBuilderRef              builder;
@@ -216,6 +225,7 @@ public class FunctionEmitter {
         if (llvmFn == null || llvmFn.isNull())
             throw new IllegalStateException(
                 "LLVMAddFunction failed for: " + symbol);
+        keepFramePointer(llvmFn);
 
         // Externe functies: ExternalLinkage, geen body
         if (fn.isExternal())
@@ -339,6 +349,7 @@ public class FunctionEmitter {
         if (llvmFn == null || llvmFn.isNull())
             throw new IllegalStateException(
                     "LLVMAddFunction failed for: " + symbol);
+        keepFramePointer(llvmFn);
 
         LLVMSetLinkage(llvmFn, LLVMExternalLinkage);
         shared.adHocExternalNames.add(fnName);

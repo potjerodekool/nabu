@@ -63,7 +63,7 @@ def cpu(pid):
     return (int(f[11]) + int(f[12])) / os.sysconf('SC_CLK_TCK')
 
 
-log = open(os.path.join(cwd, f'run-{k}.log'), 'wb')
+log = open(os.path.join(cwd, f'run-{k}{os.environ.get("SCALE_LABEL", "")}.log'), 'wb')
 p = subprocess.Popen([exe], cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
                      preexec_fn=lambda: os.sched_setaffinity(0, server_cores))
 t0 = time.time()

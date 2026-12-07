@@ -24,6 +24,12 @@ on:
       cores:
         description: 'Numbers of server cores to measure'
         default: '1 2 3 p2'
+      sweep:
+        description: 'Environments to compare on one build, separated by ;  (an empty one is the plain run), e.g. ";GC_MARKERS=2;GC_FREE_SPACE_DIVISOR=1"'
+        default: ''
+      sweepcores:
+        description: 'Server cores of the sweep'
+        default: 'p2'
       syscalls:
         description: 'Count the system calls and context switches per request (strace)'
         type: boolean
@@ -94,11 +100,34 @@ jobs:
           env ${{ inputs.runenv }} python3 ci/scale.py $PWD/target/nabu-native/plain/petstore target/nabu-native/plain $k ${{ inputs.connections }} ${{ inputs.seconds }} $P | tee -a target/scale.txt
           [ -f target/perf-$k.data ] && perf report -i target/perf-$k.data --stdio --no-children --sort symbol -g none 2>/dev/null | head -80 > target/perf-flat-$k.txt
           [ -f target/perf-$k.data ] && perf report -i target/perf-$k.data --stdio --no-children --sort dso -g none 2>/dev/null | head -20 > target/perf-dso-$k.txt
+          # Who calls the symbols that stand out (reflection, Unsafe, Class names): the call chains up to the caller, per symbol.
+          if [ -f target/perf-$k.data ]; then
+            for sym in jdk.internal.misc.Unsafe_objectFieldOffset1 java.lang.Class_getName java.lang.Object_getClass nabu_is_jstring java.lang.String_equals; do
+              { echo "### $sym"; perf report -i target/perf-$k.data --stdio --no-children --symbols=$sym -g callee,0.01,8 --max-stack 10 2>/dev/null | grep -v '^#' | head -90; } >> target/perf-callers-$k.txt
+            done
+          fi
         done
         for f in target/perf-flat-*.txt; do [ -f "$f" ] && { echo "### $f"; echo '```'; head -35 "$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; done
         { echo '### Petstore scaling on Linux'; echo '```'; cat target/scale.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+    - name: Compare environments
+      if: inputs.sweep != ''
+      working-directory: petstore-demo
+      run: |
+        set -o pipefail
+        IFS=';' read -ra SETS <<< "${{ inputs.sweep }}"
+        i=0
+        for set in "${SETS[@]}"; do
+          for k in ${{ inputs.sweepcores }}; do
+            echo "### environment: '$set'" | tee -a target/sweep.txt
+            SCALE_LABEL=-s$i env $set python3 ci/scale.py $PWD/target/nabu-native/plain/petstore target/nabu-native/plain $k ${{ inputs.connections }} ${{ inputs.seconds }} | tee -a target/sweep.txt
+          done
+          i=$((i+1))
+        done
+        { echo '### Environments compared'; echo '```'; cat target/sweep.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
     - name: System calls per request
+
       if: inputs.syscalls
       working-directory: petstore-demo
       run: |
@@ -116,8 +145,10 @@ jobs:
         path: |
           petstore-demo/target/nabu-native/*/build.log
           petstore-demo/target/scale.txt
+          petstore-demo/target/sweep.txt
           petstore-demo/target/syscalls.txt
           petstore-demo/target/perf-flat-*.txt
           petstore-demo/target/perf-dso-*.txt
+          petstore-demo/target/perf-callers-*.txt
           petstore-demo/target/nabu-native/*/run-*.log
         if-no-files-found: ignore

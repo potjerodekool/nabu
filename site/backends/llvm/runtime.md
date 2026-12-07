@@ -16,6 +16,8 @@ The default collector is the Boehm collector, with allocation from thread-local 
 
 To trade speed for memory, start the program with `GC_INITIAL_HEAP_SIZE=64M`: on the petstore that is 205 MB resident instead of 276 MB, for up to 5% fewer requests per second. The default stays 128 MB.
 
+The collector waits until the heap has grown by a third before it collects again (`GC_FREE_SPACE_DIVISOR=3` is the default of the library); Nabu starts with `GC_FREE_SPACE_DIVISOR=1`, which on the petstore serves 5-10% more requests per second, with shorter pauses, for about 70 MB more resident. Set `GC_FREE_SPACE_DIVISOR=3` to get the smaller heap back.
+
 Other `GC_*` variables are read by the collector itself (see the [bdwgc documentation](https://github.com/ivmai/bdwgc/blob/master/doc/README.environment)).
 
 ### Weak, soft and phantom references

@@ -10,6 +10,7 @@
 #endif
 #include "nabu_runtime.h"
 #include "nabu_gc.h"
+#define nabu_is_jstring nabu_is_jstring_inline  /* jcl_lite.c asks at every call: inline */
 #ifdef __APPLE__
 extern char **environ;   /* the headers of macOS declare it only for code that links with crt_externs.h */
 #endif

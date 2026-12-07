@@ -85,6 +85,18 @@ void nabu_gc_init(void) {
             setenv("GC_MARKERS", "1", 0);
 #endif
         }
+        /* The collector waits until the heap has grown by 1/GC_FREE_SPACE_DIVISOR before it collects again; the default is 3.
+         * With 1 the petstore collects less often and its pauses are shorter: 5-10% more requests per second and a p99 of
+         * 12 ms instead of 40 ms for /store/inventory (two interleaved runs of CI on 2 physical cores, 3 endpoints, the
+         * plain build with the default of 3 repeating within 1.5%; 2 is no better than 3), for about 70 MB more resident
+         * (355 MB instead of 284 MB). An explicit GC_FREE_SPACE_DIVISOR in the environment wins. */
+        if (getenv("GC_FREE_SPACE_DIVISOR") == NULL) {
+#ifdef _WIN32
+            _putenv("GC_FREE_SPACE_DIVISOR=1");
+#else
+            setenv("GC_FREE_SPACE_DIVISOR", "1", 0);
+#endif
+        }
         GC_init();
         /* A program like this starts by building a large object graph. With the small heap the collector begins with it
          * collects over and over while all of it is still alive (the petstore: 2.7 -> 2.1 s to start). The heap is then

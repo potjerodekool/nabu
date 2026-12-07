@@ -24,6 +24,12 @@ on:
       cores:
         description: 'Numbers of server cores to measure'
         default: '1 2 3 p2'
+      sweep:
+        description: 'Environments to compare on one build, separated by ;  (an empty one is the plain run), e.g. ";GC_MARKERS=2;GC_FREE_SPACE_DIVISOR=1"'
+        default: ''
+      sweepcores:
+        description: 'Server cores of the sweep'
+        default: 'p2'
       syscalls:
         description: 'Count the system calls and context switches per request (strace)'
         type: boolean
@@ -104,7 +110,24 @@ jobs:
         for f in target/perf-flat-*.txt; do [ -f "$f" ] && { echo "### $f"; echo '```'; head -35 "$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; done
         { echo '### Petstore scaling on Linux'; echo '```'; cat target/scale.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+    - name: Compare environments
+      if: inputs.sweep != ''
+      working-directory: petstore-demo
+      run: |
+        set -o pipefail
+        IFS=';' read -ra SETS <<< "${{ inputs.sweep }}"
+        i=0
+        for set in "${SETS[@]}"; do
+          for k in ${{ inputs.sweepcores }}; do
+            echo "### environment: '$set'" | tee -a target/sweep.txt
+            SCALE_LABEL=-s$i env $set python3 ci/scale.py $PWD/target/nabu-native/plain/petstore target/nabu-native/plain $k ${{ inputs.connections }} ${{ inputs.seconds }} | tee -a target/sweep.txt
+          done
+          i=$((i+1))
+        done
+        { echo '### Environments compared'; echo '```'; cat target/sweep.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
     - name: System calls per request
+
       if: inputs.syscalls
       working-directory: petstore-demo
       run: |
@@ -122,6 +145,7 @@ jobs:
         path: |
           petstore-demo/target/nabu-native/*/build.log
           petstore-demo/target/scale.txt
+          petstore-demo/target/sweep.txt
           petstore-demo/target/syscalls.txt
           petstore-demo/target/perf-flat-*.txt
           petstore-demo/target/perf-dso-*.txt

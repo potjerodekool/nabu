@@ -625,6 +625,11 @@ const char *nabu_compiled_type_name(const void *p);
 
 /** Of p een java.lang.String-object is (en dus geen kale C-string). */
 int nabu_is_jstring(const void *p);
+/* The same test for the files that include this header: no call into nabu_runtime.c for a pointer compare. */
+static inline int nabu_is_jstring_inline(const void *p) {
+    return p != NULL && nabu_string_meta.type != NULL
+            && ((const void *const *) p)[0] == nabu_string_meta.type;
+}
 
 /** De tekst van een Java-string als NUL-getermineerde UTF-8; een kale
  *  C-string komt ongewijzigd terug. */

@@ -30,6 +30,10 @@ on:
       sweepcores:
         description: 'Server cores of the sweep'
         default: 'p2'
+      pgotrain:
+        description: 'Build with the whole PGO cycle (--pgo-train) and measure that build (the build takes about twice as long)'
+        type: boolean
+        default: false
       syscalls:
         description: 'Count the system calls and context switches per request (strace)'
         type: boolean
@@ -78,6 +82,8 @@ jobs:
       working-directory: petstore-demo
       env:
         NABU_OPT: ${{ inputs.opt }}
+        NABU_PGO_TRAIN: ${{ inputs.pgotrain && '1' || '' }}
+        NABU_LLVM_PROFDATA: /usr/lib/llvm-22/bin/llvm-profdata
       run: bash ci/build.sh plain ${{ inputs.jvmargs }}
 
     - name: Install perf

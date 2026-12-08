@@ -28,6 +28,9 @@ on:
       stallseconds:
         description: 'A run of the hang hunt that takes longer than this is a stall'
         default: '5'
+      load:
+        description: 'Busy processes that run during the hang hunt'
+        default: '0'
       coredump:
         description: 'Allow core dumps (ulimit -c unlimited) and print the backtraces of the cores of a crashed JVM'
         default: 'false'
@@ -163,6 +166,8 @@ jobs:
       - name: Hang hunt
         if: always() && inputs.hanghunt != ''
         timeout-minutes: 40
+        env:
+          HANGHUNT_LOAD: ${{ inputs.load }}
         run: |
           [ -x "$RUNNER_TEMP/keep/threads.exe" ] || { echo 'no kept executable (needs forks=1)'; exit 1; }
           python3 .github/scripts/hanghunt.py "$RUNNER_TEMP/keep/threads.exe" ${{ inputs.hangrounds }} ${{ inputs.stallseconds }} 30 ${{ inputs.hanghunt }}

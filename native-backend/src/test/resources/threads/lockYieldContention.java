@@ -17,14 +17,27 @@ public class Main {
         final Lock lock = new Lock();
         final int[] counter = new int[1];
         final Thread[] threads = new Thread[100];
-        // Only does something when the program hangs: says what the owner and the queue of the lock are doing.
+        // Only prints when the program is still running after 10 s: how the counter moved until then (a stall stands still,
+        // a slow run keeps counting) and what the owner and the queue of the lock are doing.
         final Thread watchdog = new Thread(new Runnable() {
             public void run() {
+                final long begin = System.currentTimeMillis();
+                final long[] times = new long[20];
+                final int[] counts = new int[20];
                 try {
-                    Thread.sleep(10000);
+                    for (int i = 0; i < times.length; i++) {
+                        Thread.sleep(500);
+                        times[i] = System.currentTimeMillis() - begin;
+                        counts[i] = counter[0];
+                    }
                 } catch (InterruptedException e) {
                     return;
                 }
+                final StringBuilder progress = new StringBuilder("HANG progress ms:counter");
+                for (int i = 0; i < times.length; i++) {
+                    progress.append(' ').append(times[i]).append(':').append(counts[i]);
+                }
+                System.err.println(progress.toString());
                 final Thread owner = lock.owner();
                 System.err.println("HANG counter=" + counter[0] + " locked=" + lock.isLocked()
                         + " owner=" + (owner == null ? "none" : owner.getState().toString())

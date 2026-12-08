@@ -20,8 +20,14 @@ on:
         description: 'Extra Maven arguments (for example -Dsurefire.timeout=90, which dumps the threads of a test process that is still running then)'
         default: ''
       hanghunt:
-        description: 'Names of programs (separated by spaces) to run 8 at a time; one that is still running after 30 s gets a backtrace of all threads'
+        description: 'Names of programs (separated by spaces) to run 8 at a time; one that stalls gets a backtrace of all threads'
         default: ''
+      hangrounds:
+        description: 'Rounds of 8 runs per program of the hang hunt (it stops after 30 minutes in any case)'
+        default: '4'
+      stallseconds:
+        description: 'A run of the hang hunt that takes longer than this is a stall'
+        default: '5'
       coredump:
         description: 'Allow core dumps (ulimit -c unlimited) and print the backtraces of the cores of a crashed JVM'
         default: 'false'
@@ -158,34 +164,8 @@ jobs:
         if: always() && inputs.hanghunt != ''
         timeout-minutes: 40
         run: |
-          set +e
-          cd "$RUNNER_TEMP/keep" || exit 0
-          for prog in ${{ inputs.hanghunt }}; do
-            hangs=0
-            for round in $(seq 1 4); do
-              pids=""
-              for i in 1 2 3 4 5 6 7 8; do
-                NABU_CONTINUATIONS=1 ./threads.exe "$prog" > "hang.$prog.$round.$i.out" 2>&1 &
-                pids="$pids $!"
-              done
-              sleep 30
-              for pid in $pids; do
-                if kill -0 $pid 2>/dev/null; then
-                  hangs=$((hangs+1))
-                  if [ $hangs -le 1 ]; then
-                    echo "=== $prog: hang $hangs (round $round, pid $pid)"
-                    idx=$(echo $pids | tr ' ' '\n' | grep -n "^$pid$" | cut -d: -f1)
-                    echo "--- output of the program:"; cat "hang.$prog.$round.$idx.out" | head -20
-                    sudo lldb -p $pid -b -o "thread backtrace all" -o "detach" 2>&1 | grep -v '^$' | cut -c1-200 | head -250
-                  fi
-                  kill -9 $pid 2>/dev/null
-                fi
-              done
-              wait
-            done
-            echo "RESULT $prog: $hangs of 32 still running after 30 s"
-          done
-          exit 0
+          [ -x "$RUNNER_TEMP/keep/threads.exe" ] || { echo 'no kept executable (needs forks=1)'; exit 1; }
+          python3 .github/scripts/hanghunt.py "$RUNNER_TEMP/keep/threads.exe" ${{ inputs.hangrounds }} ${{ inputs.stallseconds }} 30 ${{ inputs.hanghunt }}
 
       - name: Keep the reports
         if: always()

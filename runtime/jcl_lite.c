@@ -5901,7 +5901,17 @@ BIND(void, jcl_Unsafe_unpark, "jdk.internal.misc.Unsafe_unpark", (void *self, vo
 }
 
 BIND(void, jcl_Thread_yield, "java.lang.Thread_yield", (void)) { nabu_gil_yield(); }
-BIND(void, jcl_Thread_onSpinWait, "java.lang.Thread_onSpinWait", (void)) { nabu_gil_yield(); }
+/* A spin loop that waits for another thread: when the threads run in parallel, a pause of the processor is enough. An
+ * operating system yield costs a whole time slice when the machine is busy (macOS lowers the priority of a thread that
+ * yields: about 10 ms each). When the threads take turns (NABU_GIL=1) the turn has to be given away. */
+BIND(void, jcl_Thread_onSpinWait, "java.lang.Thread_onSpinWait", (void)) {
+    if (!nabu_parallel) { nabu_gil_yield(); return; }
+#if defined(__x86_64__)
+    __builtin_ia32_pause();
+#elif defined(__aarch64__)
+    __asm__ volatile("yield");
+#endif
+}
 
 BIND(int, jcl_Thread_interrupted, "java.lang.Thread_interrupted", (void)) {
     s_thread *cur = jcl_thread_of(jcl_current_thread());

@@ -152,6 +152,7 @@ final class ContinuationBridge {
                 Opcodes.IRETURN));
         node.methods.add(virtualCall("getAndClearInterrupt", "(Ljava/lang/Thread;)Z", "getAndClearInterrupt", "()Z",
                 Opcodes.IRETURN));
+        node.methods.add(virtualCall("tryYield", "(Ljava/lang/Thread;)V", "tryYield", "()V", Opcodes.RETURN));
 
         // Blocker.begin() only acts when VM.isBooted(), which this runtime never says; so do what it does.
         final String carrierThread = "jdk/internal/misc/CarrierThread";

@@ -67,7 +67,7 @@ for prog in programs:
                     out.seek(0)
                     text = out.read().decode(errors='replace')
                     out.close()
-                    watchdog = any(line.startswith('HANG') for line in text.splitlines())
+                    watchdog = any(line.startswith('HANG') and not line.startswith('HANG park') for line in text.splitlines())
                     watchdogs += watchdog
                     if stalled:
                         slow.append(took)

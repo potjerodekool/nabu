@@ -31,6 +31,9 @@ public interface VirtualThreadOps {
     /** VirtualThread.getAndClearInterrupt(). */
     boolean getAndClearInterrupt(Thread thread);
 
+    /** VirtualThread.tryYield(): the virtual thread leaves its carrier and is queued again (nothing when it is pinned). */
+    void tryYield(Thread thread);
+
     /** jdk.internal.misc.Blocker.begin(): the carrier is about to block, the scheduler may add another. */
     boolean beginBlocking();
 

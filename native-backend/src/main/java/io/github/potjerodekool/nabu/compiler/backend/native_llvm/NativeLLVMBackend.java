@@ -707,10 +707,11 @@ public class NativeLLVMBackend implements Backend {
                         + count + " in a constant at depth " + depth + ", kind " + LLVMGetValueKind(value)
                         + "): a null LLVMValueRef was used to build it");
             }
+            // (48 bits: on Linux/arm64 the heap lies at 0xffff.... where x86-64 stops at 47 bits; text has bits above bit 48 set too)
             // not a pointer into the heap of LLVM: freed memory that was used again (a second macOS crash read the text
             // "/Nodes$S" as the address of an operand: a constant that was destroyed while this one still used it)
             final long address = operand.address();
-            if ((address & 7) != 0 || (address >>> 47) != 0 || address < 0x10000) {
+            if ((address & 7) != 0 || (address >>> 48) != 0 || address < 0x10000) {
                 throw new CompileException("The initializer of the global '" + owner + "' has an operand that is not a pointer (0x"
                         + Long.toHexString(address) + ", operand " + i + " of " + count + " in a constant at depth " + depth
                         + ", kind " + LLVMGetValueKind(value) + "): the constant it should point to was destroyed");

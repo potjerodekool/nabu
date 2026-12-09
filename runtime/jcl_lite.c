@@ -5712,7 +5712,7 @@ static void jcl_notify(void *obj, int all) {
 }
 
 static int jcl_owns_monitor(void *obj) {
-    nabu_object *h = (nabu_object *)obj;
+    nabu_object *h = (nabu_object *)nabu_monitor_object(obj);
     return h->monitor_count > 0 && h->thread_id == nabu_current_thread_id();
 }
 
@@ -5742,7 +5742,7 @@ BIND(void, jcl_Object_wait0, "java.lang.Object_wait0", (void *self, int64_t time
         if (timeout > 0) jcl_sleep_ms(timeout);
         return;
     }
-    nabu_object *h = (nabu_object *)self;
+    nabu_object *h = (nabu_object *)nabu_monitor_object(self);   /* the monitor; the waiters are found by self */
     const int me = nabu_current_thread_id();
     const int32_t depth = h->monitor_count;
     nabu_waiter *me_waiter = nabu_waiter_self();
@@ -5755,7 +5755,7 @@ BIND(void, jcl_Object_wait0, "java.lang.Object_wait0", (void *self, int64_t time
     h->monitor_count = 0;
     __atomic_store_n(&h->thread_id, 0, __ATOMIC_SEQ_CST);
     if (__atomic_load_n(&nabu_monitor_waiters, __ATOMIC_SEQ_CST) > 0 || !nabu_parallel) {
-        nabu_keyq_wake_one(self);
+        nabu_keyq_wake_one(h);
     }
     const int64_t start = jcl_now_ms();
     nabu_wait_mark(timeout > 0 ? 1 : 2);
@@ -5775,7 +5775,7 @@ BIND(void, jcl_Object_wait0, "java.lang.Object_wait0", (void *self, int64_t time
     }
     pthread_mutex_unlock(&jcl_waiters_lock);
     nabu_wait_mark(3);
-    nabu_keyq_add(self, me_waiter);
+    nabu_keyq_add(h, me_waiter);
     __atomic_add_fetch(&nabu_monitor_waiters, 1, __ATOMIC_SEQ_CST);
     for (;;) {
         const unsigned long ticket = nabu_waiter_ticket(me_waiter);
@@ -5784,7 +5784,7 @@ BIND(void, jcl_Object_wait0, "java.lang.Object_wait0", (void *self, int64_t time
         nabu_waiter_wait(me_waiter, ticket, -1);
     }
     __atomic_sub_fetch(&nabu_monitor_waiters, 1, __ATOMIC_SEQ_CST);
-    nabu_keyq_remove(self, me_waiter);
+    nabu_keyq_remove(h, me_waiter);
     nabu_wait_mark(0);
     h->monitor_count = depth;
     if (!w.notified) jcl_check_interrupt(cur);

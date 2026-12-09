@@ -548,6 +548,9 @@ void nabu_set_held_monitors(int count);
 void nabu_set_monitor_virtual_fns(void *(*current)(void), void (*park)(void), void (*unpark)(void *));
 /** Object.wait: gives up the monitor completely; returns how many times it was held. */
 int nabu_monitor_release_all(void *obj);
+/** The object that holds the monitor of obj (obj itself; for an array, the monitor of its group): its lock word and count,
+ *  and the key of the queue of the threads that wait for the monitor. */
+void *nabu_monitor_object(void *obj);
 /** Gets a monitor back that nabu_monitor_release_all gave up. */
 void nabu_monitor_acquire_n(void *obj, int depth);
 /** Registers ThreadSupport.unparkVirtual(Object), which unparks a virtual thread (a notify wakes it). */

@@ -93,7 +93,8 @@ final class FieldVarHandleRewriter {
                                 state, site.handle().desc(), null, null));
                     }
                 }
-                final MethodNode generated = generate(helper, classNode.name, site.call(), site.handle());
+                final MethodNode generated = generate(helper, classNode.name, site.call(), site.handle(),
+                        offsetCache(classNode, site.handle()));
                 if (generated == null) {
                     continue;
                 }
@@ -316,9 +317,26 @@ final class FieldVarHandleRewriter {
         }
     }
 
+    /**
+     * The static field of the host class that holds the offset of the field of a handle (0 until it is first needed),
+     * or null when the host cannot have one (an interface) or the handle has no field offset. Looking the offset up by
+     * name on every access was a search of the fields by name per compare-and-set (AtomicReference, SelectionKey).
+     */
+    private static String offsetCache(final ClassNode host, final Handle handle) {
+        if (handle.isArray() || isRuntimeObject(handle) || (host.access & Opcodes.ACC_INTERFACE) != 0) {
+            return null;
+        }
+        final String name = "$vhoff$" + handle.owner().replace('/', '_') + "$" + handle.name();
+        if (host.fields.stream().noneMatch(f -> f.name.equals(name))) {
+            host.fields.add(new org.objectweb.asm.tree.FieldNode(
+                    Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_SYNTHETIC, name, "J", null, null));
+        }
+        return name;
+    }
+
     /** The synthetic static method for one operation on one handle, or null when the operation is not covered. */
     private static MethodNode generate(final String name, final String hostClass, final MethodInsnNode call,
-                                       final Handle handle) {
+                                       final Handle handle, final String offsetCache) {
         final Type[] args = Type.getArgumentTypes(call.desc);
         final Type result = Type.getReturnType(call.desc);
         final Type field = Type.getType(handle.desc());
@@ -340,7 +358,7 @@ final class FieldVarHandleRewriter {
         if (!compareKind || args.length <= lead) {
             return null;
         }
-        final MethodNode atomic = generateAtomic(method, call, handle, field, args, slot, lead);
+        final MethodNode atomic = generateAtomic(method, call, handle, field, args, slot, lead, hostClass, offsetCache);
         if (atomic != null) {
             return atomic;
         }
@@ -436,7 +454,8 @@ final class FieldVarHandleRewriter {
      * plain sequence is generated then).
      */
     private static MethodNode generateAtomic(final MethodNode method, final MethodInsnNode call, final Handle handle,
-                                             final Type field, final Type[] args, final int[] slot, final int lead) {
+                                             final Type field, final Type[] args, final int[] slot, final int lead,
+                                             final String hostClass, final String offsetCache) {
         final String kind = unsafeKind(field);
         if (kind == null || isRuntimeObject(handle)) {
             return null;
@@ -475,6 +494,27 @@ final class FieldVarHandleRewriter {
         } else {
             return null;
         }
+        // The cached offset goes into a local first: nothing is on the operand stack at the jump.
+        final int offsetSlot = slot[args.length - 1] + args[args.length - 1].getSize();
+        if (offsetCache != null && !handle.isArray()) {
+            final LabelNode known = new LabelNode();
+            code.add(new FieldInsnNode(Opcodes.GETSTATIC, hostClass, offsetCache, "J"));
+            code.add(new VarInsnNode(Opcodes.LSTORE, offsetSlot));
+            code.add(new VarInsnNode(Opcodes.LLOAD, offsetSlot));
+            code.add(new InsnNode(Opcodes.LCONST_0));
+            code.add(new InsnNode(Opcodes.LCMP));
+            code.add(new JumpInsnNode(Opcodes.IFNE, known));
+            // the offset is the same for everyone: two threads that both look it up store the same value
+            code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, UNSAFE, "getUnsafe", "()L" + UNSAFE + ";", false));
+            code.add(new LdcInsnNode(Type.getObjectType(handle.owner())));
+            code.add(new LdcInsnNode(handle.name()));
+            code.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, UNSAFE, "objectFieldOffset",
+                    "(Ljava/lang/Class;Ljava/lang/String;)J", false));
+            code.add(new VarInsnNode(Opcodes.LSTORE, offsetSlot));
+            code.add(new VarInsnNode(Opcodes.LLOAD, offsetSlot));
+            code.add(new FieldInsnNode(Opcodes.PUTSTATIC, hostClass, offsetCache, "J"));
+            code.add(known);
+        }
         code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, UNSAFE, "getUnsafe", "()L" + UNSAFE + ";", false));
         code.add(new VarInsnNode(Opcodes.ALOAD, slot[0]));
         if (handle.isArray()) {
@@ -485,6 +525,8 @@ final class FieldVarHandleRewriter {
             code.add(new InsnNode(Opcodes.LMUL));
             code.add(new LdcInsnNode(8L));
             code.add(new InsnNode(Opcodes.LADD));
+        } else if (offsetCache != null) {
+            code.add(new VarInsnNode(Opcodes.LLOAD, offsetSlot));
         } else {
             code.add(new MethodInsnNode(Opcodes.INVOKESTATIC, UNSAFE, "getUnsafe", "()L" + UNSAFE + ";", false));
             code.add(new LdcInsnNode(Type.getObjectType(handle.owner())));

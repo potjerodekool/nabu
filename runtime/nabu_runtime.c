@@ -3771,8 +3771,34 @@ void nabu_set_monitor_virtual_fns(void *(*current)(void), void (*park)(void), vo
     nabu_monitor_unpark_fn = unpark;
 }
 
+/* An array has no object header (length and element-size word, then the elements), so the lock word and the count of its
+ * monitor cannot live in it: they would overwrite its elements, or lie behind a zero-length array. The monitor of an array
+ * is one of a fixed number of monitors, chosen by the address of the array. Arrays that share one only share the lock:
+ * what a thread does under the monitor of one array is also exclusive of the other (a wait on it can wake for the other:
+ * a wait may wake without a notify). */
+#define NABU_ARRAY_MONITORS 4096
+static nabu_object nabu_array_monitors[NABU_ARRAY_MONITORS];
+
+/* An array: a length, an element size of 1, 2, 4 or 8 and the id of an array type (which is a small number, where the
+ * first word of an object is a pointer to its type: its upper half is no id). */
+static inline int nabu_is_array_word(const void *obj) {
+    const int32_t *w = (const int32_t *)obj;
+    const int32_t size = w[1] & 0xff;
+    if (w[0] < 0 || !(size == 1 || size == 2 || size == 4 || size == 8)) return 0;
+    const uint32_t id = (uint32_t)w[1] >> 8;
+    return id > 0 && id < (uint32_t)nabu_array_type_count + (uint32_t)nabu_dyn_array_count;
+}
+
+/* The object whose lock word and count are the monitor of obj: obj itself, or for an array the monitor of its group. The
+ * key of the queue of a monitor is the result too. A monitor passes through unchanged. */
+void *nabu_monitor_object(void *obj) {
+    if (obj == NULL || !nabu_is_array_word(obj)) return obj;
+    return &nabu_array_monitors[(unsigned)(((uintptr_t)obj >> 4) * 2654435761u) % NABU_ARRAY_MONITORS];
+}
+
 /* Object.wait: gives up the monitor completely, returns how many times the thread held it. */
 int nabu_monitor_release_all(void *obj) {
+    obj = nabu_monitor_object(obj);
     nabu_object *header = (nabu_object *)obj;
     const int depth = header->monitor_count;
     header->monitor_count = 0;
@@ -3788,6 +3814,7 @@ int nabu_monitor_release_all(void *obj) {
 
 /* Gets the monitor back, as many times as it was held. */
 void nabu_monitor_acquire_n(void *obj, int depth) {
+    obj = nabu_monitor_object(obj);
     nabu_monitorenter(obj);
     ((nabu_object *)obj)->monitor_count = depth;
     nabu_held_monitor_count += depth - 1;
@@ -3799,6 +3826,7 @@ void nabu_monitorenter(void *obj) {
         nabu_throw_npe("monitorenter");
     }
     nabu_held_monitor_count++;
+    obj = nabu_monitor_object(obj);
     nabu_object *header = (nabu_object *)obj;
     const int me = nabu_thread_id;
     if (nabu_parallel) {
@@ -3860,6 +3888,7 @@ void nabu_monitorexit(void *obj) {
         fprintf(stderr, "nabu: synchronized on null object\n");
         abort();
     }
+    obj = nabu_monitor_object(obj);
     nabu_object *header = (nabu_object *)obj;
     if (nabu_parallel) {
         if (--header->monitor_count == 0) {

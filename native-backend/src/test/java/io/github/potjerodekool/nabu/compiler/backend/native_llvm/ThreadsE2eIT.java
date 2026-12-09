@@ -235,6 +235,12 @@ class ThreadsE2eIT {
         assertEquals(expected("atomicFieldHandles"), output("atomicFieldHandles"));
     }
 
+    /** synchronized, wait and notify on arrays (no object header: the monitor comes from a pool). */
+    @Test
+    void synchronizedOnArrays() throws Exception {
+        assertEquals(expected("synchronizedOnArrays"), output("synchronizedOnArrays"));
+    }
+
     @Test
     void moreSynchronizers() throws Exception {
         assertEquals(expected("moreSynchronizers"), output("moreSynchronizers"));

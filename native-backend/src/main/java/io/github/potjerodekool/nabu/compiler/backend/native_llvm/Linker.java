@@ -256,7 +256,10 @@ public class Linker {
     static List<String> runtimeOptimizationFlags() {
         final String value = System.getProperty("nabu.runtime.opt");
         if (value == null) {
-            return List.of("-O2", "-fno-strict-aliasing");
+            // -Dnabu.framePointers=true (perf -g) also keeps the frame pointer of the functions of the C runtime
+            return Boolean.getBoolean("nabu.framePointers")
+                    ? List.of("-O2", "-fno-strict-aliasing", "-fno-omit-frame-pointer")
+                    : List.of("-O2", "-fno-strict-aliasing");
         }
         final List<String> flags = new ArrayList<>();
         for (final String flag : value.trim().split(" +")) {

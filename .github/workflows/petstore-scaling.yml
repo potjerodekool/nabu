@@ -104,12 +104,13 @@ jobs:
           export PATH=$HOME/bin:$PATH
           P=""; [ "${{ inputs.perf }}" = true ] && P="--perf $PWD/target/perf-$k.data"
           env ${{ inputs.runenv }} python3 ci/scale.py $PWD/target/nabu-native/plain/petstore target/nabu-native/plain $k ${{ inputs.connections }} ${{ inputs.seconds }} $P | tee -a target/scale.txt
-          [ -f target/perf-$k.data ] && perf report -i target/perf-$k.data --stdio --no-children --sort symbol -g none 2>/dev/null | head -80 > target/perf-flat-$k.txt
-          [ -f target/perf-$k.data ] && perf report -i target/perf-$k.data --stdio --no-children --sort dso -g none 2>/dev/null | head -20 > target/perf-dso-$k.txt
+          [ -f target/perf-$k.data ] && perf report -i target/perf-$k.data --stdio --no-children --sort symbol -g none 2>/dev/null | sed -n '1,80p' > target/perf-flat-$k.txt
+          [ -f target/perf-$k.data ] && perf report -i target/perf-$k.data --stdio --no-children --sort dso -g none 2>/dev/null | sed -n '1,20p' > target/perf-dso-$k.txt
+          # (sed -n 1,Np and not head -N: head closes the pipe early, and with pipefail that failed the whole step.)
           # Who calls the symbols that stand out (reflection, Unsafe, Class names): the call chains up to the caller, per symbol.
           if [ -f target/perf-$k.data ]; then
             for sym in jdk.internal.misc.Unsafe_objectFieldOffset1 java.lang.Class_getName java.lang.Object_getClass nabu_is_jstring java.lang.String_equals; do
-              { echo "### $sym"; perf report -i target/perf-$k.data --stdio --no-children --symbols=$sym -g callee,0.01,8 --max-stack 10 2>/dev/null | grep -v '^#' | head -90; } >> target/perf-callers-$k.txt
+              { echo "### $sym"; perf report -i target/perf-$k.data --stdio --no-children --symbols=$sym -g callee,0.01,8 --max-stack 10 2>/dev/null | grep -v '^#' | sed -n '1,90p'; } >> target/perf-callers-$k.txt
             done
           fi
         done

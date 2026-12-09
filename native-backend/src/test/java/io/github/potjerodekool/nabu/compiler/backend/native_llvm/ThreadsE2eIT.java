@@ -229,6 +229,12 @@ class ThreadsE2eIT {
         assertEquals(expected("atomicArrays"), output("atomicArrays"));
     }
 
+    /** AtomicReference and AtomicBoolean: VarHandle accesses with a cached field offset. */
+    @Test
+    void atomicFieldHandles() throws Exception {
+        assertEquals(expected("atomicFieldHandles"), output("atomicFieldHandles"));
+    }
+
     @Test
     void moreSynchronizers() throws Exception {
         assertEquals(expected("moreSynchronizers"), output("moreSynchronizers"));

@@ -523,6 +523,20 @@ public final class ThreadSupport {
         }
     }
 
+    /**
+     * Thread.yield(). A virtual thread on a continuation leaves its carrier, as it does in the JDK, instead of the carrier
+     * giving up its time slice to the operating system (on macOS that costs about 10 ms when the machine is busy).
+     */
+    public static void yieldThread() {
+        final Thread current = Thread.currentThread();
+        final VirtualThreadOps virtual = virtualOps(current);
+        if (virtual != null) {
+            virtual.tryYield(current);
+        } else {
+            Thread.yield();
+        }
+    }
+
     /** {@code super.run()} of a Thread subclass: runs the target the thread was made with. */
     public static void runTarget(final Thread thread) {
         final Object target = ShutdownSupport.targetOf0(thread);

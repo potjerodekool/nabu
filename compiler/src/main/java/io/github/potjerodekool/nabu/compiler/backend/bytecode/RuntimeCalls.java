@@ -274,6 +274,7 @@ final class RuntimeCalls {
                     "(Ljdk/internal/vm/ThreadContainer;)V", false, THREAD_SUPPORT, "inheritScoped",
                     "(Ljava/lang/Thread;Ljava/lang/Object;)V"),
             new Redirect("java/lang/Thread", "sleep", "(J)V", true, THREAD_SUPPORT, "sleep"),
+            new Redirect("java/lang/Thread", "yield", "()V", true, THREAD_SUPPORT, "yieldThread"),
             new Redirect("java/lang/Thread", "getStackTrace", "()[Ljava/lang/StackTraceElement;", false, THREAD_SUPPORT,
                     "getStackTrace"),
             new Redirect("java/lang/Thread", "getAllStackTraces", "()Ljava/util/Map;", true, THREAD_SUPPORT,

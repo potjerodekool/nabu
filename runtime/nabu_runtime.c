@@ -3514,6 +3514,14 @@ unsigned long nabu_waiter_ticket(nabu_waiter *waiter) {
 /* A wait of at most this long at a time as a safety net; every wake-up is targeted, so a thread that waits does not wake for nothing. */
 #define NABU_WAITER_SPAN_MS 1000
 
+/* NABU_TRACE_PARK=1: says when a wait ends only because of the safety net, and whether a wake-up had been sent. */
+static void nabu_trace_safety_net(int woken) {
+    static int on = -1;
+    if (on < 0) { const char *v = getenv("NABU_TRACE_PARK"); on = v != NULL && v[0] == '1'; }
+    if (on) fprintf(stderr, "HANG park: safety net of %d ms, %s\n", NABU_WAITER_SPAN_MS,
+                    woken ? "a wake-up was sent and missed" : "no wake-up was sent");
+}
+
 int nabu_waiter_wait(nabu_waiter *waiter, unsigned long ticket, int64_t timeout_ms) {
     if (!nabu_threads_active) return 1;
     if (!nabu_parallel) {
@@ -3538,6 +3546,7 @@ int nabu_waiter_wait(nabu_waiter *waiter, unsigned long ticket, int64_t timeout_
     }
     __atomic_store_n(&waiter->sleeping, 0, __ATOMIC_SEQ_CST);
     pthread_mutex_unlock(&waiter->mutex);
+    if (timed_out && !bounded) nabu_trace_safety_net(__atomic_load_n(&waiter->seq, __ATOMIC_SEQ_CST) != ticket);
     if (nabu_wake_hook != NULL) nabu_wake_hook();
     return timed_out && bounded;
 }

@@ -3098,8 +3098,9 @@ static unsigned char *nabu_new_byte_array(size_t byte_len) {
  * a section of their own. The cells are in malloc memory, which the collector does not scan, and a String of the heap is
  * held weakly there, so interning does not keep a String alive. */
 #if defined(_WIN32)
-static void *const nabu_lits_first __attribute__((section("nlit$a"), used)) = NULL;
-static void *const nabu_lits_last __attribute__((section("nlit$z"), used)) = NULL;
+/* writable like the entries of the backend: sections of the same name with other flags are not put together */
+static void *nabu_lits_first __attribute__((section("nlit$a"), used)) = NULL;
+static void *nabu_lits_last __attribute__((section("nlit$z"), used)) = NULL;
 #define NABU_LITS_BEGIN (&nabu_lits_first)
 #define NABU_LITS_END (&nabu_lits_last)
 #elif defined(__APPLE__)

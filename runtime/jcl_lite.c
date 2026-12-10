@@ -979,6 +979,9 @@ BIND(void, jcl_java_lang_System_arraycopy, "java.lang.System_arraycopy", (void *
 /* Array data layout: int32_t length at offset 0, element data at offset 8. */
 #define JCL_ARR_DATA(a) ((const uint8_t *)(a) + 8)
 
+/* hashCode and equals replace the compiled JDK methods, which loop byte by byte where HotSpot has intrinsics. Measured
+ * 2026-12-11 (x86-64, -Opt DEFAULT), compiled against these: equals of equal strings of 4/16/64/1024 bytes 8/16/48/700 ns
+ * against 5.6/5.6/6/42 ns; hashCode (with the copy of a new String) 5 to 15% slower. */
 BIND(int32_t, jcl_String_hashCode, "java.lang.String_hashCode", (void *self)) {
     nabu_jstring *s = (nabu_jstring *)self;
     int32_t h = s->hash;

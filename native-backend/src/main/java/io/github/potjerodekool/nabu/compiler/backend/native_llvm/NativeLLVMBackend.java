@@ -427,6 +427,7 @@ public class NativeLLVMBackend implements Backend {
             final int moduleCount = modules.size();
             LLVMModuleEmitter emitter = new LLVMModuleEmitter(ctx, llvmMod, builder, opts);
             emitter.setReflectionRegistry(reflectionRegistry);
+            emitter.setTargetTriple(triple);
             // Without optimization the code of a large program is generated while the bodies are emitted, in chunks:
             // the bodies of the whole program are never in memory at once. -Dnabu.llvm.chunkInstructions=<n> sets the
             // size of a chunk in IR instructions (0 = off).

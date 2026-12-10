@@ -301,7 +301,34 @@ public class ConstantResolver {
             LLVMSetVisibility(global, LLVMHiddenVisibility);
         }
         LLVMSetInitializer(global, constStruct(stringStruct, values));
+        listForIntern(text, global);
         return global;
+    }
+
+    /**
+     * Puts the address of a literal in the section that String.intern reads (nabu_string_intern): a literal is the
+     * canonical instance of its text (JLS 3.10.5). The entry is named after the text and weak, so that the linker keeps
+     * one for a literal that several object files hold.
+     */
+    private void listForIntern(final String text, final LLVMValueRef literal) {
+        if (literalSection == null) return;
+        final LLVMValueRef entry = LLVMAddGlobal(mod, LLVMPointerTypeInContext(ctx, 0),
+                new BytePointer(".jstrref." + contentKey(text)));
+        LLVMSetLinkage(entry, LLVMWeakODRLinkage);
+        LLVMSetVisibility(entry, LLVMHiddenVisibility);
+        LLVMSetSection(entry, literalSection);
+        LLVMSetAlignment(entry, 8);
+        LLVMSetInitializer(entry, literal);
+    }
+
+    private String literalSection;
+
+    /** The section for the list of literals, in the way of the object format of the target. */
+    public void setTargetTriple(final String triple) {
+        // nabu_runtime.c reads these names
+        literalSection = triple.contains("windows") ? "nlit$m"
+                : triple.contains("apple") || triple.contains("darwin") ? "__DATA,nabu_lits"
+                : "nabu_lits";
     }
 
     private LLVMValueRef constStruct(final LLVMTypeRef type, final LLVMValueRef[] values) {

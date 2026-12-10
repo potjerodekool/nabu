@@ -81,6 +81,7 @@ final class ParallelEmission {
             }
             emitter.setClaimedSymbols(claimed);
             emitter.useContentNames();
+            emitter.setTargetTriple(triple);
             final BytePointer err = new BytePointer();
             final LLVMTargetRef target = new LLVMTargetRef();
             if (LLVMGetTargetFromTriple(new BytePointer(triple), target, err) != 0) {

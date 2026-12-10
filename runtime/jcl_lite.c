@@ -5114,7 +5114,7 @@ BIND(int64_t, jcl_java_lang_Double_doubleToRawLongBits, "java.lang.Double_double
 BIND(double, jcl_java_lang_Double_longBitsToDouble, "java.lang.Double_longBitsToDouble", (int64_t v)) { double r; memcpy(&r, &v, 8); return r; }
 BIND(int32_t, jcl_java_lang_Float_floatToRawIntBits, "java.lang.Float_floatToRawIntBits", (float v)) { int32_t r; memcpy(&r, &v, 4); return r; }
 BIND(float, jcl_java_lang_Float_intBitsToFloat, "java.lang.Float_intBitsToFloat", (int32_t v)) { float r; memcpy(&r, &v, 4); return r; }
-BIND(void *, jcl_java_lang_String_intern, "java.lang.String_intern", (void *self)) { return self; }
+BIND(void *, jcl_java_lang_String_intern, "java.lang.String_intern", (void *self)) { return nabu_string_intern(self); }
 #ifdef __linux__
 /* The processors a CPU quota allows: ceil(quota / period). `text` is the content of cgroup v2 cpu.max ("max 100000"
  * or "200000 100000"); for cgroup v1 the quota and the period are passed on their own. 0 when there is no limit. */

@@ -593,6 +593,9 @@ typedef struct nabu_jstring {
     int8_t  hash_is_zero;
 } nabu_jstring;
 
+/** String.intern: the canonical instance of the text of a java.lang.String; the literals of the program are canonical. */
+void *nabu_string_intern(void *s);
+
 /* ---------------------------------------------------------------
  * java.util.Properties (uit bytecode gecompileerd)
  * ---------------------------------------------------------------

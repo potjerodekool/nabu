@@ -3093,6 +3093,124 @@ static unsigned char *nabu_new_byte_array(size_t byte_len) {
     return arr;
 }
 
+/* ---- String.intern ----
+ * One table of canonical Strings by text. It starts with the literals of the program: the backend lists their addresses in
+ * a section of their own. The cells are in malloc memory, which the collector does not scan, and a String of the heap is
+ * held weakly there, so interning does not keep a String alive. */
+#if defined(_WIN32)
+/* writable like the entries of the backend: sections of the same name with other flags are not put together */
+static void *nabu_lits_first __attribute__((section("nlit$a"), used)) = NULL;
+static void *nabu_lits_last __attribute__((section("nlit$z"), used)) = NULL;
+#define NABU_LITS_BEGIN (&nabu_lits_first)
+#define NABU_LITS_END (&nabu_lits_last)
+#elif defined(__APPLE__)
+extern void *const nabu_lits_begin[] __asm("section$start$__DATA$nabu_lits");
+extern void *const nabu_lits_end[] __asm("section$end$__DATA$nabu_lits");
+#define NABU_LITS_BEGIN nabu_lits_begin
+#define NABU_LITS_END nabu_lits_end
+#else
+extern void *const __start_nabu_lits[] __attribute__((weak, visibility("hidden")));
+extern void *const __stop_nabu_lits[] __attribute__((weak, visibility("hidden")));
+#define NABU_LITS_BEGIN __start_nabu_lits
+#define NABU_LITS_END __stop_nabu_lits
+#endif
+
+typedef struct nabu_interned {
+    struct nabu_interned *next;
+    void *string;               /* a weak slot (nabu_gc_weak_set), or a plain pointer to a literal */
+    uint32_t hash;
+} nabu_interned;
+
+static pthread_mutex_t nabu_intern_lock = PTHREAD_MUTEX_INITIALIZER;
+static nabu_interned **nabu_intern_table = NULL;
+static size_t nabu_intern_size = 0, nabu_intern_count = 0;
+
+static uint32_t nabu_intern_hash(const nabu_jstring *s) {
+    const int32_t n = *(const int32_t *) s->value;
+    const unsigned char *data = (const unsigned char *) s->value + 8;
+    uint32_t h = 2166136261u ^ (uint32_t) s->coder;
+    for (int32_t i = 0; i < n; i++) h = (h ^ data[i]) * 16777619u;
+    return h;
+}
+
+static int nabu_intern_equal(const nabu_jstring *a, const nabu_jstring *b) {
+    const int32_t n = *(const int32_t *) a->value;
+    return a->coder == b->coder && n == *(const int32_t *) b->value
+            && memcmp((const char *) a->value + 8, (const char *) b->value + 8, (size_t) n) == 0;
+}
+
+static void nabu_intern_grow(void) {
+    const size_t size = nabu_intern_size == 0 ? 4096 : nabu_intern_size * 2;
+    nabu_interned **table = (nabu_interned **) calloc(size, sizeof *table);
+    if (table == NULL) { fprintf(stderr, "nabu: cannot allocate memory for the interned strings\n"); abort(); }
+    for (size_t i = 0; i < nabu_intern_size; i++) {
+        for (nabu_interned *e = nabu_intern_table[i], *next; e != NULL; e = next) {
+            next = e->next;
+            e->next = table[e->hash & (size - 1)];
+            table[e->hash & (size - 1)] = e;      /* the cell stays where it is: its weak slot stays registered */
+        }
+    }
+    free(nabu_intern_table);
+    nabu_intern_table = table;
+    nabu_intern_size = size;
+}
+
+/* The canonical String with the text of s: the one in the table, else s itself, which is then added. Under the lock. */
+static void *nabu_intern_locked(void *s) {
+    const uint32_t hash = nabu_intern_hash((const nabu_jstring *) s);
+    if (nabu_intern_count >= nabu_intern_size) nabu_intern_grow();
+    nabu_interned **link = &nabu_intern_table[hash & (nabu_intern_size - 1)];
+    while (*link != NULL) {
+        nabu_interned *e = *link;
+        void *other = nabu_gc_weak_get(&e->string);
+        if (other == NULL) {                      /* collected */
+            *link = e->next;
+            free(e);
+            nabu_intern_count--;
+            continue;
+        }
+        if (e->hash == hash && nabu_intern_equal((const nabu_jstring *) other, (const nabu_jstring *) s)) return other;
+        link = &e->next;
+    }
+    nabu_interned *e = (nabu_interned *) malloc(sizeof *e);
+    if (e == NULL) { fprintf(stderr, "nabu: cannot allocate memory for the interned strings\n"); abort(); }
+    e->hash = hash;
+    e->string = s;
+    e->next = NULL;
+#if defined(NABU_GC_BOEHM)
+    /* an object of the nursery cannot be held weakly and may move: a copy in the heap of the collector is canonical */
+    if ((uint64_t) (uintptr_t) s - nabu_nursery_lo < nabu_nursery_span) {
+        const nabu_jstring *young = (const nabu_jstring *) s;
+        const size_t size = ((const nabu_type_info *) young->header.type)->size;
+        const size_t bytes = 8 + (size_t) *(const int32_t *) young->value;
+        nabu_jstring *copy = (nabu_jstring *) nabu_gc_alloc(size);
+        void *value = nabu_gc_alloc_atomic(bytes);
+        memcpy(copy, young, size);
+        memcpy(value, young->value, bytes);
+        copy->value = value;
+        e->string = s = copy;
+    }
+#endif
+    nabu_gc_weak_set(&e->string, s);
+    *link = e;
+    nabu_intern_count++;
+    return s;
+}
+
+void *nabu_string_intern(void *s) {
+    if (!nabu_is_jstring(s)) return s;            /* String was not compiled: strings are C strings */
+    pthread_mutex_lock(&nabu_intern_lock);
+    if (nabu_intern_table == NULL) {
+        nabu_intern_grow();
+        for (void *const *p = NABU_LITS_BEGIN; p < NABU_LITS_END; p++) {
+            if (*p != NULL) nabu_intern_locked(*p);
+        }
+    }
+    void *result = nabu_intern_locked(s);
+    pthread_mutex_unlock(&nabu_intern_lock);
+    return result;
+}
+
 void *nabu_jstring_new(const char *utf8) {
     if (utf8 == NULL) utf8 = "";
     size_t in_len = strlen(utf8);

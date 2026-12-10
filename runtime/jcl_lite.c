@@ -979,6 +979,9 @@ BIND(void, jcl_java_lang_System_arraycopy, "java.lang.System_arraycopy", (void *
 /* Array data layout: int32_t length at offset 0, element data at offset 8. */
 #define JCL_ARR_DATA(a) ((const uint8_t *)(a) + 8)
 
+/* hashCode and equals replace the compiled JDK methods, which loop byte by byte where HotSpot has intrinsics. Measured
+ * 2026-12-11 (x86-64, -Opt DEFAULT), compiled against these: equals of equal strings of 4/16/64/1024 bytes 8/16/48/700 ns
+ * against 5.6/5.6/6/42 ns; hashCode (with the copy of a new String) 5 to 15% slower. */
 BIND(int32_t, jcl_String_hashCode, "java.lang.String_hashCode", (void *self)) {
     nabu_jstring *s = (nabu_jstring *)self;
     int32_t h = s->hash;
@@ -5114,7 +5117,7 @@ BIND(int64_t, jcl_java_lang_Double_doubleToRawLongBits, "java.lang.Double_double
 BIND(double, jcl_java_lang_Double_longBitsToDouble, "java.lang.Double_longBitsToDouble", (int64_t v)) { double r; memcpy(&r, &v, 8); return r; }
 BIND(int32_t, jcl_java_lang_Float_floatToRawIntBits, "java.lang.Float_floatToRawIntBits", (float v)) { int32_t r; memcpy(&r, &v, 4); return r; }
 BIND(float, jcl_java_lang_Float_intBitsToFloat, "java.lang.Float_intBitsToFloat", (int32_t v)) { float r; memcpy(&r, &v, 4); return r; }
-BIND(void *, jcl_java_lang_String_intern, "java.lang.String_intern", (void *self)) { return self; }
+BIND(void *, jcl_java_lang_String_intern, "java.lang.String_intern", (void *self)) { return nabu_string_intern(self); }
 #ifdef __linux__
 /* The processors a CPU quota allows: ceil(quota / period). `text` is the content of cgroup v2 cpu.max ("max 100000"
  * or "200000 100000"); for cgroup v1 the quota and the period are passed on their own. 0 when there is no limit. */

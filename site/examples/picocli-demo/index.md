@@ -11,7 +11,7 @@ This example builds one small command-line program, `greet`, in three ways from 
 | **jvm** | Nabu's [ASM backend]({{ site.baseurl }}/backends/asm/), with the normal picocli jar | class files for the JVM |
 | **graal** | the same class files, turned into a native image by GraalVM `native-image` | a native `greet.exe` (13 MB) |
 
-The program uses [picocli](https://picocli.info/) 4.7.6, a real-world library that leans heavily on annotations, reflection, generics, inner classes and collections. That makes it a good test for the compiler: in the llvm build Nabu compiles the parts of the picocli jar and of the JDK that the program can reach, straight from their bytecode.
+The sources are in the [cli-demo](https://github.com/potjerodekool/cli-demo) repository on GitHub. The program uses [picocli](https://picocli.info/) 4.7.6, a real-world library that leans heavily on annotations, reflection, generics, inner classes and collections. That makes it a good test for the compiler: in the llvm build Nabu compiles the parts of the picocli jar and of the JDK that the program can reach, straight from their bytecode.
 
 ## The program
 

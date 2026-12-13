@@ -475,6 +475,7 @@ void nabu_set_current_thread_id(int id);
 void nabu_gil_acquire(void);
 void nabu_gil_release(void);
 void nabu_gil_yield(void);
+int nabu_gil_contended(void);
 void nabu_gil_signal(void);
 /** A volatile read at the address: after many reads of one address in a row the thread lets the others run. */
 void nabu_spin_hint(const void *address);

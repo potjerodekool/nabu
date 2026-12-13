@@ -3575,6 +3575,11 @@ void nabu_gil_release(void) {
     pthread_mutex_unlock(&nabu_gil_mutex);
 }
 
+/* Non-zero when another thread waits for its turn. */
+int nabu_gil_contended(void) {
+    return __atomic_load_n(&nabu_gil_next, __ATOMIC_RELAXED) - __atomic_load_n(&nabu_gil_serving, __ATOMIC_RELAXED) > 1;
+}
+
 /* Lets the other threads run, and waits for the next turn. */
 void nabu_gil_yield(void) {
     if (!nabu_threads_active) return;

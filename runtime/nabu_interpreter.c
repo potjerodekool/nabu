@@ -514,6 +514,28 @@ static int jdk_clinit_allowed(const char *cls) {
     return allowed;
 }
 
+/* ---- Preemption ----
+ * The threads take turns under the lock of the runtime, which was handed over only where a thread blocks. A thread that spins
+ * (a loop that waits for a flag, a long computation) now gives its turn up every NABU_PREEMPT_BRANCHES backward branches, but only
+ * where that is safe: another thread is waiting, no exception is pending (it is a global), no native method of the C stack is
+ * running (it may keep state in C variables) and no <clinit> is running (the others would see half-made statics). */
+NABU_TLS_VAR(int, interp_native_depth, 0)
+#define interp_native_depth NABU_TLS(interp_native_depth)
+NABU_TLS_VAR(int, interp_clinit_depth, 0)
+#define interp_clinit_depth NABU_TLS(interp_clinit_depth)
+static int interp_poll_budget = 10000;
+static int interp_poll_every = 0;
+
+static void interp_safepoint(void) {
+    if (interp_poll_every == 0) {
+        const char *e = getenv("NABU_PREEMPT_BRANCHES");
+        interp_poll_every = e != NULL && atoi(e) > 0 ? atoi(e) : 10000;
+    }
+    interp_poll_budget = interp_poll_every;
+    if (!nabu_threads_active || interp_pending_exception != NULL || interp_native_depth > 0 || interp_clinit_depth > 0) return;
+    if (nabu_gil_contended()) nabu_gil_yield();
+}
+
 static void ensure_clinit(const char *cls) {
     if (cls == NULL || (is_jdk_class(cls) && !jdk_clinit_allowed(cls))) return;
     for (int i = 0; i < inited_count; i++) if (strcmp(inited_classes[i], cls) == 0) return;
@@ -526,7 +548,7 @@ static void ensure_clinit(const char *cls) {
     inited_classes[inited_count++] = strdup(cls);   /* marked first: a clinit that reads its own statics must not loop */
     nabu_classfile_load_class(cls);   /* a getstatic can come before any method of the class ran */
     nabu_interp_method_t *ci = nabu_interp_find_method(cls, "<clinit>", "()V");
-    if (ci != NULL) nabu_interp_invoke(ci, NULL, 0);
+    if (ci != NULL) { interp_clinit_depth++; nabu_interp_invoke(ci, NULL, 0); interp_clinit_depth--; }
     if (getenv("NABU_TRACE_EXC") != NULL) fprintf(stderr, "clinit %s done%s\n", cls, interp_pending_exception != NULL ? " with an exception" : "");
 }
 
@@ -563,6 +585,8 @@ typedef struct {
     int (*get_static)(void *cp, int idx, int64_t *result);
     int (*put_static)(void *cp, int idx, int64_t value);
     int (*instance_of)(void *cp, int idx, void *obj);
+    int *poll_budget;
+    void (*poll)(void);
 } nabu_jit_host_t;
 
 static int jit_cp_int(void *cpv, int idx, int32_t *out) {
@@ -936,7 +960,7 @@ static int jit_load(void) {
                                     jit_resolve_field, jit_host_throw_exc, jit_new_array,
                                     jit_resolve_invoke, jit_call_virtual, jit_call_interface, jit_call_synth,
                                     jit_new_object, jit_ldc_ref, jit_throw_obj, jit_exc_match, jit_exc_take,
-                                    jit_get_static, jit_put_static, jit_instance_of };
+                                    jit_get_static, jit_put_static, jit_instance_of, &interp_poll_budget, interp_safepoint };
     if (init(&host) != 0) return 0;
     jit_state = 1;
     return 1;
@@ -2118,7 +2142,9 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
         nabu_interp_frame_t *f = frame_new(m);
         if (m->native_fn != NULL) {
             typedef void (*native_fn_t)(nabu_interp_frame_t *, void **, int);
+            interp_native_depth++;
             ((native_fn_t)m->native_fn)(f, args, nargs);
+            interp_native_depth--;
         }
         void *r = f->has_result ? f->result : NULL;
         frame_free(f);
@@ -2134,6 +2160,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
         memcpy(prev_jmp, interp_jmp_buf, sizeof(jmp_buf));
     }
     interp_jmp_active = 1;
+    int prev_pc = -1;
     while (running && f->pc < m->code_len) {
         if (setjmp(interp_jmp_buf) != 0) {
             void *exc = interp_pending_exception;
@@ -2174,6 +2201,8 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
             }
             continue;
         }
+        if (f->pc <= prev_pc && --interp_poll_budget <= 0) interp_safepoint();   /* a backward branch: a place to give the turn up */
+        prev_pc = f->pc;
         unsigned char op = m->code[f->pc++];
 
 

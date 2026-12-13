@@ -1557,6 +1557,69 @@ static nabu_interp_method_t *native_method_for(const char *cls, const char *name
     return m;
 }
 
+/* The ObjectMethods bootstrap of a record: toString ("Point[x=1, y=2]"), hashCode (31 * h + the hash of each component) and
+ * equals (the same class and equal components). The getters are the static arguments from the third on ("FH:class\tname\tdesc"). */
+static int record_field_eq(char kind, void *a, void *b) {
+    if (kind == 'L' || kind == '[') {
+        if (a == b) return 1;
+        if (a == NULL || b == NULL) return 0;
+        return nabu_interp_hash_code(a) == nabu_interp_hash_code(b) && strcmp(nabu_interp_object_to_string(a), nabu_interp_object_to_string(b)) == 0;
+    }
+    return a == b;
+}
+
+static void *record_object_method(const char *cls, nabu_bootstrap_method_t *bm, const char *mname, const char *mdesc, nabu_interp_frame_t *f) {
+    int pcnt = count_params(mdesc);
+    void *args[2] = { NULL, NULL };
+    for (int i = pcnt - 1; i >= 0; i--) { void *v = pop(f); if (i < 2) args[i] = v; }
+    void *self = args[0];
+    int nfields = bm->num_static_args - 2;
+    int is_to_string = strcmp(mname, "toString") == 0, is_hash = strcmp(mname, "hashCode") == 0;
+    char *text = NULL; size_t tlen = 0, tcap = 0;
+    int h = 0, same = 1;
+    if (is_to_string) {
+        const char *simple = strrchr(cls, '/'); simple = simple ? simple + 1 : cls;
+        const char *dollar = strrchr(simple, '$'); if (dollar) simple = dollar + 1;
+        tcap = 64 + strlen(simple); text = (char *)malloc(tcap); tlen = (size_t)snprintf(text, tcap, "%s[", simple);
+    }
+    if (!is_to_string && !is_hash && (self == NULL || args[1] == NULL || strcmp(interp_type_name(self), interp_type_name(args[1])) != 0)) same = 0;
+    for (int k = 0; k < nfields && self != NULL && same; k++) {
+        const char *a = bm->static_args[k + 2];
+        if (a == NULL || strncmp(a, "FH:", 3) != 0) continue;
+        char *copy = strdup(a + 3), *fname = strchr(copy, '\t'); char *fdesc = NULL;
+        if (fname) { *fname++ = 0; fdesc = strchr(fname, '\t'); if (fdesc) *fdesc++ = 0; }
+        int fi = fname ? nabu_interp_field_index(copy, fname) : -1;
+        void *v = fi >= 0 ? ((void **)((char *)self + sizeof(nabu_object)))[fi] : NULL;
+        void *w = (fi >= 0 && args[1] != NULL && !is_to_string && !is_hash) ? ((void **)((char *)args[1] + sizeof(nabu_object)))[fi] : NULL;
+        char kind = fdesc ? fdesc[0] : 'L';
+        if (is_to_string) {
+            char tmp[64]; const char *piece; char *owned = NULL;
+            if (kind == 'Z') piece = ((int)(intptr_t)v) ? "true" : "false";
+            else if (kind == 'C') { tmp[0] = (char)(intptr_t)v; tmp[1] = 0; piece = tmp; }
+            else if (kind == 'D') { double d; memcpy(&d, &v, sizeof d); owned = nabu_interp_double_to_string(d); piece = owned; }
+            else if (kind == 'F') { float fl; int bits = (int)(intptr_t)v; memcpy(&fl, &bits, sizeof fl); owned = nabu_interp_float_to_string(fl); piece = owned; }
+            else if (kind == 'J') { snprintf(tmp, sizeof tmp, "%lld", (long long)(intptr_t)v); piece = tmp; }
+            else if (kind == 'I' || kind == 'S' || kind == 'B') { snprintf(tmp, sizeof tmp, "%d", (int)(intptr_t)v); piece = tmp; }
+            else { owned = nabu_interp_object_to_string(v); piece = owned; }
+            size_t need = tlen + strlen(fname) + strlen(piece) + 8;
+            if (need > tcap) { tcap = need * 2; text = (char *)realloc(text, tcap); }
+            tlen += (size_t)snprintf(text + tlen, tcap - tlen, "%s%s=%s", k > 0 ? ", " : "", fname, piece);
+            free(owned);
+        } else if (is_hash) {
+            int fh = (kind == 'L' || kind == '[') ? nabu_interp_hash_code(v) : (kind == 'J' ? (int)((int64_t)(intptr_t)v ^ ((int64_t)(intptr_t)v >> 32)) : (kind == 'D' ? (int)(intptr_t)v : (int)(intptr_t)v));
+            h = 31 * h + fh;
+        } else if (!record_field_eq(kind, v, w)) same = 0;
+        free(copy);
+    }
+    if (is_to_string) {
+        if (tlen + 2 > tcap) text = (char *)realloc(text, tlen + 2);
+        text[tlen] = ']'; text[tlen + 1] = 0;
+        return text;
+    }
+    if (is_hash) return (void *)(intptr_t)h;
+    return (void *)(intptr_t)(same ? 1 : 0);
+}
+
 nabu_interp_method_t *nabu_interp_resolve_in_hierarchy(const char *cls, const char *name, const char *desc, int depth) {
     if (cls == NULL || depth > 40) return NULL;
     nabu_interp_method_t *nat = native_method_for(cls, name, desc);
@@ -2788,6 +2851,13 @@ void *nabu_interp_invoke(nabu_interp_method_t *m, void **args, int nargs) {
                         nabu_bootstrap_method_t *bm = (bsm != NULL && bs_idx < bsm->count) ? &bsm->methods[bs_idx] : NULL;
                         char *mname = (nat_idx > 0) ? nabu_cp_utf8(m->const_pool, m->const_pool->entries[nat_idx].nat_name) : NULL;
                         char *mdesc = (nat_idx > 0) ? nabu_cp_utf8(m->const_pool, m->const_pool->entries[nat_idx].nat_desc) : NULL;
+                        if (bm != NULL && bm->bootstrap_name != NULL && strcmp(bm->bootstrap_name, "java/lang/runtime/ObjectMethods.bootstrap") == 0
+                                && mname != NULL && mdesc != NULL) {
+                            /* a record's toString, hashCode and equals */
+                            void *res = record_object_method(m->class_name, bm, mname, mdesc, f);
+                            push(f, res);
+                            break;
+                        }
                         /* Lambda? A static arg contains "MH:" (method handle). */
                         int is_lambda = 0;
                         if (bm != NULL) {

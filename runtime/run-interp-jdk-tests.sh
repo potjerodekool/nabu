@@ -86,6 +86,9 @@ if [ "$java_out" == "$mo_out" ]; then echo "PASS MonitorsTest"; else echo "FAIL 
 java_out=$(cd "$O" && java -cp classes MethodHandlesTest 2>&1)
 mh_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/MethodHandlesTest.class" MethodHandlesTest 2>&1)
 if [ "$java_out" == "$mh_out" ]; then echo "PASS MethodHandlesTest"; else echo "FAIL MethodHandlesTest"; diff <(echo "$java_out") <(echo "$mh_out"); fail=1; fi
+java_out=$(cd "$O" && java -cp classes WrappersTest 2>&1)
+wr_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/WrappersTest.class" WrappersTest 2>&1)
+if [ "$java_out" == "$wr_out" ]; then echo "PASS WrappersTest"; else echo "FAIL WrappersTest"; diff <(echo "$java_out") <(echo "$wr_out"); fail=1; fi
 java_out=$(cd "$O" && java -cp classes PreemptionTest 2>&1)
 pr_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/PreemptionTest.class" PreemptionTest 2>&1)
 if [ "$java_out" == "$pr_out" ]; then echo "PASS PreemptionTest"; else echo "FAIL PreemptionTest"; diff <(echo "$java_out") <(echo "$pr_out"); fail=1; fi

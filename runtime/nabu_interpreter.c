@@ -3235,6 +3235,11 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                             nf = (chain[t] && mname && mdesc) ? nabu_find_native(chain[t], mname, mdesc) : NULL;
                             if (nf != NULL) found_cls = chain[t];
                         }
+                        if (nf != NULL && found_cls != NULL && strcmp(found_cls, "java/lang/Object") == 0 && recv_type != NULL && cname && mname && mdesc) {
+                            /* the native of Object is the last resort: a class between the receiver and Object that has the method wins (List.toString() of an UnmodifiableList) */
+                            nabu_interp_method_t *near = nabu_interp_resolve_in_hierarchy(recv_type, mname, mdesc, 0);
+                            if (near != NULL && near->class_name != NULL && strcmp(near->class_name, "java/lang/Object") != 0) { nf = NULL; found_cls = NULL; }
+                        }
                         if (nf != NULL) {
                             nabu_interp_method_t *nm = (nabu_interp_method_t *)calloc(1, sizeof(nabu_interp_method_t));
                             nm->class_name = strdup(found_cls ? found_cls : (cname ? cname : "?"));

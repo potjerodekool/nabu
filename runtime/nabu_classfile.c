@@ -775,10 +775,13 @@ static void native_class_getField(nabu_interp_frame_t *f, void **a, int n) { ref
 static void *box_by_desc(char d, void *raw) {
     if (d == 'Z') return nabu_box_bool(raw != NULL);
     if (d == 'C') return nabu_box_char((int)(intptr_t)raw);
+    if (d == 'F') { int bits = (int)(intptr_t)raw; float fl; memcpy(&fl, &bits, sizeof fl); return nabu_interp_box_float(fl); }
+    if (d == 'D') { long bits = (long)(intptr_t)raw; double dv; memcpy(&dv, &bits, sizeof dv); return nabu_interp_box_double(dv); }
     return raw;
 }
 
 static void *unbox_by_desc(char d, void *v) {
+    if (d == 'F' || d == 'D') { char k; int64_t bits; if (nabu_interp_heap_box(v, &k, &bits) && k == d) return (void *)(intptr_t)bits; }
     return (d == 'L' || d == '[' || d == 0) ? v : nabu_unbox(v);
 }
 
@@ -1520,6 +1523,21 @@ static char field_desc_char(const char *cls, const char *name) {
     return 0;
 }
 
+/* The slot of a field: in the object for an instance field, the static slot of the class for a static one (target is then ignored). */
+static void **field_slot(nabu_field_info_t *info, void *target) {
+    for (int i = 0; i < field_count_g; i++) {
+        if (strcmp(fields[i].class_name, info->cls) == 0 && strcmp(fields[i].name, info->name) == 0) {
+            if (fields[i].access & 0x0008) {
+                nabu_interp_ensure_clinit(info->cls);
+                return (void **)nabu_interp_static_address(info->cls, info->name);
+            }
+            break;
+        }
+    }
+    if (target == NULL || info->index < 0) return NULL;
+    return &((void **)((char *)target + sizeof(nabu_object)))[info->index];
+}
+
 static void native_field_get(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     void *fieldObj = (args != NULL) ? args[0] : NULL;
@@ -1530,11 +1548,8 @@ static void native_field_get(nabu_interp_frame_t *frame, void **args, int nargs)
         frame->result = NULL; frame->has_result = 1; return;
     }
     void *val = NULL;
-    if (target != NULL) {
-        void **fields = (void **)((char *)target + sizeof(nabu_object));
-        /* need field count to bounds-check; just read index */
-        if (info->index >= 0) val = fields[info->index];
-    }
+    void **slot = field_slot(info, target);
+    if (slot != NULL) val = *slot;
     frame->result = box_by_desc(field_desc_char(info->cls, info->name), val);
     frame->has_result = 1;
 }
@@ -1545,7 +1560,8 @@ static void native_field_getRaw(nabu_interp_frame_t *frame, void **args, int nar
     void *target = (nargs > 1) ? args[1] : NULL;
     nabu_field_info_t *info = nabu_lookup_field_info(fieldObj);
     void *val = NULL;
-    if (info != NULL && target != NULL && info->index >= 0) val = ((void **)((char *)target + sizeof(nabu_object)))[info->index];
+    void **slot = info != NULL ? field_slot(info, target) : NULL;
+    if (slot != NULL) val = *slot;
     frame->result = val; frame->has_result = 1;
 }
 static void native_field_setRaw(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -1553,7 +1569,8 @@ static void native_field_setRaw(nabu_interp_frame_t *frame, void **args, int nar
     void *fieldObj = (args != NULL) ? args[0] : NULL;
     void *target = (nargs > 1) ? args[1] : NULL;
     nabu_field_info_t *info = nabu_lookup_field_info(fieldObj);
-    if (info != NULL && target != NULL && info->index >= 0) ((void **)((char *)target + sizeof(nabu_object)))[info->index] = nargs > 2 ? args[2] : NULL;
+    void **slot = info != NULL ? field_slot(info, target) : NULL;
+    if (slot != NULL) *slot = nargs > 2 ? args[2] : NULL;
 }
 
 static void native_field_set(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -1566,10 +1583,8 @@ static void native_field_set(nabu_interp_frame_t *frame, void **args, int nargs)
         fprintf(stderr, "field.set: unknown field %p\n", fieldObj);
         frame->has_result = 0; return;
     }
-    if (target != NULL && info->index >= 0) {
-        void **fields = (void **)((char *)target + sizeof(nabu_object));
-        fields[info->index] = unbox_by_desc(field_desc_char(info->cls, info->name), value);
-    }
+    void **slot = field_slot(info, target);
+    if (slot != NULL) *slot = unbox_by_desc(field_desc_char(info->cls, info->name), value);
     frame->has_result = 0;
 }
 
@@ -4366,6 +4381,14 @@ static void register_builtins(void) {
     register_native("java/lang/reflect/Field", "getLong", "(Ljava/lang/Object;)J", native_field_getRaw);
     register_native("java/lang/reflect/Field", "getBoolean", "(Ljava/lang/Object;)Z", native_field_getRaw);
     register_native("java/lang/reflect/Field", "getDouble", "(Ljava/lang/Object;)D", native_field_getRaw);
+    register_native("java/lang/reflect/Field", "getFloat", "(Ljava/lang/Object;)F", native_field_getRaw);
+    register_native("java/lang/reflect/Field", "getShort", "(Ljava/lang/Object;)S", native_field_getRaw);
+    register_native("java/lang/reflect/Field", "getChar", "(Ljava/lang/Object;)C", native_field_getRaw);
+    register_native("java/lang/reflect/Field", "getByte", "(Ljava/lang/Object;)B", native_field_getRaw);
+    register_native("java/lang/reflect/Field", "setFloat", "(Ljava/lang/Object;F)V", native_field_setRaw);
+    register_native("java/lang/reflect/Field", "setShort", "(Ljava/lang/Object;S)V", native_field_setRaw);
+    register_native("java/lang/reflect/Field", "setChar", "(Ljava/lang/Object;C)V", native_field_setRaw);
+    register_native("java/lang/reflect/Field", "setByte", "(Ljava/lang/Object;B)V", native_field_setRaw);
     register_native("java/lang/reflect/Field", "setInt", "(Ljava/lang/Object;I)V", native_field_setRaw);
     register_native("java/lang/reflect/Field", "setLong", "(Ljava/lang/Object;J)V", native_field_setRaw);
     register_native("java/lang/reflect/Field", "setBoolean", "(Ljava/lang/Object;Z)V", native_field_setRaw);

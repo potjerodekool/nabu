@@ -77,6 +77,9 @@ if [ "$java_out" == "$th_out" ]; then echo "PASS ThreadsTest"; else echo "FAIL T
 java_out=$(cd "$O" && java -cp classes Threads2Test 2>&1)
 th2_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/Threads2Test.class" Threads2Test 2>&1)
 if [ "$java_out" == "$th2_out" ]; then echo "PASS Threads2Test"; else echo "FAIL Threads2Test"; diff <(echo "$java_out") <(echo "$th2_out"); fail=1; fi
+java_out=$(cd "$O" && java -cp classes ForkJoinTest 2>&1)
+fj_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/ForkJoinTest.class" ForkJoinTest 2>&1)
+if [ "$java_out" == "$fj_out" ]; then echo "PASS ForkJoinTest"; else echo "FAIL ForkJoinTest"; diff <(echo "$java_out") <(echo "$fj_out"); fail=1; fi
 java_out=$(cd "$O" && java -cp classes StringsTest 2>&1)
 sg_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/StringsTest.class" StringsTest 2>&1)
 if [ "$java_out" == "$sg_out" ]; then echo "PASS StringsTest"; else echo "FAIL StringsTest"; diff <(echo "$java_out") <(echo "$sg_out"); fail=1; fi

@@ -466,6 +466,12 @@ static nabu_static_t *static_slot(const char *cls, const char *name, int create)
     return sl;
 }
 
+/* The address of the slot of a static field (Unsafe.staticFieldOffset: the base is null, the offset is the address). */
+void *nabu_interp_static_address(const char *cls, const char *name) {
+    nabu_static_t *sl = static_slot(cls, name, 1);
+    return sl != NULL ? (void *)&sl->value : NULL;
+}
+
 /* The value of a static final field from its ConstantValue attribute (read when the class is loaded). */
 void nabu_interp_set_static(const char *cls, const char *name, void *value) {
     nabu_static_t *sl = static_slot(cls, name, 1);
@@ -493,7 +499,7 @@ static int inited_count = 0, inited_cap = 0;
  * default the packages that were found to work. The rest of the JDK runs without <clinit>: its statics read as null. */
 static int jdk_clinit_allowed(const char *cls) {
     const char *list = getenv("NABU_JDK_CLINIT");
-    if (list == NULL) list = "java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/:-java/lang/invoke/:-java/util/concurrent/ForkJoinPool";   /* the default; NABU_JDK_CLINIT= switches it off */
+    if (list == NULL) list = "java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/:-java/lang/invoke/";   /* the default; NABU_JDK_CLINIT= switches it off */
     int allowed = 0;
     while (*list) {
         const char *end = strchr(list, ':');
@@ -981,6 +987,7 @@ static const char *primitive_of_wrapper(const char *cls) {
 }
 
 /* Call the implementation method of a lambda or method reference with the arguments of its functional method. */
+static nabu_interp_method_t *native_method_for(const char *cls, const char *name, const char *desc);
 static void *call_closure(nabu_closure_t *cl, void **sam_args, int sam_params) {
     int total = cl->captured_count + sam_params;
     void **args = (void **)malloc(sizeof(void *) * (total > 0 ? total : 1));
@@ -1023,7 +1030,8 @@ static void *call_closure(nabu_closure_t *cl, void **sam_args, int sam_params) {
         free(a2); free(args);
         return obj;
     }
-    nabu_interp_method_t *target = nabu_interp_find_method(cl->impl_class, cl->impl_name, cl->impl_desc);
+    nabu_interp_method_t *target = native_method_for(cl->impl_class, cl->impl_name, cl->impl_desc);   /* a native comes before the JDK's bytecode (Integer::valueOf must not build the Integer cache) */
+    if (target == NULL) target = nabu_interp_find_method(cl->impl_class, cl->impl_name, cl->impl_desc);
     if (is_instance && args[0] != NULL && (target == NULL || (target->code == NULL && !target->is_native))) {
         const char *rt = interp_type_name(args[0]);   /* an interface method: the receiver's class decides */
         if (rt != NULL) { nabu_interp_method_t *t2 = nabu_interp_resolve_in_hierarchy(rt, cl->impl_name, cl->impl_desc, 0); if (t2 != NULL) target = t2; }
@@ -1503,7 +1511,11 @@ void *nabu_interp_varhandle_new(int kind, const char *cls, const char *name) {
     for (char *q = cn; *q; q++) if (*q == '.') *q = '/';
     vh_t v; memset(&v, 0, sizeof v);
     v.kind = kind; v.fi = -1;
-    if (kind == 0) { v.fi = nabu_interp_field_index(cn, name); if (v.fi < 0) return NULL; }
+    if (kind == 0) {
+        v.fi = nabu_interp_field_index(cn, name);
+        if (v.fi < 0) { nabu_classfile_load_class(cn); v.fi = nabu_interp_field_index(cn, name); }   /* the class may not be loaded yet */
+        if (v.fi < 0) { fprintf(stderr, "interp: VarHandle: no field %s.%s\n", cn, name); return NULL; }
+    }
     else if (kind == 1) { ensure_clinit(cn); v.slot = static_slot(cn, name, 1); if (v.slot == NULL) return NULL; }
     v.obj = interp_new_object("java/lang/invoke/VarHandle");
     if (v.obj == NULL) return NULL;

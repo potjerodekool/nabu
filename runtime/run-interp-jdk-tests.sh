@@ -7,6 +7,7 @@ set -u
 R="$(cd "$(dirname "$0")" && pwd)"
 O="${TMPDIR:-/tmp}/nabu-interp-jdk-tests"; rm -rf "$O"; mkdir -p "$O/classes" "$O/dev/jdkclasses"
 javac --release 17 -d "$O/classes" "$R"/jtest/*.java || exit 1
+javac --release 21 -d "$O/classes" "$R"/jtest21/*.java || exit 1   # pattern switch needs Java 21
 cp -r "$R"/jtest/META-INF "$O/classes/"   # service files, found through NABU_CLASSPATH
 # a jar with a class and a service provider that exist nowhere else: read from the zip by the runtime
 mkdir -p "$O/jarclasses"
@@ -61,6 +62,9 @@ if [ "$java_out" == "$re_out" ]; then echo "PASS RegexTest"; else echo "FAIL Reg
 java_out=$(cd "$O" && java -cp classes RecordTest 2>&1)
 rc_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/RecordTest.class" RecordTest 2>&1)
 if [ "$java_out" == "$rc_out" ]; then echo "PASS RecordTest"; else echo "FAIL RecordTest"; diff <(echo "$java_out") <(echo "$rc_out"); fail=1; fi
+java_out=$(cd "$O" && java -cp classes PatternSwitchTest 2>&1)
+ps_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/PatternSwitchTest.class" PatternSwitchTest 2>&1)
+if [ "$java_out" == "$ps_out" ]; then echo "PASS PatternSwitchTest"; else echo "FAIL PatternSwitchTest"; diff <(echo "$java_out") <(echo "$ps_out"); fail=1; fi
 # the method JIT (runtime/jit, needs cargo): the same output with and without it, and with it for the compiled calls
 if command -v cargo >/dev/null 2>&1; then
   (cd "$R/jit" && cargo build --release -q) || exit 1

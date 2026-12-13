@@ -40,9 +40,9 @@ There are two sources:
 
 **Static initializers of JDK classes** run for `java/util/`, `java/math/`, `java/time/` and `java/lang/` (not `java/lang/reflect/`, which the natives handle). The environment variable `NABU_JDK_CLINIT` replaces that list: prefixes separated by a colon, a prefix with `-` in front excludes, and an empty value switches the initializers off.
 
-What runs, checked against the output of a real JVM by the tests: `ArrayList`, `LinkedList`, `HashMap` and `HashSet` also with your own classes as keys (with `equals` and `hashCode`), `TreeMap`, `LinkedHashMap`, `EnumMap`, `EnumSet`, `Collections.sort`, `Arrays`, streams and collectors (`map`, `filter`, `collect`, `joining`, `partitioningBy`, `toList`, `reduce`), `Optional`, `String.join`, `String.split` for a literal separator or `\s+`, `BigInteger`, `LocalDate`, `Random`, `Class.forName`, `Proxy`, `ServiceLoader` (also from `META-INF/services` in a jar) and enums with constant bodies.
+What runs, checked against the output of a real JVM by the tests: `ArrayList`, `LinkedList`, `HashMap` and `HashSet` also with your own classes as keys (with `equals` and `hashCode`), `TreeMap`, `LinkedHashMap`, `EnumMap`, `EnumSet`, `Collections.sort`, `Arrays`, streams and collectors (`map`, `filter`, `collect`, `joining`, `partitioningBy`, `toList`, `reduce`), `Optional`, `String.join`, `String.split`, `String.replaceAll`, `Pattern` and `Matcher` (groups, named groups, flags, `find`, `matches`; the JDK's own bytecode runs them), `BigInteger`, `LocalDate`, `Random`, `Class.forName`, `Proxy`, `ServiceLoader` (also from `META-INF/services` in a jar) and enums with constant bodies.
 
-What does not: the parts of the JDK that work on the byte arrays of the real `String` (`StringConcatHelper`, `Unsafe.allocateUninitializedArray`), regular expressions beyond the cases above, threads in the interpreter, and the many JDK classes nobody has tried. The message `interp: unknown method <class>.<method><descriptor>` names what is missing.
+What does not: the parts of the JDK that work on the byte arrays of the real `String` (`StringConcatHelper`, `Unsafe.allocateUninitializedArray`), threads in the interpreter, and the many JDK classes nobody has tried. The message `interp: unknown method <class>.<method><descriptor>` names what is missing.
 
 ## The JIT
 

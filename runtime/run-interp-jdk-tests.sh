@@ -55,6 +55,9 @@ if [ "$java_out" == "$st_out" ]; then echo "PASS StreamsTest"; else echo "FAIL S
 java_out=$(cd "$O" && java -cp classes JdkCollectionsTest 2>&1)
 coll_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/JdkCollectionsTest.class" JdkCollectionsTest 2>&1)
 if [ "$java_out" == "$coll_out" ]; then echo "PASS JdkCollectionsTest"; else echo "FAIL JdkCollectionsTest"; diff <(echo "$java_out") <(echo "$coll_out"); fail=1; fi
+java_out=$(cd "$O" && java -cp classes RegexTest 2>&1)
+re_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/RegexTest.class" RegexTest 2>&1)
+if [ "$java_out" == "$re_out" ]; then echo "PASS RegexTest"; else echo "FAIL RegexTest"; diff <(echo "$java_out") <(echo "$re_out"); fail=1; fi
 # the method JIT (runtime/jit, needs cargo): the same output with and without it, and with it for the compiled calls
 if command -v cargo >/dev/null 2>&1; then
   (cd "$R/jit" && cargo build --release -q) || exit 1

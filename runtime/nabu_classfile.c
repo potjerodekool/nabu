@@ -2767,6 +2767,11 @@ static void native_string_charAt(nabu_interp_frame_t *frame, void **args, int na
     frame->has_result = 1;
 }
 
+/* String.codePointAt: strings are C strings here (one byte per char), so a code point is the byte. */
+static void native_string_codePointAt(nabu_interp_frame_t *frame, void **args, int nargs) {
+    native_string_charAt(frame, args, nargs);
+}
+
 static void native_string_equals(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     const char *a = (const char *)(args != NULL ? args[0] : NULL);
@@ -2834,6 +2839,23 @@ static void native_sb_append_float(nabu_interp_frame_t *frame, void **args, int 
 static void native_sb_append_obj(nabu_interp_frame_t *frame, void **args, int nargs) {
     void *obj = (args != NULL) ? args[0] : NULL;
     sb_append_text(frame, obj, nabu_interp_object_to_string(nargs > 1 ? args[1] : NULL));
+}
+
+/* StringBuilder.append(CharSequence, start, end): the text of the sequence between the two indexes. */
+static void native_sb_append_seq_range(nabu_interp_frame_t *frame, void **args, int nargs) {
+    void *obj = (args != NULL) ? args[0] : NULL;
+    const char *text = nabu_interp_object_to_string(nargs > 1 ? args[1] : NULL);
+    int len = text ? (int)strlen(text) : 0;
+    int start = nargs > 2 ? (int)(intptr_t)args[2] : 0;
+    int end = nargs > 3 ? (int)(intptr_t)args[3] : len;
+    if (start < 0) start = 0;
+    if (end > len) end = len;
+    if (start > end) start = end;
+    char *part = (char *)malloc((size_t)(end - start) + 1);
+    memcpy(part, text ? text + start : "", (size_t)(end - start));
+    part[end - start] = 0;
+    sb_append_text(frame, obj, part);
+    free(part);
 }
 
 /* The text of a StringBuilder (NULL when the pointer is none). */
@@ -2930,9 +2952,28 @@ static void native_string_substring_from(nabu_interp_frame_t *frame, void **args
     frame->has_result = 1;
 }
 /* String.split for a literal separator ("," or a single escaped character), "\\s+" and "\s*,\s*" are not handled: the JDK's regex is not run here. */
+/* Whether a split pattern needs the regular expression engine (the cases of the code below are the simple ones). */
+static int split_needs_regex(const char *re) {
+    if (strcmp(re, "\\s+") == 0 || strcmp(re, "\\s") == 0 || strcmp(re, " +") == 0) return 0;
+    if (re[0] == '\\' && re[1] && !re[2]) return 0;
+    return strpbrk(re, "[](){}.*+?^$|\\") != NULL;
+}
+
 static void native_string_split(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = arg_cstr(args, 0, nargs);
     const char *re = arg_cstr(args, 1, nargs);
+    if (split_needs_regex(re)) {
+        void *compile_args[1] = { (void *)re };
+        void *pattern = nabu_interp_invoke_by_name("java/util/regex/Pattern", "compile",
+                "(Ljava/lang/String;)Ljava/util/regex/Pattern;", compile_args, 1);
+        if (pattern != NULL) {
+            void *split_args[2] = { pattern, (void *)s };
+            frame->result = nabu_interp_invoke_by_name("java/util/regex/Pattern", "split",
+                    "(Ljava/lang/CharSequence;)[Ljava/lang/String;", split_args, 2);
+            frame->has_result = 1;
+            return;
+        }
+    }
     char sep[8] = {0};
     int ws = 0;
     if (strcmp(re, "\\s+") == 0 || strcmp(re, "\\s") == 0 || strcmp(re, " +") == 0) ws = 1;
@@ -3175,6 +3216,20 @@ static void native_charseq_length(nabu_interp_frame_t *frame, void **args, int n
     if (charseq_delegate(frame, args, nargs, "length", "()I")) return;
     NATIVE_RET_INT(frame, (int)strlen(charseq_text(nargs > 0 ? args[0] : NULL)));
 }
+static void native_charseq_subSequence(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (charseq_delegate(frame, args, nargs, "subSequence", "(II)Ljava/lang/CharSequence;")) return;
+    const char *t = charseq_text(nargs > 0 ? args[0] : NULL);
+    int len = (int)strlen(t);
+    int start = nargs > 1 ? (int)(intptr_t)args[1] : 0;
+    int end = nargs > 2 ? (int)(intptr_t)args[2] : len;
+    if (start < 0) start = 0;
+    if (end > len) end = len;
+    if (start > end) start = end;
+    char *r = (char *)malloc((size_t)(end - start) + 1);
+    memcpy(r, t + start, (size_t)(end - start));
+    r[end - start] = 0;
+    frame->result = r; frame->has_result = 1;
+}
 static void native_charseq_charAt(nabu_interp_frame_t *frame, void **args, int nargs) {
     if (charseq_delegate(frame, args, nargs, "charAt", "(I)C")) return;
     const char *t = charseq_text(nargs > 0 ? args[0] : NULL);
@@ -3392,6 +3447,7 @@ static void register_builtins(void) {
     register_native("java/lang/Object", "<init>", "()V", native_noop);
     register_native("java/lang/String", "length", "()I", native_string_length);
     register_native("java/lang/String", "charAt", "(I)C", native_string_charAt);
+    register_native("java/lang/String", "codePointAt", "(I)I", native_string_codePointAt);
     register_native("java/lang/String", "equals", "(Ljava/lang/Object;)Z", native_string_equals);
     register_native("java/lang/String", "hashCode", "()I", native_string_hashCode);
     register_native("java/lang/String", "toString", "()Ljava/lang/String;", native_identity_str);
@@ -3546,6 +3602,7 @@ static void register_builtins(void) {
     register_native("java/lang/CharSequence", "toString", "()Ljava/lang/String;", native_charseq_toString);
     register_native("java/lang/CharSequence", "length", "()I", native_charseq_length);
     register_native("java/lang/CharSequence", "charAt", "(I)C", native_charseq_charAt);
+    register_native("java/lang/CharSequence", "subSequence", "(II)Ljava/lang/CharSequence;", native_charseq_subSequence);
     register_native("java/util/StringJoiner", "toString", "()Ljava/lang/String;", native_stringjoiner_toString);
     register_native("java/util/StringJoiner", "length", "()I", native_stringjoiner_length);
     register_native("jdk/internal/access/JavaLangAccess", "join", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;I)Ljava/lang/String;", native_jla_join);
@@ -3609,6 +3666,7 @@ static void register_builtins(void) {
     register_native("java/lang/StringBuilder", "append", "(F)Ljava/lang/StringBuilder;", native_sb_append_float);
     register_native("java/lang/StringBuilder", "append", "(Ljava/lang/CharSequence;)Ljava/lang/StringBuilder;", native_sb_append_obj);
     register_native("java/lang/StringBuilder", "append", "(Ljava/lang/Object;)Ljava/lang/StringBuilder;", native_sb_append_obj);
+    register_native("java/lang/StringBuilder", "append", "(Ljava/lang/CharSequence;II)Ljava/lang/StringBuilder;", native_sb_append_seq_range);
     register_native("java/lang/StringBuilder", "toString", "()Ljava/lang/String;", native_sb_toString);
     register_native("java/lang/StringBuilder", "ensureCapacity", "(I)V", native_sb_ensureCapacity);
     register_native("java/lang/StringBuilder", "capacity", "()I", native_sb_capacity);
@@ -3673,6 +3731,7 @@ static void register_builtins(void) {
     register_native("java/lang/String", "indexOf", "(I)I", native_string_indexOf_char);
     register_native("java/lang/String", "indexOf", "(Ljava/lang/String;)I", native_string_indexOf_str);
     register_native("java/lang/String", "substring", "(II)Ljava/lang/String;", native_string_substring);
+    register_native("java/lang/String", "subSequence", "(II)Ljava/lang/CharSequence;", native_string_substring);
     register_native("java/lang/String", "concat", "(Ljava/lang/String;)Ljava/lang/String;", native_string_concat);
     register_native("java/lang/String", "startsWith", "(Ljava/lang/String;)Z", native_string_startsWith);
     register_native("java/lang/String", "endsWith", "(Ljava/lang/String;)Z", native_string_endsWith);

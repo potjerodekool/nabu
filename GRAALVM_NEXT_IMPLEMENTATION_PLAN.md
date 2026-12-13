@@ -106,9 +106,8 @@ Daarna (zelfde dag) de open punten van Fase 3 aangepakt; negen tests worden twaa
   unboxen volgens de descriptor.
 - String-concat met een primitieve `0`/`false` gaf `null` (de test op `args[i] != NULL`); een `boolean` gaf `1`, een
   `char` het getal. Gerepareerd.
-Nog open in Fase 3: `<clinit>` van JDK-klassen draait niet (de JDK-klassen komen uit natives; `Boolean.TRUE` e.d. zijn
-voor de boxing apart afgehandeld); `META-INF/services` in jars wordt niet gelezen (geen zip-lezer in de runtime, alleen
-mappen op `NABU_CLASSPATH`); `Integer`/`Long`/`Short`/`Byte` hebben geen eigen box, dus `Object o = 5` is niet van een
+Nog open in Fase 3 (stand 2026-11-15; daarna is `<clinit>` van `java.util`, `java.math`, `java.time` en `java.lang` gaan draaien en worden jars gelezen, zie 1c): `<clinit>` van JDK-klassen draait niet (de JDK-klassen komen uit natives; `Boolean.TRUE` e.d. zijn
+voor de boxing apart afgehandeld); `META-INF/services` in jars wordt niet gelezen; `Integer`/`Long`/`Short`/`Byte` hebben geen eigen box, dus `Object o = 5` is niet van een
 `Long`-box te onderscheiden en `equals`/`hashCode` van een box lopen via de heuristieken van de runtime.
 - Fase 4: de interpreter heeft de teller (`call_count`), de drempel, `compiled_fn` en `nabu_interp_deoptimize`,
   maar `libcranelift_jit.so` staat nergens in de repo of historie; zonder die library blijft de hook een no-op.
@@ -132,7 +131,7 @@ gewerkt. De rest van het project is verder gegaan met de closed-world route (zie
 |---|---|
 | 0 ABI | Klaar. |
 | 1, 2 interpreter, objecten, arrays, exceptions | Klaar; `runtime/run-interp-tests.sh` (8 tests). |
-| 3 invokedynamic, reflectie, natives | Grotendeels klaar: lambda's en string-concat via `invokedynamic`, reflectie, `Proxy`, `ClassLoader`, `ServiceLoader`; `runtime/run-interp-jdk-tests.sh` vergelijkt ongeveer 23 gevallen met echte `java` (collecties, streams, `BigInteger`, `LocalDate`, `Random`). Open: andere `invokedynamic`-bootstraps, `String` is een gewone `char*`, reguliere expressies, `META-INF/services` in jars (geen zip-lezer). |
+| 3 invokedynamic, reflectie, natives | Grotendeels klaar: lambda's en string-concat via `invokedynamic`, reflectie, `Proxy`, `ClassLoader`, `ServiceLoader`; `runtime/run-interp-jdk-tests.sh` vergelijkt ongeveer 23 gevallen met echte `java` (collecties, streams, `BigInteger`, `LocalDate`, `Random`). Klassen en `META-INF/services` uit jars op `NABU_CLASSPATH` worden gelezen (zip-lezer met inflate, `da578064`, `JarLoadTest`). Reguliere expressies (`Pattern`, `Matcher`, `replaceAll`, `split` met een regex) werken, `RegexTest`. Open: andere `invokedynamic`-bootstraps, `String` is een gewone `char*`. |
 | 4 JIT | Anders uitgevoerd dan gepland: geen daemon of LLVM, maar een method-JIT met Cranelift (`runtime/jit`, door `cargo` gebouwd en met `dlopen` geladen; `NABU_JIT_LIB`, `NABU_JIT=0`, `NABU_JIT_TRACE=1`, `NABU_JIT_THRESHOLD`). Compileert methoden van het programma (geen JDK-klassen), ook met try/catch/finally; 10 tot 130 keer sneller op lussen. Alleen op Linux en macOS, niet op Windows. De claim in 1b dat de library ontbreekt is achterhaald. |
 | 5 Spring Boot native | Bereikt via de closed-world route, niet via de interpreter: Spring AOT, daarna `nabu-native-image`. De petstore-demo (eigen repository `potjerodekool/petstore-demo`) draait als native executable met alle endpoints, `/v3/api-docs` en de Swagger UI. Start in ongeveer 1 tot 2 s (het doel van < 100 ms is niet gehaald); de doorvoer is met PGO in dezelfde orde van grootte als GraalVM CE (zie `docs/perf-study`). |
 | 6 acceptatie | Plugin-systeem: bewezen op Windows (`OpenWorldInterpreterE2eIT`). Spring Boot in de interpreter, en de vergelijking met de JVM als oracle voor meer dan de ~23 gevallen (jtreg-subset): niet gedaan. |

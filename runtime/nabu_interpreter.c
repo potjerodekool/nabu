@@ -2371,6 +2371,16 @@ void *nabu_interp_invoke(nabu_interp_method_t *m, void **args, int nargs) {
                 if ((op == 0xb6 || op == 0xb7) && m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) {
                     target = resolve_invoke_target(f, m->const_pool, idx, op, target);
                 }
+                if (target == NULL && op == 0xb8 && m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) {
+                    /* a static method that the named class inherits (ArrayList.subListRangeCheck is AbstractList's) */
+                    nabu_cp_entry *se = &m->const_pool->entries[idx];
+                    if ((se->tag == 10 || se->tag == 11) && se->ref_class > 0 && se->ref_nat > 0) {
+                        char *sc = nabu_cp_class_name(m->const_pool, se->ref_class);
+                        char *sn = nabu_cp_utf8(m->const_pool, m->const_pool->entries[se->ref_nat].nat_name);
+                        char *sd = nabu_cp_utf8(m->const_pool, m->const_pool->entries[se->ref_nat].nat_desc);
+                        if (sc != NULL && sn != NULL && sd != NULL) target = nabu_interp_resolve_in_hierarchy(sc, sn, sd, 0);
+                    }
+                }
                 if (target == NULL && op == 0xb6 && m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) {
                     /* clone() of an array: a copy of the length and the elements */
                     nabu_cp_entry *ce = &m->const_pool->entries[idx];

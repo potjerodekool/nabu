@@ -67,6 +67,9 @@ pub struct Host {
     pub put_static: extern "C" fn(cp: *mut c_void, idx: c_int, value: i64) -> c_int,
     /// instanceof of an object against the class at a constant pool index.
     pub instance_of: extern "C" fn(cp: *mut c_void, idx: c_int, obj: *mut c_void) -> c_int,
+    /// The countdown to the next safepoint (a backward branch counts it down) and what to call when it is spent: the other threads get their turn.
+    pub poll_budget: *mut c_int,
+    pub poll: extern "C" fn(),
 }
 
 struct Jit {
@@ -1041,6 +1044,24 @@ fn emit(
 ) -> Option<bool> {
     let op = insn.op;
     ex.cur_pc.set(insn.pc);
+    if matches!(op, 0x99..=0xa7 | 0xc6 | 0xc7) && (insn.a as usize) <= insn.pc {
+        // a backward branch is a safepoint: every so often the other threads get their turn
+        let addr = b.ins().iconst(ptr, host.poll_budget as usize as i64);
+        let cur = b.ins().load(types::I32, MemFlagsData::new(), addr, 0);
+        let nv = b.ins().iadd_imm(cur, -1);
+        b.ins().store(MemFlagsData::new(), nv, addr, 0);
+        let spent = b.ins().icmp_imm_s(IntCC::SignedLessThanOrEqual, nv, 0);
+        let slow = b.create_block();
+        let cont = b.create_block();
+        b.ins().brif(spent, slow, &[], cont, &[]);
+        b.switch_to_block(slow);
+        let mut s = Signature::new(cc);
+        let sigref = b.import_signature(s);
+        let f = b.ins().iconst(ptr, host.poll as usize as i64);
+        b.ins().call_indirect(sigref, f, &[]);
+        b.ins().jump(cont, &[]);
+        b.switch_to_block(cont);
+    }
     match op {
         0xc2 | 0xc3 => {
             st.pop()?;   // monitorenter / monitorexit: one thread at a time

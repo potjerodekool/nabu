@@ -101,4 +101,4 @@ bash run-interp-tests.sh
 - A `String` is a C string: one byte per char, and its length is the number of bytes. The JDK code that works on the byte array of a `String` does not run; the cases that mattered have natives (`new String(char[])`, `new String(byte[])`, `toCharArray`, `getBytes`, `chars`, `lines`, `strip`, `String.format` with width, flags, `%x`, `%,d` and `%f` rounded as Java does). A char above 255 is not kept: `"h\u00e9".length()` is 3 and `getBytes(UTF_8)` returns the bytes as stored.
 - The JIT does not compile JDK classes, a `switch` with other values on the stack, `multianewarray`, and `jsr`/`ret`.
 - Objects and strings cannot cross the border between compiled code and the interpreter in a native executable.
-- Threads run one at a time (see above): no parallelism, and a thread that spins without ever blocking starves the others.
+- Threads run one at a time (see above): no parallelism. A thread that spins gives its turn up every 10000 backward branches (`NABU_PREEMPT_BRANCHES`), in the interpreter and in JIT-compiled code, but not inside a native method or a `<clinit>`: a loop that never leaves one of those still starves the others.

@@ -140,6 +140,10 @@ void nabu_interp_thread_interrupted(nabu_interp_frame_t *frame, void **args, int
 extern const char *interp_lookup_caller;
 void nabu_interp_managed_block(nabu_interp_frame_t *frame, void **args, int nargs);
 void *nabu_interp_static_address(const char *cls, const char *name);
+int nabu_interp_monitor_enter(void *obj);
+void nabu_interp_monitor_exit(void *obj);
+void nabu_interp_object_notifyAll(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_thread_holdsLock(nabu_interp_frame_t *frame, void **args, int nargs);
 void *nabu_interp_varhandle_new(int kind, const char *cls, const char *name);
 void nabu_interp_unsafe_park(nabu_interp_frame_t *frame, void **args, int nargs);
 void nabu_interp_unsafe_unpark(nabu_interp_frame_t *frame, void **args, int nargs);

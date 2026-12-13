@@ -4226,7 +4226,8 @@ static void register_builtins(void) {
     register_native("java/lang/Object", "wait", "()V", nabu_interp_object_wait);
     register_native("java/lang/Object", "wait", "(J)V", nabu_interp_object_wait);
     register_native("java/lang/Object", "notify", "()V", nabu_interp_object_notify);
-    register_native("java/lang/Object", "notifyAll", "()V", nabu_interp_object_notify);
+    register_native("java/lang/Object", "notifyAll", "()V", nabu_interp_object_notifyAll);
+    register_native("java/lang/Thread", "holdsLock", "(Ljava/lang/Object;)Z", nabu_interp_thread_holdsLock);
     register_native("java/lang/Thread", "getContextClassLoader", "()Ljava/lang/ClassLoader;", native_null_return);
     register_native("java/lang/ClassLoader", "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", native_classloader_loadClass);
     register_native("java/lang/ClassLoader", "findLoadedClass", "(Ljava/lang/String;)Ljava/lang/Class;", native_classloader_findLoadedClass);

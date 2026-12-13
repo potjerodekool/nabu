@@ -946,6 +946,7 @@ static int jit_load(void) {
 /* Compiles a method to machine code, or NULL when there is no JIT or it does not understand the method. */
 void *nabu_jit_try_compile(nabu_interp_method_t *m) {
     if (m == NULL || m->code == NULL || m->code_len == 0 || m->is_native) return NULL;
+    if (memchr(m->code, 0xc2, (size_t)m->code_len) != NULL) return NULL;   /* a synchronized block: the monitors are the interpreter's */
 #ifndef _WIN32
     if (!jit_load() || m->desc == NULL || m->class_name == NULL || is_jdk_class(m->class_name)) return NULL;   /* the JDK relies on the interpreter's lenient null arrays */
     void *code = jit_compile_fn(m->code, (size_t)m->code_len, m->desc, (m->access & 0x0008) != 0, m->max_locals, m->const_pool, m,
@@ -1878,7 +1879,23 @@ static nabu_interp_method_t *resolve_invoke_target(nabu_interp_frame_t *f, nabu_
     return cur;
 }
 
+static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs);
+
+/* A synchronized method holds the monitor of `this` (of the class for a static one) while it runs. */
 void *nabu_interp_invoke(nabu_interp_method_t *m, void **args, int nargs) {
+    if (m != NULL && (m->access & 0x0020) && !m->is_native && m->code != NULL) {
+        void *lock = (m->access & 0x0008) ? nabu_class_object_for_name(m->class_name) : (nargs > 0 ? args[0] : NULL);
+        if (lock != NULL) {
+            nabu_interp_monitor_enter(lock);
+            void *r = invoke_plain(m, args, nargs);
+            nabu_interp_monitor_exit(lock);
+            return r;
+        }
+    }
+    return invoke_plain(m, args, nargs);
+}
+
+static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
     if (m == NULL) return NULL;
     { static int trace_calls = -1; if (trace_calls < 0) trace_calls = getenv("NABU_TRACE_CALLS") != NULL;
       if (trace_calls) fprintf(stderr, "call %s.%s%s\n", m->class_name ? m->class_name : "?", m->name ? m->name : "?", m->desc ? m->desc : ""); }
@@ -3287,7 +3304,12 @@ void *nabu_interp_invoke(nabu_interp_method_t *m, void **args, int nargs) {
                 running = 0; break;
             }
             case 0xc0: { f->pc += 2; break; }
-            case 0xc2: case 0xc3: pop(f); break;   /* monitorenter / monitorexit: one thread at a time here */
+            case 0xc2: case 0xc3: {   /* monitorenter / monitorexit */
+                void *mo = pop(f);
+                if (op == 0xc2) { if (!nabu_interp_monitor_enter(mo)) { if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; } }
+                else nabu_interp_monitor_exit(mo);
+                break;
+            }
             case 0xc8: { int32_t off = (int32_t)(((uint32_t)m->code[f->pc] << 24) | ((uint32_t)m->code[f->pc+1] << 16) | ((uint32_t)m->code[f->pc+2] << 8) | m->code[f->pc+3]); f->pc += off - 1; break; }   /* goto_w */
             case 0xc4: { /* wide */
                 int wop = m->code[f->pc++];
@@ -3351,7 +3373,7 @@ void *nabu_interp_invoke_by_name(const char *class_name, const char *name,
  * needs none either (a synchronized block that blocks inside is not exclusive). The state of an invocation (the jump buffer) is
  * per thread; the pending exception stays global (compiled code stores into that address) and is taken before any hand-over.
  * Every thread has a record: the interrupt flag, the permit of park/unpark and what it is doing (for Thread.getState). */
-enum { JT_NEW = 0, JT_RUNNABLE, JT_TIMED_WAITING, JT_WAITING, JT_TERMINATED };
+enum { JT_NEW = 0, JT_RUNNABLE, JT_TIMED_WAITING, JT_WAITING, JT_TERMINATED, JT_BLOCKED };
 typedef struct jthread { void *obj; int state; int interrupted; int permit; struct jthread *next; } jthread;
 static jthread *jthreads = NULL;
 static jthread jt_main_rec;            /* the main thread: its Thread object is made when it is first asked for */
@@ -3390,6 +3412,9 @@ static jthread *jt_self(void) {
 /* The Thread object that runs this code. */
 void *nabu_interp_current_thread(void) { return jt_self()->obj; }
 
+/* The thread that runs this code, without making its Thread object (monitors need only an identity). */
+static jthread *jt_id(void) { return jt_current != NULL ? jt_current : &jt_main_rec; }
+
 /* An InterruptedException when the thread was interrupted; the flag is cleared. */
 static int jt_check_interrupt(jthread *t) {
     if (!t->interrupted) return 0;
@@ -3397,17 +3422,18 @@ static int jt_check_interrupt(jthread *t) {
     nabu_interp_throw("java/lang/InterruptedException", "java/lang/Exception");
     return 1;
 }
+static void jt_throw_interrupted(void) { nabu_interp_throw("java/lang/InterruptedException", "java/lang/Exception"); }
 
-/* Waits (the lock is given up) until `done(arg)` is true, the thread is interrupted or the time passed (ms, negative: for ever).
- * Returns 1 when the condition held, 0 on a timeout and -1 when interrupted (the exception is pending). */
-static int jt_wait(jthread *self, int state, int (*done)(void *), void *arg, int64_t ms) {
+/* Waits (the lock is given up) until `done(arg)` is true, the thread is interrupted (when `interruptible`) or the time passed (ms,
+ * negative: for ever). Returns 1 when the condition held, 0 on a timeout and -1 when interrupted (the flag is cleared; no exception). */
+static int jt_wait(jthread *self, int state, int (*done)(void *), void *arg, int64_t ms, int interruptible) {
     struct timespec end; clock_gettime(CLOCK_REALTIME, &end);
     if (ms > 0) { end.tv_sec += (time_t)(ms / 1000); end.tv_nsec += (long)(ms % 1000) * 1000000L; if (end.tv_nsec >= 1000000000L) { end.tv_sec++; end.tv_nsec -= 1000000000L; } }
     int result = 0;
     self->state = state;
     for (;;) {
         if (done != NULL && done(arg)) { result = 1; break; }
-        if (jt_check_interrupt(self)) { result = -1; break; }
+        if (interruptible && self->interrupted) { self->interrupted = 0; result = -1; break; }   /* the caller throws: another thread must not see a pending exception while this one waits again */
         int64_t wait = -1;
         if (ms >= 0) {
             struct timespec now; clock_gettime(CLOCK_REALTIME, &now);
@@ -3529,7 +3555,7 @@ void nabu_interp_thread_join(nabu_interp_frame_t *frame, void **args, int nargs)
     if (t == NULL || t == &jt_main_rec) return;
     jthread *self = jt_self();
     if (self->interrupted) { jt_check_interrupt(self); return; }
-    jt_wait(self, ms > 0 ? JT_TIMED_WAITING : JT_WAITING, jt_is_done, t, ms > 0 ? ms : -1);
+    if (jt_wait(self, ms > 0 ? JT_TIMED_WAITING : JT_WAITING, jt_is_done, t, ms > 0 ? ms : -1, 1) == -1) jt_throw_interrupted();
 }
 
 void nabu_interp_thread_sleep(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -3538,7 +3564,7 @@ void nabu_interp_thread_sleep(nabu_interp_frame_t *frame, void **args, int nargs
     jthread *self = jt_self();
     if (self->interrupted) { jt_check_interrupt(self); return; }
     if (ms <= 0) return;
-    jt_wait(self, JT_TIMED_WAITING, NULL, NULL, ms);
+    if (jt_wait(self, JT_TIMED_WAITING, NULL, NULL, ms, 1) == -1) jt_throw_interrupted();
 }
 
 void nabu_interp_thread_isAlive(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -3550,7 +3576,7 @@ void nabu_interp_thread_isAlive(nabu_interp_frame_t *frame, void **args, int nar
 /* Thread.getState: NEW before start, TERMINATED after the end, RUNNABLE, TIMED_WAITING (sleep, a timed join or wait) or WAITING. */
 void nabu_interp_thread_getState(nabu_interp_frame_t *frame, void **args, int nargs) {
     jthread *t = nargs > 0 ? jthread_find(args[0]) : NULL;
-    const char *name = t == NULL ? "NEW" : t->state == JT_TERMINATED ? "TERMINATED" : t->state == JT_TIMED_WAITING ? "TIMED_WAITING" : t->state == JT_WAITING ? "WAITING" : "RUNNABLE";
+    const char *name = t == NULL ? "NEW" : t->state == JT_TERMINATED ? "TERMINATED" : t->state == JT_TIMED_WAITING ? "TIMED_WAITING" : t->state == JT_WAITING ? "WAITING" : t->state == JT_BLOCKED ? "BLOCKED" : "RUNNABLE";
     ensure_clinit("java/lang/Thread$State");
     nabu_static_t *sl = static_slot("java/lang/Thread$State", name, 0);
     frame->result = sl != NULL ? sl->value : NULL;
@@ -3598,11 +3624,8 @@ void nabu_interp_unsafe_park(nabu_interp_frame_t *frame, void **args, int nargs)
     else if (time < 0) return;
     if (self->permit) { self->permit = 0; return; }
     if (self->interrupted) return;   /* park returns at once; the flag stays for the caller */
-    int r;
-    { int was = self->interrupted; self->interrupted = 0;   /* an interrupt ends the park without an exception */
-      r = jt_wait(self, ms >= 0 ? JT_TIMED_WAITING : JT_WAITING, jt_has_permit, self, ms);
-      if (r == -1) { interp_pending_exception = NULL; self->interrupted = 1; }
-      else self->interrupted = was; }
+    int r = jt_wait(self, ms >= 0 ? JT_TIMED_WAITING : JT_WAITING, jt_has_permit, self, ms, 1);
+    if (r == -1) self->interrupted = 1;   /* an interrupt ends the park without an exception and stays set */
     self->permit = 0;
 }
 void nabu_interp_unsafe_unpark(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -3632,38 +3655,110 @@ void nabu_interp_thread_gen_name(nabu_interp_frame_t *frame, void **args, int na
     frame->has_result = 1;
 }
 
-/* Object.wait, notify and notifyAll. Monitors do nothing, so a notification is a counter that every thread waiting on that object sees
- * change (a notify wakes all of them, which the spurious wake-ups of wait allow): wait gives the lock up until the counter moves. */
-typedef struct jmon { void *obj; unsigned long seq; struct jmon *next; } jmon;
-static jmon *jmons = NULL;
-static jmon *jmon_of(void *obj) {
-    for (jmon *m = jmons; m != NULL; m = m->next) if (m->obj == obj) return m;
-    jmon *m = (jmon *)calloc(1, sizeof *m);
-    m->obj = obj; m->next = jmons; jmons = m;
+/* ---- Monitors ----
+ * `synchronized` (monitorenter/monitorexit and synchronized methods) is a real, re-entrant monitor: an owner thread and a count per
+ * object. A thread that meets a monitor of another thread waits (the lock of the runtime is given up) until it is free. Object.wait
+ * releases the monitor for the time it waits and takes it back, with the old count, before it returns; notify wakes the first
+ * waiter and notifyAll all of them. Entries live in a hash table while they are held, waited on or waited for. */
+typedef struct jwaiter { jthread *t; int notified; struct jwaiter *next; } jwaiter;
+typedef struct jmon { void *obj; jthread *owner; int count; int blocked; jwaiter *waiters; struct jmon *next; } jmon;
+#define JMON_BUCKETS 2048
+static jmon *jmon_table[JMON_BUCKETS];
+static jmon *jmon_spare = NULL;
+
+static unsigned jmon_hash(void *obj) { uintptr_t x = (uintptr_t)obj; x ^= x >> 17; x *= 0x9E3779B97F4A7C15ull; return (unsigned)(x >> 40) % JMON_BUCKETS; }
+
+static jmon *jmon_find(void *obj, int create) {
+    unsigned h = jmon_hash(obj);
+    for (jmon *m = jmon_table[h]; m != NULL; m = m->next) if (m->obj == obj) return m;
+    if (!create) return NULL;
+    jmon *m = jmon_spare;
+    if (m != NULL) jmon_spare = m->next; else m = (jmon *)malloc(sizeof *m);
+    memset(m, 0, sizeof *m);
+    m->obj = obj; m->next = jmon_table[h]; jmon_table[h] = m;
     return m;
 }
-typedef struct { jmon *m; unsigned long seen; } jwait_arg;
-static int jt_notified(void *arg) { jwait_arg *w = (jwait_arg *)arg; return w->m->seq != w->seen; }
+
+/* An entry that nobody holds, waits for or waits on is dropped. */
+static void jmon_release_if_idle(jmon *m) {
+    if (m->count > 0 || m->blocked > 0 || m->waiters != NULL) return;
+    unsigned h = jmon_hash(m->obj);
+    for (jmon **pp = &jmon_table[h]; *pp != NULL; pp = &(*pp)->next) if (*pp == m) { *pp = m->next; break; }
+    m->next = jmon_spare; jmon_spare = m;
+}
+
+static int jmon_is_free(void *arg) { return ((jmon *)arg)->owner == NULL; }
+
+/* Waits for the monitor (not interruptible) and takes it with `count`. */
+static void jmon_acquire(jmon *m, jthread *self, int count) {
+    if (m->owner != NULL && m->owner != self) {
+        m->blocked++;
+        jt_wait(self, JT_BLOCKED, jmon_is_free, m, -1, 0);
+        m->blocked--;
+    }
+    m->owner = self; m->count = count;
+}
+
+/* monitorenter. A null is let through (the statics of JDK classes without <clinit> read as null where Java has an object). */
+int nabu_interp_monitor_enter(void *obj) {
+    if (obj == NULL) return 1;
+    jthread *self = jt_id();
+    jmon *m = jmon_find(obj, 1);
+    if (m->owner == self) { m->count++; return 1; }
+    jmon_acquire(m, self, 1);
+    return 1;
+}
+
+void nabu_interp_monitor_exit(void *obj) {
+    if (obj == NULL) return;
+    jmon *m = jmon_find(obj, 0);
+    if (m == NULL || m->owner != jt_id()) return;   /* not ours: a program that is wrong in Java throws; here it is let go */
+    if (--m->count > 0) return;
+    m->owner = NULL;
+    if (m->blocked > 0 && nabu_threads_active) nabu_gil_signal();
+    jmon_release_if_idle(m);
+}
+
+/* Thread.holdsLock */
+void nabu_interp_thread_holdsLock(nabu_interp_frame_t *frame, void **args, int nargs) {
+    jmon *m = nargs > 0 && args[0] != NULL ? jmon_find(args[0], 0) : NULL;
+    frame->result = (void *)(intptr_t)(m != NULL && m->owner == jt_id() && m->count > 0); frame->has_result = 1;
+}
+
+static int jt_notified(void *arg) { return ((jwaiter *)arg)->notified; }
 
 void nabu_interp_object_wait(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)frame;
     void *obj = nargs > 0 ? args[0] : NULL;
     int64_t ms = nargs > 1 ? (int64_t)(intptr_t)args[1] : 0;   /* 0: for ever */
-    jthread *self = jt_self();
-    if (self->interrupted) { jt_check_interrupt(self); return; }
-    if (obj == NULL || !nabu_threads_active) return;   /* nobody could notify */
-    jwait_arg w = { jmon_of(obj), 0 };
-    w.seen = w.m->seq;
-    jt_wait(self, ms > 0 ? JT_TIMED_WAITING : JT_WAITING, jt_notified, &w, ms > 0 ? ms : -1);
+    if (obj == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); return; }
+    jthread *self = jt_id();
+    if (self->interrupted) { self->interrupted = 0; jt_throw_interrupted(); return; }
+    if (!nabu_threads_active && ms <= 0) return;   /* nobody could notify */
+    jmon *m = jmon_find(obj, 1);
+    int saved = m->owner == self ? m->count : 0;   /* a program that waits without the monitor is let through */
+    if (saved) { m->owner = NULL; m->count = 0; if (nabu_threads_active) nabu_gil_signal(); }
+    jwaiter w = { self, 0, NULL };
+    { jwaiter **pp = &m->waiters; while (*pp != NULL) pp = &(*pp)->next; *pp = &w; }   /* in order of arrival */
+    int r = jt_wait(self, ms > 0 ? JT_TIMED_WAITING : JT_WAITING, jt_notified, &w, ms > 0 ? ms : -1, 1);
+    for (jwaiter **pp = &m->waiters; *pp != NULL; pp = &(*pp)->next) if (*pp == &w) { *pp = w.next; break; }
+    if (saved) jmon_acquire(m, self, saved);
+    else jmon_release_if_idle(m);
+    if (r == -1) jt_throw_interrupted();
 }
 
-void nabu_interp_object_notify(nabu_interp_frame_t *frame, void **args, int nargs) {
-    (void)frame;
-    void *obj = nargs > 0 ? args[0] : NULL;
-    if (obj == NULL || !nabu_threads_active) return;
-    jmon_of(obj)->seq++;
-    nabu_gil_signal();
+static void jmon_notify(void *obj, int all) {
+    jmon *m = obj != NULL ? jmon_find(obj, 0) : NULL;
+    if (m == NULL) return;
+    for (jwaiter *w = m->waiters; w != NULL; w = w->next) {
+        if (w->notified) continue;
+        w->notified = 1;
+        if (!all) break;
+    }
+    if (nabu_threads_active) nabu_gil_signal();
 }
+void nabu_interp_object_notify(nabu_interp_frame_t *frame, void **args, int nargs) { (void)frame; jmon_notify(nargs > 0 ? args[0] : NULL, 0); }
+void nabu_interp_object_notifyAll(nabu_interp_frame_t *frame, void **args, int nargs) { (void)frame; jmon_notify(nargs > 0 ? args[0] : NULL, 1); }
 
 /* ForkJoinPool.managedBlock(ManagedBlocker): for a thread that is no ForkJoinWorkerThread this is just: block until the blocker is released
  * (the pool itself is not used). The blockers of the locks (AQS conditions) and queues call this. */

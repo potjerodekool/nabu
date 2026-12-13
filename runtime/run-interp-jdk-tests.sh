@@ -74,6 +74,9 @@ if [ "$java_out" == "$th_out" ]; then echo "PASS ThreadsTest"; else echo "FAIL T
 java_out=$(cd "$O" && java -cp classes StringsTest 2>&1)
 sg_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/StringsTest.class" StringsTest 2>&1)
 if [ "$java_out" == "$sg_out" ]; then echo "PASS StringsTest"; else echo "FAIL StringsTest"; diff <(echo "$java_out") <(echo "$sg_out"); fail=1; fi
+java_out=$(cd "$O" && java -cp classes ReflectByNameTest 2>&1)
+rn_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/ReflectByNameTest.class" ReflectByNameTest 2>&1)
+if [ "$java_out" == "$rn_out" ]; then echo "PASS ReflectByNameTest"; else echo "FAIL ReflectByNameTest"; diff <(echo "$java_out") <(echo "$rn_out"); fail=1; fi
 # the method JIT (runtime/jit, needs cargo): the same output with and without it, and with it for the compiled calls
 if command -v cargo >/dev/null 2>&1; then
   (cd "$R/jit" && cargo build --release -q) || exit 1

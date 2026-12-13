@@ -454,7 +454,7 @@ static nabu_field_info_t nabu_field_table[NABU_MAX_FIELDS];
 static int nabu_field_table_count = 0;
 
 /* ---- Class hierarchy (superclass and interfaces), for getMethod/getField ---- */
-typedef struct { char *name; char *super_name; char **ifaces; int iface_count; } nabu_hier_t;
+typedef struct { char *name; char *super_name; char **ifaces; int iface_count; int access; } nabu_hier_t;
 static nabu_hier_t **hier = NULL;   /* pointers: a registration while a caller holds an entry must not move it */
 static int hier_count = 0, hier_cap = 0;
 
@@ -588,8 +588,10 @@ static void fill_executable(void **flds, const char *cls, const char *desc, int 
     }
 }
 
+static void reflect_ensure_loaded(void *clsObj);
 static void native_class_getDeclaredMethods(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
+    reflect_ensure_loaded(args != NULL ? args[0] : NULL);
     const char *clsname = class_handle_name(args != NULL ? args[0] : NULL);
     if (clsname == NULL) { frame->result = NULL; frame->has_result = 1; return; }
     char internal[256];
@@ -642,6 +644,15 @@ static void native_class_getDeclaredFields(nabu_interp_frame_t *frame, void **ar
 
 /* ---- Reflection by name: getDeclaredMethod/Constructor/Field and the public variants ---- */
 
+/* Class names are equal whether a '/' or a '.' separates the packages (ldc gives one form, a descriptor the other). */
+static int class_names_equal(const char *a, const char *b) {
+    for (; *a && *b; a++, b++) {
+        char x = *a == '/' ? '.' : *a, y = *b == '/' ? '.' : *b;
+        if (x != y) return 0;
+    }
+    return *a == *b;
+}
+
 static int param_types_match(void *exe, const char *exe_cls, void *wantArr) {
     int fi = nabu_interp_field_index(exe_cls, "parameterTypes");
     int want_n = wantArr != NULL ? *(int *)wantArr : 0;
@@ -654,7 +665,7 @@ static int param_types_match(void *exe, const char *exe_cls, void *wantArr) {
     for (int i = 0; i < want_n; i++) {
         const char *a = class_handle_name(hv[i]);
         const char *b = class_handle_name(want[i]);
-        if (a == NULL || b == NULL || strcmp(a, b) != 0) return 0;
+        if (a == NULL || b == NULL || !class_names_equal(a, b)) return 0;
     }
     return 1;
 }
@@ -713,8 +724,19 @@ static void *reflect_find_inherited(const char *internal, int kind, const char *
     return NULL;
 }
 
+/* A class that the program only names (Box.class) is not loaded yet: its methods, fields and constructors are found by name. */
+static void reflect_ensure_loaded(void *clsObj) {
+    const char *cn = class_handle_name(clsObj);
+    if (cn == NULL || cn[0] == '[') return;
+    char internal[256];
+    snprintf(internal, sizeof(internal), "%s", cn);
+    for (char *q = internal; *q; q++) if (*q == '.') *q = '/';
+    nabu_classfile_load_class(internal);
+}
+
 static void reflect_lookup(nabu_interp_frame_t *frame, void **args, int nargs, int kind, int public_only) {
     void *clsObj = args != NULL ? args[0] : NULL;
+    reflect_ensure_loaded(clsObj);
     const char *name = (kind != 1 && nargs > 1) ? (const char *)args[1] : NULL;
     void *types = NULL;
     if (kind == 0) types = nargs > 2 ? args[2] : NULL;
@@ -845,6 +867,7 @@ static void native_method_invoke(nabu_interp_frame_t *frame, void **args, int na
 }
 
 static void native_class_getDeclaredConstructors(nabu_interp_frame_t *frame, void **args, int nargs) {
+    reflect_ensure_loaded(args != NULL ? args[0] : NULL);
     (void)nargs;
     const char *clsname = class_handle_name(args != NULL ? args[0] : NULL);
     if (clsname == NULL) { frame->result = NULL; frame->has_result = 1; return; }
@@ -1427,6 +1450,7 @@ static void native_reflect_loadServices(nabu_interp_frame_t *frame, void **args,
 }
 
 static void native_class_getDeclaredFields(nabu_interp_frame_t *frame, void **args, int nargs) {
+    reflect_ensure_loaded(args != NULL ? args[0] : NULL);
     (void)nargs;
     const char *clsname = class_handle_name(args != NULL ? args[0] : NULL);
     if (clsname == NULL) { frame->result = NULL; frame->has_result = 1; return; }
@@ -1505,6 +1529,23 @@ static void native_field_get(nabu_interp_frame_t *frame, void **args, int nargs)
     }
     frame->result = box_by_desc(field_desc_char(info->cls, info->name), val);
     frame->has_result = 1;
+}
+
+/* Field.getInt, getLong, getBoolean, getDouble ... and the setters: the slot of the field as it is (primitives are raw in a slot). */
+static void native_field_getRaw(nabu_interp_frame_t *frame, void **args, int nargs) {
+    void *fieldObj = (args != NULL) ? args[0] : NULL;
+    void *target = (nargs > 1) ? args[1] : NULL;
+    nabu_field_info_t *info = nabu_lookup_field_info(fieldObj);
+    void *val = NULL;
+    if (info != NULL && target != NULL && info->index >= 0) val = ((void **)((char *)target + sizeof(nabu_object)))[info->index];
+    frame->result = val; frame->has_result = 1;
+}
+static void native_field_setRaw(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)frame;
+    void *fieldObj = (args != NULL) ? args[0] : NULL;
+    void *target = (nargs > 1) ? args[1] : NULL;
+    nabu_field_info_t *info = nabu_lookup_field_info(fieldObj);
+    if (info != NULL && target != NULL && info->index >= 0) ((void **)((char *)target + sizeof(nabu_object)))[info->index] = nargs > 2 ? args[2] : NULL;
 }
 
 static void native_field_set(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -3598,6 +3639,70 @@ static void native_sb_indexOf(nabu_interp_frame_t *frame, void **args, int nargs
     NATIVE_RET_INT(frame, at != NULL ? (int)(at - t) : -1);
 }
 
+
+/* ---- java.lang.reflect.Array: an array is its length (4 bytes), its element size (4 bytes) and the elements ---- */
+static int array_esize_for(const char *comp) {
+    if (comp == NULL) return 8;
+    if (!strcmp(comp, "int") || !strcmp(comp, "float")) return 4;
+    if (!strcmp(comp, "byte") || !strcmp(comp, "boolean")) return 1;
+    if (!strcmp(comp, "short") || !strcmp(comp, "char")) return 2;
+    return 8;
+}
+static void native_class_getModifiers(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *cn = class_handle_name(nargs > 0 ? args[0] : NULL);
+    char internal[256]; internal[0] = 0;
+    if (cn != NULL) { snprintf(internal, sizeof internal, "%s", cn); for (char *q = internal; *q; q++) if (*q == '.') *q = '/'; }
+    nabu_hier_t *h = internal[0] ? hier_find(internal) : NULL;
+    if (h == NULL && internal[0] && internal[0] != '[') { nabu_classfile_load_class(internal); h = hier_find(internal); }
+    NATIVE_RET_INT(frame, h != NULL ? (h->access & 0x061F) : 0);   /* public private protected static final interface abstract */
+}
+static void native_array_newInstance(nabu_interp_frame_t *frame, void **args, int nargs) {
+    int n = nargs > 1 ? (int)(intptr_t)args[1] : 0;
+    int esize = array_esize_for(class_handle_name(nargs > 0 ? args[0] : NULL));
+    void *arr = calloc(1, 8 + (size_t)(n > 0 ? n : 0) * (size_t)esize + 1);
+    *(int *)arr = n; ((int *)arr)[1] = esize;
+    frame->result = arr; frame->has_result = 1;
+}
+static void native_array_getLength(nabu_interp_frame_t *frame, void **args, int nargs) {
+    NATIVE_RET_INT(frame, nargs > 0 && args[0] != NULL ? *(int *)args[0] : 0);
+}
+static int array_read(void *arr, int i) {
+    int esize = ((int *)arr)[1]; char *e = (char *)arr + 8;
+    return esize == 1 ? ((signed char *)e)[i] : esize == 2 ? ((short *)e)[i] : esize == 4 ? ((int *)e)[i] : (int)((long *)e)[i];
+}
+static void array_write(void *arr, int i, int v) {
+    int esize = ((int *)arr)[1]; char *e = (char *)arr + 8;
+    if (esize == 1) ((char *)e)[i] = (char)v; else if (esize == 2) ((short *)e)[i] = (short)v; else if (esize == 4) ((int *)e)[i] = v; else ((long *)e)[i] = v;
+}
+static void native_array_getInt(nabu_interp_frame_t *frame, void **args, int nargs) {
+    void *arr = nargs > 0 ? args[0] : NULL; int i = nargs > 1 ? (int)(intptr_t)args[1] : 0;
+    if (arr == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); return; }
+    if (i < 0 || i >= *(int *)arr) { nabu_interp_throw("java/lang/ArrayIndexOutOfBoundsException", "java/lang/RuntimeException"); return; }
+    NATIVE_RET_INT(frame, array_read(arr, i));
+}
+static void native_array_setInt(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)frame;
+    void *arr = nargs > 0 ? args[0] : NULL; int i = nargs > 1 ? (int)(intptr_t)args[1] : 0;
+    if (arr == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); return; }
+    if (i < 0 || i >= *(int *)arr) { nabu_interp_throw("java/lang/ArrayIndexOutOfBoundsException", "java/lang/RuntimeException"); return; }
+    array_write(arr, i, nargs > 2 ? (int)(intptr_t)args[2] : 0);
+}
+static void native_array_get(nabu_interp_frame_t *frame, void **args, int nargs) {
+    void *arr = nargs > 0 ? args[0] : NULL; int i = nargs > 1 ? (int)(intptr_t)args[1] : 0;
+    if (arr == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); return; }
+    if (i < 0 || i >= *(int *)arr) { nabu_interp_throw("java/lang/ArrayIndexOutOfBoundsException", "java/lang/RuntimeException"); return; }
+    frame->result = ((int *)arr)[1] == 8 ? ((void **)((char *)arr + 8))[i] : (void *)(intptr_t)array_read(arr, i);
+    frame->has_result = 1;
+}
+static void native_array_set(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)frame;
+    void *arr = nargs > 0 ? args[0] : NULL; int i = nargs > 1 ? (int)(intptr_t)args[1] : 0;
+    if (arr == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); return; }
+    if (i < 0 || i >= *(int *)arr) { nabu_interp_throw("java/lang/ArrayIndexOutOfBoundsException", "java/lang/RuntimeException"); return; }
+    void *v = nargs > 2 ? args[2] : NULL;
+    if (((int *)arr)[1] == 8) ((void **)((char *)arr + 8))[i] = v; else array_write(arr, i, (int)(intptr_t)nabu_unbox(v));
+}
+
 static void register_builtins(void) {
     static int done = 0;
     if (done) return;
@@ -3936,6 +4041,14 @@ static void register_builtins(void) {
     register_native("java/lang/Class", "getDeclaredField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;", native_class_getDeclaredField);
     register_native("java/lang/Class", "getField", "(Ljava/lang/String;)Ljava/lang/reflect/Field;", native_class_getField);
     register_native("java/lang/reflect/Field", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", native_field_get);
+    register_native("java/lang/reflect/Field", "getInt", "(Ljava/lang/Object;)I", native_field_getRaw);
+    register_native("java/lang/reflect/Field", "getLong", "(Ljava/lang/Object;)J", native_field_getRaw);
+    register_native("java/lang/reflect/Field", "getBoolean", "(Ljava/lang/Object;)Z", native_field_getRaw);
+    register_native("java/lang/reflect/Field", "getDouble", "(Ljava/lang/Object;)D", native_field_getRaw);
+    register_native("java/lang/reflect/Field", "setInt", "(Ljava/lang/Object;I)V", native_field_setRaw);
+    register_native("java/lang/reflect/Field", "setLong", "(Ljava/lang/Object;J)V", native_field_setRaw);
+    register_native("java/lang/reflect/Field", "setBoolean", "(Ljava/lang/Object;Z)V", native_field_setRaw);
+    register_native("java/lang/reflect/Field", "setDouble", "(Ljava/lang/Object;D)V", native_field_setRaw);
     register_native("java/lang/reflect/Field", "set", "(Ljava/lang/Object;Ljava/lang/Object;)V", native_field_set);
     register_native("java/lang/reflect/Constructor", "newInstance", "([Ljava/lang/Object;)Ljava/lang/Object;", native_constructor_newInstance);
     register_native("java/lang/reflect/Method", "invoke", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", native_method_invoke);
@@ -3957,6 +4070,14 @@ static void register_builtins(void) {
     register_native("java/lang/String", "chars", "()Ljava/util/stream/IntStream;", native_string_chars);
     register_native("java/lang/String", "lines", "()Ljava/util/stream/Stream;", native_string_lines);
     register_native("java/lang/StringBuilder", "indexOf", "(Ljava/lang/String;)I", native_sb_indexOf);
+    register_native("java/lang/Class", "getModifiers", "()I", native_class_getModifiers);
+    register_native("java/lang/reflect/Array", "newInstance", "(Ljava/lang/Class;I)Ljava/lang/Object;", native_array_newInstance);
+    register_native("java/lang/reflect/Array", "getLength", "(Ljava/lang/Object;)I", native_array_getLength);
+    register_native("java/lang/reflect/Array", "getInt", "(Ljava/lang/Object;I)I", native_array_getInt);
+    register_native("java/lang/reflect/Array", "setInt", "(Ljava/lang/Object;II)V", native_array_setInt);
+    register_native("java/lang/reflect/Array", "get", "(Ljava/lang/Object;I)Ljava/lang/Object;", native_array_get);
+    register_native("java/lang/reflect/Array", "set", "(Ljava/lang/Object;ILjava/lang/Object;)V", native_array_set);
+    register_native("jdk/internal/reflect/Reflection", "verifyMemberAccess", "(Ljava/lang/Class;Ljava/lang/Class;Ljava/lang/Class;I)Z", native_one);
     register_native("java/lang/Thread", "currentThread", "()Ljava/lang/Thread;", nabu_interp_thread_currentThread);
     register_native("java/lang/Thread", "start", "()V", nabu_interp_thread_start);
     register_native("java/lang/Thread", "join", "()V", nabu_interp_thread_join);
@@ -4287,7 +4408,7 @@ static int nabu_classfile_load_bytes(unsigned char *buf, long sz, const char *pa
     }
 
     /* access flags, this_class, super_class, interfaces */
-    p += 2; /* access_flags */
+    int class_access = rd_u2(p); p += 2;   /* access_flags */
     int this_class = rd_u2(p); p += 2;
     char *this_class_name = nabu_cp_class_name(cp, this_class);
     if (this_class_name == NULL) this_class_name = strdup("Unknown");
@@ -4593,6 +4714,15 @@ static int nabu_classfile_load_bytes(unsigned char *buf, long sz, const char *pa
                 for (int b = 0; b < num_bs; b++) free(raw_args[b]);
                 free(raw_args);
                 cp->bootstrap_methods = bsm;
+            } else if (attr_name != NULL && strcmp(attr_name, "InnerClasses") == 0) {
+                /* a nested class has its own flags (public static ...): those are what Class.getModifiers gives */
+                int ic = rd_u2(p);
+                for (int k = 0; k < ic; k++) {
+                    int inner = rd_u2(p + 2 + k * 8), iflags = rd_u2(p + 2 + k * 8 + 6);
+                    char *in = inner > 0 ? nabu_cp_class_name(cp, inner) : NULL;
+                    if (in != NULL && strcmp(in, this_class_name) == 0) class_access = iflags;
+                }
+                p += alen;
             } else {
                 p += alen;
             }
@@ -4600,6 +4730,7 @@ static int nabu_classfile_load_bytes(unsigned char *buf, long sz, const char *pa
     }
 
     hier_register(this_class_name, super_name, iface_names, iface_count);
+    { nabu_hier_t *hh = hier_find(this_class_name); if (hh != NULL) hh->access = class_access; }
 
     /* Register interfaces. */
     if (iface_count > 0 && iface_names != NULL) {

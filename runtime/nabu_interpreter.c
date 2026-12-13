@@ -2559,6 +2559,14 @@ void *nabu_interp_invoke(nabu_interp_method_t *m, void **args, int nargs) {
                     running = 0; break;
                 }
                 void *r = nabu_interp_invoke(target, args, nargs);
+                if (op == 0xb7 && r != NULL && args[0] != NULL && target->is_native && strcmp(target->name, "<init>") == 0
+                        && strcmp(target->class_name, "java/lang/String") == 0) {
+                    /* new String(...): a String is a C string, so the string the native made takes the place of the placeholder object */
+                    for (int k = 0; k < f->stack_top; k++) if (f->stack[k] == args[0]) f->stack[k] = r;
+                    for (int k = 0; k < f->locals_cap; k++) if (f->locals[k] == args[0]) f->locals[k] = r;
+                    nabu_register_string(r);
+                    r = NULL;
+                }
                 free(args);
                 if (interp_pending_exception != NULL) {
                     if (interp_jmp_active) longjmp(interp_jmp_buf, 1);

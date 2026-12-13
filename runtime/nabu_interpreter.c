@@ -1581,6 +1581,22 @@ static int type_switch_index(void *target, int restart, nabu_bootstrap_method_t 
             if (ident_int ? (strcmp(l + 3, "java/lang/Integer") == 0 || strcmp(l + 3, "java/lang/Number") == 0 || strcmp(l + 3, "java/lang/Comparable") == 0 || strcmp(l + 3, "java/lang/Object") == 0)
                           : interp_instanceof(target, l + 3)) return i;
         }
+        else if (strncmp(l, "EN:", 3) == 0) {
+            const char *tab = strchr(l, '\t');
+            if (tab != NULL && !ident_int) {
+                char cls[256]; size_t cl = (size_t)(tab - (l + 3)); if (cl >= sizeof cls) cl = sizeof cls - 1;
+                memcpy(cls, l + 3, cl); cls[cl] = 0;
+                const char *rt = interp_type_name(target);
+                if (rt != NULL && class_is_a(rt, cls, 0)) {
+                    nabu_interp_method_t *nm = nabu_interp_resolve_in_hierarchy(rt, "name", "()Ljava/lang/String;", 0);
+                    if (nm != NULL) {
+                        void *a[1] = { target };
+                        const char *en = (const char *)nabu_interp_invoke(nm, a, 1);
+                        if (en != NULL && strcmp(en, tab + 1) == 0) return i;
+                    }
+                }
+            }
+        }
         else if (strncmp(l, "INT:", 4) == 0) {
             if (ident_int || interp_instanceof(target, "java/lang/Integer")) {
                 char *t = nabu_interp_object_to_string(target); int eq = strcmp(t, l + 4) == 0; free(t);

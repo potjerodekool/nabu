@@ -8,6 +8,9 @@ R="$(cd "$(dirname "$0")" && pwd)"
 O="${TMPDIR:-/tmp}/nabu-interp-jdk-tests"; rm -rf "$O"; mkdir -p "$O/classes" "$O/dev/jdkclasses"
 javac --release 17 -d "$O/classes" "$R"/jtest/*.java || exit 1
 javac --release 21 -d "$O/classes" "$R"/jtest21/*.java || exit 1   # pattern switch needs Java 21
+# a class with dynamic constants (ldc of a CONSTANT_Dynamic), written with the ClassFile API of JDK 24 or later
+jdk_major=$(java -version 2>&1 | sed -n '1s/[^0-9]*\([0-9]*\).*/\1/p')
+if [ "${jdk_major:-0}" -ge 24 ]; then java "$R/jtest-gen/GenCondy.java" "$O/classes" || exit 1; fi
 cp -r "$R"/jtest/META-INF "$O/classes/"   # service files, found through NABU_CLASSPATH
 # a jar with a class and a service provider that exist nowhere else: read from the zip by the runtime
 mkdir -p "$O/jarclasses"
@@ -74,6 +77,11 @@ if [ "$java_out" == "$th_out" ]; then echo "PASS ThreadsTest"; else echo "FAIL T
 java_out=$(cd "$O" && java -cp classes StringsTest 2>&1)
 sg_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/StringsTest.class" StringsTest 2>&1)
 if [ "$java_out" == "$sg_out" ]; then echo "PASS StringsTest"; else echo "FAIL StringsTest"; diff <(echo "$java_out") <(echo "$sg_out"); fail=1; fi
+if [ -f "$O/classes/CondyTest.class" ]; then
+java_out=$(cd "$O" && java -cp classes CondyTest 2>&1)
+cd_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/CondyTest.class" CondyTest 2>&1)
+if [ "$java_out" == "$cd_out" ]; then echo "PASS CondyTest"; else echo "FAIL CondyTest"; diff <(echo "$java_out") <(echo "$cd_out"); fail=1; fi
+fi
 java_out=$(cd "$O" && java -cp classes ReflectByNameTest 2>&1)
 rn_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/ReflectByNameTest.class" ReflectByNameTest 2>&1)
 if [ "$java_out" == "$rn_out" ]; then echo "PASS ReflectByNameTest"; else echo "FAIL ReflectByNameTest"; diff <(echo "$java_out") <(echo "$rn_out"); fail=1; fi

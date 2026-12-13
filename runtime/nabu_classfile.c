@@ -4450,8 +4450,22 @@ static int nabu_classfile_load_bytes(unsigned char *buf, long sz, const char *pa
         int saved_et_count = 0;
         const unsigned char *saved_exc_ptr = NULL;
         for (int a = 0; a < attr_count; a++) {
-            p += 2; /* attr_name_index */
+            int fattr = rd_u2(p); p += 2;   /* attr_name_index */
             unsigned int alen = rd_u4(p); p += 4;
+            char *fattr_name = nabu_cp_utf8(cp, fattr);
+            if ((faccess & 0x0008) && fattr_name != NULL && strcmp(fattr_name, "ConstantValue") == 0 && alen == 2 && fname != NULL) {
+                /* a static final constant that the compiler did not inline: its value is there from the start */
+                int ci = rd_u2(p);
+                if (ci > 0 && ci < cp->count) {
+                    nabu_cp_entry *ce = &cp->entries[ci];
+                    void *cval = NULL; int have = 1;
+                    if (ce->tag == 3 || ce->tag == 4) cval = (void *)(intptr_t)ce->int_val;
+                    else if (ce->tag == 5 || ce->tag == 6) cval = (void *)(intptr_t)ce->long_val;
+                    else if (ce->tag == 8) { char *sv = nabu_cp_utf8(cp, ce->str_index); cval = sv ? strdup(sv) : NULL; }
+                    else have = 0;
+                    if (have) nabu_interp_set_static(this_class_name, fname, cval);
+                }
+            }
             p += alen;
         }
     }

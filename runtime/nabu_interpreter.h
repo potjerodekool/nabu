@@ -126,6 +126,7 @@ int nabu_classfile_load_class(const char *internal_name);
 void nabu_register_interfaces(const char *class_name, char **ifaces, int count);
 const char *nabu_class_super_name(const char *class_name);
 const char *nabu_interp_uncaught_exception(void);
+void nabu_interp_set_static(const char *cls, const char *name, void *value);
 /* Threads of the interpreter: natives of java.lang.Thread (nabu_interpreter.c). */
 void nabu_interp_thread_start(nabu_interp_frame_t *frame, void **args, int nargs);
 void nabu_interp_thread_join(nabu_interp_frame_t *frame, void **args, int nargs);

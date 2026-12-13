@@ -466,6 +466,12 @@ static nabu_static_t *static_slot(const char *cls, const char *name, int create)
     return sl;
 }
 
+/* The value of a static final field from its ConstantValue attribute (read when the class is loaded). */
+void nabu_interp_set_static(const char *cls, const char *name, void *value) {
+    nabu_static_t *sl = static_slot(cls, name, 1);
+    if (sl != NULL) sl->value = value;
+}
+
 /* The JDK classes come with natives and are not initialized here; classes of the program are (JLS 12.4, simplified:
  * on the first call of one of their methods or access of a static field, without superclass or cycle handling). */
 static int is_jdk_class(const char *cls) {
@@ -1564,6 +1570,61 @@ static nabu_interp_method_t *native_method_for(const char *cls, const char *name
     return m;
 }
 
+/* A dynamic constant (ldc of a CONSTANT_Dynamic): the bootstraps of java.lang.invoke.ConstantBootstraps that a class file can name.
+ * Computed once. The value is in the form of the slot (a long or double fills the 64 bits). */
+static void *condy_value(nabu_cp *cp, int idx) {
+    typedef struct { nabu_cp *cp; int idx; void *val; } condy_cache_t;
+    static condy_cache_t cache[256]; static int cached = 0;
+    for (int i = 0; i < cached; i++) if (cache[i].cp == cp && cache[i].idx == idx) return cache[i].val;
+    nabu_cp_entry *e = &cp->entries[idx];
+    nabu_bootstrap_methods_t *bsm = cp->bootstrap_methods;
+    nabu_bootstrap_method_t *bm = (bsm != NULL && e->ref_class >= 0 && e->ref_class < bsm->count) ? &bsm->methods[e->ref_class] : NULL;
+    char *name = e->ref_nat > 0 ? nabu_cp_utf8(cp, cp->entries[e->ref_nat].nat_name) : NULL;
+    char *desc = e->ref_nat > 0 ? nabu_cp_utf8(cp, cp->entries[e->ref_nat].nat_desc) : NULL;
+    const char *bn = bm != NULL && bm->bootstrap_name != NULL ? bm->bootstrap_name : "";
+    void *val = NULL;
+    char type_cls[256]; type_cls[0] = 0;   /* the class of a field or enum type: "Lpkg/Name;" gives "pkg/Name" */
+    if (desc != NULL && desc[0] == 'L') { snprintf(type_cls, sizeof type_cls, "%s", desc + 1); char *semi = strchr(type_cls, ';'); if (semi) *semi = 0; }
+    if (strcmp(bn, "java/lang/invoke/ConstantBootstraps.nullConstant") == 0) {
+        val = NULL;
+    } else if (strcmp(bn, "java/lang/invoke/ConstantBootstraps.primitiveClass") == 0 && name != NULL) {
+        const char *pn = name[0] == 'I' ? "int" : name[0] == 'J' ? "long" : name[0] == 'Z' ? "boolean" : name[0] == 'B' ? "byte" : name[0] == 'S' ? "short"
+                       : name[0] == 'C' ? "char" : name[0] == 'F' ? "float" : name[0] == 'D' ? "double" : "void";
+        val = nabu_class_object_for_name(pn);
+    } else if ((strcmp(bn, "java/lang/invoke/ConstantBootstraps.getStaticFinal") == 0 || strcmp(bn, "java/lang/invoke/ConstantBootstraps.enumConstant") == 0) && name != NULL) {
+        /* the declaring class is the first static argument; without one the class of the constant's own type */
+        const char *owner = (bm->num_static_args > 0 && bm->static_args[0] != NULL && strncmp(bm->static_args[0], "CL:", 3) == 0) ? bm->static_args[0] + 3 : type_cls;
+        if (owner[0]) { ensure_clinit(owner); nabu_static_t *sl = static_slot(owner, name, 0); val = sl != NULL ? sl->value : NULL; }
+    } else if (strcmp(bn, "java/lang/invoke/ConstantBootstraps.invoke") == 0 && bm->num_static_args > 0 && bm->static_args[0] != NULL
+               && strncmp(bm->static_args[0], "MH:", 3) == 0) {
+        /* a static method with constant arguments: "MH:cls/nameDESC", then ints, strings and classes */
+        char mh[1024]; snprintf(mh, sizeof mh, "%s", bm->static_args[0] + 3);
+        char *paren = strchr(mh, '(');
+        char *slash = NULL; if (paren) for (char *q = mh; q < paren; q++) if (*q == '/') slash = q;
+        if (paren != NULL && slash != NULL) {
+            char cls[256], mname[128];
+            snprintf(cls, sizeof cls, "%.*s", (int)(slash - mh), mh);
+            snprintf(mname, sizeof mname, "%.*s", (int)(paren - slash - 1), slash + 1);
+            void *a[16]; int na = 0;
+            for (int k = 1; k < bm->num_static_args && na < 16; k++) {
+                const char *sa = bm->static_args[k];
+                if (sa == NULL) a[na++] = NULL;
+                else if (strncmp(sa, "INT:", 4) == 0) a[na++] = (void *)(intptr_t)atoi(sa + 4);
+                else if (strncmp(sa, "CL:", 3) == 0) a[na++] = nabu_class_object_for_name(sa + 3);
+                else a[na++] = strdup(sa);
+            }
+            nabu_classfile_load_class(cls);
+            nabu_interp_method_t *target = nabu_interp_resolve_in_hierarchy(cls, mname, paren, 0);   /* a native comes before the JDK's bytecode */
+            if (target != NULL) val = nabu_interp_invoke(target, a, na);
+            else fprintf(stderr, "interp: dynamic constant: method not found %s.%s%s\n", cls, mname, paren);
+        }
+    } else {
+        fprintf(stderr, "interp: unsupported dynamic constant %s %s%s\n", bn, name ? name : "?", desc ? desc : "");
+    }
+    if (cached < 256) { cache[cached].cp = cp; cache[cached].idx = idx; cache[cached].val = val; cached++; }
+    return val;
+}
+
 /* The ObjectMethods bootstrap of a record: toString ("Point[x=1, y=2]"), hashCode (31 * h + the hash of each component) and
  * equals (the same class and equal components). The getters are the static arguments from the third on ("FH:class\tname\tdesc"). */
 static int record_field_eq(char kind, void *a, void *b) {
@@ -1837,6 +1898,7 @@ void *nabu_interp_invoke(nabu_interp_method_t *m, void **args, int nargs) {
                     else if (e->tag == 6) val = (void *)(intptr_t)e->long_val; /* double bits */
                     else if (e->tag == 7) { char *cn = nabu_cp_class_name(m->const_pool, idx); val = cn ? nabu_class_object_for_name(cn) : NULL; } /* handle (char*) */
                     else if (e->tag == 8) { char *s = nabu_cp_utf8(m->const_pool, e->str_index); val = s ? strdup(s) : NULL; }
+                    else if (e->tag == 17) val = condy_value(m->const_pool, idx);
                 }
                 push(f, val);
                 break;
@@ -1852,6 +1914,7 @@ void *nabu_interp_invoke(nabu_interp_method_t *m, void **args, int nargs) {
                     else if (e->tag == 6) val = (void *)(intptr_t)e->long_val;
                     else if (e->tag == 7) { char *cn = nabu_cp_class_name(m->const_pool, idx); val = cn ? nabu_class_object_for_name(cn) : NULL; }
                     else if (e->tag == 8) { char *s = nabu_cp_utf8(m->const_pool, e->str_index); val = s ? strdup(s) : NULL; }
+                    else if (e->tag == 17) val = condy_value(m->const_pool, idx);
                 }
                 push(f, val);
                 break;
@@ -1863,6 +1926,7 @@ void *nabu_interp_invoke(nabu_interp_method_t *m, void **args, int nargs) {
                     nabu_cp_entry *e = &m->const_pool->entries[idx];
                     if (e->tag == 5) val = (void *)(intptr_t)e->long_val;
                     else if (e->tag == 6) val = (void *)(intptr_t)e->long_val;
+                    else if (e->tag == 17) val = condy_value(m->const_pool, idx);
                 }
                 push(f, val);
                 break;

@@ -126,6 +126,16 @@ int nabu_classfile_load_class(const char *internal_name);
 void nabu_register_interfaces(const char *class_name, char **ifaces, int count);
 const char *nabu_class_super_name(const char *class_name);
 const char *nabu_interp_uncaught_exception(void);
+/* Threads of the interpreter: natives of java.lang.Thread (nabu_interpreter.c). */
+void nabu_interp_thread_start(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_thread_join(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_thread_sleep(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_thread_isAlive(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_thread_currentThread(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_thread_next_id(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_thread_gen_name(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_object_wait(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_object_notify(nabu_interp_frame_t *frame, void **args, int nargs);
 char *nabu_interp_double_to_string(double v);
 char *nabu_interp_float_to_string(float v);
 char *nabu_interp_object_to_string(void *obj);

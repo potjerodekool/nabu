@@ -28,7 +28,7 @@ The runtime of the [LLVM backend]({{ site.baseurl }}/backends/llvm/) has an opti
 - **Dispatch.** `invokevirtual` and `invokeinterface` look at the class of the receiver and walk up through the superclasses and the interfaces (default methods come last). A native of the interpreter wins over JDK bytecode of the same method. A native that is registered on an interface (`Iterator`, `Comparable`, `CharSequence`) hands the call to the implementation of the receiver when that is an object of the interpreter.
 - **Exceptions.** `try`/`catch`/`finally` work, and a `catch` type matches through the class hierarchy. Code of the program throws `NullPointerException` for a null array, field access or receiver, `ArrayIndexOutOfBoundsException` for a bad index and `ArithmeticException` for a division by zero. The JDK classes are lenient: a null array reads as 0 and a store is dropped, because they run without all of their static initialization.
 - **`invokedynamic`:** string concatenation, lambdas (`LambdaMetafactory`, including method and constructor references) and the `toString`, `hashCode` and `equals` of records (`ObjectMethods`) are supported. Pattern `switch` (`SwitchBootstraps.typeSwitch`: type patterns, guards, `null`, string, integer and enum constant labels, record patterns) works too. `ConstantBootstraps` other than the enum constants of a pattern switch are not supported.
-- **`monitorenter` and `monitorexit`** do nothing: the interpreter runs one thread at a time.
+- **`monitorenter` and `monitorexit`** do nothing. Threads (`Thread.start`, `join`, `sleep`, `isAlive`, `Object.wait` and `notify`) are real threads that run one at a time under the lock of the runtime, which is handed over only where a thread blocks (sleep, join, wait, the end of a thread). So `synchronized` around code that does not block is exclusive, and around code that sleeps, joins or waits it is not.
 - **Instructions not supported:** `jsr` and `ret`.
 
 ## The JDK in the interpreter
@@ -42,7 +42,7 @@ There are two sources:
 
 What runs, checked against the output of a real JVM by the tests: `ArrayList`, `LinkedList`, `HashMap` and `HashSet` also with your own classes as keys (with `equals` and `hashCode`), `TreeMap`, `LinkedHashMap`, `EnumMap`, `EnumSet`, `Collections.sort`, `Arrays`, streams and collectors (`map`, `filter`, `collect`, `joining`, `partitioningBy`, `toList`, `reduce`), `Optional`, `String.join`, `String.split`, `String.replaceAll`, `Pattern` and `Matcher` (groups, named groups, flags, `find`, `matches`; the JDK's own bytecode runs them), `BigInteger`, `LocalDate`, `Random`, `Class.forName`, `Proxy`, `ServiceLoader` (also from `META-INF/services` in a jar) and enums with constant bodies.
 
-What does not: the parts of the JDK that work on the byte arrays of the real `String` (`StringConcatHelper`, `Unsafe.allocateUninitializedArray`), threads in the interpreter, and the many JDK classes nobody has tried. The message `interp: unknown method <class>.<method><descriptor>` names what is missing.
+What does not: the parts of the JDK that work on the byte arrays of the real `String` (`StringConcatHelper`, `Unsafe.allocateUninitializedArray`), `Thread.currentThread()` on the main thread (it is null), thread pools (`ExecutorService`) and interrupts, and the many JDK classes nobody has tried. The message `interp: unknown method <class>.<method><descriptor>` names what is missing.
 
 ## The JIT
 
@@ -100,4 +100,4 @@ bash run-interp-tests.sh
 - A `String` is a C string, so the JDK code that works on the byte array of a `String` does not run. The cases that mattered have natives.
 - The JIT does not compile JDK classes, a `switch` with other values on the stack, `multianewarray`, and `jsr`/`ret`.
 - Objects and strings cannot cross the border between compiled code and the interpreter in a native executable.
-- The interpreter is not thread safe: it runs one thread at a time, and `synchronized` excludes nothing.
+- Threads run one at a time (see above): no parallelism, `synchronized` excludes nothing across a blocking call, and `Thread.interrupt`, `ExecutorService`, `LockSupport` and `Thread.currentThread()` on the main thread do not work.

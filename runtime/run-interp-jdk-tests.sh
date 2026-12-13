@@ -68,6 +68,9 @@ if [ "$java_out" == "$ps_out" ]; then echo "PASS PatternSwitchTest"; else echo "
 java_out=$(cd "$O" && java -cp classes EnumSwitchTest 2>&1)
 es_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/EnumSwitchTest.class" EnumSwitchTest 2>&1)
 if [ "$java_out" == "$es_out" ]; then echo "PASS EnumSwitchTest"; else echo "FAIL EnumSwitchTest"; diff <(echo "$java_out") <(echo "$es_out"); fail=1; fi
+java_out=$(cd "$O" && java -cp classes ThreadsTest 2>&1)
+th_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/ThreadsTest.class" ThreadsTest 2>&1)
+if [ "$java_out" == "$th_out" ]; then echo "PASS ThreadsTest"; else echo "FAIL ThreadsTest"; diff <(echo "$java_out") <(echo "$th_out"); fail=1; fi
 # the method JIT (runtime/jit, needs cargo): the same output with and without it, and with it for the compiled calls
 if command -v cargo >/dev/null 2>&1; then
   (cd "$R/jit" && cargo build --release -q) || exit 1

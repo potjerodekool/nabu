@@ -34,7 +34,7 @@ These are experimental, see [Open world]({{ site.baseurl }}/backends/llvm/open-w
 - **The bridge is narrow.** A compiled program can only call a static `int method(int, int)` of a class that is loaded at run time; strings, arrays and objects cannot cross it.
 - **The JDK in the interpreter is partial.** It runs through natives and, where a directory with the JDK classes is given, through JDK bytecode; collections, streams, `BigInteger`, `LocalDate`, `Random` and regular expressions (`Pattern`, `Matcher`) work, the parts of the JDK that work on the byte array of a `String` do not.
 - **The JIT** exists on Linux and macOS only (not Windows), needs the library `libnabu_jit` (built with `cargo`), compiles methods of the program but no JDK classes, and does not compile `jsr`/`ret` or `multianewarray`.
-- **One thread.** The interpreter runs one thread at a time.
+- **One thread at a time.** The interpreter runs threads under one lock that is handed over only at a blocking call (`sleep`, `join`, `wait`); thread pools and interrupts do not work there.
 
 ### Run time
 

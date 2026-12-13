@@ -1897,12 +1897,6 @@ static void native_string_isEmpty(nabu_interp_frame_t *frame, void **args, int n
     frame->has_result = 1;
 }
 
-static void native_thread_currentThread(nabu_interp_frame_t *frame, void **args, int nargs) {
-    (void)args; (void)nargs;
-    frame->result = NULL; /* null = bootstrap context */
-    frame->has_result = 1;
-}
-
 static void native_bootloader_loadClassOrNull(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     const char *name = (args != NULL) ? (const char *)args[0] : NULL;
@@ -3781,7 +3775,20 @@ static void register_builtins(void) {
     register_native("java/lang/reflect/Constructor", "newInstance", "([Ljava/lang/Object;)Ljava/lang/Object;", native_constructor_newInstance);
     register_native("java/lang/reflect/Method", "invoke", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", native_method_invoke);
     register_native("jdk/internal/reflect/Reflection", "getCallerClass", "()Ljava/lang/Class;", native_reflection_getCallerClass);
-    register_native("java/lang/Thread", "currentThread", "()Ljava/lang/Thread;", native_thread_currentThread);
+    register_native("java/lang/Thread", "currentThread", "()Ljava/lang/Thread;", nabu_interp_thread_currentThread);
+    register_native("java/lang/Thread", "start", "()V", nabu_interp_thread_start);
+    register_native("java/lang/Thread", "join", "()V", nabu_interp_thread_join);
+    register_native("java/lang/Thread", "join", "(J)V", nabu_interp_thread_join);
+    register_native("java/lang/Thread", "sleep", "(J)V", nabu_interp_thread_sleep);
+    register_native("java/lang/Thread", "isAlive", "()Z", nabu_interp_thread_isAlive);
+    register_native("java/lang/Thread", "getThreadGroup", "()Ljava/lang/ThreadGroup;", native_null_return);
+    register_native("java/lang/Thread$ThreadIdentifiers", "next", "()J", nabu_interp_thread_next_id);
+    register_native("java/lang/Thread", "genThreadName", "()Ljava/lang/String;", nabu_interp_thread_gen_name);
+    register_native("jdk/internal/misc/VM", "isBooted", "()Z", native_one);
+    register_native("java/lang/Object", "wait", "()V", nabu_interp_object_wait);
+    register_native("java/lang/Object", "wait", "(J)V", nabu_interp_object_wait);
+    register_native("java/lang/Object", "notify", "()V", nabu_interp_object_notify);
+    register_native("java/lang/Object", "notifyAll", "()V", nabu_interp_object_notify);
     register_native("java/lang/Thread", "getContextClassLoader", "()Ljava/lang/ClassLoader;", native_null_return);
     register_native("java/lang/ClassLoader", "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", native_classloader_loadClass);
     register_native("java/lang/ClassLoader", "findLoadedClass", "(Ljava/lang/String;)Ljava/lang/Class;", native_classloader_findLoadedClass);

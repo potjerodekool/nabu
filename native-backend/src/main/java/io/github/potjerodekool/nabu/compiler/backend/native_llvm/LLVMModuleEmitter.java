@@ -113,6 +113,11 @@ public void setReflectionRegistry(
         return chunker;
     }
 
+    /** Needed before emitting: how the list of String literals is named in the object files of the target. */
+    void setTargetTriple(final String triple) {
+        constants.setTargetTriple(triple);
+    }
+
     /** Names the String literals after their text (parallel emission), see ConstantResolver.setContentNames. */
     void useContentNames() {
         constants.setContentNames(true);

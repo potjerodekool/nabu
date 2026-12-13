@@ -43,6 +43,10 @@ public class NativeLLVMBackend implements Backend {
             new io.github.potjerodekool.nabu.backend.nativeimage.ReflectionRegistry();
 
     static {
+        // The runtime sources are resources of this jar; when it is loaded as a plugin (the Maven plugin does)
+        // the optimizer cannot see them through its own class loader.
+        io.github.potjerodekool.nabu.backend.ir.optimize.RuntimeSymbols.registerLoader(
+                NativeLLVMBackend.class.getClassLoader());
         LLVMInitializeAllTargetInfos();
         LLVMInitializeAllTargets();
         LLVMInitializeAllTargetMCs();
@@ -427,6 +431,7 @@ public class NativeLLVMBackend implements Backend {
             final int moduleCount = modules.size();
             LLVMModuleEmitter emitter = new LLVMModuleEmitter(ctx, llvmMod, builder, opts);
             emitter.setReflectionRegistry(reflectionRegistry);
+            emitter.setTargetTriple(triple);
             // Without optimization the code of a large program is generated while the bodies are emitted, in chunks:
             // the bodies of the whole program are never in memory at once. -Dnabu.llvm.chunkInstructions=<n> sets the
             // size of a chunk in IR instructions (0 = off).

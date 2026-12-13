@@ -44,7 +44,7 @@ public class SimpleLanguageParser implements LanguageParser {
 
 ## Demo application
 
-A demo application is available at the [Nabu petstore](https://github.com/potjerodekool/nabu-petstore) repository, showing the compiler in action.
+Two demo applications are available on GitHub, showing the compiler in action: the Spring Boot [petstore](https://github.com/potjerodekool/petstore-demo), written in Nabu, and the picocli command-line app [cli-demo](https://github.com/potjerodekool/cli-demo).
 
 ## Getting started
 

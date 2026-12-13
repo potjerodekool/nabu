@@ -1039,6 +1039,13 @@ static void native_object_toString(nabu_interp_frame_t *frame, void **args, int 
     frame->has_result = 1;
 }
 
+/* Objects.toString(o): the toString() of the object's own class (Object.toString must not do this: super.toString() would loop). */
+static void native_objects_toString(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs;
+    frame->result = (void *)nabu_interp_object_to_string(args != NULL ? args[0] : NULL);
+    frame->has_result = 1;
+}
+
 static void native_string_valueOf_obj(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     frame->result = (void *)nabu_interp_object_to_string(args != NULL ? args[0] : NULL);
@@ -4316,7 +4323,7 @@ static void register_builtins(void) {
     register_native("java/lang/Boolean", "parseBoolean", "(Ljava/lang/String;)Z", native_boolean_parseBoolean);
     register_native("java/util/Objects", "equals", "(Ljava/lang/Object;Ljava/lang/Object;)Z", native_object_equals);
     register_native("java/util/Objects", "hashCode", "(Ljava/lang/Object;)I", native_object_hashCode);
-    register_native("java/util/Objects", "toString", "(Ljava/lang/Object;)Ljava/lang/String;", native_object_toString);
+    register_native("java/util/Objects", "toString", "(Ljava/lang/Object;)Ljava/lang/String;", native_objects_toString);
     register_native("java/lang/String", "join", "(Ljava/lang/CharSequence;[Ljava/lang/CharSequence;)Ljava/lang/String;", native_string_join);
     /* Arrays */
     register_native("java/util/Arrays", "toString", "([I)Ljava/lang/String;", native_arrays_toString_int);

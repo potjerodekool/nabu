@@ -1,6 +1,6 @@
 # Plan: GraalVM Next-achtige runtime voor Nabu
 
-Status: beslissingsdocument + implementatieplan (2026-11-12). Opvolger van
+Status: beslissingsdocument + implementatieplan (2026-11-12), status bijgewerkt op 2026-12-13 (zie 1c). Opvolger van
 `GRAALVM_NEXT_PLAN.md`. Gebaseerd op de antwoorden in de discussie.
 
 ## 1. Beslissingen (samenvatting)
@@ -120,6 +120,31 @@ JIT-claims terugbrengen of opnieuw implementeren.
 
 Resterende hardcoded paden `/tmp/opencode/...` in `nabu_classfile.c`,
 `nabu_interpreter.c` en `nabu_runtime.c` moeten via `NABU_CLASSPATH` lopen.
+
+## 1c. Stand per 2026-12-13
+
+Bijgewerkt op basis van de commits, de tests in `runtime/` en de site-pagina's
+(`site/backends/llvm/open-world.md` en `interpreter.md`); de tests zijn voor deze update niet opnieuw gedraaid. De laatste
+commit aan interpreter en JIT (`runtime/nabu_interpreter.c`, `runtime/jit`) is van 2026-11-16: sindsdien is er aan dit plan niet
+gewerkt. De rest van het project is verder gegaan met de closed-world route (zie Fase 5).
+
+| Fase | Stand |
+|---|---|
+| 0 ABI | Klaar. |
+| 1, 2 interpreter, objecten, arrays, exceptions | Klaar; `runtime/run-interp-tests.sh` (8 tests). |
+| 3 invokedynamic, reflectie, natives | Grotendeels klaar: lambda's en string-concat via `invokedynamic`, reflectie, `Proxy`, `ClassLoader`, `ServiceLoader`; `runtime/run-interp-jdk-tests.sh` vergelijkt ongeveer 23 gevallen met echte `java` (collecties, streams, `BigInteger`, `LocalDate`, `Random`). Open: andere `invokedynamic`-bootstraps, `String` is een gewone `char*`, reguliere expressies, `META-INF/services` in jars (geen zip-lezer). |
+| 4 JIT | Anders uitgevoerd dan gepland: geen daemon of LLVM, maar een method-JIT met Cranelift (`runtime/jit`, door `cargo` gebouwd en met `dlopen` geladen; `NABU_JIT_LIB`, `NABU_JIT=0`, `NABU_JIT_TRACE=1`, `NABU_JIT_THRESHOLD`). Compileert methoden van het programma (geen JDK-klassen), ook met try/catch/finally; 10 tot 130 keer sneller op lussen. Alleen op Linux en macOS, niet op Windows. De claim in 1b dat de library ontbreekt is achterhaald. |
+| 5 Spring Boot native | Bereikt via de closed-world route, niet via de interpreter: Spring AOT, daarna `nabu-native-image`. De petstore-demo (eigen repository `potjerodekool/petstore-demo`) draait als native executable met alle endpoints, `/v3/api-docs` en de Swagger UI. Start in ongeveer 1 tot 2 s (het doel van < 100 ms is niet gehaald); de doorvoer is met PGO in dezelfde orde van grootte als GraalVM CE (zie `docs/perf-study`). |
+| 6 acceptatie | Plugin-systeem: bewezen op Windows (`OpenWorldInterpreterE2eIT`). Spring Boot in de interpreter, en de vergelijking met de JVM als oracle voor meer dan de ~23 gevallen (jtreg-subset): niet gedaan. |
+
+**Beperkingen van de open-world koppeling (ongewijzigd sinds 1b):** de brug laat alleen een statische `int methode(int, int)` toe;
+strings, arrays en objecten kunnen er niet over. De interpreter heeft een eigen objectmodel (optie 2, de interpreter op het echte
+objectmodel, is niet gedaan) en draait één thread tegelijk. De JDK is er deels gedekt (natives plus JDK-bytecode uit een map met
+JDK-klassen).
+
+**Open keuzes (niet besloten):** de brug uitbreiden naar objecten en strings (optie 2); de interpreter op het objectmodel van de
+gecompileerde runtime zetten; of de interpreter beperkt houden tot plugins met een smalle interface en dynamische Spring Boot
+laten vallen, omdat de closed-world route de petstore al levert.
 
 ## 2. Scope & waarschuwingen (scope-creep)
 
@@ -362,7 +387,7 @@ Taken:
 Acceptatie: een kleine Spring Boot app (hello-world controller) draait
 interpreted (traag maar correct).
 
-### Fase 4 — JIT-hook + daemon-compilatie (6-10 weken) (NIET geverifieerd, zie 1b; claims hieronder onbewezen)
+### Fase 4 — JIT-hook + daemon-compilatie (6-10 weken) (anders uitgevoerd: Cranelift-JIT in `runtime/jit`, zie 1c; de tekst hieronder is het oorspronkelijke plan)
 
 Doel: tiered hybrid (J3).
 
@@ -417,7 +442,7 @@ Taken:
 
 Acceptatie: hot method draait na compilatie als native (meetbaar sneller).
 
-### Fase 5 — AOT-native webapp (Spring Boot native) (parallel met Fase 2-4)
+### Fase 5 — AOT-native webapp (Spring Boot native) (parallel met Fase 2-4) (bereikt, zie 1c; start < 100 ms is niet gehaald)
 
 Doel: `nabu-native-image`-achtige AOT-compile van een webapp naar native binary.
 

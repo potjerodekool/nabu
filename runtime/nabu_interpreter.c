@@ -493,7 +493,7 @@ static int inited_count = 0, inited_cap = 0;
  * default the packages that were found to work. The rest of the JDK runs without <clinit>: its statics read as null. */
 static int jdk_clinit_allowed(const char *cls) {
     const char *list = getenv("NABU_JDK_CLINIT");
-    if (list == NULL) list = "java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/";   /* the default; NABU_JDK_CLINIT= switches it off */
+    if (list == NULL) list = "java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/:-java/lang/invoke/:-java/util/concurrent/ForkJoinPool";   /* the default; NABU_JDK_CLINIT= switches it off */
     int allowed = 0;
     while (*list) {
         const char *end = strchr(list, ':');
@@ -1302,6 +1302,8 @@ static int wide_effect(nabu_interp_method_t *m, int pc, unsigned char *st, int *
         case 0x2e: case 0x30: case 0x32: case 0x33: case 0x34: case 0x35: POP(2); PUSH1(); break;
         case 0x2f: case 0x31: POP(2); PUSH2(); break;
         case 0x36: case 0x37: case 0x38: case 0x39: case 0x3a: len = 2; POP(1); break;
+        case 0x3b: case 0x3c: case 0x3d: case 0x3e: case 0x3f: case 0x40: case 0x41: case 0x42: case 0x43: case 0x44: case 0x45: case 0x46:
+        case 0x47: case 0x48: case 0x49: case 0x4a: case 0x4b: case 0x4c: case 0x4d: case 0x4e: POP(1); break;   /* istore_0 .. astore_3 */
         case 0x4f: case 0x50: case 0x51: case 0x52: case 0x53: case 0x54: case 0x55: case 0x56: POP(3); break;
         case 0x57: POP(1); break;
         case 0x58: case 0x5a: case 0x5b: case 0x5c: case 0x5d: case 0x5e: {
@@ -1488,6 +1490,88 @@ static int invoke_returns_void(nabu_interp_method_t *m, int idx) {
     const char *d = nabu_cp_utf8(m->const_pool, m->const_pool->entries[e->ref_nat].nat_desc);
     return d != NULL && is_void_return(d);
 }
+/* ---- VarHandle ----
+ * A VarHandle is an object of java/lang/invoke/VarHandle with an entry in a table: an instance field (a slot of the object), a
+ * static field (its static slot) or the elements of an array. A call on it (invokevirtual of a signature-polymorphic method) is
+ * done here, on the stack of the frame. The threads run one at a time, so a compare-and-set needs no atomic instruction. */
+const char *interp_lookup_caller = NULL;   /* set where MethodHandles.lookup() is called: the class that asked */
+typedef struct { void *obj; int kind; int fi; nabu_static_t *slot; } vh_t;   /* kind: 0 instance field, 1 static field, 2 array */
+static vh_t *vhandles = NULL; static int vh_count = 0, vh_cap = 0;
+
+void *nabu_interp_varhandle_new(int kind, const char *cls, const char *name) {
+    char cn[256]; snprintf(cn, sizeof cn, "%s", cls != NULL ? cls : "");
+    for (char *q = cn; *q; q++) if (*q == '.') *q = '/';
+    vh_t v; memset(&v, 0, sizeof v);
+    v.kind = kind; v.fi = -1;
+    if (kind == 0) { v.fi = nabu_interp_field_index(cn, name); if (v.fi < 0) return NULL; }
+    else if (kind == 1) { ensure_clinit(cn); v.slot = static_slot(cn, name, 1); if (v.slot == NULL) return NULL; }
+    v.obj = interp_new_object("java/lang/invoke/VarHandle");
+    if (v.obj == NULL) return NULL;
+    if (vh_count >= vh_cap) { vh_cap = vh_cap ? vh_cap * 2 : 32; vhandles = (vh_t *)realloc(vhandles, sizeof(vh_t) * (size_t)vh_cap); }
+    vhandles[vh_count++] = v;
+    return v.obj;
+}
+
+static vh_t *vh_find(void *obj) {
+    for (int i = 0; i < vh_count; i++) if (vhandles[i].obj == obj) return &vhandles[i];
+    return NULL;
+}
+
+/* A call of a VarHandle method; the arguments are on the stack of `f`. `nparams` and `returns_void` come from the call site's descriptor. */
+static void varhandle_call(nabu_interp_frame_t *f, const char *name, int nparams, int returns_void) {
+    void *a[8]; int n = nparams < 8 ? nparams : 8;
+    for (int i = nparams - 1; i >= 0; i--) { void *v = pop(f); if (i < 8) a[i] = v; }
+    void *self = pop(f);
+    vh_t *h = vh_find(self);
+    void *result = NULL; int pushes = !returns_void;
+    if (h == NULL) { fprintf(stderr, "interp: VarHandle.%s on an unknown handle\n", name); if (pushes) push(f, NULL); return; }
+    void **slot = NULL; int esize = 8; char *elem = NULL;
+    int coord = 0;   /* the number of coordinate arguments */
+    if (h->kind == 0) { if (n < 1 || a[0] == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); if (pushes) push(f, NULL); return; } slot = &((void **)((char *)a[0] + sizeof(nabu_object)))[h->fi]; coord = 1; }
+    else if (h->kind == 1) { slot = &h->slot->value; coord = 0; }
+    else {
+        void *arr = n > 0 ? a[0] : NULL; int idx = n > 1 ? (int)(intptr_t)a[1] : 0;
+        if (arr == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); if (pushes) push(f, NULL); return; }
+        if (idx < 0 || idx >= *(int *)arr) { nabu_interp_throw("java/lang/ArrayIndexOutOfBoundsException", "java/lang/RuntimeException"); if (pushes) push(f, NULL); return; }
+        esize = *(int *)((char *)arr + 4);
+        elem = (char *)arr + 8 + (size_t)idx * (size_t)esize; coord = 2;
+    }
+    #define VH_LOAD() (elem == NULL ? *slot : esize == 4 ? (void *)(intptr_t)*(int *)elem : esize == 2 ? (void *)(intptr_t)*(short *)elem : esize == 1 ? (void *)(intptr_t)*(signed char *)elem : *(void **)elem)
+    #define VH_STORE(v) do { void *_v = (v); if (elem == NULL) *slot = _v; else if (esize == 4) *(int *)elem = (int)(intptr_t)_v; else if (esize == 2) *(short *)elem = (short)(intptr_t)_v; else if (esize == 1) *(char *)elem = (char)(intptr_t)_v; else *(void **)elem = _v; } while (0)
+    void *x = coord < n ? a[coord] : NULL, *y = coord + 1 < n ? a[coord + 1] : NULL;
+    int wide = (elem == NULL) || esize == 8;
+    if (strncmp(name, "get", 3) == 0 && (name[3] == 0 || strcmp(name, "getVolatile") == 0 || strcmp(name, "getOpaque") == 0 || strcmp(name, "getAcquire") == 0)) {
+        result = VH_LOAD();
+    } else if (strncmp(name, "set", 3) == 0) {
+        VH_STORE(x);
+    } else if (strncmp(name, "compareAndSet", 13) == 0 || strncmp(name, "weakCompareAndSet", 17) == 0) {
+        void *cur = VH_LOAD();
+        int same = (cur == x) || (!wide && (int)(intptr_t)cur == (int)(intptr_t)x);
+        if (same) VH_STORE(y);
+        result = (void *)(intptr_t)same;
+    } else if (strncmp(name, "compareAndExchange", 18) == 0) {
+        void *cur = VH_LOAD();
+        int same = (cur == x) || (!wide && (int)(intptr_t)cur == (int)(intptr_t)x);
+        if (same) VH_STORE(y);
+        result = cur;
+    } else if (strncmp(name, "getAndSet", 9) == 0) {
+        result = VH_LOAD(); VH_STORE(x);
+    } else if (strncmp(name, "getAndAdd", 9) == 0) {
+        void *cur = VH_LOAD();
+        void *sum = wide ? (void *)((intptr_t)cur + (intptr_t)x) : (void *)(intptr_t)(int)((int)(intptr_t)cur + (int)(intptr_t)x);
+        VH_STORE(sum); result = cur;
+    } else if (strncmp(name, "getAndBitwise", 13) == 0) {
+        void *cur = VH_LOAD(); intptr_t c = (intptr_t)cur, v = (intptr_t)x;
+        intptr_t r = strstr(name, "Or") != NULL ? (c | v) : strstr(name, "And") != NULL ? (c & v) : (c ^ v);
+        VH_STORE((void *)r); result = cur;
+    } else {
+        fprintf(stderr, "interp: unsupported VarHandle method %s\n", name);
+    }
+    #undef VH_LOAD
+    #undef VH_STORE
+    if (pushes) push(f, result);
+}
+
 static int recv_depth_lo(nabu_interp_method_t *m, int idx) { int n = invoke_param_count(m, idx); return n >= 0 ? n : 0; }
 static int recv_depth_hi(nabu_interp_method_t *m, int idx) { int n = invoke_param_count(m, idx); return n >= 0 ? n + 1 : 8; }
 
@@ -2419,6 +2503,21 @@ void *nabu_interp_invoke(nabu_interp_method_t *m, void **args, int nargs) {
                     }
                 }
                 int is_static_early = (op == 0xb8);
+                if (op == 0xb8 && proxy_method_name != NULL && strcmp(proxy_method_name, "lookup") == 0 && m->const_pool != NULL && m->class_name != NULL) {
+                    nabu_cp_entry *le = &m->const_pool->entries[idx];
+                    char *lcls = le->tag != 0 ? nabu_cp_class_name(m->const_pool, le->ref_class) : NULL;
+                    if (lcls != NULL && strcmp(lcls, "java/lang/invoke/MethodHandles") == 0) interp_lookup_caller = m->class_name;   /* the class of a Lookup */
+                }
+                if (op == 0xb6 && proxy_method_name != NULL && m->const_pool != NULL) {   /* VarHandle: signature-polymorphic, done here */
+                    nabu_cp_entry *ve = &m->const_pool->entries[idx];
+                    char *vcls = ve->tag != 0 ? nabu_cp_class_name(m->const_pool, ve->ref_class) : NULL;
+                    if (vcls != NULL && strcmp(vcls, "java/lang/invoke/VarHandle") == 0) {
+                        int np = invoke_param_count(m, idx);
+                        varhandle_call(f, proxy_method_name, np < 0 ? 0 : np, invoke_returns_void(m, idx));
+                        if (interp_pending_exception != NULL && interp_jmp_active) longjmp(interp_jmp_buf, 1);
+                        break;
+                    }
+                }
                 /* Lambda closure dispatch: scan top slots for a closure receiver. */
                 if (!is_static_early && f->stack_top > 0) {
                     nabu_closure_t *cl = NULL;
@@ -3235,13 +3334,16 @@ void *nabu_interp_invoke_by_name(const char *class_name, const char *name,
 
 /* ---- Threads ----
  * Thread.start makes a real thread (nabu_gc_thread_create) that runs the thread's run() in the interpreter. All of them run under
- * the global lock of the runtime (nabu_gil_*), which is handed over only where a thread blocks: sleep, join and the end of a thread.
- * Between those points a thread runs alone, so the shared tables of the interpreter need no lock, and `synchronized` needs none
- * either (a synchronized block that sleeps or joins inside is not exclusive). The state of an invocation (the exception that is
- * pending, the jump buffer) is per thread. */
-typedef struct jthread { void *obj; int done; struct jthread *next; } jthread;
+ * the global lock of the runtime (nabu_gil_*), which is handed over only where a thread blocks: sleep, join, wait, park and the end
+ * of a thread. Between those points a thread runs alone, so the shared tables of the interpreter need no lock, and `synchronized`
+ * needs none either (a synchronized block that blocks inside is not exclusive). The state of an invocation (the jump buffer) is
+ * per thread; the pending exception stays global (compiled code stores into that address) and is taken before any hand-over.
+ * Every thread has a record: the interrupt flag, the permit of park/unpark and what it is doing (for Thread.getState). */
+enum { JT_NEW = 0, JT_RUNNABLE, JT_TIMED_WAITING, JT_WAITING, JT_TERMINATED };
+typedef struct jthread { void *obj; int state; int interrupted; int permit; struct jthread *next; } jthread;
 static jthread *jthreads = NULL;
-NABU_TLS_VAR(void *, jt_current, NULL)
+static jthread jt_main_rec;            /* the main thread: its Thread object is made when it is first asked for */
+NABU_TLS_VAR(jthread *, jt_current, NULL)
 #define jt_current NABU_TLS(jt_current)
 
 static jthread *jthread_find(void *obj) {
@@ -3249,8 +3351,70 @@ static jthread *jthread_find(void *obj) {
     return NULL;
 }
 
-/* The Thread object that runs this code; NULL on the main thread, where the JDK's own Thread state does not exist. */
-void *nabu_interp_current_thread(void) { return jt_current; }
+static void jt_set_field(void *obj, const char *cls, const char *name, void *val) {
+    int fi = nabu_interp_field_index(cls, name);
+    if (fi >= 0) ((void **)((char *)obj + sizeof(nabu_object)))[fi] = val;
+}
+
+/* The Thread object of the main thread: a bare object with a name, an id and a FieldHolder with the normal priority (the JDK's
+ * constructor cannot make it: it asks for the current thread). */
+static jthread *jt_self(void) {
+    if (jt_current != NULL) return jt_current;
+    if (jt_main_rec.obj == NULL) {
+        void *t = interp_new_object("java/lang/Thread");
+        void *holder = interp_new_object("java/lang/Thread$FieldHolder");
+        jt_set_field(holder, "java/lang/Thread$FieldHolder", "priority", (void *)(intptr_t)5);
+        jt_set_field(t, "java/lang/Thread", "holder", holder);
+        jt_set_field(t, "java/lang/Thread", "name", strdup("main"));
+        jt_set_field(t, "java/lang/Thread", "tid", (void *)(intptr_t)1);
+        jt_main_rec.obj = t;
+        jt_main_rec.state = JT_RUNNABLE;
+        jt_main_rec.next = jthreads;
+        jthreads = &jt_main_rec;
+    }
+    return &jt_main_rec;
+}
+
+/* The Thread object that runs this code. */
+void *nabu_interp_current_thread(void) { return jt_self()->obj; }
+
+/* An InterruptedException when the thread was interrupted; the flag is cleared. */
+static int jt_check_interrupt(jthread *t) {
+    if (!t->interrupted) return 0;
+    t->interrupted = 0;
+    nabu_interp_throw("java/lang/InterruptedException", "java/lang/Exception");
+    return 1;
+}
+
+/* Waits (the lock is given up) until `done(arg)` is true, the thread is interrupted or the time passed (ms, negative: for ever).
+ * Returns 1 when the condition held, 0 on a timeout and -1 when interrupted (the exception is pending). */
+static int jt_wait(jthread *self, int state, int (*done)(void *), void *arg, int64_t ms) {
+    struct timespec end; clock_gettime(CLOCK_REALTIME, &end);
+    if (ms > 0) { end.tv_sec += (time_t)(ms / 1000); end.tv_nsec += (long)(ms % 1000) * 1000000L; if (end.tv_nsec >= 1000000000L) { end.tv_sec++; end.tv_nsec -= 1000000000L; } }
+    int result = 0;
+    self->state = state;
+    for (;;) {
+        if (done != NULL && done(arg)) { result = 1; break; }
+        if (jt_check_interrupt(self)) { result = -1; break; }
+        int64_t wait = -1;
+        if (ms >= 0) {
+            struct timespec now; clock_gettime(CLOCK_REALTIME, &now);
+            wait = (int64_t)(end.tv_sec - now.tv_sec) * 1000 + (end.tv_nsec - now.tv_nsec) / 1000000L;
+            if (wait <= 0) { result = 0; break; }
+        }
+        if (!nabu_threads_active) {   /* alone: only time passes */
+            if (wait < 0) break;
+            struct timespec ts = { (time_t)(wait / 1000), (long)(wait % 1000) * 1000000L };
+#ifdef _WIN32
+            Sleep((DWORD)wait);
+#else
+            nanosleep(&ts, NULL);
+#endif
+        } else nabu_gil_wait(wait);
+    }
+    self->state = JT_RUNNABLE;
+    return result;
+}
 
 /* A functional-interface object (a lambda or an object of the program): the method of that name with these arguments. */
 static void *call_functional(void *obj, const char *name, const char *desc, void **args, int n) {
@@ -3288,7 +3452,8 @@ static void jthread_uncaught(void *thread, void *exc) {
 static void *jthread_main(void *arg) {
     jthread *t = (jthread *)arg;
     nabu_gil_acquire();
-    jt_current = t->obj;
+    jt_current = t;
+    t->state = JT_RUNNABLE;
     const char *rt = interp_type_name(t->obj);
     nabu_interp_method_t *run = rt != NULL ? nabu_interp_resolve_in_hierarchy(rt, "run", "()V", 0) : NULL;
     if (run != NULL) {
@@ -3296,7 +3461,7 @@ static void *jthread_main(void *arg) {
         nabu_interp_invoke(run, a, 1);
         if (interp_pending_exception != NULL) { void *exc = interp_pending_exception; interp_pending_exception = NULL; jthread_uncaught(t->obj, exc); }
     }
-    t->done = 1;
+    t->state = JT_TERMINATED;
     nabu_gil_signal();
     nabu_gil_release();
     return NULL;
@@ -3307,7 +3472,7 @@ static void jthread_await_all(void) {
     for (;;) {
         int pending = 0;
         for (jthread *t = jthreads; t != NULL; t = t->next) {
-            if (t->done) continue;
+            if (t == &jt_main_rec || t->state == JT_TERMINATED) continue;
             nabu_interp_method_t *dm = nabu_interp_resolve_in_hierarchy("java/lang/Thread", "isDaemon", "()Z", 0);
             void *da[1] = { t->obj };
             if (dm == NULL || (int)(intptr_t)nabu_interp_invoke(dm, da, 1) == 0) pending = 1;
@@ -3317,60 +3482,124 @@ static void jthread_await_all(void) {
     }
 }
 
+/* The first thread start: from here on the threads take turns under the lock. */
+static void jthread_activate(void) {
+    if (nabu_threads_active) return;
+    nabu_parallel = 0;
+    nabu_threads_active = 1;
+    nabu_gc_threads_enabled();
+    nabu_gil_acquire();
+    atexit(jthread_await_all);
+}
+
 void nabu_interp_thread_start(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)frame;
     void *obj = nargs > 0 ? args[0] : NULL;
-    if (obj == NULL || jthread_find(obj) != NULL) return;   /* started before: IllegalThreadStateException on the JVM */
-    if (!nabu_threads_active) {
-        nabu_parallel = 0;
-        nabu_threads_active = 1;
-        nabu_gc_threads_enabled();
-        nabu_gil_acquire();
-        atexit(jthread_await_all);
-    }
+    if (obj == NULL) return;
+    jthread *had = jthread_find(obj);
+    if (had != NULL) { nabu_interp_throw("java/lang/IllegalThreadStateException", "java/lang/IllegalArgumentException"); return; }
+    jt_self();
+    jthread_activate();
     jthread *t = (jthread *)calloc(1, sizeof *t);
     t->obj = obj;
+    t->state = JT_RUNNABLE;
     t->next = jthreads;
     jthreads = t;
-    if (nabu_gc_thread_create(jthread_main, t, (size_t)16 << 20) != 0) { t->done = 1; fprintf(stderr, "interp: cannot create a thread\n"); }
+    if (nabu_gc_thread_create(jthread_main, t, (size_t)16 << 20) != 0) { t->state = JT_TERMINATED; fprintf(stderr, "interp: cannot create a thread\n"); }
 }
+
+static int jt_is_done(void *arg) { return ((jthread *)arg)->state == JT_TERMINATED; }
 
 void nabu_interp_thread_join(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)frame;
     jthread *t = nargs > 0 ? jthread_find(args[0]) : NULL;
     int64_t ms = nargs > 1 ? (int64_t)(intptr_t)args[1] : 0;   /* join(long millis): 0 is for ever */
-    if (t == NULL) return;
-    struct timespec end; clock_gettime(CLOCK_REALTIME, &end);
-    end.tv_sec += (time_t)(ms / 1000); end.tv_nsec += (long)(ms % 1000) * 1000000L;
-    while (!t->done) {
-        int64_t wait = -1;
-        if (ms > 0) {
-            struct timespec now; clock_gettime(CLOCK_REALTIME, &now);
-            wait = (int64_t)(end.tv_sec - now.tv_sec) * 1000 + (end.tv_nsec - now.tv_nsec) / 1000000L;
-            if (wait <= 0) return;
-        }
-        nabu_gil_wait(wait);
-    }
+    if (t == NULL || t == &jt_main_rec) return;
+    jthread *self = jt_self();
+    if (self->interrupted) { jt_check_interrupt(self); return; }
+    jt_wait(self, ms > 0 ? JT_TIMED_WAITING : JT_WAITING, jt_is_done, t, ms > 0 ? ms : -1);
 }
 
 void nabu_interp_thread_sleep(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)frame;
     int64_t ms = nargs > 0 ? (int64_t)(intptr_t)args[0] : 0;
+    jthread *self = jt_self();
+    if (self->interrupted) { jt_check_interrupt(self); return; }
     if (ms <= 0) return;
-    if (nabu_threads_active) nabu_gil_release();
-#ifdef _WIN32
-    Sleep((DWORD)(ms > 0x7fffffff ? 0x7fffffff : ms));
-#else
-    struct timespec ts = { (time_t)(ms / 1000), (long)(ms % 1000) * 1000000L };
-    nanosleep(&ts, NULL);
-#endif
-    if (nabu_threads_active) nabu_gil_acquire();
+    jt_wait(self, JT_TIMED_WAITING, NULL, NULL, ms);
 }
 
 void nabu_interp_thread_isAlive(nabu_interp_frame_t *frame, void **args, int nargs) {
     jthread *t = nargs > 0 ? jthread_find(args[0]) : NULL;
-    frame->result = (void *)(intptr_t)(t != NULL && !t->done);
+    frame->result = (void *)(intptr_t)(t != NULL && t->state != JT_TERMINATED);
     frame->has_result = 1;
+}
+
+/* Thread.getState: NEW before start, TERMINATED after the end, RUNNABLE, TIMED_WAITING (sleep, a timed join or wait) or WAITING. */
+void nabu_interp_thread_getState(nabu_interp_frame_t *frame, void **args, int nargs) {
+    jthread *t = nargs > 0 ? jthread_find(args[0]) : NULL;
+    const char *name = t == NULL ? "NEW" : t->state == JT_TERMINATED ? "TERMINATED" : t->state == JT_TIMED_WAITING ? "TIMED_WAITING" : t->state == JT_WAITING ? "WAITING" : "RUNNABLE";
+    ensure_clinit("java/lang/Thread$State");
+    nabu_static_t *sl = static_slot("java/lang/Thread$State", name, 0);
+    frame->result = sl != NULL ? sl->value : NULL;
+    frame->has_result = 1;
+}
+
+/* Thread.interrupt: the flag, and a thread that sleeps, joins, waits or parks wakes up. */
+void nabu_interp_thread_interrupt(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)frame;
+    void *obj = nargs > 0 ? args[0] : NULL;
+    jthread *t = obj == jt_self()->obj ? jt_self() : jthread_find(obj);
+    if (t == NULL) return;
+    t->interrupted = 1;
+    nabu_gil_signal();
+}
+
+void nabu_interp_thread_isInterrupted(nabu_interp_frame_t *frame, void **args, int nargs) {
+    void *obj = nargs > 0 ? args[0] : NULL;
+    jthread *t = obj == jt_self()->obj ? jt_self() : jthread_find(obj);
+    int clear = nargs > 1 && (int)(intptr_t)args[1] != 0;   /* isInterrupted(boolean ClearInterrupted) */
+    int was = t != NULL && t->interrupted;
+    if (t != NULL && clear) t->interrupted = 0;
+    frame->result = (void *)(intptr_t)was; frame->has_result = 1;
+}
+
+/* Thread.interrupted(): the flag of the current thread, which is cleared. */
+void nabu_interp_thread_interrupted(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+    jthread *self = jt_self();
+    int was = self->interrupted;
+    self->interrupted = 0;
+    frame->result = (void *)(intptr_t)was; frame->has_result = 1;
+}
+
+/* Unsafe.park(boolean isAbsolute, long time) and Unsafe.unpark(Object thread): LockSupport. One permit per thread. */
+static int jt_has_permit(void *arg) { return ((jthread *)arg)->permit; }
+void nabu_interp_unsafe_park(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)frame;
+    int absolute = nargs > 1 && (int)(intptr_t)args[1] != 0;
+    int64_t time = nargs > 2 ? (int64_t)(intptr_t)args[2] : 0;
+    jthread *self = jt_self();
+    int64_t ms = -1;
+    if (absolute) { struct timespec now; clock_gettime(CLOCK_REALTIME, &now); ms = time - ((int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000L); if (ms <= 0) return; }
+    else if (time > 0) { ms = (time + 999999) / 1000000; }   /* nanoseconds */
+    else if (time < 0) return;
+    if (self->permit) { self->permit = 0; return; }
+    if (self->interrupted) return;   /* park returns at once; the flag stays for the caller */
+    int r;
+    { int was = self->interrupted; self->interrupted = 0;   /* an interrupt ends the park without an exception */
+      r = jt_wait(self, ms >= 0 ? JT_TIMED_WAITING : JT_WAITING, jt_has_permit, self, ms);
+      if (r == -1) { interp_pending_exception = NULL; self->interrupted = 1; }
+      else self->interrupted = was; }
+    self->permit = 0;
+}
+void nabu_interp_unsafe_unpark(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)frame;
+    void *obj = nargs > 1 ? args[1] : NULL;
+    jthread *t = obj == jt_self()->obj ? jt_self() : (obj != NULL ? jthread_find(obj) : NULL);
+    if (t == NULL) return;
+    t->permit = 1;
+    nabu_gil_signal();
 }
 
 /* ThreadIdentifiers.next(): thread ids; 1 is the main thread. */
@@ -3401,25 +3630,19 @@ static jmon *jmon_of(void *obj) {
     m->obj = obj; m->next = jmons; jmons = m;
     return m;
 }
+typedef struct { jmon *m; unsigned long seen; } jwait_arg;
+static int jt_notified(void *arg) { jwait_arg *w = (jwait_arg *)arg; return w->m->seq != w->seen; }
 
 void nabu_interp_object_wait(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)frame;
     void *obj = nargs > 0 ? args[0] : NULL;
     int64_t ms = nargs > 1 ? (int64_t)(intptr_t)args[1] : 0;   /* 0: for ever */
+    jthread *self = jt_self();
+    if (self->interrupted) { jt_check_interrupt(self); return; }
     if (obj == NULL || !nabu_threads_active) return;   /* nobody could notify */
-    jmon *m = jmon_of(obj);
-    unsigned long seen = m->seq;
-    struct timespec end; clock_gettime(CLOCK_REALTIME, &end);
-    end.tv_sec += (time_t)(ms / 1000); end.tv_nsec += (long)(ms % 1000) * 1000000L;
-    while (m->seq == seen) {
-        int64_t wait = -1;
-        if (ms > 0) {
-            struct timespec now; clock_gettime(CLOCK_REALTIME, &now);
-            wait = (int64_t)(end.tv_sec - now.tv_sec) * 1000 + (end.tv_nsec - now.tv_nsec) / 1000000L;
-            if (wait <= 0) return;
-        }
-        nabu_gil_wait(wait);
-    }
+    jwait_arg w = { jmon_of(obj), 0 };
+    w.seen = w.m->seq;
+    jt_wait(self, ms > 0 ? JT_TIMED_WAITING : JT_WAITING, jt_notified, &w, ms > 0 ? ms : -1);
 }
 
 void nabu_interp_object_notify(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -3430,8 +3653,23 @@ void nabu_interp_object_notify(nabu_interp_frame_t *frame, void **args, int narg
     nabu_gil_signal();
 }
 
+/* ForkJoinPool.managedBlock(ManagedBlocker): for a thread that is no ForkJoinWorkerThread this is just: block until the blocker is released
+ * (the pool itself is not used). The blockers of the locks (AQS conditions) and queues call this. */
+void nabu_interp_managed_block(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)frame;
+    void *b = nargs > 0 ? args[0] : NULL;
+    if (b == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); return; }
+    for (;;) {
+        void *a[1] = { b };
+        void *rel = call_functional(b, "isReleasable", "()Z", a, 0);
+        if (interp_pending_exception != NULL || (int)(intptr_t)rel != 0) return;
+        void *blocked = call_functional(b, "block", "()Z", a, 0);
+        if (interp_pending_exception != NULL || (int)(intptr_t)blocked != 0) return;
+    }
+}
+
 void nabu_interp_thread_currentThread(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)args; (void)nargs;
-    frame->result = jt_current;
+    frame->result = jt_self()->obj;
     frame->has_result = 1;
 }

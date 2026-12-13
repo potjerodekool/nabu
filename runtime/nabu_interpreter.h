@@ -133,6 +133,15 @@ void nabu_interp_thread_join(nabu_interp_frame_t *frame, void **args, int nargs)
 void nabu_interp_thread_sleep(nabu_interp_frame_t *frame, void **args, int nargs);
 void nabu_interp_thread_isAlive(nabu_interp_frame_t *frame, void **args, int nargs);
 void nabu_interp_thread_currentThread(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_thread_getState(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_thread_interrupt(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_thread_isInterrupted(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_thread_interrupted(nabu_interp_frame_t *frame, void **args, int nargs);
+extern const char *interp_lookup_caller;
+void nabu_interp_managed_block(nabu_interp_frame_t *frame, void **args, int nargs);
+void *nabu_interp_varhandle_new(int kind, const char *cls, const char *name);
+void nabu_interp_unsafe_park(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_unsafe_unpark(nabu_interp_frame_t *frame, void **args, int nargs);
 void nabu_interp_thread_next_id(nabu_interp_frame_t *frame, void **args, int nargs);
 void nabu_interp_thread_gen_name(nabu_interp_frame_t *frame, void **args, int nargs);
 void nabu_interp_object_wait(nabu_interp_frame_t *frame, void **args, int nargs);

@@ -1,6 +1,6 @@
 name: Petstore (Linux)
 
-# Builds the petstore demo (petstore-demo/, Spring Boot + JPA + Tomcat, written in Nabu) with nabu-native-image on Linux x64,
+# Builds the petstore demo (the petstore-demo repository, Spring Boot + JPA + Tomcat, written in Nabu) with nabu-native-image on Linux x64,
 # measures keep-alive requests per second per endpoint and, when perf works on the runner, profiles the run.
 # By hand (Actions, Run workflow); about 40 minutes.
 on:
@@ -42,6 +42,13 @@ jobs:
     steps:
     - name: Checkout code
       uses: actions/checkout@v5
+
+    # The petstore demo has its own repository; ci/build.sh finds the dist of native-image in ../native-image.
+    - name: Checkout the petstore demo
+      uses: actions/checkout@v5
+      with:
+        repository: potjerodekool/petstore-demo
+        path: petstore-demo
 
     - name: Setup Java
       uses: actions/setup-java@v5

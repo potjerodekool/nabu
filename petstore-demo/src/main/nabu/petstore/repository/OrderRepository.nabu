@@ -1,7 +1,0 @@
-package petstore.repository;
-
-import org.springframework.data.jpa.repository.JpaRepository;
-import petstore.entity.OrderEntity;
-
-public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
-}

@@ -1,8 +1,0 @@
-[workspace]
-members = ["."]
-
-[java]
-min = 25
-
-[repositories]
-central = "https://repo1.maven.org/maven2"

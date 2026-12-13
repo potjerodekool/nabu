@@ -4309,11 +4309,20 @@ static int nabu_classfile_load_bytes(unsigned char *buf, long sz, const char *pa
                 bsm->count = num_bs;
                 bsm->methods = (nabu_bootstrap_method_t *)calloc(num_bs, sizeof(nabu_bootstrap_method_t));
                 for (int b = 0; b < num_bs; b++) {
-                    p += 2; /* bootstrap_method_ref (method handle CP) */
+                    int bref = rd_u2(p); p += 2;   /* bootstrap_method_ref (method handle CP) */
+                    char *bootstrap_owner_name = NULL;
+                    if (bref > 0 && bref < cp->count && cp->entries[bref].tag == 15) {
+                        int rr = cp->entries[bref].ref_nat;
+                        if (rr > 0 && rr < cp->count && cp->entries[rr].tag == 10 && cp->entries[rr].ref_nat > 0) {
+                            char *bc = nabu_cp_class_name(cp, cp->entries[rr].ref_class);
+                            char *bn = nabu_cp_utf8(cp, cp->entries[cp->entries[rr].ref_nat].nat_name);
+                            if (bc != NULL && bn != NULL) { size_t bl = strlen(bc) + strlen(bn) + 2; bootstrap_owner_name = (char *)malloc(bl); snprintf(bootstrap_owner_name, bl, "%s.%s", bc, bn); }
+                        }
+                    }
                     int num_args = rd_u2(p); p += 2;
                     bsm->methods[b].num_static_args = num_args;
                     bsm->methods[b].static_args = (char **)calloc(num_args > 0 ? num_args : 1, sizeof(char *));
-                    bsm->methods[b].bootstrap_name = NULL;
+                    bsm->methods[b].bootstrap_name = bootstrap_owner_name;
                     for (int k = 0; k < num_args; k++) {
                         int arg_cp = rd_u2(p); p += 2;
                         /* Resolve: if String CP, get utf8. */
@@ -4349,6 +4358,9 @@ static int nabu_classfile_load_bytes(unsigned char *buf, long sz, const char *pa
                                     }
                                 }
                                 char buf[1024];
+                                if (ref > 0 && ref < cp->count && cp->entries[ref].tag == 9)   /* a field getter (records): class, name and descriptor apart */
+                                    snprintf(buf, sizeof(buf), "FH:%s\t%s\t%s", cname?cname:"?", mname?mname:"?", mdesc?mdesc:"");
+                                else
                                 snprintf(buf, sizeof(buf), "MH:%s/%s%s", cname?cname:"?", mname?mname:"?", mdesc?mdesc:"");
                                 s = strdup(buf);
                             }

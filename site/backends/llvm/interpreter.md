@@ -27,7 +27,7 @@ The runtime of the [LLVM backend]({{ site.baseurl }}/backends/llvm/) has an opti
 - **Class objects** are interned: `X.class`, `getClass()` and `Class.forName` give the same object for the same class.
 - **Dispatch.** `invokevirtual` and `invokeinterface` look at the class of the receiver and walk up through the superclasses and the interfaces (default methods come last). A native of the interpreter wins over JDK bytecode of the same method. A native that is registered on an interface (`Iterator`, `Comparable`, `CharSequence`) hands the call to the implementation of the receiver when that is an object of the interpreter.
 - **Exceptions.** `try`/`catch`/`finally` work, and a `catch` type matches through the class hierarchy. Code of the program throws `NullPointerException` for a null array, field access or receiver, `ArrayIndexOutOfBoundsException` for a bad index and `ArithmeticException` for a division by zero. The JDK classes are lenient: a null array reads as 0 and a store is dropped, because they run without all of their static initialization.
-- **`invokedynamic`:** string concatenation and lambdas (`LambdaMetafactory`, including method and constructor references) are supported.
+- **`invokedynamic`:** string concatenation, lambdas (`LambdaMetafactory`, including method and constructor references) and the `toString`, `hashCode` and `equals` of records (`ObjectMethods`) are supported. Other bootstraps (pattern `switch`, `ConstantBootstraps`) are not.
 - **`monitorenter` and `monitorexit`** do nothing: the interpreter runs one thread at a time.
 - **Instructions not supported:** `jsr` and `ret`.
 

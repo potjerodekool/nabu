@@ -1889,6 +1889,18 @@ static nabu_interp_method_t *native_method_for(const char *cls, const char *name
 
 /* A dynamic constant (ldc of a CONSTANT_Dynamic): the bootstraps of java.lang.invoke.ConstantBootstraps that a class file can name.
  * Computed once. The value is in the form of the slot (a long or double fills the 64 bits). */
+static void *condy_value(nabu_cp *cp, int idx);
+
+/* A static argument of a bootstrap as a value: an int, a class, a string, or a dynamic constant that is computed now. */
+static void *condy_static_arg(nabu_cp *cp, nabu_bootstrap_method_t *bm, int k) {
+    const char *sa = k < bm->num_static_args ? bm->static_args[k] : NULL;
+    if (sa == NULL) return NULL;
+    if (strncmp(sa, "INT:", 4) == 0) return (void *)(intptr_t)atoi(sa + 4);
+    if (strncmp(sa, "CL:", 3) == 0) return nabu_class_object_for_name(sa + 3);
+    if (strncmp(sa, "DY:", 3) == 0) return condy_value(cp, atoi(sa + 3));
+    return strdup(sa);
+}
+
 static void *condy_value(nabu_cp *cp, int idx) {
     typedef struct { nabu_cp *cp; int idx; void *val; } condy_cache_t;
     static condy_cache_t cache[256]; static int cached = 0;
@@ -1923,18 +1935,32 @@ static void *condy_value(nabu_cp *cp, int idx) {
             snprintf(cls, sizeof cls, "%.*s", (int)(slash - mh), mh);
             snprintf(mname, sizeof mname, "%.*s", (int)(paren - slash - 1), slash + 1);
             void *a[16]; int na = 0;
-            for (int k = 1; k < bm->num_static_args && na < 16; k++) {
-                const char *sa = bm->static_args[k];
-                if (sa == NULL) a[na++] = NULL;
-                else if (strncmp(sa, "INT:", 4) == 0) a[na++] = (void *)(intptr_t)atoi(sa + 4);
-                else if (strncmp(sa, "CL:", 3) == 0) a[na++] = nabu_class_object_for_name(sa + 3);
-                else a[na++] = strdup(sa);
-            }
+            for (int k = 1; k < bm->num_static_args && na < 16; k++) a[na++] = condy_static_arg(cp, bm, k);
             nabu_classfile_load_class(cls);
             nabu_interp_method_t *target = nabu_interp_resolve_in_hierarchy(cls, mname, paren, 0);   /* a native comes before the JDK's bytecode */
             if (target != NULL) val = nabu_interp_invoke(target, a, na);
             else fprintf(stderr, "interp: dynamic constant: method not found %s.%s%s\n", cls, mname, paren);
         }
+    } else if (strcmp(bn, "java/lang/invoke/ConstantBootstraps.explicitCast") == 0 && bm->num_static_args > 0 && desc != NULL) {
+        /* (byte) 300, (long) 5, (double) 3: the value of the argument converted to the type of the constant */
+        val = condy_static_arg(cp, bm, 0);
+        int64_t iv = (int64_t)(intptr_t)val;
+        switch (desc[0]) {
+        case 'B': val = (void *)(intptr_t)(int8_t)iv; break;
+        case 'S': val = (void *)(intptr_t)(int16_t)iv; break;
+        case 'C': val = (void *)(intptr_t)(uint16_t)iv; break;
+        case 'Z': val = (void *)(intptr_t)(iv & 1); break;
+        case 'I': val = (void *)(intptr_t)(int32_t)iv; break;
+        case 'J': val = (void *)(intptr_t)iv; break;
+        case 'F': { float fv = (float)(int32_t)iv; int32_t b; memcpy(&b, &fv, sizeof b); val = (void *)(intptr_t)b; break; }
+        case 'D': { double dv = (double)iv; int64_t b; memcpy(&b, &dv, sizeof b); val = (void *)(intptr_t)b; break; }
+        default: break;   /* a reference stays as it is */
+        }
+    } else if ((strcmp(bn, "java/lang/invoke/ConstantBootstraps.fieldVarHandle") == 0 || strcmp(bn, "java/lang/invoke/ConstantBootstraps.staticFieldVarHandle") == 0)
+               && name != NULL && bm->num_static_args > 0 && bm->static_args[0] != NULL && strncmp(bm->static_args[0], "CL:", 3) == 0) {
+        val = nabu_interp_varhandle_new(strstr(bn, "staticField") != NULL ? 1 : 0, bm->static_args[0] + 3, name);
+    } else if (strcmp(bn, "java/lang/invoke/ConstantBootstraps.arrayVarHandle") == 0) {
+        val = nabu_interp_varhandle_new(2, "", "");
     } else {
         fprintf(stderr, "interp: unsupported dynamic constant %s %s%s\n", bn, name ? name : "?", desc ? desc : "");
     }

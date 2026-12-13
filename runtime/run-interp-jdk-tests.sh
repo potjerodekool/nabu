@@ -80,6 +80,9 @@ if [ "$java_out" == "$th2_out" ]; then echo "PASS Threads2Test"; else echo "FAIL
 java_out=$(cd "$O" && java -cp classes ForkJoinTest 2>&1)
 fj_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/ForkJoinTest.class" ForkJoinTest 2>&1)
 if [ "$java_out" == "$fj_out" ]; then echo "PASS ForkJoinTest"; else echo "FAIL ForkJoinTest"; diff <(echo "$java_out") <(echo "$fj_out"); fail=1; fi
+java_out=$(cd "$O" && java -cp classes MonitorsTest 2>&1)
+mo_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/MonitorsTest.class" MonitorsTest 2>&1)
+if [ "$java_out" == "$mo_out" ]; then echo "PASS MonitorsTest"; else echo "FAIL MonitorsTest"; diff <(echo "$java_out") <(echo "$mo_out"); fail=1; fi
 java_out=$(cd "$O" && java -cp classes StringsTest 2>&1)
 sg_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/StringsTest.class" StringsTest 2>&1)
 if [ "$java_out" == "$sg_out" ]; then echo "PASS StringsTest"; else echo "FAIL StringsTest"; diff <(echo "$java_out") <(echo "$sg_out"); fail=1; fi

@@ -3180,6 +3180,12 @@ static void native_unsafe_objectFieldOffsetField(nabu_interp_frame_t *frame, voi
     frame->has_result = 1;
 }
 
+static void native_unsafe_staticFieldOffset(nabu_interp_frame_t *frame, void **args, int nargs) {
+    nabu_field_info_t *fi = (nargs > 1) ? nabu_lookup_field_info(args[1]) : NULL;
+    frame->result = fi != NULL ? nabu_interp_static_address(fi->cls, fi->name) : NULL; frame->has_result = 1;
+}
+static void native_unsafe_staticFieldBase(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = NULL; frame->has_result = 1; }
+
 static void native_unsafe_arrayBaseOffset(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; NATIVE_RET_INT(frame, 8); }
 
 static void native_unsafe_arrayIndexScale(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -3241,6 +3247,9 @@ static void native_unsafe_getAndSetRef(nabu_interp_frame_t *frame, void **args, 
 static void native_unsafe_getAndBitwiseAndInt(nabu_interp_frame_t *frame, void **args, int nargs) { NATIVE_RET_INT(frame, __sync_fetch_and_and((int32_t *)UNSAFE_ADDR(args, nargs), (int32_t)(intptr_t)args[3])); }
 static void native_unsafe_getAndBitwiseOrInt(nabu_interp_frame_t *frame, void **args, int nargs) { NATIVE_RET_INT(frame, __sync_fetch_and_or((int32_t *)UNSAFE_ADDR(args, nargs), (int32_t)(intptr_t)args[3])); }
 static void native_unsafe_getAndBitwiseXorInt(nabu_interp_frame_t *frame, void **args, int nargs) { NATIVE_RET_INT(frame, __sync_fetch_and_xor((int32_t *)UNSAFE_ADDR(args, nargs), (int32_t)(intptr_t)args[3])); }
+static void native_unsafe_getAndBitwiseAndLong(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = (void *)(intptr_t)__sync_fetch_and_and((int64_t *)UNSAFE_ADDR(args, nargs), (int64_t)(intptr_t)args[3]); frame->has_result = 1; }
+static void native_unsafe_getAndBitwiseOrLong(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = (void *)(intptr_t)__sync_fetch_and_or((int64_t *)UNSAFE_ADDR(args, nargs), (int64_t)(intptr_t)args[3]); frame->has_result = 1; }
+static void native_unsafe_getAndBitwiseXorLong(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = (void *)(intptr_t)__sync_fetch_and_xor((int64_t *)UNSAFE_ADDR(args, nargs), (int64_t)(intptr_t)args[3]); frame->has_result = 1; }
 /* Thread.yield and Thread.onSpinWait: the other threads get their turn. */
 static void native_thread_yield(nabu_interp_frame_t *frame, void **args, int nargs) { (void)frame; (void)args; (void)nargs; if (nabu_threads_active) nabu_gil_yield(); }
 static void native_thread_start_of(nabu_interp_frame_t *frame, void **args, int nargs) { (void)frame; if (nargs > 1) { void *a[1] = { args[1] }; nabu_interp_thread_start(frame, a, 1); } }
@@ -3291,6 +3300,16 @@ static void native_lookup_findStaticVarHandle(nabu_interp_frame_t *frame, void *
 static void native_mh_arrayElementVarHandle(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = nabu_interp_varhandle_new(2, "", ""); frame->has_result = 1; }
 /* The shared Cleaner: nothing is ever collected out from under an object, so a registered action never runs. */
 static void native_cleaner(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = nabu_interp_new_object("java/lang/Object"); frame->has_result = 1; }
+/* SharedSecrets.getJavaLangAccess(): the JDK sets it in System.initPhase1, which does not run here; do what that does, once. */
+static void native_getJavaLangAccess(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+    void **slot = (void **)nabu_interp_static_address("jdk/internal/access/SharedSecrets", "javaLangAccess");
+    if (slot != NULL && *slot == NULL) {
+        nabu_interp_method_t *m = nabu_interp_resolve_in_hierarchy("java/lang/System", "setJavaLangAccess", "()V", 0);
+        if (m != NULL) nabu_interp_invoke(m, NULL, 0);
+    }
+    frame->result = slot != NULL ? *slot : NULL; frame->has_result = 1;
+}
 static void native_nothing(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->has_result = 0; }
 static void native_zero(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; NATIVE_RET_INT(frame, 0); }
 static void native_one(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; NATIVE_RET_INT(frame, 1); }
@@ -3310,12 +3329,19 @@ static void native_arrayssupport_hashCode(nabu_interp_frame_t *frame, void **arg
     NATIVE_RET_INT(frame, h);
 }
 
-/* SharedSecrets.getJavaLangAccess(): an object whose getEnumConstantsShared(Class) calls values() of the enum. */
-static void native_sharedsecrets_jla(nabu_interp_frame_t *frame, void **args, int nargs) {
-    (void)args; (void)nargs;
-    static void *jla = NULL;
-    if (jla == NULL) jla = nabu_interp_new_object("jdk/internal/access/JavaLangAccessImpl");
-    frame->result = jla; frame->has_result = 1;
+/* String.join(prefix, suffix, delimiter, elements, size): what StringJoiner uses through JavaLangAccess. */
+static void native_string_join5(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *prefix = nargs > 0 && args[0] ? (const char *)args[0] : "", *suffix = nargs > 1 && args[1] ? (const char *)args[1] : "";
+    const char *delim = nargs > 2 && args[2] ? (const char *)args[2] : "";
+    void **elems = nargs > 3 && args[3] ? (void **)((char *)args[3] + 8) : NULL;
+    int n = nargs > 4 ? (int)(intptr_t)args[4] : 0;
+    size_t len = strlen(prefix) + strlen(suffix) + 1;
+    for (int i = 0; i < n; i++) len += (i ? strlen(delim) : 0) + (elems && elems[i] ? strlen((const char *)elems[i]) : 4);
+    char *r = (char *)malloc(len), *w = r;
+    w += sprintf(w, "%s", prefix);
+    for (int i = 0; i < n; i++) { if (i) w += sprintf(w, "%s", delim); w += sprintf(w, "%s", elems && elems[i] ? (const char *)elems[i] : "null"); }
+    sprintf(w, "%s", suffix);
+    frame->result = r; frame->has_result = 1;
 }
 static void native_class_getSuperclass(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *cls = (nargs > 0) ? class_handle_name(args[0]) : NULL;
@@ -3831,6 +3857,8 @@ static void register_builtins(void) {
     register_native("java/lang/String", "isBlank", "()Z", native_string_lastChars);
     register_native("jdk/internal/misc/Unsafe", "getUnsafe", "()Ljdk/internal/misc/Unsafe;", native_unsafe_getUnsafe);
     register_native("jdk/internal/misc/Unsafe", "objectFieldOffset", "(Ljava/lang/Class;Ljava/lang/String;)J", native_unsafe_objectFieldOffset);
+    register_native("jdk/internal/misc/Unsafe", "staticFieldOffset", "(Ljava/lang/reflect/Field;)J", native_unsafe_staticFieldOffset);
+    register_native("jdk/internal/misc/Unsafe", "staticFieldBase", "(Ljava/lang/reflect/Field;)Ljava/lang/Object;", native_unsafe_staticFieldBase);
     register_native("jdk/internal/misc/Unsafe", "objectFieldOffset", "(Ljava/lang/reflect/Field;)J", native_unsafe_objectFieldOffsetField);
     register_native("jdk/internal/misc/Unsafe", "arrayBaseOffset", "(Ljava/lang/Class;)I", native_unsafe_arrayBaseOffset);
     register_native("jdk/internal/misc/Unsafe", "arrayBaseOffset", "(Ljava/lang/Class;)J", native_unsafe_arrayBaseOffsetL);
@@ -3928,7 +3956,6 @@ static void register_builtins(void) {
     register_native("java/lang/Class", "getSuperclass", "()Ljava/lang/Class;", native_class_getSuperclass);
     register_native("java/lang/Class", "getEnumConstantsShared", "()[Ljava/lang/Object;", native_class_getEnumConstantsShared);
     register_native("java/lang/Class", "getEnumConstants", "()[Ljava/lang/Object;", native_class_getEnumConstantsShared);
-    register_native("jdk/internal/access/SharedSecrets", "getJavaLangAccess", "()Ljdk/internal/access/JavaLangAccess;", native_sharedsecrets_jla);
     register_native("java/lang/String", "join", "(Ljava/lang/CharSequence;Ljava/lang/Iterable;)Ljava/lang/String;", native_string_join_iterable);
     register_native("java/lang/CharSequence", "toString", "()Ljava/lang/String;", native_charseq_toString);
     register_native("java/lang/CharSequence", "length", "()I", native_charseq_length);
@@ -4147,6 +4174,7 @@ static void register_builtins(void) {
     register_native("java/lang/reflect/Array", "set", "(Ljava/lang/Object;ILjava/lang/Object;)V", native_array_set);
     register_native("jdk/internal/reflect/Reflection", "verifyMemberAccess", "(Ljava/lang/Class;Ljava/lang/Class;Ljava/lang/Class;I)Z", native_one);
     register_native("java/lang/Thread", "currentThread", "()Ljava/lang/Thread;", nabu_interp_thread_currentThread);
+    register_native("java/lang/Thread", "currentCarrierThread", "()Ljava/lang/Thread;", nabu_interp_thread_currentThread);   /* no virtual threads on this path: the thread is its own carrier */
     register_native("java/lang/Thread", "start", "()V", nabu_interp_thread_start);
     register_native("java/lang/Thread", "join", "()V", nabu_interp_thread_join);
     register_native("java/lang/Thread", "join", "(J)V", nabu_interp_thread_join);
@@ -4168,12 +4196,17 @@ static void register_builtins(void) {
     register_native("java/lang/invoke/MethodHandles$Lookup", "findStaticVarHandle", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;", native_lookup_findStaticVarHandle);
     register_native("java/util/concurrent/ForkJoinPool", "managedBlock", "(Ljava/util/concurrent/ForkJoinPool$ManagedBlocker;)V", nabu_interp_managed_block);
     register_native("jdk/internal/ref/CleanerImpl", "setCleanerImplAccess", "(Ljava/util/function/Function;)V", native_nothing);
+    register_native("java/lang/String", "join", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;I)Ljava/lang/String;", native_string_join5);
+    register_native("jdk/internal/access/SharedSecrets", "getJavaLangAccess", "()Ljdk/internal/access/JavaLangAccess;", native_getJavaLangAccess);
     register_native("jdk/internal/ref/CleanerFactory", "cleaner", "()Ljava/lang/ref/Cleaner;", native_cleaner);
     register_native("java/lang/ref/Cleaner", "register", "(Ljava/lang/Object;Ljava/lang/Runnable;)Ljava/lang/ref/Cleaner$Cleanable;", native_cleaner);
     register_native("java/lang/Thread", "yield", "()V", native_thread_yield);
     register_native("java/lang/Thread", "onSpinWait", "()V", native_thread_yield);
     register_native("java/lang/ThreadGroup", "getMaxPriority", "()I", native_ten);
     register_native("jdk/internal/misc/Unsafe", "getAndBitwiseAndInt", "(Ljava/lang/Object;JI)I", native_unsafe_getAndBitwiseAndInt);
+    register_native("jdk/internal/misc/Unsafe", "getAndBitwiseAndLong", "(Ljava/lang/Object;JJ)J", native_unsafe_getAndBitwiseAndLong);
+    register_native("jdk/internal/misc/Unsafe", "getAndBitwiseOrLong", "(Ljava/lang/Object;JJ)J", native_unsafe_getAndBitwiseOrLong);
+    register_native("jdk/internal/misc/Unsafe", "getAndBitwiseXorLong", "(Ljava/lang/Object;JJ)J", native_unsafe_getAndBitwiseXorLong);
     register_native("jdk/internal/misc/Unsafe", "getAndBitwiseOrInt", "(Ljava/lang/Object;JI)I", native_unsafe_getAndBitwiseOrInt);
     register_native("jdk/internal/misc/Unsafe", "getAndBitwiseXorInt", "(Ljava/lang/Object;JI)I", native_unsafe_getAndBitwiseXorInt);
     register_native("jdk/internal/vm/SharedThreadContainer", "create", "(Ljava/lang/String;)Ljdk/internal/vm/SharedThreadContainer;", native_container_create);

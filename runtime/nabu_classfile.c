@@ -13,6 +13,7 @@
 #endif
 #else
 #include <sys/time.h>
+#include <time.h>
 #endif
 #include <math.h>
 
@@ -1867,6 +1868,18 @@ static void native_system_currentTimeMillis(nabu_interp_frame_t *frame, void **a
     frame->has_result = 1;
 }
 
+static void native_system_nanoTime(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+#ifdef _WIN32
+    LARGE_INTEGER freq, now; QueryPerformanceFrequency(&freq); QueryPerformanceCounter(&now);
+    frame->result = (void *)(intptr_t)((now.QuadPart / freq.QuadPart) * 1000000000LL + (now.QuadPart % freq.QuadPart) * 1000000000LL / freq.QuadPart);
+#else
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    frame->result = (void *)(intptr_t)((int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec);
+#endif
+    frame->has_result = 1;
+}
+
 static void native_system_identityHashCode(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     void *obj = (args != NULL) ? args[0] : NULL;
@@ -3225,9 +3238,63 @@ static void native_unsafe_getAndSetInt(nabu_interp_frame_t *frame, void **args, 
 static void native_unsafe_getAndSetLong(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = (void *)(intptr_t)__sync_lock_test_and_set((int64_t *)UNSAFE_ADDR(args, nargs), (nargs > 3) ? (int64_t)(intptr_t)args[3] : 0); frame->has_result = 1; }
 static void native_unsafe_getAndSetRef(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = __sync_lock_test_and_set((void **)UNSAFE_ADDR(args, nargs), (nargs > 3) ? args[3] : NULL); frame->has_result = 1; }
 
+static void native_unsafe_getAndBitwiseAndInt(nabu_interp_frame_t *frame, void **args, int nargs) { NATIVE_RET_INT(frame, __sync_fetch_and_and((int32_t *)UNSAFE_ADDR(args, nargs), (int32_t)(intptr_t)args[3])); }
+static void native_unsafe_getAndBitwiseOrInt(nabu_interp_frame_t *frame, void **args, int nargs) { NATIVE_RET_INT(frame, __sync_fetch_and_or((int32_t *)UNSAFE_ADDR(args, nargs), (int32_t)(intptr_t)args[3])); }
+static void native_unsafe_getAndBitwiseXorInt(nabu_interp_frame_t *frame, void **args, int nargs) { NATIVE_RET_INT(frame, __sync_fetch_and_xor((int32_t *)UNSAFE_ADDR(args, nargs), (int32_t)(intptr_t)args[3])); }
+/* Thread.yield and Thread.onSpinWait: the other threads get their turn. */
+static void native_thread_yield(nabu_interp_frame_t *frame, void **args, int nargs) { (void)frame; (void)args; (void)nargs; if (nabu_threads_active) nabu_gil_yield(); }
+static void native_thread_start_of(nabu_interp_frame_t *frame, void **args, int nargs) { (void)frame; if (nargs > 1) { void *a[1] = { args[1] }; nabu_interp_thread_start(frame, a, 1); } }
+static void native_container_create(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = nabu_interp_new_object("jdk/internal/vm/SharedThreadContainer"); frame->has_result = 1; }
+
+/* Reference.refersTo: the referent is a strong field here (nothing is collected from under a reference). */
+static void native_reference_refersTo(nabu_interp_frame_t *frame, void **args, int nargs) {
+    int fi = nabu_interp_field_index("java/lang/ref/Reference", "referent");
+    void *ref = nargs > 0 && args[0] != NULL && fi >= 0 ? ((void **)((char *)args[0] + sizeof(nabu_object)))[fi] : NULL;
+    NATIVE_RET_INT(frame, ref == (nargs > 1 ? args[1] : NULL));
+}
+static void native_reference_clear0(nabu_interp_frame_t *frame, void **args, int nargs) {
+    int fi = nabu_interp_field_index("java/lang/ref/Reference", "referent");
+    if (nargs > 0 && args[0] != NULL && fi >= 0) ((void **)((char *)args[0] + sizeof(nabu_object)))[fi] = NULL;
+    frame->has_result = 0;
+}
+
+static void native_null(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = NULL; frame->has_result = 1; }
+/* VarHandles: MethodHandles.lookup() gives a bare Lookup; the find methods make handles that the interpreter runs itself. */
+static void *new_lookup(const char *cls) {
+    void *lk = nabu_interp_new_object("java/lang/invoke/MethodHandles$Lookup");
+    int fi = nabu_interp_field_index("java/lang/invoke/MethodHandles$Lookup", "lookupClass");
+    if (lk != NULL && fi >= 0 && cls != NULL) ((void **)((char *)lk + sizeof(nabu_object)))[fi] = nabu_class_object_for_name(cls);
+    return lk;
+}
+static const char *lookup_class_name(void *lk) {
+    int fi = nabu_interp_field_index("java/lang/invoke/MethodHandles$Lookup", "lookupClass");
+    return lk != NULL && fi >= 0 ? class_handle_name(((void **)((char *)lk + sizeof(nabu_object)))[fi]) : NULL;
+}
+static void native_mh_lookup(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = new_lookup(interp_lookup_caller); frame->has_result = 1; }
+/* MhUtil.findVarHandle(Lookup, String name, Class type) and findVarHandle(Lookup, Class refc, String name, Class type) (and static) */
+static void native_mhutil_findVarHandle(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->result = nargs > 2 ? nabu_interp_varhandle_new(0, lookup_class_name(args[0]), (const char *)args[1]) : NULL; frame->has_result = 1;
+}
+static void native_mhutil_findVarHandle4(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->result = nargs > 3 ? nabu_interp_varhandle_new(0, class_handle_name(args[1]), (const char *)args[2]) : NULL; frame->has_result = 1;
+}
+static void native_mhutil_findStaticVarHandle(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->result = nargs > 3 ? nabu_interp_varhandle_new(1, class_handle_name(args[1]), (const char *)args[2]) : NULL; frame->has_result = 1;
+}
+static void native_mh_privateLookupIn(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = new_lookup(nargs > 0 ? class_handle_name(args[0]) : NULL); frame->has_result = 1; }
+static void native_lookup_findVarHandle(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (this, Class recv, String name, Class type) */
+    frame->result = nargs > 3 ? nabu_interp_varhandle_new(0, class_handle_name(args[1]), (const char *)args[2]) : NULL; frame->has_result = 1;
+}
+static void native_lookup_findStaticVarHandle(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->result = nargs > 3 ? nabu_interp_varhandle_new(1, class_handle_name(args[1]), (const char *)args[2]) : NULL; frame->has_result = 1;
+}
+static void native_mh_arrayElementVarHandle(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = nabu_interp_varhandle_new(2, "", ""); frame->has_result = 1; }
+/* The shared Cleaner: nothing is ever collected out from under an object, so a registered action never runs. */
+static void native_cleaner(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = nabu_interp_new_object("java/lang/Object"); frame->has_result = 1; }
 static void native_nothing(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->has_result = 0; }
 static void native_zero(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; NATIVE_RET_INT(frame, 0); }
 static void native_one(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; NATIVE_RET_INT(frame, 1); }
+static void native_ten(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; NATIVE_RET_INT(frame, 10); }
 static void native_eight(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; NATIVE_RET_INT(frame, 8); }
 static void native_pageSize(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; NATIVE_RET_INT(frame, 4096); }
 static void native_unsafe_allocateInstance(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -4014,6 +4081,7 @@ static void register_builtins(void) {
     register_native("java/lang/Object", "equals", "(Ljava/lang/Object;)Z", native_object_equals);
     /* System */
     register_native("java/lang/System", "currentTimeMillis", "()J", native_system_currentTimeMillis);
+    register_native("java/lang/System", "nanoTime", "()J", native_system_nanoTime);
     register_native("java/lang/System", "identityHashCode", "(Ljava/lang/Object;)I", native_system_identityHashCode);
     /* Long */
     register_native("java/lang/Long", "toString", "(J)Ljava/lang/String;", native_long_toString);
@@ -4084,6 +4152,40 @@ static void register_builtins(void) {
     register_native("java/lang/Thread", "join", "(J)V", nabu_interp_thread_join);
     register_native("java/lang/Thread", "sleep", "(J)V", nabu_interp_thread_sleep);
     register_native("java/lang/Thread", "isAlive", "()Z", nabu_interp_thread_isAlive);
+    register_native("java/lang/ref/Reference", "refersToImpl", "(Ljava/lang/Object;)Z", native_reference_refersTo);
+    register_native("java/lang/ref/PhantomReference", "refersToImpl", "(Ljava/lang/Object;)Z", native_reference_refersTo);
+    register_native("java/lang/ref/Reference", "clear0", "()V", native_reference_clear0);
+    register_native("jdk/internal/reflect/Reflection", "registerFieldsToFilter", "(Ljava/lang/Class;Ljava/util/Set;)V", native_nothing);
+    register_native("jdk/internal/reflect/Reflection", "registerMethodsToFilter", "(Ljava/lang/Class;Ljava/util/Set;)V", native_nothing);
+    register_native("jdk/internal/misc/VM", "getSavedProperty", "(Ljava/lang/String;)Ljava/lang/String;", native_null);
+    register_native("jdk/internal/invoke/MhUtil", "findVarHandle", "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;", native_mhutil_findVarHandle);
+    register_native("jdk/internal/invoke/MhUtil", "findVarHandle", "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;", native_mhutil_findVarHandle4);
+    register_native("jdk/internal/invoke/MhUtil", "findStaticVarHandle", "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;", native_mhutil_findStaticVarHandle);
+    register_native("java/lang/invoke/MethodHandles", "lookup", "()Ljava/lang/invoke/MethodHandles$Lookup;", native_mh_lookup);
+    register_native("java/lang/invoke/MethodHandles", "privateLookupIn", "(Ljava/lang/Class;Ljava/lang/invoke/MethodHandles$Lookup;)Ljava/lang/invoke/MethodHandles$Lookup;", native_mh_privateLookupIn);
+    register_native("java/lang/invoke/MethodHandles", "arrayElementVarHandle", "(Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;", native_mh_arrayElementVarHandle);
+    register_native("java/lang/invoke/MethodHandles$Lookup", "findVarHandle", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;", native_lookup_findVarHandle);
+    register_native("java/lang/invoke/MethodHandles$Lookup", "findStaticVarHandle", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;", native_lookup_findStaticVarHandle);
+    register_native("java/util/concurrent/ForkJoinPool", "managedBlock", "(Ljava/util/concurrent/ForkJoinPool$ManagedBlocker;)V", nabu_interp_managed_block);
+    register_native("jdk/internal/ref/CleanerImpl", "setCleanerImplAccess", "(Ljava/util/function/Function;)V", native_nothing);
+    register_native("jdk/internal/ref/CleanerFactory", "cleaner", "()Ljava/lang/ref/Cleaner;", native_cleaner);
+    register_native("java/lang/ref/Cleaner", "register", "(Ljava/lang/Object;Ljava/lang/Runnable;)Ljava/lang/ref/Cleaner$Cleanable;", native_cleaner);
+    register_native("java/lang/Thread", "yield", "()V", native_thread_yield);
+    register_native("java/lang/Thread", "onSpinWait", "()V", native_thread_yield);
+    register_native("java/lang/ThreadGroup", "getMaxPriority", "()I", native_ten);
+    register_native("jdk/internal/misc/Unsafe", "getAndBitwiseAndInt", "(Ljava/lang/Object;JI)I", native_unsafe_getAndBitwiseAndInt);
+    register_native("jdk/internal/misc/Unsafe", "getAndBitwiseOrInt", "(Ljava/lang/Object;JI)I", native_unsafe_getAndBitwiseOrInt);
+    register_native("jdk/internal/misc/Unsafe", "getAndBitwiseXorInt", "(Ljava/lang/Object;JI)I", native_unsafe_getAndBitwiseXorInt);
+    register_native("jdk/internal/vm/SharedThreadContainer", "create", "(Ljava/lang/String;)Ljdk/internal/vm/SharedThreadContainer;", native_container_create);
+    register_native("jdk/internal/vm/SharedThreadContainer", "start", "(Ljava/lang/Thread;)V", native_thread_start_of);
+    register_native("jdk/internal/vm/SharedThreadContainer", "close", "()V", native_nothing);
+    register_native("java/lang/Thread", "getState", "()Ljava/lang/Thread$State;", nabu_interp_thread_getState);
+    register_native("java/lang/Thread", "interrupt", "()V", nabu_interp_thread_interrupt);
+    register_native("java/lang/Thread", "isInterrupted", "()Z", nabu_interp_thread_isInterrupted);
+    register_native("java/lang/Thread", "isInterrupted", "(Z)Z", nabu_interp_thread_isInterrupted);
+    register_native("java/lang/Thread", "interrupted", "()Z", nabu_interp_thread_interrupted);
+    register_native("jdk/internal/misc/Unsafe", "park", "(ZJ)V", nabu_interp_unsafe_park);
+    register_native("jdk/internal/misc/Unsafe", "unpark", "(Ljava/lang/Object;)V", nabu_interp_unsafe_unpark);
     register_native("java/lang/Thread", "getThreadGroup", "()Ljava/lang/ThreadGroup;", native_null_return);
     register_native("java/lang/Thread$ThreadIdentifiers", "next", "()J", nabu_interp_thread_next_id);
     register_native("java/lang/Thread", "genThreadName", "()Ljava/lang/String;", nabu_interp_thread_gen_name);

@@ -1580,7 +1580,7 @@ static void *record_object_method(const char *cls, nabu_bootstrap_method_t *bm, 
     if (is_to_string) {
         const char *simple = strrchr(cls, '/'); simple = simple ? simple + 1 : cls;
         const char *dollar = strrchr(simple, '$'); if (dollar) simple = dollar + 1;
-        tcap = 64 + strlen(simple); text = (char *)malloc(tcap); tlen = (size_t)snprintf(text, tcap, "%s[", simple);
+        tcap = 64 + strlen(simple); text = (char *)malloc(tcap); snprintf(text, tcap, "%s[", simple); tlen = strlen(text);
     }
     if (!is_to_string && !is_hash && (self == NULL || args[1] == NULL || strcmp(interp_type_name(self), interp_type_name(args[1])) != 0)) same = 0;
     for (int k = 0; k < nfields && self != NULL && same; k++) {
@@ -1603,7 +1603,8 @@ static void *record_object_method(const char *cls, nabu_bootstrap_method_t *bm, 
             else { owned = nabu_interp_object_to_string(v); piece = owned; }
             size_t need = tlen + strlen(fname) + strlen(piece) + 8;
             if (need > tcap) { tcap = need * 2; text = (char *)realloc(text, tcap); }
-            tlen += (size_t)snprintf(text + tlen, tcap - tlen, "%s%s=%s", k > 0 ? ", " : "", fname, piece);
+            snprintf(text + tlen, tcap - tlen, "%s%s=%s", k > 0 ? ", " : "", fname, piece);
+            tlen += strlen(text + tlen);   /* what was written (the buffer was sized for it above) */
             free(owned);
         } else if (is_hash) {
             int fh = (kind == 'L' || kind == '[') ? nabu_interp_hash_code(v) : (kind == 'J' ? (int)((int64_t)(intptr_t)v ^ ((int64_t)(intptr_t)v >> 32)) : (kind == 'D' ? (int)(intptr_t)v : (int)(intptr_t)v));

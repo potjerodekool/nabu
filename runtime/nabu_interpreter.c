@@ -1211,6 +1211,17 @@ void *nabu_interp_new_object(const char *cname) { return interp_new_object(cname
 void nabu_interp_ensure_clinit(const char *cls) { ensure_clinit(cls); }
 
 /* hashCode() of any value of the interpreter: a String (a char *), a box, an object with its own hashCode(), else its address. */
+/* a.equals(b) for an object of the interpreter whose class has its own equals(); -1 when it has none (identity then). */
+int nabu_interp_call_equals(void *a, void *b) {
+    if (a == NULL || (uintptr_t)a < 0x100000000ull || (uintptr_t)a >= 0x800000000000ull) return -1;
+    const char *rt = interp_type_name(a);
+    if (rt == NULL) return -1;
+    nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy(rt, "equals", "(Ljava/lang/Object;)Z", 0);
+    if (t == NULL || !(t->code != NULL || (t->is_native && strcmp(t->class_name, "java/lang/Object") != 0))) return -1;
+    void *x[2] = { a, b };
+    return ((int)(intptr_t)nabu_interp_invoke(t, x, 2)) != 0;
+}
+
 int nabu_interp_hash_code(void *v) {
     if (v == NULL) return 0;
     if (nabu_box_kind(v) == 3) return 0;
@@ -1583,6 +1594,191 @@ static void varhandle_call(nabu_interp_frame_t *f, const char *name, int nparams
     #undef VH_LOAD
     #undef VH_STORE
     if (pushes) push(f, result);
+}
+
+/* ---- MethodHandle ----
+ * The JDK's method handles run on LambdaForms, which the interpreter does not have. A MethodHandle here is an object of
+ * java/lang/invoke/MethodHandle with an entry in a table that says what a call does: a static or virtual method, a constructor,
+ * a field, or a handle made from another one (bound receiver, inserted arguments, a filter, a constant). invoke and invokeExact
+ * are done at the invokevirtual, on the stack, like the VarHandle methods. Arguments are passed as they are (no boxing or
+ * widening between the call site and the target: an int is an Integer here, and asType only changes the type). */
+enum { MH_STATIC = 0, MH_VIRTUAL, MH_CONSTRUCTOR, MH_GETTER, MH_SETTER, MH_STATIC_GETTER, MH_STATIC_SETTER, MH_BOUND, MH_INSERT, MH_DROP,
+       MH_FILTER_RETURN, MH_FILTER_ARGS, MH_CONSTANT, MH_IDENTITY, MH_GUARD, MH_SAME };
+typedef struct mh_s { void *obj; int kind; char *cls; char *name; char *desc; int fi; nabu_static_t *slot;
+                      void *inner; void *inner2; void *inner3; int pos; void **vals; int nvals; } mh_t;
+static mh_t **mhandles = NULL; static int mh_count = 0, mh_cap = 0;
+
+static mh_t *mh_find(void *obj) {
+    if (obj == NULL) return NULL;
+    for (int i = mh_count - 1; i >= 0; i--) if (mhandles[i]->obj == obj) return mhandles[i];
+    return NULL;
+}
+
+
+/* A MethodType made from the old one: name and descriptor of the MethodType method, with its arguments. */
+static void *mt_derive(void *mt, const char *name, const char *desc, void **extra, int nextra) {
+    if (mt == NULL) return NULL;
+    nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy("java/lang/invoke/MethodType", name, desc, 0);
+    if (t == NULL) return NULL;
+    void *a[6]; a[0] = mt; for (int i = 0; i < nextra && i < 5; i++) a[1 + i] = extra[i];
+    void *r = nabu_interp_invoke(t, a, 1 + nextra);
+    if (interp_pending_exception != NULL) { interp_pending_exception = NULL; return NULL; }
+    return r;
+}
+static void *mh_type_of(void *h) {
+    int fi = nabu_interp_field_index("java/lang/invoke/MethodHandle", "type");
+    return (h != NULL && fi >= 0) ? ((void **)((char *)h + sizeof(nabu_object)))[fi] : NULL;
+}
+
+void *nabu_interp_mh_new(int kind, const char *cls, const char *name, const char *desc, void *mtype) {
+    mh_t *e = (mh_t *)calloc(1, sizeof *e);
+    e->kind = kind; e->fi = -1;
+    if (cls != NULL) { e->cls = strdup(cls); for (char *q = e->cls; *q; q++) if (*q == '.') *q = '/'; }
+    if (name != NULL) e->name = strdup(name);
+    if (desc != NULL) e->desc = strdup(desc);
+    if (cls != NULL) nabu_classfile_load_class(e->cls);
+    if (kind == MH_GETTER || kind == MH_SETTER) {
+        e->fi = nabu_interp_field_index(e->cls, name);
+        if (e->fi < 0) { fprintf(stderr, "interp: MethodHandle: no field %s.%s\n", e->cls, name); free(e); return NULL; }
+    } else if (kind == MH_STATIC_GETTER || kind == MH_STATIC_SETTER) {
+        ensure_clinit(e->cls); e->slot = static_slot(e->cls, name, 1);
+    }
+    e->obj = interp_new_object("java/lang/invoke/MethodHandle");
+    if (e->obj == NULL) { free(e); return NULL; }
+    int fi = nabu_interp_field_index("java/lang/invoke/MethodHandle", "type");
+    if (fi >= 0) ((void **)((char *)e->obj + sizeof(nabu_object)))[fi] = mtype;
+    if (mh_count >= mh_cap) { mh_cap = mh_cap ? mh_cap * 2 : 64; mhandles = (mh_t **)realloc(mhandles, sizeof(mh_t *) * (size_t)mh_cap); }
+    mhandles[mh_count++] = e;
+    return e->obj;
+}
+
+/* A handle made from other handles; `mtype` is its type (null when it could not be worked out). */
+void *nabu_interp_mh_derive(int kind, void *inner, void *inner2, int pos, void **vals, int nvals, void *mtype) {
+    void *h = nabu_interp_mh_new(kind, NULL, NULL, NULL, mtype);
+    mh_t *e = mh_find(h);
+    if (e == NULL) return NULL;
+    e->inner = inner; e->inner2 = inner2; e->pos = pos; e->nvals = nvals;
+    if (nvals > 0 && vals != NULL) { e->vals = (void **)malloc(sizeof(void *) * (size_t)nvals); memcpy(e->vals, vals, sizeof(void *) * (size_t)nvals); }
+    return h;
+}
+void nabu_interp_mh_set_third(void *h, void *third) { mh_t *e = mh_find(h); if (e != NULL) e->inner3 = third; }
+void *nabu_interp_mh_type(void *h) { return mh_type_of(h); }
+void *nabu_interp_mt_derive(void *mt, const char *name, const char *desc, void **extra, int nextra) { return mt_derive(mt, name, desc, extra, nextra); }
+
+static void *call_functional(void *obj, const char *name, const char *desc, void **args, int n);
+
+/* Runs a handle on `n` arguments; the result of the target (NULL for void). */
+static void *mh_run(void *h, void **args, int n) {
+    mh_t *e = mh_find(h);
+    if (e == NULL) { fprintf(stderr, "interp: invoke on an unknown MethodHandle\n"); return NULL; }
+    switch (e->kind) {
+    case MH_STATIC: {
+        nabu_classfile_load_class(e->cls);
+        nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy(e->cls, e->name, e->desc, 0);
+        if (t == NULL) { fprintf(stderr, "interp: MethodHandle: method not found %s.%s%s\n", e->cls, e->name, e->desc); return NULL; }
+        return nabu_interp_invoke(t, args, n);
+    }
+    case MH_VIRTUAL: {
+        void *recv = n > 0 ? args[0] : NULL;
+        if (recv == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); return NULL; }
+        nabu_interp_method_t *t = NULL;
+        const char *rt = interp_type_name(recv);
+        if (rt != NULL) t = nabu_interp_resolve_in_hierarchy(rt, e->name, e->desc, 0);
+        if (t == NULL && nabu_as_closure(recv) != NULL) return call_functional(recv, e->name, e->desc, args + 1, n - 1);
+        if (t == NULL) { nabu_classfile_load_class(e->cls); t = nabu_interp_resolve_in_hierarchy(e->cls, e->name, e->desc, 0); }
+        if (t == NULL) { fprintf(stderr, "interp: MethodHandle: method not found %s.%s%s\n", e->cls, e->name, e->desc); return NULL; }
+        return nabu_interp_invoke(t, args, n);
+    }
+    case MH_CONSTRUCTOR: {
+        void *obj = interp_new_object(e->cls);
+        nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy(e->cls, "<init>", e->desc, 0);
+        if (t == NULL) { fprintf(stderr, "interp: MethodHandle: constructor not found %s%s\n", e->cls, e->desc); return NULL; }
+        void **all = (void **)malloc(sizeof(void *) * (size_t)(n + 1));
+        all[0] = obj; for (int i = 0; i < n; i++) all[i + 1] = args[i];
+        void *r = nabu_interp_invoke(t, all, n + 1);
+        free(all);
+        if (strcmp(e->cls, "java/lang/String") == 0) return r;   /* the constructors of String are natives that return the string */
+        return obj;
+    }
+    case MH_GETTER: return (n > 0 && args[0] != NULL) ? ((void **)((char *)args[0] + sizeof(nabu_object)))[e->fi] : NULL;
+    case MH_SETTER: if (n > 1 && args[0] != NULL) ((void **)((char *)args[0] + sizeof(nabu_object)))[e->fi] = args[1]; return NULL;
+    case MH_STATIC_GETTER: return e->slot != NULL ? e->slot->value : NULL;
+    case MH_STATIC_SETTER: if (e->slot != NULL && n > 0) e->slot->value = args[0]; return NULL;
+    case MH_BOUND: {
+        void **all = (void **)malloc(sizeof(void *) * (size_t)(n + 1));
+        all[0] = e->vals[0]; for (int i = 0; i < n; i++) all[i + 1] = args[i];
+        void *r = mh_run(e->inner, all, n + 1);
+        free(all); return r;
+    }
+    case MH_INSERT: {
+        int tot = n + e->nvals;
+        void **all = (void **)malloc(sizeof(void *) * (size_t)(tot > 0 ? tot : 1));
+        int w = 0;
+        for (int i = 0; i < e->pos && i < n; i++) all[w++] = args[i];
+        for (int i = 0; i < e->nvals; i++) all[w++] = e->vals[i];
+        for (int i = e->pos; i < n; i++) all[w++] = args[i];
+        void *r = mh_run(e->inner, all, tot);
+        free(all); return r;
+    }
+    case MH_DROP: {   /* dropArguments(h, pos, types...): nvals arguments at pos are ignored */
+        int tot = n - e->nvals; if (tot < 0) tot = 0;
+        void **all = (void **)malloc(sizeof(void *) * (size_t)(tot > 0 ? tot : 1));
+        int w = 0;
+        for (int i = 0; i < n; i++) if (i < e->pos || i >= e->pos + e->nvals) all[w++] = args[i];
+        void *r = mh_run(e->inner, all, w);
+        free(all); return r;
+    }
+    case MH_FILTER_RETURN: {
+        void *r = mh_run(e->inner, args, n);
+        if (interp_pending_exception != NULL) return NULL;
+        void *a[1] = { r };
+        mh_t *f = mh_find(e->inner2);
+        return mh_run(e->inner2, a, f != NULL ? 1 : 0);
+    }
+    case MH_FILTER_ARGS: {   /* filterArguments(h, pos, filters...): filters are in vals (null: no filter) */
+        void **all = (void **)malloc(sizeof(void *) * (size_t)(n > 0 ? n : 1));
+        for (int i = 0; i < n; i++) {
+            int fidx = i - e->pos;
+            void *flt = (fidx >= 0 && fidx < e->nvals) ? e->vals[fidx] : NULL;
+            if (flt != NULL) { void *a[1] = { args[i] }; all[i] = mh_run(flt, a, 1); if (interp_pending_exception != NULL) { free(all); return NULL; } }
+            else all[i] = args[i];
+        }
+        void *r = mh_run(e->inner, all, n);
+        free(all); return r;
+    }
+    case MH_CONSTANT: return e->vals != NULL ? e->vals[0] : NULL;
+    case MH_IDENTITY: return n > 0 ? args[0] : NULL;
+    case MH_GUARD: {   /* guardWithTest(test, target, fallback) */
+        void *t = mh_run(e->inner, args, n);   /* the test may take fewer arguments than the target */
+        if (interp_pending_exception != NULL) return NULL;
+        return (((intptr_t)t & 0xffffffff) != 0 && t != nabu_box_bool(0)) ? mh_run(e->inner2, args, n) : mh_run(e->inner3, args, n);
+    }
+    case MH_SAME: return mh_run(e->inner, args, n);
+    }
+    return NULL;
+}
+
+/* A call of invoke / invokeExact: the arguments are on the stack of `f`. */
+static void methodhandle_call(nabu_interp_frame_t *f, int nparams, int returns_void, int returns_bool_object) {
+    void *a[16]; int n = nparams < 16 ? nparams : 16;
+    for (int i = nparams - 1; i >= 0; i--) { void *v = pop(f); if (i < 16) a[i] = v; }
+    void *self = pop(f);
+    void *r = mh_run(self, a, n);
+    if (!returns_void) push(f, r);
+    (void)returns_bool_object;
+}
+
+/* MethodHandle.invokeWithArguments(Object...) / (List) */
+void nabu_interp_mh_invokeWithArguments(nabu_interp_frame_t *frame, void **args, int nargs) {
+    void *h = nargs > 0 ? args[0] : NULL, *arr = nargs > 1 ? args[1] : NULL;
+    void *tmp[1];
+    if (arr != NULL && interp_type_name(arr) != NULL) {   /* a List: its elements */
+        nabu_interp_method_t *ta = nabu_interp_resolve_in_hierarchy(interp_type_name(arr), "toArray", "()[Ljava/lang/Object;", 0);
+        if (ta != NULL) { tmp[0] = arr; arr = nabu_interp_invoke(ta, tmp, 1); }
+    }
+    int n = arr != NULL ? *(int *)arr : 0;
+    void **el = arr != NULL ? (void **)((char *)arr + 8) : NULL;
+    frame->result = mh_run(h, el, n); frame->has_result = 1;
 }
 
 static int recv_depth_lo(nabu_interp_method_t *m, int idx) { int n = invoke_param_count(m, idx); return n >= 0 ? n : 0; }
@@ -2540,6 +2736,12 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 if (op == 0xb6 && proxy_method_name != NULL && m->const_pool != NULL) {   /* VarHandle: signature-polymorphic, done here */
                     nabu_cp_entry *ve = &m->const_pool->entries[idx];
                     char *vcls = ve->tag != 0 ? nabu_cp_class_name(m->const_pool, ve->ref_class) : NULL;
+                    if (vcls != NULL && strcmp(vcls, "java/lang/invoke/MethodHandle") == 0 && (strcmp(proxy_method_name, "invoke") == 0 || strcmp(proxy_method_name, "invokeExact") == 0)) {
+                        int np = invoke_param_count(m, idx);
+                        methodhandle_call(f, np < 0 ? 0 : np, invoke_returns_void(m, idx), 0);
+                        if (interp_pending_exception != NULL) { if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; }
+                        break;
+                    }
                     if (vcls != NULL && strcmp(vcls, "java/lang/invoke/VarHandle") == 0) {
                         int np = invoke_param_count(m, idx);
                         varhandle_call(f, proxy_method_name, np < 0 ? 0 : np, invoke_returns_void(m, idx));

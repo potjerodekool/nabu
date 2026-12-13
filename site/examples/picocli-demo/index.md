@@ -248,6 +248,7 @@ The llvm build uses the same picocli jar as the other two builds. The LLVM backe
                 <configuration>
                     <compilerArgs>
                         <arg>--backend=LLVM</arg>
+                        <arg>--compile-language-support</arg>
                         <arg>--gc=BOEHM</arg>
                     </compilerArgs>
                 </configuration>

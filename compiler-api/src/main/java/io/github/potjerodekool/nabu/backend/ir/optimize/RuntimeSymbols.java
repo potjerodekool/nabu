@@ -39,12 +39,8 @@ public final class RuntimeSymbols {
 
     public static Set<String> load() {
         final Set<String> symbols = new HashSet<>();
-        final ClassLoader loader = RuntimeSymbols.class.getClassLoader();
-        if (loader == null) {
-            return symbols;
-        }
         for (final String source : SOURCES) {
-            try (var in = loader.getResourceAsStream("nabu/runtime/" + source)) {
+            try (var in = open("nabu/runtime/" + source)) {
                 if (in == null) {
                     continue;
                 }
@@ -69,5 +65,33 @@ public final class RuntimeSymbols {
             }
         }
         return symbols;
+    }
+
+    /**
+     * Registers a class loader that can see the bundled runtime sources. They are resources of the native backend,
+     * which is not in the class loader of this class when it is loaded as a plugin (as the Maven plugin does).
+     */
+    public static void registerLoader(final ClassLoader loader) {
+        if (loader != null) {
+            LOADERS.add(loader);
+        }
+    }
+
+    private static final java.util.Set<ClassLoader> LOADERS = new java.util.concurrent.CopyOnWriteArraySet<>();
+
+    private static java.io.InputStream open(final String resource) {
+        final java.util.List<ClassLoader> loaders = new java.util.ArrayList<>();
+        loaders.add(RuntimeSymbols.class.getClassLoader());
+        loaders.addAll(LOADERS);
+        for (final ClassLoader loader : loaders) {
+            if (loader == null) {
+                continue;
+            }
+            final var in = loader.getResourceAsStream(resource);
+            if (in != null) {
+                return in;
+            }
+        }
+        return null;
     }
 }

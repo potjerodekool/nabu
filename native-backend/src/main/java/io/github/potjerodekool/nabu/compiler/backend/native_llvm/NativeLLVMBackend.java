@@ -43,6 +43,10 @@ public class NativeLLVMBackend implements Backend {
             new io.github.potjerodekool.nabu.backend.nativeimage.ReflectionRegistry();
 
     static {
+        // The runtime sources are resources of this jar; when it is loaded as a plugin (the Maven plugin does)
+        // the optimizer cannot see them through its own class loader.
+        io.github.potjerodekool.nabu.backend.ir.optimize.RuntimeSymbols.registerLoader(
+                NativeLLVMBackend.class.getClassLoader());
         LLVMInitializeAllTargetInfos();
         LLVMInitializeAllTargets();
         LLVMInitializeAllTargetMCs();

@@ -1220,11 +1220,9 @@ char *nabu_interp_object_to_string(void *av) {
             for (char *q = buf; *q && *q != '@'; q++) if (*q == '/') *q = '.';
             return strdup(buf);
         }
-        const char *a = (const char *)av;
-        int printable = 1;
-        for (int k = 0; k < 8 && a[k]; k++) if ((unsigned char)a[k] < 32) { printable = 0; break; }
-        if (printable && a[0]) return strdup(a);
-        if (!a[0]) return strdup("");
+        /* a pointer in the heap range that is no object, box or closure is a String (a char *), also one that starts with a
+         * control character such as "\n" or a tab: a number never looks like this, those are raw or heap boxes (above) */
+        return strdup((const char *)av);
     }
     char tmp[32];
     snprintf(tmp, sizeof tmp, "%d", (int)(intptr_t)av);

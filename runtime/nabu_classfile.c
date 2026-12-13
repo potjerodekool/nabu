@@ -8,12 +8,14 @@
 #include <math.h>
 #ifdef _WIN32
 #include <windows.h>
+#include <direct.h>
 #ifndef strtok_r
 #define strtok_r(s, d, p) strtok_s((s), (d), (p))
 #endif
 #else
 #include <sys/time.h>
 #include <time.h>
+#include <unistd.h>
 #endif
 #include <math.h>
 
@@ -3551,6 +3553,89 @@ static void native_getJavaLangAccess(nabu_interp_frame_t *frame, void **args, in
     }
     frame->result = slot != NULL ? *slot : NULL; frame->has_result = 1;
 }
+/* ---- System properties ----
+ * System.initPhase1 does not run here, so the JDK's own table does not exist. The properties are a java.util.Properties made on
+ * first use with what a program expects to find; System.getProperty, setProperty, clearProperty and getProperties use it. */
+static void *sysprops = NULL;
+
+static void *props_call(const char *name, const char *desc, void *a0, void *a1) {
+    nabu_interp_method_t *m = nabu_interp_resolve_in_hierarchy("java/util/Properties", name, desc, 0);
+    if (m == NULL || sysprops == NULL) return NULL;
+    void *args[3] = { sysprops, a0, a1 };
+    return nabu_interp_invoke(m, args, 1 + (a0 != NULL) + (a1 != NULL));
+}
+
+static void *system_properties(void) {
+    if (sysprops != NULL) return sysprops;
+    nabu_classfile_load_class("java/util/Properties");
+    void *p = nabu_interp_new_object("java/util/Properties");
+    nabu_interp_method_t *init = nabu_interp_resolve_in_hierarchy("java/util/Properties", "<init>", "()V", 0);
+    if (p == NULL || init == NULL) return NULL;
+    void *ia[1] = { p };
+    nabu_interp_invoke(init, ia, 1);
+    sysprops = p;
+    char cwd[1024]; cwd[0] = 0;
+    if (getcwd(cwd, sizeof cwd) == NULL) snprintf(cwd, sizeof cwd, "%s", ".");
+    const char *home = getenv("HOME");
+    if (home == NULL) home = getenv("USERPROFILE");
+    const char *user = getenv("USER");
+    if (user == NULL) user = getenv("USERNAME");
+#ifdef _WIN32
+    const char *osn = "Windows 11", *fsep = "\\", *psep = ";", *lsep = "\r\n", *tmp = "C:\\Windows\\Temp";
+#elif defined(__APPLE__)
+    const char *osn = "Mac OS X", *fsep = "/", *psep = ":", *lsep = "\n", *tmp = "/tmp";
+#else
+    const char *osn = "Linux", *fsep = "/", *psep = ":", *lsep = "\n", *tmp = "/tmp";
+#endif
+    const char *kv[][2] = {
+        {"line.separator", lsep}, {"file.separator", fsep}, {"path.separator", psep},
+        {"java.version", "25"}, {"java.specification.version", "25"}, {"java.vendor", "Nabu"}, {"java.vm.name", "Nabu interpreter"},
+        {"java.home", home != NULL ? home : cwd}, {"java.io.tmpdir", tmp}, {"java.library.path", ""}, {"sun.boot.library.path", ""},
+        {"os.name", osn}, {"os.version", "1.0"}, {"java.class.path", ""}, {"java.class.version", "69.0"}, {"java.vm.version", "25"}, {"java.vm.vendor", "Nabu"}, {"java.runtime.version", "25"},
+#if defined(__aarch64__) || defined(_M_ARM64)
+        {"os.arch", "aarch64"},
+#else
+        {"os.arch", "amd64"},
+#endif
+        {"user.dir", cwd}, {"user.home", home != NULL ? home : cwd}, {"user.name", user != NULL ? user : "user"},
+        {"user.language", "en"}, {"user.country", "US"},
+        {"file.encoding", "UTF-8"}, {"native.encoding", "UTF-8"}, {"sun.jnu.encoding", "UTF-8"}, {"stdout.encoding", "UTF-8"}, {"stderr.encoding", "UTF-8"},
+    };
+    for (size_t i = 0; i < sizeof kv / sizeof kv[0]; i++) props_call("setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", strdup(kv[i][0]), strdup(kv[i][1]));
+    return sysprops;
+}
+
+static void native_system_getProperties(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = system_properties(); frame->has_result = 1; }
+static void native_system_getProperty(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *k = nargs > 0 ? (const char *)args[0] : NULL;
+    system_properties();
+    void *r = k != NULL ? props_call("getProperty", "(Ljava/lang/String;)Ljava/lang/String;", args[0], NULL) : NULL;
+    if (r == NULL && nargs > 1) r = args[1];
+    frame->result = r; frame->has_result = 1;
+}
+static void native_system_setProperty(nabu_interp_frame_t *frame, void **args, int nargs) {
+    system_properties();
+    frame->result = nargs > 1 ? props_call("setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", args[0], args[1]) : NULL; frame->has_result = 1;
+}
+static void native_system_clearProperty(nabu_interp_frame_t *frame, void **args, int nargs) {
+    system_properties();
+    frame->result = nargs > 0 ? props_call("remove", "(Ljava/lang/Object;)Ljava/lang/Object;", args[0], NULL) : NULL; frame->has_result = 1;
+}
+static void native_system_lineSeparator(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+#ifdef _WIN32
+    frame->result = (void *)strdup("\r\n");
+#else
+    frame->result = (void *)strdup("\n");
+#endif
+    frame->has_result = 1;
+}
+static void native_system_getenv(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *k = nargs > 0 ? (const char *)args[0] : NULL;
+    const char *v = k != NULL ? getenv(k) : NULL;
+    frame->result = v != NULL ? (void *)strdup(v) : NULL; frame->has_result = 1;
+}
+
 static void native_nothing(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->has_result = 0; }
 static void native_zero(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; NATIVE_RET_INT(frame, 0); }
 static void native_one(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; NATIVE_RET_INT(frame, 1); }
@@ -4350,6 +4435,13 @@ static void register_builtins(void) {
     /* System */
     register_native("java/lang/System", "currentTimeMillis", "()J", native_system_currentTimeMillis);
     register_native("java/lang/System", "nanoTime", "()J", native_system_nanoTime);
+    register_native("java/lang/System", "getProperties", "()Ljava/util/Properties;", native_system_getProperties);
+    register_native("java/lang/System", "getProperty", "(Ljava/lang/String;)Ljava/lang/String;", native_system_getProperty);
+    register_native("java/lang/System", "getProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", native_system_getProperty);
+    register_native("java/lang/System", "setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", native_system_setProperty);
+    register_native("java/lang/System", "clearProperty", "(Ljava/lang/String;)Ljava/lang/String;", native_system_clearProperty);
+    register_native("java/lang/System", "lineSeparator", "()Ljava/lang/String;", native_system_lineSeparator);
+    register_native("java/lang/System", "getenv", "(Ljava/lang/String;)Ljava/lang/String;", native_system_getenv);
     register_native("java/lang/System", "identityHashCode", "(Ljava/lang/Object;)I", native_system_identityHashCode);
     /* Long */
     register_native("java/lang/Long", "toString", "(J)Ljava/lang/String;", native_long_toString);

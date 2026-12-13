@@ -1568,6 +1568,29 @@ static int record_field_eq(char kind, void *a, void *b) {
     return a == b;
 }
 
+/* SwitchBootstraps.typeSwitch: the index of the first label from `restart` on that the target matches (-1 for null, the number
+ * of labels when none). A label is a class ("CL:name"), an Integer ("INT:n") or a String; a null label is an enum constant. */
+static int type_switch_index(void *target, int restart, nabu_bootstrap_method_t *bm) {
+    if (target == NULL) return -1;
+    if (restart < 0) restart = 0;
+    for (int i = restart; i < bm->num_static_args; i++) {
+        const char *l = bm->static_args[i];
+        if (l == NULL) continue;
+        int ident_int = (uintptr_t)target < 0x100000000ull;   /* an identity boxed int has no object behind it */
+        if (strncmp(l, "CL:", 3) == 0) {
+            if (ident_int ? (strcmp(l + 3, "java/lang/Integer") == 0 || strcmp(l + 3, "java/lang/Number") == 0 || strcmp(l + 3, "java/lang/Comparable") == 0 || strcmp(l + 3, "java/lang/Object") == 0)
+                          : interp_instanceof(target, l + 3)) return i;
+        }
+        else if (strncmp(l, "INT:", 4) == 0) {
+            if (ident_int || interp_instanceof(target, "java/lang/Integer")) {
+                char *t = nabu_interp_object_to_string(target); int eq = strcmp(t, l + 4) == 0; free(t);
+                if (eq) return i;
+            }
+        } else if (!ident_int && interp_instanceof(target, "java/lang/String") && strcmp((const char *)target, l) == 0) return i;
+    }
+    return bm->num_static_args;
+}
+
 static void *record_object_method(const char *cls, nabu_bootstrap_method_t *bm, const char *mname, const char *mdesc, nabu_interp_frame_t *f) {
     int pcnt = count_params(mdesc);
     void *args[2] = { NULL, NULL };
@@ -2857,6 +2880,12 @@ void *nabu_interp_invoke(nabu_interp_method_t *m, void **args, int nargs) {
                             /* a record's toString, hashCode and equals */
                             void *res = record_object_method(m->class_name, bm, mname, mdesc, f);
                             push(f, res);
+                            break;
+                        }
+                        if (bm != NULL && bm->bootstrap_name != NULL && strcmp(bm->bootstrap_name, "java/lang/runtime/SwitchBootstraps.typeSwitch") == 0) {
+                            int restart = (int)(intptr_t)pop(f);
+                            void *target = pop(f);
+                            push(f, (void *)(intptr_t)type_switch_index(target, restart, bm));
                             break;
                         }
                         /* Lambda? A static arg contains "MH:" (method handle). */

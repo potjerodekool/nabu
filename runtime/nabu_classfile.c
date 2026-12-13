@@ -4336,6 +4336,11 @@ static int nabu_classfile_load_bytes(unsigned char *buf, long sz, const char *pa
                                 char buf[32];
                                 snprintf(buf, sizeof(buf), "INT:%d", ae->int_val);
                                 s = strdup(buf);
+                            } else if (ae->tag == 7) { /* Class (the labels of a pattern switch) */
+                                char *cn = nabu_cp_class_name(cp, arg_cp);
+                                char buf[512];
+                                snprintf(buf, sizeof(buf), "CL:%s", cn ? cn : "?");
+                                s = strdup(buf);
                             } else if (ae->tag == 1) { /* Utf8 */
                                 s = strdup(ae->utf8);
                             } else if (ae->tag == 16) { /* MethodType */

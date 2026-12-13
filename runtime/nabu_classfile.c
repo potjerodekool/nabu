@@ -4308,6 +4308,7 @@ static int nabu_classfile_load_bytes(unsigned char *buf, long sz, const char *pa
                 bsm = (nabu_bootstrap_methods_t *)calloc(1, sizeof(nabu_bootstrap_methods_t));
                 bsm->count = num_bs;
                 bsm->methods = (nabu_bootstrap_method_t *)calloc(num_bs, sizeof(nabu_bootstrap_method_t));
+                int **raw_args = (int **)calloc(num_bs > 0 ? num_bs : 1, sizeof(int *));   /* the constant pool indexes of each bootstrap's arguments */
                 for (int b = 0; b < num_bs; b++) {
                     int bref = rd_u2(p); p += 2;   /* bootstrap_method_ref (method handle CP) */
                     char *bootstrap_owner_name = NULL;
@@ -4323,8 +4324,10 @@ static int nabu_classfile_load_bytes(unsigned char *buf, long sz, const char *pa
                     bsm->methods[b].num_static_args = num_args;
                     bsm->methods[b].static_args = (char **)calloc(num_args > 0 ? num_args : 1, sizeof(char *));
                     bsm->methods[b].bootstrap_name = bootstrap_owner_name;
+                    raw_args[b] = (int *)calloc(num_args > 0 ? num_args : 1, sizeof(int));
                     for (int k = 0; k < num_args; k++) {
                         int arg_cp = rd_u2(p); p += 2;
+                        raw_args[b][k] = arg_cp;
                         /* Resolve: if String CP, get utf8. */
                         char *s = NULL;
                         if (arg_cp > 0 && arg_cp < cp->count) {
@@ -4341,6 +4344,8 @@ static int nabu_classfile_load_bytes(unsigned char *buf, long sz, const char *pa
                                 char buf[512];
                                 snprintf(buf, sizeof(buf), "CL:%s", cn ? cn : "?");
                                 s = strdup(buf);
+                            } else if (ae->tag == 17) { /* a constant computed by a bootstrap: resolved below */
+                                s = NULL;
                             } else if (ae->tag == 1) { /* Utf8 */
                                 s = strdup(ae->utf8);
                             } else if (ae->tag == 16) { /* MethodType */
@@ -4373,6 +4378,31 @@ static int nabu_classfile_load_bytes(unsigned char *buf, long sz, const char *pa
                         bsm->methods[b].static_args[k] = s;
                     }
                 }
+                /* An enum constant label of a pattern switch is EnumDesc.of(ClassDesc.of("Cls"), "NAME") computed by two bootstraps:
+                 * "EN:cls/internal<TAB>NAME". */
+                for (int b = 0; b < num_bs; b++) {
+                    for (int k = 0; k < bsm->methods[b].num_static_args; k++) {
+                        int arg_cp = raw_args[b][k];
+                        if (arg_cp <= 0 || arg_cp >= cp->count || cp->entries[arg_cp].tag != 17) continue;
+                        int eb = cp->entries[arg_cp].ref_class;
+                        if (eb < 0 || eb >= num_bs || bsm->methods[eb].num_static_args < 3 || raw_args[eb] == NULL) continue;
+                        int cd = raw_args[eb][1], nm = raw_args[eb][2];
+                        char *cls = NULL, *name = NULL;
+                        if (cd > 0 && cd < cp->count && cp->entries[cd].tag == 17) {
+                            int cb = cp->entries[cd].ref_class;
+                            if (cb >= 0 && cb < num_bs && bsm->methods[cb].num_static_args >= 2) cls = bsm->methods[cb].static_args[1];
+                        }
+                        if (nm > 0 && nm < cp->count && cp->entries[nm].tag == 8) name = nabu_cp_utf8(cp, cp->entries[nm].str_index);
+                        if (cls != NULL && name != NULL) {
+                            char buf[512];
+                            snprintf(buf, sizeof(buf), "EN:%s\t%s", cls, name);
+                            for (char *q = buf; *q && *q != '\t'; q++) if (*q == '.') *q = '/';
+                            bsm->methods[b].static_args[k] = strdup(buf);
+                        }
+                    }
+                }
+                for (int b = 0; b < num_bs; b++) free(raw_args[b]);
+                free(raw_args);
                 cp->bootstrap_methods = bsm;
             } else {
                 p += alen;

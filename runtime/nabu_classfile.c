@@ -421,6 +421,36 @@ static void native_integer_toHexString(nabu_interp_frame_t *frame, void **args, 
     frame->has_result = 1;
 }
 
+/* Integer/Long toBinaryString, toOctalString, toHexString, toUnsignedString: the digits of the unsigned value (shift 1, 3, 4 bits; 0: decimal). */
+static void unsigned_digits(nabu_interp_frame_t *frame, unsigned long long v, int shift) {
+    char buf[80]; int i = 79; buf[i] = 0;
+    if (v == 0) buf[--i] = '0';
+    while (v != 0) {
+        if (shift == 0) { buf[--i] = (char)('0' + v % 10); v /= 10; }
+        else { buf[--i] = "0123456789abcdef"[v & ((1u << shift) - 1)]; v >>= shift; }
+    }
+    frame->result = (void *)strdup(buf + i); frame->has_result = 1;
+}
+static void native_int_toBinaryString(nabu_interp_frame_t *f, void **a, int n) { (void)n; unsigned_digits(f, (uint32_t)(int)(intptr_t)a[0], 1); }
+static void native_int_toOctalString(nabu_interp_frame_t *f, void **a, int n) { (void)n; unsigned_digits(f, (uint32_t)(int)(intptr_t)a[0], 3); }
+static void native_int_toUnsignedString(nabu_interp_frame_t *f, void **a, int n) { (void)n; unsigned_digits(f, (uint32_t)(int)(intptr_t)a[0], 0); }
+static void native_long_toBinaryString(nabu_interp_frame_t *f, void **a, int n) { (void)n; unsigned_digits(f, (uint64_t)(intptr_t)a[0], 1); }
+static void native_long_toOctalString(nabu_interp_frame_t *f, void **a, int n) { (void)n; unsigned_digits(f, (uint64_t)(intptr_t)a[0], 3); }
+static void native_long_toHexString(nabu_interp_frame_t *f, void **a, int n) { (void)n; unsigned_digits(f, (uint64_t)(intptr_t)a[0], 4); }
+static void native_long_toUnsignedString(nabu_interp_frame_t *f, void **a, int n) { (void)n; unsigned_digits(f, (uint64_t)(intptr_t)a[0], 0); }
+
+/* Object.clone of an object of the interpreter: a shallow copy of its fields. */
+static void native_object_clone(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs;
+    void *obj = args != NULL ? args[0] : NULL;
+    const char *tn = obj != NULL ? nabu_compiled_type_name(obj) : NULL;
+    if (tn == NULL) { frame->result = obj; frame->has_result = 1; return; }
+    void *c = nabu_interp_new_object(tn);
+    int fc = nabu_interp_field_count(tn);
+    if (c != NULL && fc > 0) memcpy((char *)c + sizeof(nabu_object), (char *)obj + sizeof(nabu_object), (size_t)fc * sizeof(void *));
+    frame->result = c; frame->has_result = 1;
+}
+
 static void native_class_getName0(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     const char *handle = class_handle_name(args != NULL ? args[0] : NULL);
@@ -1986,9 +2016,7 @@ static void native_double_toString(nabu_interp_frame_t *frame, void **args, int 
     /* args[0] may be double bits */
     long bits = (args != NULL) ? (long)(intptr_t)args[0] : 0;
     double v; memcpy(&v, &bits, sizeof(v));
-    char buf[64];
-    snprintf(buf, sizeof(buf), "%g", v);
-    frame->result = (void *)strdup(buf);
+    frame->result = (void *)nabu_interp_double_to_string(v);
     frame->has_result = 1;
 }
 
@@ -2650,7 +2678,7 @@ static void native_math_round_float(nabu_interp_frame_t *frame, void **args, int
     (void)nargs;
     int bits = (args != NULL) ? (int)(intptr_t)args[0] : 0;
     float v; memcpy(&v, &bits, sizeof(v));
-    frame->result = (void *)(intptr_t)(int)lroundf(v);
+    frame->result = (void *)(intptr_t)(int)(v != v ? 0 : v >= 2147483647.0f ? 2147483647 : v <= -2147483648.0f ? (-2147483647 - 1) : (int)floorf(v + 0.5f));
     frame->has_result = 1;
 }
 
@@ -2658,7 +2686,8 @@ static void native_math_round_double(nabu_interp_frame_t *frame, void **args, in
     (void)nargs;
     long bits = (args != NULL) ? (long)(intptr_t)args[0] : 0;
     double v; memcpy(&v, &bits, sizeof(v));
-    frame->result = (void *)(intptr_t)(long)lround(v);
+    long long r = v != v ? 0 : v >= 9.2233720368547758e18 ? INT64_MAX : v <= -9.2233720368547758e18 ? INT64_MIN : (long long)floor(v + 0.5);
+    frame->result = (void *)(intptr_t)r;
     frame->has_result = 1;
 }
 
@@ -3097,8 +3126,8 @@ static void native_math_exp(nabu_interp_frame_t *frame, void **args, int nargs) 
 static void native_math_log(nabu_interp_frame_t *frame, void **args, int nargs) { ret_double(frame, log(arg_double(args, 0, nargs))); }
 static void native_math_log10(nabu_interp_frame_t *frame, void **args, int nargs) { ret_double(frame, log10(arg_double(args, 0, nargs))); }
 static void native_math_cbrt(nabu_interp_frame_t *frame, void **args, int nargs) { ret_double(frame, cbrt(arg_double(args, 0, nargs))); }
-static void native_math_atan2(nabu_interp_frame_t *frame, void **args, int nargs) { ret_double(frame, atan2(arg_double(args, 0, nargs), arg_double(args, 2, nargs))); }
-static void native_math_hypot(nabu_interp_frame_t *frame, void **args, int nargs) { ret_double(frame, hypot(arg_double(args, 0, nargs), arg_double(args, 2, nargs))); }
+static void native_math_atan2(nabu_interp_frame_t *frame, void **args, int nargs) { ret_double(frame, atan2(arg_double(args, 0, nargs), arg_double(args, 1, nargs))); }
+static void native_math_hypot(nabu_interp_frame_t *frame, void **args, int nargs) { ret_double(frame, hypot(arg_double(args, 0, nargs), arg_double(args, 1, nargs))); }
 
 static const char *arg_cstr(void **args, int i, int nargs) { return (i < nargs && args[i] != NULL) ? (const char *)args[i] : ""; }
 
@@ -3159,6 +3188,7 @@ static void native_string_split(nabu_interp_frame_t *frame, void **args, int nar
     const char *re = arg_cstr(args, 1, nargs);
     if (split_needs_regex(re)) {
         void *compile_args[1] = { (void *)re };
+        nabu_classfile_load_class("java/util/regex/Pattern");
         void *pattern = nabu_interp_invoke_by_name("java/util/regex/Pattern", "compile",
                 "(Ljava/lang/String;)Ljava/util/regex/Pattern;", compile_args, 1);
         if (pattern != NULL) {
@@ -3813,7 +3843,7 @@ static void *system_properties(void) {
     const char *kv[][2] = {
         {"line.separator", lsep}, {"file.separator", fsep}, {"path.separator", psep},
         {"java.version", "25"}, {"java.specification.version", "25"}, {"java.vendor", "Nabu"}, {"java.vm.name", "Nabu interpreter"},
-        {"java.home", home != NULL ? home : cwd}, {"java.io.tmpdir", tmp}, {"java.library.path", ""}, {"sun.boot.library.path", ""},
+        {"java.home", getenv("NABU_JAVA_HOME") != NULL ? getenv("NABU_JAVA_HOME") : home != NULL ? home : cwd}, {"java.io.tmpdir", tmp}, {"java.library.path", ""}, {"sun.boot.library.path", ""},
         {"os.name", osn}, {"os.version", "1.0"}, {"java.class.path", ""}, {"java.class.version", "69.0"}, {"java.vm.version", "25"}, {"java.vm.vendor", "Nabu"}, {"java.runtime.version", "25"},
 #if defined(__aarch64__) || defined(_M_ARM64)
         {"os.arch", "aarch64"},
@@ -3821,7 +3851,7 @@ static void *system_properties(void) {
         {"os.arch", "amd64"},
 #endif
         {"user.dir", cwd}, {"user.home", home != NULL ? home : cwd}, {"user.name", user != NULL ? user : "user"},
-        {"user.language", "en"}, {"user.country", "US"},
+        {"user.language", "en"}, {"user.country", "US"}, {"user.script", ""}, {"user.variant", ""}, {"user.language.display", "en"}, {"user.country.display", "US"},
         {"file.encoding", "UTF-8"}, {"native.encoding", "UTF-8"}, {"sun.jnu.encoding", "UTF-8"}, {"stdout.encoding", "UTF-8"}, {"stderr.encoding", "UTF-8"},
     };
     for (size_t i = 0; i < sizeof kv / sizeof kv[0]; i++) props_call("setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", strdup(kv[i][0]), strdup(kv[i][1]));
@@ -3836,6 +3866,17 @@ static void native_system_getProperty(nabu_interp_frame_t *frame, void **args, i
     if (r == NULL && nargs > 1) r = args[1];
     frame->result = r; frame->has_result = 1;
 }
+/* jdk.internal.util.StaticProperty: its fields are read from the system properties when its <clinit> runs, which is off for jdk/ classes. */
+#define STATIC_PROP(fn, key) static void fn(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; \
+    system_properties(); frame->result = props_call("getProperty", "(Ljava/lang/String;)Ljava/lang/String;", (void *)strdup(key), NULL); frame->has_result = 1; }
+STATIC_PROP(native_sp_userLanguage, "user.language") STATIC_PROP(native_sp_userScript, "user.script") STATIC_PROP(native_sp_userCountry, "user.country")
+STATIC_PROP(native_sp_userVariant, "user.variant") STATIC_PROP(native_sp_javaHome, "java.home") STATIC_PROP(native_sp_userHome, "user.home")
+STATIC_PROP(native_sp_userDir, "user.dir") STATIC_PROP(native_sp_userName, "user.name") STATIC_PROP(native_sp_nativeEncoding, "native.encoding")
+STATIC_PROP(native_sp_fileEncoding, "file.encoding") STATIC_PROP(native_sp_jnuEncoding, "sun.jnu.encoding") STATIC_PROP(native_sp_tmpdir, "java.io.tmpdir")
+STATIC_PROP(native_sp_osName, "os.name") STATIC_PROP(native_sp_osArch, "os.arch") STATIC_PROP(native_sp_osVersion, "os.version")
+STATIC_PROP(native_sp_javaLibraryPath, "java.library.path") STATIC_PROP(native_sp_bootLibraryPath, "sun.boot.library.path")
+STATIC_PROP(native_sp_userLanguageDisplay, "user.language.display") STATIC_PROP(native_sp_userCountryDisplay, "user.country.display")
+
 static void native_system_setProperty(nabu_interp_frame_t *frame, void **args, int nargs) {
     system_properties();
     frame->result = nargs > 1 ? props_call("setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", args[0], args[1]) : NULL; frame->has_result = 1;
@@ -4311,7 +4352,7 @@ static void native_int_sum(nabu_interp_frame_t *frame, void **args, int nargs) {
 static void native_int_max(nabu_interp_frame_t *frame, void **args, int nargs) { int a = nargs > 0 ? (int)(intptr_t)args[0] : 0, b = nargs > 1 ? (int)(intptr_t)args[1] : 0; NATIVE_RET_INT(frame, a > b ? a : b); }
 static void native_int_min(nabu_interp_frame_t *frame, void **args, int nargs) { int a = nargs > 0 ? (int)(intptr_t)args[0] : 0, b = nargs > 1 ? (int)(intptr_t)args[1] : 0; NATIVE_RET_INT(frame, a < b ? a : b); }
 static void native_long_sum(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = (void *)(intptr_t)((nargs > 0 ? (long)(intptr_t)args[0] : 0) + (nargs > 1 ? (long)(intptr_t)args[1] : 0)); frame->has_result = 1; }
-static void native_double_sum(nabu_interp_frame_t *frame, void **args, int nargs) { ret_double(frame, arg_double(args, 0, nargs) + arg_double(args, 2, nargs)); }
+static void native_double_sum(nabu_interp_frame_t *frame, void **args, int nargs) { ret_double(frame, arg_double(args, 0, nargs) + arg_double(args, 1, nargs)); }
 /* ---- equals, hashCode, toString and compareTo of boxed values ---- */
 
 /* The number a boxed value stands for: its kind ('I' integral, 'J', 'D', 'F') and bits; 0 when it is none. */
@@ -4354,8 +4395,15 @@ static int compare_numbers(void *a, void *b, int *result) {
     return 1;
 }
 static void native_double_compare(nabu_interp_frame_t *frame, void **args, int nargs) {
-    double x = arg_double(args, 0, nargs), y = arg_double(args, 2, nargs);
-    NATIVE_RET_INT(frame, x < y ? -1 : (x > y ? 1 : (x == y ? 0 : (x != x ? (y != y ? 0 : 1) : -1))));
+    double x = arg_double(args, 0, nargs), y = arg_double(args, 1, nargs);
+    int r;
+    if (x < y) r = -1; else if (x > y) r = 1;
+    else {   /* equal, or a NaN: -0.0 is below 0.0, NaN is above everything */
+        int64_t bx, by; if (x != x) x = NAN; if (y != y) y = NAN;
+        memcpy(&bx, &x, sizeof bx); memcpy(&by, &y, sizeof by);
+        r = bx == by ? 0 : (bx < by ? -1 : 1);
+    }
+    NATIVE_RET_INT(frame, r);
 }
 
 static void native_string_lastChars(nabu_interp_frame_t *frame, void **args, int nargs) {   /* isBlank */
@@ -4408,6 +4456,42 @@ static void native_string_toCharArray(nabu_interp_frame_t *frame, void **args, i
     for (int i = 0; i < n; i++) ((unsigned short *)((char *)arr + 8))[i] = (unsigned char)s[i];
     STR_RESULT(frame, arr);
 }
+static void native_string_indexOf_char_from(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    int ch = nargs > 1 ? (int)(intptr_t)args[1] : 0, from = nargs > 2 ? (int)(intptr_t)args[2] : 0, n = (int)strlen(s), r = -1;
+    if (from < 0) from = 0;
+    for (int i = from; i < n && ch >= 0 && ch < 256; i++) if ((unsigned char)s[i] == ch) { r = i; break; }
+    STR_RESULT(frame, (void *)(intptr_t)r);
+}
+static void native_string_indexOf_str_from(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    const char *t = nargs > 1 && args[1] != NULL ? (const char *)args[1] : "";
+    int from = nargs > 2 ? (int)(intptr_t)args[2] : 0, n = (int)strlen(s);
+    if (from < 0) from = 0;
+    const char *f = from <= n ? strstr(s + from, t) : NULL;
+    STR_RESULT(frame, (void *)(intptr_t)(f != NULL ? (int)(f - s) : -1));
+}
+static void native_string_lastIndexOf_char_from(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    int ch = nargs > 1 ? (int)(intptr_t)args[1] : 0, from = nargs > 2 ? (int)(intptr_t)args[2] : 0, n = (int)strlen(s), r = -1;
+    if (from >= n) from = n - 1;
+    for (int i = from; i >= 0; i--) if ((unsigned char)s[i] == ch) { r = i; break; }
+    STR_RESULT(frame, (void *)(intptr_t)r);
+}
+static void native_string_lastIndexOf_str_from(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    const char *t = nargs > 1 && args[1] != NULL ? (const char *)args[1] : "";
+    int from = nargs > 2 ? (int)(intptr_t)args[2] : 0, n = (int)strlen(s), tl = (int)strlen(t), r = -1;
+    if (from > n - tl) from = n - tl;
+    for (int i = from; i >= 0; i--) if (strncmp(s + i, t, (size_t)tl) == 0) { r = i; break; }
+    STR_RESULT(frame, (void *)(intptr_t)r);
+}
+static void native_string_startsWith_from(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    const char *t = nargs > 1 && args[1] != NULL ? (const char *)args[1] : "";
+    int from = nargs > 2 ? (int)(intptr_t)args[2] : 0, n = (int)strlen(s);
+    STR_RESULT(frame, (void *)(intptr_t)(from >= 0 && from <= n && strncmp(s + from, t, strlen(t)) == 0));
+}
 static void native_string_getChars(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (srcBegin, srcEnd, char[] dst, dstBegin) */
     const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
     int n = (int)strlen(s), sb = (int)(intptr_t)args[1], se = (int)(intptr_t)args[2], db = (int)(intptr_t)args[4];
@@ -4431,6 +4515,172 @@ static void native_string_strip(nabu_interp_frame_t *frame, void **args, int nar
     while (e > b && isspace((unsigned char)e[-1])) e--;
     char *r = (char *)malloc((size_t)(e - b) + 1); memcpy(r, b, (size_t)(e - b)); r[e - b] = 0;
     STR_RESULT(frame, r);
+}
+static void native_string_stripLeading(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    while (*s && isspace((unsigned char)*s)) s++;
+    STR_RESULT(frame, strdup(s));
+}
+static void native_string_stripTrailing(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    size_t n = strlen(s);
+    while (n > 0 && isspace((unsigned char)s[n - 1])) n--;
+    char *r = (char *)malloc(n + 1); memcpy(r, s, n); r[n] = 0;
+    STR_RESULT(frame, r);
+}
+/* Code points of the interpreter's strings: its chars are bytes (see toCharArray). */
+static void native_string_codePointBefore(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : ""; int i = nargs > 1 ? (int)(intptr_t)args[1] : 0;
+    if (i < 1 || i > (int)strlen(s)) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    STR_RESULT(frame, (void *)(intptr_t)(unsigned char)s[i - 1]);
+}
+static void native_string_codePointCount(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : ""; int b = nargs > 1 ? (int)(intptr_t)args[1] : 0, e = nargs > 2 ? (int)(intptr_t)args[2] : 0;
+    if (b < 0 || b > e || e > (int)strlen(s)) { nabu_interp_throw("java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException"); frame->has_result = 0; return; }
+    STR_RESULT(frame, (void *)(intptr_t)(e - b));
+}
+static void native_string_offsetByCodePoints(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : ""; int i = nargs > 1 ? (int)(intptr_t)args[1] : 0, o = nargs > 2 ? (int)(intptr_t)args[2] : 0;
+    if (i < 0 || i > (int)strlen(s) || i + o < 0 || i + o > (int)strlen(s)) { nabu_interp_throw("java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException"); frame->has_result = 0; return; }
+    STR_RESULT(frame, (void *)(intptr_t)(i + o));
+}
+static void native_string_compareToIgnoreCase(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *a = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "", *b = nargs > 1 && args[1] != NULL ? (const char *)args[1] : "";
+    size_t la = strlen(a), lb = strlen(b), n = la < lb ? la : lb;
+    for (size_t i = 0; i < n; i++) {
+        int x = tolower((unsigned char)a[i]), y = tolower((unsigned char)b[i]);
+        if (x != y) { STR_RESULT(frame, (void *)(intptr_t)(x - y)); return; }
+    }
+    STR_RESULT(frame, (void *)(intptr_t)((int)la - (int)lb));
+}
+static void native_string_contentEquals(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *a = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    const char *b = nargs > 1 ? nabu_interp_object_to_string(args[1]) : "";
+    STR_RESULT(frame, (void *)(intptr_t)(strcmp(a, b) == 0));
+}
+static void native_string_regionMatches(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (toffset, other, ooffset, len) and (ignoreCase, toffset, other, ooffset, len) */
+    const char *a = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    int ic = nargs > 5 ? ((intptr_t)args[1] & 0xffffffff) != 0 : 0, k = nargs > 5 ? 2 : 1;
+    int to = (int)(intptr_t)args[k]; const char *b = args[k + 1] != NULL ? (const char *)args[k + 1] : ""; int oo = (int)(intptr_t)args[k + 2], len = (int)(intptr_t)args[k + 3];
+    int la = (int)strlen(a), lb = (int)strlen(b), ok = 1;
+    if (oo < 0 || to < 0 || to > la - len || oo > lb - len) ok = 0;
+    for (int i = 0; ok && i < len; i++) {
+        int x = (unsigned char)a[to + i], y = (unsigned char)b[oo + i];
+        if (ic) { x = tolower(x); y = tolower(y); }
+        if (x != y) ok = 0;
+    }
+    STR_RESULT(frame, (void *)(intptr_t)ok);
+}
+static void native_string_intern(nabu_interp_frame_t *frame, void **args, int nargs) {
+    static char **table = NULL; static int count = 0, cap = 0;
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    for (int i = 0; i < count; i++) if (strcmp(table[i], s) == 0) { STR_RESULT(frame, table[i]); return; }
+    if (count >= cap) { cap = cap ? cap * 2 : 64; table = (char **)realloc(table, sizeof(char *) * (size_t)cap); }
+    table[count] = strdup(s);
+    STR_RESULT(frame, table[count++]);
+}
+static void native_string_indent(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : ""; int n = nargs > 1 ? (int)(intptr_t)args[1] : 0;
+    size_t cap = strlen(s) * 2 + 16 + (size_t)(n > 0 ? n : 0) * (strlen(s) + 1); char *out = (char *)malloc(cap); size_t w = 0;
+    const char *p = s;
+    while (*p) {
+        const char *q = p; while (*q && *q != '\n' && *q != '\r') q++;
+        const char *ls = p; size_t ll = (size_t)(q - p);
+        if (n > 0) { for (int i = 0; i < n; i++) out[w++] = ' '; }
+        else { int rm = -n; while (rm > 0 && ll > 0 && isspace((unsigned char)*ls)) { ls++; ll--; rm--; } }
+        memcpy(out + w, ls, ll); w += ll; out[w++] = '\n';
+        if (*q == '\r' && q[1] == '\n') q++;
+        p = *q ? q + 1 : q;
+    }
+    out[w] = 0;
+    STR_RESULT(frame, out);
+}
+static void native_string_stripIndent(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    int min = -1; const char *p = s;
+    int last_nl = s[0] != 0 && s[strlen(s) - 1] == '\n';
+    while (*p) {   /* the smallest indentation of the lines that are not blank, and of a last line that is blank */
+        const char *q = p; while (*q && *q != '\n') q++;
+        int ind = 0; const char *r = p; while (r < q && isspace((unsigned char)*r)) { ind++; r++; }
+        if (r < q || (*q == 0 && !last_nl) ) { if (min < 0 || ind < min) min = ind; }
+        p = *q ? q + 1 : q;
+    }
+    if (last_nl && (min < 0 || 0 < min)) min = 0;
+    if (min < 0) min = 0;
+    size_t cap = strlen(s) + 2; char *out = (char *)malloc(cap); size_t w = 0; p = s;
+    while (*p) {
+        const char *q = p; while (*q && *q != '\n') q++;
+        const char *ls = p; size_t ll = (size_t)(q - p); int sk = min;
+        while (sk > 0 && ll > 0 && isspace((unsigned char)*ls)) { ls++; ll--; sk--; }
+        while (ll > 0 && isspace((unsigned char)ls[ll - 1])) ll--;
+        memcpy(out + w, ls, ll); w += ll;
+        if (*q == '\n') out[w++] = '\n';
+        p = *q ? q + 1 : q;
+    }
+    out[w] = 0;
+    STR_RESULT(frame, out);
+}
+static void native_string_translateEscapes(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    char *out = (char *)malloc(strlen(s) + 1); size_t w = 0;
+    for (const char *p = s; *p; p++) {
+        if (*p != '\\' || !p[1]) { out[w++] = *p; continue; }
+        p++;
+        switch (*p) {
+        case 'n': out[w++] = '\n'; break; case 't': out[w++] = '\t'; break; case 'r': out[w++] = '\r'; break; case 'b': out[w++] = '\b'; break;
+        case 'f': out[w++] = '\f'; break; case 's': out[w++] = ' '; break; case '0': out[w++] = 0; break;
+        case '\n': break;
+        default: out[w++] = *p;
+        }
+    }
+    out[w] = 0;
+    STR_RESULT(frame, out);
+}
+static void native_string_transform(nabu_interp_frame_t *frame, void **args, int nargs) {
+    void *a[1] = { args[0] };
+    STR_RESULT(frame, nargs > 1 ? nabu_interp_call_functional(args[1], "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", a, 1) : NULL);
+}
+/* BigDecimal.toString: the digits of intCompact (or of intVal when it is inflated), laid out as the JDK does (scientific notation when the
+ * exponent is below -6 or the scale is negative). The JDK's own code writes bytes with Unsafe into a String's array, which a plain C string does not have. */
+static void native_bigdecimal_toString(nabu_interp_frame_t *frame, void **args, int nargs) {
+    void *self = nargs > 0 ? args[0] : NULL;
+    int fc = nabu_interp_field_index("java/math/BigDecimal", "intCompact"), fv = nabu_interp_field_index("java/math/BigDecimal", "intVal"), fs = nabu_interp_field_index("java/math/BigDecimal", "scale");
+    void **slots = (void **)((char *)self + sizeof(nabu_object));
+    int64_t compact = (int64_t)(intptr_t)slots[fc]; int scale = (int)(intptr_t)slots[fs];
+    char digits[512]; const char *dg;
+    if (compact != INT64_MIN) { snprintf(digits, sizeof digits, "%lld", (long long)compact); dg = digits; }
+    else {
+        void *big = slots[fv]; char *t = NULL;
+        nabu_interp_method_t *m = big != NULL ? nabu_interp_resolve_in_hierarchy(nabu_compiled_type_name(big), "toString", "()Ljava/lang/String;", 0) : NULL;
+        if (m != NULL) { void *a[1] = { big }; t = (char *)nabu_interp_invoke(m, a, 1); }
+        dg = t != NULL ? t : "0";
+    }
+    int neg = dg[0] == '-'; const char *coeff = dg + neg; int cl = (int)strlen(coeff);
+    char *out = (char *)malloc((size_t)cl + 64); int w = 0;
+    if (neg) out[w++] = '-';
+    long adjusted = -(long)scale + (cl - 1);
+    if (scale == 0) { memcpy(out + w, coeff, (size_t)cl); w += cl; }
+    else if (scale > 0 && adjusted >= -6) {
+        int pad = scale - cl;
+        if (pad >= 0) { out[w++] = '0'; out[w++] = '.'; for (int i = 0; i < pad; i++) out[w++] = '0'; memcpy(out + w, coeff, (size_t)cl); w += cl; }
+        else { memcpy(out + w, coeff, (size_t)(-pad)); w += -pad; out[w++] = '.'; memcpy(out + w, coeff - pad, (size_t)scale); w += scale; }
+    } else {
+        out[w++] = coeff[0];
+        if (cl > 1) { out[w++] = '.'; memcpy(out + w, coeff + 1, (size_t)(cl - 1)); w += cl - 1; }
+        if (adjusted != 0) { out[w++] = 'E'; if (adjusted > 0) out[w++] = '+'; w += snprintf(out + w, 24, "%ld", adjusted); }
+    }
+    out[w] = 0;
+    frame->result = out; frame->has_result = 1;
+}
+/* BigDecimal.valueOf(double): new BigDecimal(Double.toString(v)); the JDK 25 code goes through FormattedFPDecimal and byte arrays of Strings. */
+static void native_bigdecimal_valueOf_double(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs;
+    void *a[1] = { args[0] };
+    void *str = nabu_interp_invoke_by_name("java/lang/Double", "toString", "(D)Ljava/lang/String;", a, 1);
+    void *obj = nabu_interp_new_object("java/math/BigDecimal");
+    nabu_interp_method_t *init = nabu_interp_resolve_in_hierarchy("java/math/BigDecimal", "<init>", "(Ljava/lang/String;)V", 0);
+    if (obj != NULL && init != NULL) { void *ia[2] = { obj, str }; nabu_interp_invoke(init, ia, 2); }
+    frame->result = obj; frame->has_result = 1;
 }
 /* chars(): an IntStream of the string's chars, built with Arrays.stream(int[]) */
 static void native_string_chars(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -4812,6 +5062,13 @@ static void register_builtins(void) {
     register_native("java/lang/Class", "getSimpleName", "()Ljava/lang/String;", native_class_getSimpleName);
     register_native("java/lang/Object", "getClass", "()Ljava/lang/Class;", native_object_getClass);
     register_native("java/lang/Integer", "toHexString", "(I)Ljava/lang/String;", native_integer_toHexString);
+    register_native("java/lang/Integer", "toBinaryString", "(I)Ljava/lang/String;", native_int_toBinaryString);
+    register_native("java/lang/Integer", "toOctalString", "(I)Ljava/lang/String;", native_int_toOctalString);
+    register_native("java/lang/Integer", "toUnsignedString", "(I)Ljava/lang/String;", native_int_toUnsignedString);
+    register_native("java/lang/Long", "toBinaryString", "(J)Ljava/lang/String;", native_long_toBinaryString);
+    register_native("java/lang/Long", "toOctalString", "(J)Ljava/lang/String;", native_long_toOctalString);
+    register_native("java/lang/Long", "toHexString", "(J)Ljava/lang/String;", native_long_toHexString);
+    register_native("java/lang/Long", "toUnsignedString", "(J)Ljava/lang/String;", native_long_toUnsignedString);
     register_native("java/lang/Integer", "toString", "(II)Ljava/lang/String;", native_integer_toString_radix);
     register_native("java/lang/String", "format", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;", native_string_format);
     register_native("java/lang/Math", "sqrt", "(D)D", native_math_sqrt);
@@ -4910,13 +5167,56 @@ static void register_builtins(void) {
     register_native("java/lang/String", "copyValueOf", "([C)Ljava/lang/String;", native_string_valueOf_chars);
     register_native("java/lang/String", "toCharArray", "()[C", native_string_toCharArray);
     register_native("java/lang/String", "getChars", "(II[CI)V", native_string_getChars);
+    register_native("java/lang/String", "indexOf", "(II)I", native_string_indexOf_char_from);
+    register_native("java/lang/String", "indexOf", "(Ljava/lang/String;I)I", native_string_indexOf_str_from);
+    register_native("java/lang/String", "lastIndexOf", "(II)I", native_string_lastIndexOf_char_from);
+    register_native("java/lang/String", "lastIndexOf", "(Ljava/lang/String;I)I", native_string_lastIndexOf_str_from);
+    register_native("java/lang/String", "startsWith", "(Ljava/lang/String;I)Z", native_string_startsWith_from);
     register_native("java/lang/String", "getBytes", "()[B", native_string_getBytes);
     register_native("java/lang/String", "getBytes", "(Ljava/nio/charset/Charset;)[B", native_string_getBytes);
     register_native("java/lang/String", "strip", "()Ljava/lang/String;", native_string_strip);
+    register_native("java/lang/String", "codePointBefore", "(I)I", native_string_codePointBefore);
+    register_native("java/lang/String", "codePointCount", "(II)I", native_string_codePointCount);
+    register_native("java/lang/String", "offsetByCodePoints", "(II)I", native_string_offsetByCodePoints);
+    register_native("java/lang/String", "codePoints", "()Ljava/util/stream/IntStream;", native_string_chars);
+    register_native("java/lang/String", "compareToIgnoreCase", "(Ljava/lang/String;)I", native_string_compareToIgnoreCase);
+    register_native("java/lang/String", "contentEquals", "(Ljava/lang/CharSequence;)Z", native_string_contentEquals);
+    register_native("java/lang/String", "contentEquals", "(Ljava/lang/StringBuffer;)Z", native_string_contentEquals);
+    register_native("java/lang/String", "regionMatches", "(ILjava/lang/String;II)Z", native_string_regionMatches);
+    register_native("java/lang/String", "regionMatches", "(ZILjava/lang/String;II)Z", native_string_regionMatches);
+    register_native("java/lang/String", "intern", "()Ljava/lang/String;", native_string_intern);
+    register_native("java/lang/String", "indent", "(I)Ljava/lang/String;", native_string_indent);
+    register_native("java/lang/String", "stripIndent", "()Ljava/lang/String;", native_string_stripIndent);
+    register_native("java/lang/String", "translateEscapes", "()Ljava/lang/String;", native_string_translateEscapes);
+    register_native("java/lang/String", "transform", "(Ljava/util/function/Function;)Ljava/lang/Object;", native_string_transform);
+    register_native("jdk/internal/util/StaticProperty", "userLanguage", "()Ljava/lang/String;", native_sp_userLanguage);
+    register_native("jdk/internal/util/StaticProperty", "userScript", "()Ljava/lang/String;", native_sp_userScript);
+    register_native("jdk/internal/util/StaticProperty", "userCountry", "()Ljava/lang/String;", native_sp_userCountry);
+    register_native("jdk/internal/util/StaticProperty", "userVariant", "()Ljava/lang/String;", native_sp_userVariant);
+    register_native("jdk/internal/util/StaticProperty", "javaHome", "()Ljava/lang/String;", native_sp_javaHome);
+    register_native("jdk/internal/util/StaticProperty", "userHome", "()Ljava/lang/String;", native_sp_userHome);
+    register_native("jdk/internal/util/StaticProperty", "userDir", "()Ljava/lang/String;", native_sp_userDir);
+    register_native("jdk/internal/util/StaticProperty", "userName", "()Ljava/lang/String;", native_sp_userName);
+    register_native("jdk/internal/util/StaticProperty", "nativeEncoding", "()Ljava/lang/String;", native_sp_nativeEncoding);
+    register_native("jdk/internal/util/StaticProperty", "fileEncoding", "()Ljava/lang/String;", native_sp_fileEncoding);
+    register_native("jdk/internal/util/StaticProperty", "jnuEncoding", "()Ljava/lang/String;", native_sp_jnuEncoding);
+    register_native("jdk/internal/util/StaticProperty", "javaIoTmpDir", "()Ljava/lang/String;", native_sp_tmpdir);
+    register_native("jdk/internal/util/StaticProperty", "osName", "()Ljava/lang/String;", native_sp_osName);
+    register_native("jdk/internal/util/StaticProperty", "osArch", "()Ljava/lang/String;", native_sp_osArch);
+    register_native("jdk/internal/util/StaticProperty", "osVersion", "()Ljava/lang/String;", native_sp_osVersion);
+    register_native("jdk/internal/util/StaticProperty", "javaLibraryPath", "()Ljava/lang/String;", native_sp_javaLibraryPath);
+    register_native("jdk/internal/util/StaticProperty", "sunBootLibraryPath", "()Ljava/lang/String;", native_sp_bootLibraryPath);
+    register_native("jdk/internal/util/StaticProperty", "userLanguageDisplay", "()Ljava/lang/String;", native_sp_userLanguageDisplay);
+    register_native("jdk/internal/util/StaticProperty", "userCountryDisplay", "()Ljava/lang/String;", native_sp_userCountryDisplay);
+    register_native("java/math/BigDecimal", "valueOf", "(D)Ljava/math/BigDecimal;", native_bigdecimal_valueOf_double);
+    register_native("java/math/BigDecimal", "toString", "()Ljava/lang/String;", native_bigdecimal_toString);
+    register_native("java/lang/String", "stripLeading", "()Ljava/lang/String;", native_string_stripLeading);
+    register_native("java/lang/String", "stripTrailing", "()Ljava/lang/String;", native_string_stripTrailing);
     register_native("java/lang/String", "chars", "()Ljava/util/stream/IntStream;", native_string_chars);
     register_native("java/lang/String", "lines", "()Ljava/util/stream/Stream;", native_string_lines);
     register_native("java/lang/StringBuilder", "indexOf", "(Ljava/lang/String;)I", native_sb_indexOf);
     register_native("java/lang/ClassLoader", "registerAsParallelCapable", "()Z", native_true);
+    register_native("java/lang/Object", "clone", "()Ljava/lang/Object;", native_object_clone);
     register_native("java/lang/String", "formatted", "([Ljava/lang/Object;)Ljava/lang/String;", native_string_formatted);
     register_native("java/util/Formatter", "format", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/util/Formatter;", native_formatter_format);
     register_native("java/util/Formatter", "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/util/Formatter;", native_formatter_format_l);

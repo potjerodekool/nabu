@@ -28,6 +28,8 @@ public class StringBuildersTest {
         f.deleteCharAt(1).replace(0, 1, "((");
         System.out.println(f + " " + f.length() + " " + f.indexOf("z") + " " + f.charAt(3) + " " + new StringBuffer(f).reverse());
 
+        String t = "a,b,,c,b";
+        System.out.println(t.indexOf(',', 2) + " " + t.indexOf("b", 3) + " " + t.lastIndexOf(',', 4) + " " + t.lastIndexOf("b", 6) + " " + t.startsWith("b", 2) + " " + t.indexOf('z', 0));
         BufferedReader r = new BufferedReader(new StringReader("one\ntwo\nthree"));
         String line;
         while ((line = r.readLine()) != null) System.out.println("line " + line);

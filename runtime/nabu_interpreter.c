@@ -967,6 +967,11 @@ static int jit_load(void) {
 }
 #endif
 
+/* The compiler holds a lock while it works, and asks the interpreter for fields and constants meanwhile: that can run a <clinit>, whose
+ * hot methods would ask for a compilation too, and wait for that lock for ever. Methods that get hot meanwhile are tried later. */
+NABU_TLS_VAR(int, interp_jit_compiling, 0)
+#define interp_jit_compiling NABU_TLS(interp_jit_compiling)
+
 /* Compiles a method to machine code, or NULL when there is no JIT or it does not understand the method. */
 void *nabu_jit_try_compile(nabu_interp_method_t *m) {
     if (m == NULL || m->code == NULL || m->code_len == 0 || m->is_native) return NULL;
@@ -985,8 +990,10 @@ void *nabu_jit_try_compile(nabu_interp_method_t *m) {
     }
 #ifndef _WIN32
     if (!jit_load() || m->desc == NULL || m->class_name == NULL || is_jdk_class(m->class_name)) return NULL;   /* the JDK relies on the interpreter's lenient null arrays */
+    interp_jit_compiling++;
     void *code = jit_compile_fn(m->code, (size_t)m->code_len, m->desc, (m->access & 0x0008) != 0, m->max_locals, m->const_pool, m,
                                   m->exc_count, m->exc_start_pc, m->exc_end_pc, m->exc_handler_pc, m->exc_type_idx);
+    interp_jit_compiling--;
     if (getenv("NABU_JIT_TRACE") != NULL) fprintf(stderr, "jit: %s.%s%s %s\n", m->class_name, m->name, m->desc, code != NULL ? "compiled" : "not compiled");
     return code;
 #else
@@ -2162,7 +2169,8 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
 #endif
     /* Hot method detection: increment call counter. */
     m->call_count++;
-    if ((m->call_count >= jit_threshold() || (m->call_count == 1 && has_loop(m))) && !m->jit_attempted && m->code != NULL && m->code_len > 0) {
+    if ((m->call_count >= jit_threshold() || (m->call_count == 1 && has_loop(m))) && !m->jit_attempted && m->code != NULL && m->code_len > 0
+        && interp_jit_compiling == 0) {
         m->jit_attempted = 1;
         /* Attempt JIT compilation for any bytecode. The Cranelift JIT will
          * return NULL if it cannot handle the bytecode. */
@@ -3373,7 +3381,9 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                         if (bm != NULL && bm->bootstrap_name != NULL && strcmp(bm->bootstrap_name, "java/lang/runtime/ObjectMethods.bootstrap") == 0
                                 && mname != NULL && mdesc != NULL) {
                             /* a record's toString, hashCode and equals */
-                            void *res = record_object_method(m->class_name, bm, mname, mdesc, f);
+                            /* the record is the first static argument of the bootstrap; a compiled method calls this through a synthesized one */
+                            const char *rec = (bm->num_static_args > 0 && bm->static_args[0] != NULL && strncmp(bm->static_args[0], "CL:", 3) == 0) ? bm->static_args[0] + 3 : m->class_name;
+                            void *res = record_object_method(rec, bm, mname, mdesc, f);
                             push(f, res);
                             break;
                         }

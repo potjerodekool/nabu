@@ -48,21 +48,24 @@ static inline int64_t J_D2L(double v) { return v != v ? 0 : v >= 922337203685477
 
 static void jit_host_throw_arith_i(void);
 static void *interp_new_object(const char *cname);
+void nabu_interp_throw_msg(const char *class_name, const char *super_class_name, const char *msg);
 static int interp_instanceof(void *obj, const char *cname);
 static int exception_is(void *exc, const char *tname);
 /* NABU_TRACE_EXC=1 names the method and the index of an array exception */
 static void interp_array_dbg(void *arr, int idx, nabu_interp_method_t *m, int pc) {
     if (getenv("NABU_TRACE_EXC")) fprintf(stderr, "array exception: %s.%s%s pc=%d index=%d length=%d\n", m->class_name, m->name, m->desc, pc, idx, arr ? *(int *)arr : -1);
 }
-static void interp_throw_array(int is_null) {
-    void *exc = calloc(1, sizeof(nabu_object) + 2 * sizeof(void *));
-    if (is_null) nabu_init_object_ex(exc, "java/lang/NullPointerException", "java/lang/RuntimeException");
-    else nabu_init_object_ex(exc, "java/lang/ArrayIndexOutOfBoundsException", "java/lang/RuntimeException");
-    interp_pending_exception = exc;
+/* A pending exception of the given class with a message (NULL for none), made like any exception of interpreted code. */
+static void interp_pending_exc(const char *cls, const char *msg) { nabu_interp_throw_msg(cls, "java/lang/RuntimeException", msg); }
+static void interp_throw_array_at(int is_null, int idx, int len) {
+    char msg[96]; snprintf(msg, sizeof msg, "Index %d out of bounds for length %d", idx, len);
+    if (is_null) interp_pending_exc("java/lang/NullPointerException", NULL);
+    else interp_pending_exc("java/lang/ArrayIndexOutOfBoundsException", msg);
 }
+static void interp_throw_array(int is_null) { interp_throw_array_at(is_null, 0, 0); }
 /* null and bounds check of an array access: the exception is pending and the instruction is left. A null array stays lenient
  * in JDK classes (reads give 0, stores are dropped): they run without their <clinit> and rely on it. */
-#define INTERP_ARRAY_CHECK(arr, idx) if (((arr) == NULL && strict_nulls(m)) || ((arr) != NULL && (unsigned)(idx) >= (unsigned)*(int *)(arr))) { interp_array_dbg((arr), (int)(idx), m, f->pc); interp_throw_array((arr) == NULL); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
+#define INTERP_ARRAY_CHECK(arr, idx) if (((arr) == NULL && strict_nulls(m)) || ((arr) != NULL && (unsigned)(idx) >= (unsigned)*(int *)(arr))) { interp_array_dbg((arr), (int)(idx), m, f->pc); interp_throw_array_at((arr) == NULL, (int)(idx), (arr) != NULL ? *(int *)(arr) : 0); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
 
 /* ---- Known strings set (for safe string concat) ---- */
 #define NABU_MAX_STRINGS 65536
@@ -467,12 +470,7 @@ int nabu_jit_invoke_helper(void *method_ptr, int cp_index, int a0, int a1, int a
 }
 
 /* Throw an exception from a native: the interpreter raises it when the native returns. */
-void nabu_interp_throw(const char *cls, const char *super_cls) {
-    void *exc = calloc(1, sizeof(nabu_object) + 2 * sizeof(void *));
-    if (exc == NULL) return;
-    nabu_init_object_ex(exc, cls, super_cls);
-    interp_pending_exception = exc;
-}
+void nabu_interp_throw(const char *cls, const char *super_cls) { nabu_interp_throw_msg(cls, super_cls, NULL); }   /* room for all the fields of Throwable */
 
 void nabu_interp_throw_msg(const char *cls, const char *super_cls, const char *msg) {
     int fc = nabu_interp_field_count(cls), tc = nabu_interp_field_count("java/lang/Throwable");
@@ -744,11 +742,7 @@ static int jit_host_call(void *method, const int64_t *args, int nargs, int64_t *
 
 static void jit_host_throw_arith(void) { jit_host_throw_arith_i(); }
 #endif
-static void jit_host_throw_arith_i(void) {
-    void *exc = calloc(1, sizeof(nabu_object) + 2 * sizeof(void *));
-    nabu_init_object_ex(exc, "java/lang/ArithmeticException", "java/lang/RuntimeException");
-    interp_pending_exception = exc;
-}
+static void jit_host_throw_arith_i(void) { interp_pending_exc("java/lang/ArithmeticException", "/ by zero"); }
 #if 1   /* JIT: also on Windows */
 
 /* A field named by the constant pool: its descriptor, and the byte offset in the object or the address of the static's slot. */
@@ -782,12 +776,7 @@ static int jit_resolve_field(void *cpv, int idx, int is_static, int64_t *out, ch
     return 1;
 }
 
-static void jit_host_throw_exc(int kind) {
-    void *exc = calloc(1, sizeof(nabu_object) + 2 * sizeof(void *));
-    if (kind == 1) nabu_init_object_ex(exc, "java/lang/NullPointerException", "java/lang/RuntimeException");
-    else nabu_init_object_ex(exc, "java/lang/ArrayIndexOutOfBoundsException", "java/lang/RuntimeException");
-    interp_pending_exception = exc;
-}
+static void jit_host_throw_exc(int kind) { interp_pending_exc(kind == 1 ? "java/lang/NullPointerException" : "java/lang/ArrayIndexOutOfBoundsException", NULL); }
 
 static void *jit_new_array(int atype, int count) {
     int esize = 1;
@@ -3063,9 +3052,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 int b = (int)(intptr_t)pop(f);
                 int a = (int)(intptr_t)pop(f);
                 if (b == 0) {
-                    void *exc = calloc(1, sizeof(nabu_object) + 2*sizeof(void*));
-                    nabu_init_object_ex(exc, "java/lang/ArithmeticException", "java/lang/RuntimeException");
-                    interp_pending_exception = exc;
+                    jit_host_throw_arith_i();
                     if (interp_jmp_active) longjmp(interp_jmp_buf, 1);
                     running = 0; break;
                 }

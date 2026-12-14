@@ -1,3 +1,8 @@
+#ifdef _WIN32
+#include <malloc.h>
+#else
+#include <alloca.h>
+#endif
 #include "nabu_unicode.h"
 #include "nabu_interpreter.h"
 #include "nabu_runtime.h"
@@ -353,9 +358,20 @@ typedef struct { char *name; void *obj; } class_cache_t;
 static class_cache_t *class_cache = NULL;
 static int class_cache_count = 0, class_cache_cap = 0;
 
-static void *make_class_object(const char *name) {
-    if (name == NULL) return NULL;
-    for (int i = 0; i < class_cache_count; i++) if (strcmp(class_cache[i].name, name) == 0) return class_cache[i].obj;
+static int *class_cache_idx = NULL;   /* the class objects by name in a hash (index + 1, grows with the cache) */
+static size_t class_cache_idx_cap = 0;
+static size_t class_name_hash(const char *k) { size_t h = 1469598103934665603ull; for (; *k; k++) h = (h ^ (unsigned char)*k) * 1099511628211ull; return h; }
+static void *make_class_object(const char *name_in) {
+    if (name_in == NULL) return NULL;
+    /* one Class object per class: the same name whether it came as "a.b.C" (loadClass, forName) or as "a/b/C" (descriptors, ldc) */
+    char name_buf[600];
+    snprintf(name_buf, sizeof name_buf, "%s", name_in);
+    for (char *q = name_buf; *q; q++) if (*q == '.') *q = '/';
+    const char *name = name_buf;
+    if (class_cache_idx_cap != 0) {
+        size_t k = class_name_hash(name) & (class_cache_idx_cap - 1);
+        while (class_cache_idx[k] != 0) { int i = class_cache_idx[k] - 1; if (strcmp(class_cache[i].name, name) == 0) return class_cache[i].obj; k = (k + 1) & (class_cache_idx_cap - 1); }
+    }
     nabu_classfile_load(nabu_dev_path("jdkclasses/classes/java/lang/Class.class"));
     int fc = nabu_interp_field_count("java/lang/Class");
     int fi_name = nabu_interp_field_index("java/lang/Class", "name");
@@ -377,6 +393,16 @@ static void *make_class_object(const char *name) {
     class_cache[class_cache_count].name = strdup(name);
     class_cache[class_cache_count].obj = obj;
     class_cache_count++;
+    if ((size_t)class_cache_count * 2 >= class_cache_idx_cap) {
+        size_t nc = class_cache_idx_cap ? class_cache_idx_cap * 2 : 1024;
+        int *ni = (int *)calloc(nc, sizeof(int));
+        for (int i = 0; i < class_cache_count; i++) { size_t k = class_name_hash(class_cache[i].name) & (nc - 1); while (ni[k] != 0) k = (k + 1) & (nc - 1); ni[k] = i + 1; }
+        free(class_cache_idx); class_cache_idx = ni; class_cache_idx_cap = nc;
+    } else {
+        size_t k = class_name_hash(name) & (class_cache_idx_cap - 1);
+        while (class_cache_idx[k] != 0) k = (k + 1) & (class_cache_idx_cap - 1);
+        class_cache_idx[k] = class_cache_count;
+    }
     return obj;
 }
 
@@ -397,6 +423,35 @@ static const char *class_handle_name(void *obj) {
     return (const char *)obj;
 }
 
+/* The generic signatures of the loaded classes, by class name (open addressing). */
+static char **class_sig_key = NULL, **class_sig_val = NULL;
+static size_t class_sig_cap = 0, class_sig_n = 0;
+static size_t class_sig_hash(const char *k) { size_t h = 1469598103934665603ull; for (; *k; k++) h = (h ^ (unsigned char)*k) * 1099511628211ull; return h; }
+static void class_signature_put(const char *cls, const char *sig) {
+    if (class_sig_n * 2 >= class_sig_cap) {
+        size_t nc = class_sig_cap ? class_sig_cap * 2 : 1024;
+        char **nk = (char **)calloc(nc, sizeof(char *)), **nv = (char **)calloc(nc, sizeof(char *));
+        for (size_t i = 0; i < class_sig_cap; i++) if (class_sig_key[i]) { size_t k = class_sig_hash(class_sig_key[i]) & (nc - 1); while (nk[k]) k = (k + 1) & (nc - 1); nk[k] = class_sig_key[i]; nv[k] = class_sig_val[i]; }
+        free(class_sig_key); free(class_sig_val); class_sig_key = nk; class_sig_val = nv; class_sig_cap = nc;
+    }
+    size_t k = class_sig_hash(cls) & (class_sig_cap - 1);
+    while (class_sig_key[k]) { if (strcmp(class_sig_key[k], cls) == 0) return; k = (k + 1) & (class_sig_cap - 1); }
+    class_sig_key[k] = strdup(cls); class_sig_val[k] = strdup(sig); class_sig_n++;
+}
+static const char *class_signature_get(const char *cls) {
+    if (class_sig_cap == 0) return NULL;
+    size_t k = class_sig_hash(cls) & (class_sig_cap - 1);
+    while (class_sig_key[k]) { if (strcmp(class_sig_key[k], cls) == 0) return class_sig_val[k]; k = (k + 1) & (class_sig_cap - 1); }
+    return NULL;
+}
+static void native_class_getGenericSignature0(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *cn = nargs > 0 ? class_handle_name(args[0]) : NULL;
+    char internal[256]; internal[0] = 0;
+    if (cn != NULL) { snprintf(internal, sizeof internal, "%s", cn); for (char *q = internal; *q; q++) if (*q == '.') *q = '/'; }
+    if (internal[0] && class_signature_get(internal) == NULL) nabu_classfile_load_class(internal);   /* a class that no code has run yet */
+    const char *sg = internal[0] ? class_signature_get(internal) : NULL;
+    frame->result = sg != NULL ? (void *)strdup(sg) : NULL; frame->has_result = 1;
+}
 static void native_class_forName0(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *name = (const char *)(args != NULL ? args[0] : NULL);
     if (name == NULL) { frame->result = NULL; frame->has_result = 1; return; }
@@ -405,7 +460,13 @@ static void native_class_forName0(nabu_interp_frame_t *frame, void **args, int n
     char internal[256];
     snprintf(internal, sizeof(internal), "%s", name);
     for (char *p = internal; *p; p++) if (*p == '.') *p = '/';
-    nabu_classfile_load_class(internal);
+    int found = nabu_classfile_load_class(internal) == 0;
+    if (!found && internal[0] != '[' && strncmp(internal, "java/", 5) != 0 && strncmp(internal, "javax/", 6) != 0 && strncmp(internal, "jdk/", 4) != 0
+            && strncmp(internal, "sun/", 4) != 0 && nabu_interp_find_method(internal, NULL, NULL) == NULL) {
+        /* a class of a library or of the program that is not there: code asks for optional classes to see whether they exist (log4j, Spring) */
+        nabu_interp_throw_msg("java/lang/ClassNotFoundException", "java/lang/ReflectiveOperationException", name);
+        frame->result = NULL; frame->has_result = 1; return;
+    }
     if (nargs > 1 && args[1] != NULL) nabu_interp_ensure_clinit(internal);   /* forName(name, true, loader) runs the static initializer */
     frame->result = make_class_object(internal);
     frame->has_result = 1;
@@ -478,6 +539,9 @@ static void native_object_getClass(nabu_interp_frame_t *frame, void **args, int 
         if (bn != NULL) { frame->result = make_class_object(bn); frame->has_result = 1; return; }
     }
     const char *tn = obj ? nabu_compiled_type_name(obj) : NULL;
+    if (tn != NULL && strcmp(tn, "java/lang/Object") == 0) tn = NULL;
+    if (tn == NULL && obj != NULL) tn = nabu_interp_closure_class(obj);   /* a lambda */
+    if (tn == NULL && obj != NULL && !nabu_is_proxy(obj) && interp_instanceof(obj, "java/lang/String")) tn = "java/lang/String";   /* a plain char * */
     if (obj != NULL && nabu_is_proxy(obj)) tn = "jdk/proxy1/$Proxy0";
     if (tn == NULL) tn = "java/lang/Object";
     frame->result = make_class_object(tn);
@@ -617,6 +681,18 @@ static void hier_register(const char *name, const char *super_name, char **iface
     hier[hier_count++] = e;
 }
 
+static nabu_hier_t *hier_find(const char *name);
+void nabu_register_interfaces(const char *class_name, char **ifaces, int count);
+/* A class that exists only in the registries (a lambda's): its super class and one interface. */
+void nabu_register_synthetic_class(const char *name, const char *super_name, const char *iface) {
+    if (hier_find(name) != NULL) return;
+    char **ifs = (char **)malloc(sizeof(char *));
+    ifs[0] = strdup(iface);
+    hier_register(name, super_name, ifs, 1);
+    char **ifs2 = (char **)malloc(sizeof(char *));
+    ifs2[0] = strdup(iface);
+    nabu_register_interfaces(name, ifs2, 1);
+}
 static nabu_hier_t *hier_find(const char *name) {
     for (int i = 0; i < hier_count; i++) if (strcmp(hier[i]->name, name) == 0) return hier[i];
     return NULL;
@@ -1101,24 +1177,34 @@ static void native_constructor_newInstance(nabu_interp_frame_t *frame, void **ar
 }
 
 /* ---- StringBuilder buffer side table ---- */
-#define NABU_MAX_SB 1024
-static void *sb_objs[NABU_MAX_SB];
-static char *sb_bufs[NABU_MAX_SB];
-static int sb_count = 0;
+/* Open addressing hash on the object pointer; it grows (a program such as Spring makes many more than a thousand builders). */
+static void **sb_objs = NULL;
+static char **sb_bufs = NULL;
+static size_t sb_cap = 0, sb_count = 0;
 
+static size_t sb_slot(void *obj, void **objs, size_t cap) {
+    size_t i = (size_t)(((uintptr_t)obj >> 4) * 0x9E3779B97F4A7C15ull >> 20) & (cap - 1);
+    while (objs[i] != NULL && objs[i] != obj) i = (i + 1) & (cap - 1);
+    return i;
+}
 static char *sb_get(void *obj) {
-    for (int i = 0; i < sb_count; i++) if (sb_objs[i] == obj) return sb_bufs[i];
-    return NULL;
+    if (sb_cap == 0 || obj == NULL) return NULL;
+    size_t i = sb_slot(obj, sb_objs, sb_cap);
+    return sb_objs[i] == obj ? sb_bufs[i] : NULL;
 }
 static void sb_set(void *obj, const char *s) {
-    for (int i = 0; i < sb_count; i++) {
-        if (sb_objs[i] == obj) { free(sb_bufs[i]); sb_bufs[i] = strdup(s ? s : ""); return; }
+    if (obj == NULL) return;
+    if (sb_count * 2 >= sb_cap) {
+        size_t ncap = sb_cap ? sb_cap * 2 : 4096;
+        void **no = (void **)calloc(ncap, sizeof(void *));
+        char **nbf = (char **)calloc(ncap, sizeof(char *));
+        for (size_t i = 0; i < sb_cap; i++) if (sb_objs[i] != NULL) { size_t j = sb_slot(sb_objs[i], no, ncap); no[j] = sb_objs[i]; nbf[j] = sb_bufs[i]; }
+        free(sb_objs); free(sb_bufs);
+        sb_objs = no; sb_bufs = nbf; sb_cap = ncap;
     }
-    if (sb_count < NABU_MAX_SB) {
-        sb_objs[sb_count] = obj;
-        sb_bufs[sb_count] = strdup(s ? s : "");
-        sb_count++;
-    }
+    size_t i = sb_slot(obj, sb_objs, sb_cap);
+    if (sb_objs[i] == obj) { free(sb_bufs[i]); sb_bufs[i] = strdup(s ? s : ""); return; }
+    sb_objs[i] = obj; sb_bufs[i] = strdup(s ? s : ""); sb_count++;
 }
 
 static void native_sb_init(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -1407,8 +1493,8 @@ static int nabu_inflate(const unsigned char *in, size_t in_len, unsigned char *o
 }
 
 typedef struct { char *name; unsigned method; unsigned csize, usize, offset; } nabu_zip_entry;
-typedef struct { char *path; nabu_zip_entry *entries; int count; int ok; } nabu_zip;
-#define NABU_ZIP_CACHE 16
+typedef struct { char *path; nabu_zip_entry *entries; int count; int ok; int *index; size_t index_cap; } nabu_zip;   /* index: the entries by name in a hash (entry + 1) */
+#define NABU_ZIP_CACHE 1024
 static nabu_zip nabu_zip_cache[NABU_ZIP_CACHE];
 static int nabu_zip_cached = 0;
 
@@ -1460,6 +1546,15 @@ static nabu_zip *zip_open(const char *path) {
         at += 46 + name_len + extra_len + comment_len;
     }
     free(cd);
+    z->index_cap = 16; while (z->index_cap < (size_t)z->count * 2) z->index_cap *= 2;
+    z->index = (int *)calloc(z->index_cap, sizeof(int));
+    for (int i = 0; i < z->count; i++) {
+        size_t h = 1469598103934665603ull;
+        for (const char *q = z->entries[i].name; *q; q++) h = (h ^ (unsigned char)*q) * 1099511628211ull;
+        size_t k = h & (z->index_cap - 1);
+        while (z->index[k] != 0) k = (k + 1) & (z->index_cap - 1);
+        z->index[k] = i + 1;
+    }
     z->ok = 1;
     return z;
 }
@@ -1468,8 +1563,10 @@ static nabu_zip *zip_open(const char *path) {
 static unsigned char *zip_read(const char *jar, const char *entry, size_t *len) {
     nabu_zip *z = zip_open(jar);
     if (z == NULL) return NULL;
-    for (int i = 0; i < z->count; i++) {
-        nabu_zip_entry *e = &z->entries[i];
+    size_t hh = 1469598103934665603ull;
+    for (const char *q = entry; *q; q++) hh = (hh ^ (unsigned char)*q) * 1099511628211ull;
+    for (size_t k = hh & (z->index_cap - 1); z->index[k] != 0; k = (k + 1) & (z->index_cap - 1)) {
+        nabu_zip_entry *e = &z->entries[z->index[k] - 1];
         if (strcmp(e->name, entry) != 0) continue;
         FILE *f = fopen(jar, "rb");
         if (f == NULL) return NULL;
@@ -2781,6 +2878,130 @@ static void native_loader_getSystemResourceAsStream(nabu_interp_frame_t *frame, 
     const char *nm = nargs > 0 && args[0] != NULL ? (const char *)args[0] : NULL;
     frame->has_result = 1; frame->result = nm != NULL ? resource_stream(nm[0] == '/' ? nm + 1 : nm) : NULL;
 }
+/* ClassLoader.getResources / getResource: the URLs of the resource in the entries of NABU_CLASSPATH. A resource in a directory is a file: URL; one in a
+ * jar is copied once to a directory in the temporary directory and is a file: URL too (the zip support of the JDK is not run by the interpreter). */
+#ifdef _WIN32
+#include <direct.h>
+#define RES_MKDIR(p) _mkdir(p)
+#else
+#include <sys/stat.h>
+#define RES_MKDIR(p) mkdir((p), 0777)
+#endif
+static void res_mkdirs(char *path) {
+    for (char *q = path + 1; *q; q++) if (*q == '/' || *q == '\\') { char c = *q; *q = 0; RES_MKDIR(path); *q = c; }
+}
+static void *res_url(const char *file_path) {
+    char text[1500];
+    const char *fp = file_path;
+    if (fp[0] != '/' && fp[0] != '\\') snprintf(text, sizeof text, "file:/%s", fp); else snprintf(text, sizeof text, "file:%s", fp);
+    for (char *q = text; *q; q++) if (*q == '\\') *q = '/';
+    if (nabu_classfile_load_class("java/net/URL") != 0) return NULL;
+    nabu_interp_method_t *init = nabu_interp_resolve_in_hierarchy("java/net/URL", "<init>", "(Ljava/lang/String;)V", 0);
+    void *o = nabu_interp_new_object("java/net/URL");
+    if (init == NULL || o == NULL) return NULL;
+    void *ia[2] = { o, strdup(text) };
+    nabu_interp_invoke(init, ia, 2);
+    return o;
+}
+/* the URLs of every place that has the resource, as a java.util.ArrayList (NULL when no list can be made) */
+static void *resource_urls(const char *name, int first_only) {
+    nabu_classfile_load_class("java/util/ArrayList");
+    nabu_interp_method_t *ainit = nabu_interp_resolve_in_hierarchy("java/util/ArrayList", "<init>", "()V", 0);
+    nabu_interp_method_t *aadd = nabu_interp_resolve_in_hierarchy("java/util/ArrayList", "add", "(Ljava/lang/Object;)Z", 0);
+    void *list = nabu_interp_new_object("java/util/ArrayList");
+    if (ainit == NULL || aadd == NULL || list == NULL) return NULL;
+    void *ia[1] = { list };
+    nabu_interp_invoke(ainit, ia, 1);
+    const char *cp = getenv("NABU_CLASSPATH");
+    char *copy = (cp != NULL && *cp) ? strdup(cp) : NULL, *save = NULL;
+    const char *tmp = getenv("TMPDIR"); if (tmp == NULL) tmp = getenv("TEMP"); if (tmp == NULL) tmp = "/tmp";
+    int k = 0;
+    for (char *dir = copy ? strtok_r(copy, NABU_CP_SEP, &save) : NULL; dir != NULL; dir = strtok_r(NULL, NABU_CP_SEP, &save), k++) {
+        char path[1500]; void *url = NULL;
+        if (is_jar_path(dir)) {
+            size_t n = 0; unsigned char *b = zip_read(dir, name, &n);
+            if (b == NULL) continue;
+            const char *base = strrchr(dir, '/'); const char *base2 = strrchr(dir, '\\'); if (base2 > base) base = base2; base = base ? base + 1 : dir;
+            snprintf(path, sizeof path, "%s/nabu-resources/%d-%s/%s", tmp, k, base, name);
+            res_mkdirs(path);
+            FILE *f = fopen(path, "wb");
+            if (f != NULL) { fwrite(b, 1, n, f); fclose(f); url = res_url(path); }
+            free(b);
+        } else {
+            snprintf(path, sizeof path, "%s/%s", dir, name);
+            FILE *f = fopen(path, "rb");
+            if (f == NULL) continue;
+            fclose(f);
+            url = res_url(path);
+        }
+        if (url != NULL) { void *aa[2] = { list, url }; nabu_interp_invoke(aadd, aa, 2); if (first_only) break; }
+    }
+    free(copy);
+    return list;
+}
+static void native_loader_getResources(nabu_interp_frame_t *frame, void **args, int nargs) {   /* instance: (this, name) */
+    const char *nm = nargs > 1 && args[1] != NULL ? (const char *)args[1] : NULL;
+    frame->has_result = 1; frame->result = NULL;
+    if (nm == NULL) return;
+    void *list = resource_urls(nm[0] == '/' ? nm + 1 : nm, 0);
+    if (list == NULL) return;
+    nabu_interp_method_t *en = nabu_interp_resolve_in_hierarchy("java/util/Collections", "enumeration", "(Ljava/util/Collection;)Ljava/util/Enumeration;", 0);
+    if (en == NULL) return;
+    void *ea[1] = { list };
+    frame->result = nabu_interp_invoke(en, ea, 1);
+}
+static void native_loader_getResource(nabu_interp_frame_t *frame, void **args, int nargs) {   /* instance: (this, name) */
+    const char *nm = nargs > 1 && args[1] != NULL ? (const char *)args[1] : NULL;
+    frame->has_result = 1; frame->result = NULL;
+    if (nm == NULL) return;
+    void *list = resource_urls(nm[0] == '/' ? nm + 1 : nm, 1);
+    nabu_interp_method_t *get = list != NULL ? nabu_interp_resolve_in_hierarchy("java/util/ArrayList", "isEmpty", "()Z", 0) : NULL;
+    nabu_interp_method_t *at = list != NULL ? nabu_interp_resolve_in_hierarchy("java/util/ArrayList", "get", "(I)Ljava/lang/Object;", 0) : NULL;
+    if (get == NULL || at == NULL) return;
+    void *ea[2] = { list, NULL };
+    if ((int)(intptr_t)nabu_interp_invoke(get, ea, 1) != 0) return;
+    ea[1] = (void *)(intptr_t)0;
+    frame->result = nabu_interp_invoke(at, ea, 2);
+}
+static void native_cl_handle(nabu_interp_frame_t *frame, void **args, int nargs);
+/* Class.getClassLoader: the classes of the JDK have none (the bootstrap loader), all other classes the one loader of the classpath. */
+static void native_class_getClassLoader(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *cn = nargs > 0 ? class_handle_name(args[0]) : NULL;
+    int jdk = cn == NULL || strncmp(cn, "java/", 5) == 0 || strncmp(cn, "javax/", 6) == 0 || strncmp(cn, "jdk/", 4) == 0 || strncmp(cn, "sun/", 4) == 0 || cn[0] == '[';
+    if (jdk) { frame->result = NULL; frame->has_result = 1; return; }
+    native_cl_handle(frame, args, nargs);
+}
+/* Class.getInterfaces: the interfaces that the class declares (the interface registry has them for the classes that were loaded). */
+static void native_class_getInterfaces(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *cn = nargs > 0 ? class_handle_name(args[0]) : NULL;
+    char internal[256];
+    internal[0] = 0;
+    if (cn != NULL) { snprintf(internal, sizeof internal, "%s", cn); for (char *q = internal; *q; q++) if (*q == '.') *q = '/'; nabu_classfile_load_class(internal); }
+    int cnt = internal[0] ? nabu_get_interface_count(internal) : 0;
+    char **names = cnt > 0 ? nabu_get_interfaces(internal) : NULL;
+    void *arr = calloc(1, 8 + (size_t)(cnt > 0 ? cnt : 1) * sizeof(void *));
+    *(int *)arr = names != NULL ? cnt : 0;
+    for (int i = 0; names != NULL && i < cnt; i++) ((void **)((char *)arr + 8))[i] = make_class_object(names[i]);
+    frame->result = arr; frame->has_result = 1;
+}
+/* StackWalker: the interpreter keeps no stack of frames that a program could walk, so a walk sees an empty stream of frames
+ * (Spring's main class deduction, log4j's caller lookup and the like then find nothing and carry on). */
+static void native_stackwalker_walk(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->has_result = 1; frame->result = NULL;
+    if (nargs < 2 || args[1] == NULL) return;
+    nabu_classfile_load_class("java/util/stream/Stream");
+    nabu_interp_method_t *em = nabu_interp_resolve_in_hierarchy("java/util/stream/Stream", "empty", "()Ljava/util/stream/Stream;", 0);
+    void *st = em != NULL ? nabu_interp_invoke(em, NULL, 0) : NULL;
+    void *a[1] = { st };
+    frame->result = nabu_interp_call_functional(args[1], "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", a, 1);
+}
+/* SpringApplication.deduceMainApplicationClass walks the stack for the frame of main(): the interpreter knows that class. */
+static void native_spring_deduceMain(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+    const char *mc = nabu_interp_main_class();
+    frame->result = mc != NULL ? make_class_object(mc) : NULL; frame->has_result = 1;
+}
+static void native_stackwalker_forEach(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->has_result = 0; }
 static void native_math_sqrt(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     int64_t bits = (args != NULL) ? (int64_t)(intptr_t)args[0] : 0;
@@ -2977,7 +3198,9 @@ static void native_classloader_findClass(nabu_interp_frame_t *frame, void **args
 
 static void native_cl_handle(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)args; (void)nargs;
-    frame->result = (void *)strdup("system");
+    static char *system_loader = NULL;   /* one object: code compares loaders */
+    if (system_loader == NULL) system_loader = strdup("system");
+    frame->result = (void *)system_loader;
     frame->has_result = 1;
 }
 
@@ -4439,6 +4662,18 @@ static void *system_properties(void) {
         {"file.encoding", "UTF-8"}, {"native.encoding", "UTF-8"}, {"sun.jnu.encoding", "UTF-8"}, {"stdout.encoding", "UTF-8"}, {"stderr.encoding", "UTF-8"},
     };
     for (size_t i = 0; i < sizeof kv / sizeof kv[0]; i++) props_call("setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", strdup(kv[i][0]), strdup(kv[i][1]));
+    /* NABU_SYSPROPS="key=value|key2=value2": what -Dkey=value gives a JVM (a program that runs in the interpreter has no command line for it) */
+    const char *extra = getenv("NABU_SYSPROPS");
+    if (extra != NULL && *extra) {
+        char *copy = strdup(extra), *save = NULL;
+        for (char *item = strtok_r(copy, "|", &save); item != NULL; item = strtok_r(NULL, "|", &save)) {
+            char *eq = strchr(item, '=');
+            if (eq == NULL) continue;
+            *eq = 0;
+            props_call("setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", strdup(item), strdup(eq + 1));
+        }
+        free(copy);
+    }
     return sysprops;
 }
 
@@ -4528,6 +4763,42 @@ static void native_class_isAssignableFrom(nabu_interp_frame_t *frame, void **arg
         else if (!prim && y[0] != '[') { nabu_classfile_load_class(y); r = nabu_interp_class_is_a(y, x); }
     }
     frame->result = (void *)(intptr_t)r; frame->has_result = 1;
+}
+static void native_class_isInstance(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *cn = nargs > 0 ? class_handle_name(args[0]) : NULL;
+    int r = 0;
+    if (cn != NULL && nargs > 1 && args[1] != NULL) { char x[300]; snprintf(x, sizeof x, "%s", cn); for (char *q = x; *q; q++) if (*q == '.') *q = '/'; r = interp_instanceof(args[1], x); }
+    frame->result = (void *)(intptr_t)r; frame->has_result = 1;
+}
+/* getDeclaredXxx0(publicOnly): the same arrays as getDeclaredXxx(), without the members that are not public when publicOnly is true. */
+static void keep_public_members(nabu_interp_frame_t *frame, const char *kind_class) {
+    void *arr = frame->result;
+    if (arr == NULL) return;
+    int fi_mod = nabu_interp_field_index(kind_class, "modifiers");
+    if (fi_mod < 0) return;
+    int n = *(int *)arr, kept = 0;
+    void **el = (void **)((char *)arr + 8);
+    for (int i = 0; i < n; i++) {
+        void **fields = (void **)((char *)el[i] + sizeof(nabu_object));
+        if (((int)(intptr_t)fields[fi_mod] & 1) != 0) el[kept++] = el[i];
+    }
+    *(int *)arr = kept;
+}
+static void native_class_getDeclaredConstructors0(nabu_interp_frame_t *frame, void **args, int nargs) {
+    native_class_getDeclaredConstructors(frame, args, nargs);
+    if (nargs > 1 && args[1] != NULL) keep_public_members(frame, "java/lang/reflect/Constructor");
+}
+static void native_class_getDeclaredMethods0(nabu_interp_frame_t *frame, void **args, int nargs) {
+    native_class_getDeclaredMethods(frame, args, nargs);
+    if (nargs > 1 && args[1] != NULL) keep_public_members(frame, "java/lang/reflect/Method");
+}
+static void native_class_getDeclaredFields0(nabu_interp_frame_t *frame, void **args, int nargs) {
+    native_class_getDeclaredFields(frame, args, nargs);
+    if (nargs > 1 && args[1] != NULL) keep_public_members(frame, "java/lang/reflect/Field");
+}
+/* Class.copyConstructors / copyMethods / copyFields copy the cached members through ReflectAccess, which needs the <clinit> of AccessibleObject; the members of the natives are handed out as they are. */
+static void native_class_copyMembers(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->result = nargs > 0 ? args[nargs - 1] : NULL; frame->has_result = 1;   /* (static or not) the array is the last argument */
 }
 static void native_system_setProperty(nabu_interp_frame_t *frame, void **args, int nargs) {
     system_properties();
@@ -4982,7 +5253,7 @@ static void native_writer_printf(nabu_interp_frame_t *f, void **a, int n) { form
 static void native_writer_printf_l(nabu_interp_frame_t *f, void **a, int n) { format_into(f, a, n, 1, 1); }
 /* System.out.printf / format: System.out is a sentinel, not an object: the text goes to the standard output. */
 static void stream_printf(nabu_interp_frame_t *f, void **a, int n, int locale) {
-    if ((uintptr_t)a[0] != 0x570D007) { format_into(f, a, n, locale, 1); return; }
+    if ((uintptr_t)a[0] != 0x570D007 && (uintptr_t)a[0] != 0x570D008) { format_into(f, a, n, locale, 1); return; }
     void *text = format_text(n > 1 + locale ? a[1 + locale] : NULL, n > 2 + locale ? a[2 + locale] : NULL);
     fputs(text != NULL ? (const char *)text : "null", stdout);
     f->result = a[0]; f->has_result = 1;
@@ -5640,6 +5911,30 @@ static void native_class_getComponentType(nabu_interp_frame_t *frame, void **arg
     for (char *q = comp; *q; q++) if (*q == '.') *q = '/';
     frame->result = make_class_object(comp);
 }
+static void native_current_pid(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+#ifdef _WIN32
+    frame->result = (void *)(intptr_t)GetCurrentProcessId();
+#else
+    frame->result = (void *)(intptr_t)getpid();
+#endif
+    frame->has_result = 1;
+}
+/* java.beans.Introspector.decapitalize (java.desktop is not part of the interpreter's JDK classes) */
+static void native_decapitalize(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs;
+    const char *n = (args != NULL && args[0] != NULL) ? (const char *)args[0] : NULL;
+    if (n == NULL || n[0] == 0) { frame->result = (void *)n; frame->has_result = 1; return; }
+    char *r = strdup(n);
+    if (!(r[1] != 0 && r[0] >= 'A' && r[0] <= 'Z' && r[1] >= 'A' && r[1] <= 'Z') && r[0] >= 'A' && r[0] <= 'Z') r[0] = (char)(r[0] + 32);
+    frame->result = r; frame->has_result = 1;
+}
+static void native_class_getModifiers(nabu_interp_frame_t *frame, void **args, int nargs);
+static void native_class_isInterface(nabu_interp_frame_t *frame, void **args, int nargs) {
+    native_class_getModifiers(frame, args, nargs);
+    frame->result = (void *)(intptr_t)((((int)(intptr_t)frame->result) & 0x200) != 0);
+    frame->has_result = 1;
+}
 static void native_class_getModifiers(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *cn = class_handle_name(nargs > 0 ? args[0] : NULL);
     char internal[256]; internal[0] = 0;
@@ -6077,6 +6372,15 @@ static void register_builtins(void) {
     register_native("java/lang/Class", "getDeclaredMethods", "()[Ljava/lang/reflect/Method;", native_class_getDeclaredMethods);
     register_native("java/lang/Class", "getDeclaredConstructors", "()[Ljava/lang/reflect/Constructor;", native_class_getDeclaredConstructors);
     register_native("java/lang/Class", "getDeclaredFields", "()[Ljava/lang/reflect/Field;", native_class_getDeclaredFields);
+    /* the private natives under them: the JDK bytecode of getDeclaredConstructors() & co. (a receiver that is dispatched by its class) ends here */
+    register_native("java/lang/Class", "getGenericSignature0", "()Ljava/lang/String;", native_class_getGenericSignature0);
+    register_native("java/lang/Class", "getInterfaces", "()[Ljava/lang/Class;", native_class_getInterfaces);
+    register_native("java/lang/Class", "copyConstructors", "([Ljava/lang/reflect/Constructor;)[Ljava/lang/reflect/Constructor;", native_class_copyMembers);
+    register_native("java/lang/Class", "copyMethods", "([Ljava/lang/reflect/Method;)[Ljava/lang/reflect/Method;", native_class_copyMembers);
+    register_native("java/lang/Class", "copyFields", "([Ljava/lang/reflect/Field;)[Ljava/lang/reflect/Field;", native_class_copyMembers);
+    register_native("java/lang/Class", "getDeclaredConstructors0", "(Z)[Ljava/lang/reflect/Constructor;", native_class_getDeclaredConstructors0);
+    register_native("java/lang/Class", "getDeclaredMethods0", "(Z)[Ljava/lang/reflect/Method;", native_class_getDeclaredMethods0);
+    register_native("java/lang/Class", "getDeclaredFields0", "(Z)[Ljava/lang/reflect/Field;", native_class_getDeclaredFields0);
     register_native("java/lang/Class", "getDeclaredMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", native_class_getDeclaredMethod);
     register_native("java/lang/Class", "getMethod", "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", native_class_getMethod);
     register_native("java/lang/Class", "getDeclaredConstructor", "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;", native_class_getDeclaredConstructor);
@@ -6156,6 +6460,7 @@ static void register_builtins(void) {
     register_native("java/lang/String", "translateEscapes", "()Ljava/lang/String;", native_string_translateEscapes);
     register_native("java/lang/String", "transform", "(Ljava/util/function/Function;)Ljava/lang/Object;", native_string_transform);
     register_native("java/security/Security$SecPropLoader", "loadMaster", "()V", native_secproploader_loadMaster);
+    register_native("java/lang/Class", "isInstance", "(Ljava/lang/Object;)Z", native_class_isInstance);
     register_native("java/lang/Class", "isAssignableFrom", "(Ljava/lang/Class;)Z", native_class_isAssignableFrom);
     register_native("java/lang/System", "mapLibraryName", "(Ljava/lang/String;)Ljava/lang/String;", native_system_mapLibraryName);
     register_native("jdk/internal/util/StaticProperty", "userLanguage", "()Ljava/lang/String;", native_sp_userLanguage);
@@ -6229,6 +6534,10 @@ static void register_builtins(void) {
         }
     }
     register_native("java/lang/Class", "getModifiers", "()I", native_class_getModifiers);
+    register_native("java/lang/Class", "isInterface", "()Z", native_class_isInterface);
+    register_native("java/lang/ProcessHandleImpl", "getCurrentPid0", "()J", native_current_pid);
+    register_native("java/lang/ProcessHandleImpl", "initNative", "()V", native_noop);
+    register_native("java/beans/Introspector", "decapitalize", "(Ljava/lang/String;)Ljava/lang/String;", native_decapitalize);
     register_native("java/lang/reflect/Array", "newInstance", "(Ljava/lang/Class;I)Ljava/lang/Object;", native_array_newInstance);
     register_native("java/lang/reflect/Array", "getLength", "(Ljava/lang/Object;)I", native_array_getLength);
     register_native("java/lang/reflect/Array", "getInt", "(Ljava/lang/Object;I)I", native_array_getInt);
@@ -6345,7 +6654,8 @@ static void register_builtins(void) {
     register_native("java/lang/Object", "notify", "()V", nabu_interp_object_notify);
     register_native("java/lang/Object", "notifyAll", "()V", nabu_interp_object_notifyAll);
     register_native("java/lang/Thread", "holdsLock", "(Ljava/lang/Object;)Z", nabu_interp_thread_holdsLock);
-    register_native("java/lang/Thread", "getContextClassLoader", "()Ljava/lang/ClassLoader;", native_null_return);
+    register_native("java/lang/Class", "getClassLoader", "()Ljava/lang/ClassLoader;", native_class_getClassLoader);
+    register_native("java/lang/Thread", "getContextClassLoader", "()Ljava/lang/ClassLoader;", native_cl_handle);
     register_native("java/lang/ClassLoader", "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", native_classloader_loadClass);
     register_native("java/lang/ClassLoader", "findLoadedClass", "(Ljava/lang/String;)Ljava/lang/Class;", native_classloader_findLoadedClass);
     register_native("java/lang/ClassLoader", "findClass", "(Ljava/lang/String;)Ljava/lang/Class;", native_classloader_findClass);
@@ -6354,15 +6664,13 @@ static void register_builtins(void) {
     register_native("java/lang/ClassLoader", "findClass", "(Ljava/lang/String;)Ljava/lang/Class;", native_classloader_findClass);
     register_native("java/lang/ClassLoader", "getParent", "()Ljava/lang/ClassLoader;", native_null_return);
     register_native("java/lang/ClassLoader", "getName", "()Ljava/lang/String;", native_null_return);
-    register_native("java/lang/ClassLoader", "findResource", "(Ljava/lang/String;)Ljava/net/URL;", native_null_return);
-    register_native("java/lang/ClassLoader", "findResources", "(Ljava/lang/String;)Ljava/util/Enumeration;", native_null_return);
-    register_native("java/lang/ClassLoader", "getResource", "(Ljava/lang/String;)Ljava/net/URL;", native_null_return);
     register_native("java/lang/Class", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", native_class_getResourceAsStream);
     register_native("java/lang/ClassLoader", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", native_loader_getResourceAsStream);
     register_native("java/lang/ClassLoader", "getSystemResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", native_loader_getSystemResourceAsStream);
-    register_native("java/lang/ClassLoader", "getResources", "(Ljava/lang/String;)Ljava/util/Enumeration;", native_null_return);
-    register_native("java/lang/ClassLoader", "findResource", "(Ljava/lang/String;)Ljava/net/URL;", native_null_return);
-    register_native("java/lang/ClassLoader", "findResources", "(Ljava/lang/String;)Ljava/util/Enumeration;", native_null_return);
+    register_native("java/lang/ClassLoader", "getResources", "(Ljava/lang/String;)Ljava/util/Enumeration;", native_loader_getResources);
+    register_native("java/lang/ClassLoader", "findResources", "(Ljava/lang/String;)Ljava/util/Enumeration;", native_loader_getResources);
+    register_native("java/lang/ClassLoader", "getResource", "(Ljava/lang/String;)Ljava/net/URL;", native_loader_getResource);
+    register_native("java/lang/ClassLoader", "findResource", "(Ljava/lang/String;)Ljava/net/URL;", native_loader_getResource);
     /* Module-based ServiceLoader */
     register_native("java/util/ServiceLoader", "load", "(Ljava/lang/ModuleLayer;Ljava/lang/Class;)Ljava/util/ServiceLoader;", native_sl_loadModule);
     /* Arrays */
@@ -6383,6 +6691,10 @@ static void register_builtins(void) {
     register_native("jdk/internal/loader/BootLoader", "loadClass", "(Ljava/lang/Module;Ljava/lang/String;)Ljava/lang/Class;", native_bootloader_loadClass);
     register_native("jdk/internal/loader/BootLoader", "getUnnamedModule", "()Ljava/lang/Module;", native_null_return);
     register_native("jdk/internal/loader/BootLoader", "hasClassPath", "()Z", native_true);
+    register_native("java/lang/StackStreamFactory", "checkStackWalkModes", "()Z", native_true);
+    register_native("org/springframework/boot/SpringApplication", "deduceMainApplicationClass", "()Ljava/lang/Class;", native_spring_deduceMain);
+    register_native("java/lang/StackWalker", "walk", "(Ljava/util/function/Function;)Ljava/lang/Object;", native_stackwalker_walk);
+    register_native("java/lang/StackWalker", "forEach", "(Ljava/util/function/Consumer;)V", native_stackwalker_forEach);
     /* ClassLoaders */
     register_native("jdk/internal/loader/ClassLoaders", "bootLoader", "()Ljava/lang/ClassLoader;", native_null_return);
     register_native("jdk/internal/loader/ClassLoaders", "platformClassLoader", "()Ljava/lang/ClassLoader;", native_null_return);
@@ -6460,8 +6772,9 @@ static char *nabu_find_class_file(const char *internal_name) {
     const char *bases[] = { dev_base[0], dev_base[1], dev_base[2], NULL };
     /* also NABU_CLASSPATH env (colon-separated) */
     char *env_cp = getenv("NABU_CLASSPATH");
-    char env_buf[4096];
-    if (env_cp) snprintf(env_buf, sizeof(env_buf), "%s", env_cp);
+    size_t env_len = env_cp ? strlen(env_cp) + 1 : 1;   /* a Spring classpath is far longer than 4096 characters */
+    char *env_buf = (char *)alloca(env_len);
+    if (env_cp) memcpy(env_buf, env_cp, env_len);
     else env_buf[0] = 0;
 
     /* NABU_CLASSPATH first (';' on Windows, ':' elsewhere) */
@@ -6475,6 +6788,7 @@ static char *nabu_find_class_file(const char *internal_name) {
         char *tok = strtok_r(env_buf, sep, &save);
         while (tok) {
             char buf[1024];
+            if (is_jar_path(tok)) { tok = strtok_r(NULL, sep, &save); continue; }   /* a jar has no files: its classes come from the zip */
             snprintf(buf, sizeof(buf), "%s/%s.class", tok, tmp);
             FILE *f = fopen(buf, "rb");
             if (f) { fclose(f); return strdup(buf); }
@@ -7133,6 +7447,10 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
                 for (int b = 0; b < num_bs; b++) free(raw_args[b]);
                 free(raw_args);
                 cp->bootstrap_methods = bsm;
+            } else if (attr_name != NULL && strcmp(attr_name, "Signature") == 0 && alen >= 2) {
+                const char *sg = nabu_cp_utf8(cp, rd_u2(p));   /* the generic signature of the class (Class.getGenericSignature0) */
+                if (sg != NULL) class_signature_put(this_class_name, sg);
+                p += alen;
             } else if (attr_name != NULL && strcmp(attr_name, "InnerClasses") == 0) {
                 /* a nested class has its own flags (public static ...): those are what Class.getModifiers gives */
                 int ic = rd_u2(p);

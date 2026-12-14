@@ -7,6 +7,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <setjmp.h>
+#if defined(_WIN32) && defined(_M_X64) || defined(_WIN64)
+/* mingw's setjmp records the frame so that longjmp unwinds the frames in between through the SEH tables; the interpreter's exceptions
+ * jump out of deeply nested native and interpreter frames and that unwind crashed (RtlpUnwindPrologue) depending on how the compiler laid
+ * out invoke_plain. A null frame makes longjmp a plain register restore. */
+#undef setjmp
+#define setjmp(buf) _setjmp((buf), NULL)
+#endif
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 #ifdef _WIN32
 #include <windows.h>
 #undef near
@@ -23,7 +35,7 @@
 /* The class of an object of the interpreter. A value that cannot be a heap pointer (an identity boxed int, a tagged box) has none:
  * nabu_compiled_type_name reads the first word of whatever it gets. */
 static inline const char *interp_type_name(const void *p) {
-    if ((uintptr_t)p == 0x570D007) return "java/io/PrintStream";   /* System.out */
+    if ((uintptr_t)p == 0x570D007 || (uintptr_t)p == 0x570D008) return "java/io/PrintStream";   /* System.out, System.err */
     /* the heap of a 64-bit process lies above 4 GB (also on Windows, outside a debugger) and below 2^47; an identity boxed int of a million or more is below */
     if ((uintptr_t)p < 0x100000000ull || (uintptr_t)p >= 0x800000000000ull) return NULL;
     return nabu_compiled_type_name(p);
@@ -49,7 +61,7 @@ static inline int64_t J_D2L(double v) { return v != v ? 0 : v >= 922337203685477
 static void jit_host_throw_arith_i(void);
 static void *interp_new_object(const char *cname);
 void nabu_interp_throw_msg(const char *class_name, const char *super_class_name, const char *msg);
-static int interp_instanceof(void *obj, const char *cname);
+int interp_instanceof(void *obj, const char *cname);
 static int exception_is(void *exc, const char *tname);
 /* NABU_TRACE_EXC=1 names the method and the index of an array exception */
 static void interp_array_dbg(void *arr, int idx, nabu_interp_method_t *m, int pc) {
@@ -151,6 +163,7 @@ typedef struct {
     int captured_count;
     void **captured;
     char *sam_name;
+    char *iface;      /* the interface the lambda implements (the return type of its invokedynamic), or NULL */
 } nabu_closure_t;
 
 /* The closures are the objects that are no heap object of a class: a set of their addresses (open addressing, grows), so that asking
@@ -175,6 +188,21 @@ static int nabu_is_closure(void *p) {
     return 0;
 }
 
+/* The class of a lambda: a synthetic class "<where>$$Lambda" that implements its interface (code asks it for its generic interfaces), or NULL when p is no closure. */
+extern void nabu_register_synthetic_class(const char *name, const char *super_name, const char *iface);
+const char *nabu_interp_closure_class(void *p) {
+    nabu_closure_t *cl = nabu_is_closure(p) ? (nabu_closure_t *)p : NULL;
+    if (cl == NULL) return NULL;
+    static char names[1][1];
+    (void)names;
+    if (cl->iface == NULL) return "java/lang/Object";
+    char *cn = (char *)malloc(strlen(cl->impl_class ? cl->impl_class : "?") + strlen(cl->iface) + 16);
+    sprintf(cn, "%s$$Lambda$%s", cl->impl_class ? cl->impl_class : "?", cl->iface);
+    for (char *q = cn + strlen(cl->impl_class ? cl->impl_class : "?"); *q; q++) if (*q == '/') *q = '_';
+    nabu_register_synthetic_class(cn, "java/lang/Object", cl->iface);
+    const char *r = cn;   /* kept: class names live as long as the program */
+    return r;
+}
 static nabu_closure_t *nabu_as_closure(void *p) {
     if (!nabu_is_closure(p)) return NULL;
     return (nabu_closure_t *)p;
@@ -1221,6 +1249,18 @@ static int invoke_is_default_method(nabu_cp *cp, int idx) {
     return t != NULL && t->code != NULL && !t->is_native && !(t->access & 0x0008);
 }
 
+/* equals, hashCode, toString and getClass of a closure are those of the object, not a call of the lambda's one method. */
+static int invoke_is_object_method(nabu_cp *cp, int idx) {
+    if (cp == NULL || idx <= 0 || idx >= cp->count) return 0;
+    nabu_cp_entry *e = &cp->entries[idx];
+    if ((e->tag != 10 && e->tag != 11) || e->ref_nat <= 0) return 0;
+    const char *mn = nabu_cp_utf8(cp, cp->entries[e->ref_nat].nat_name);
+    const char *md = nabu_cp_utf8(cp, cp->entries[e->ref_nat].nat_desc);
+    if (mn == NULL || md == NULL) return 0;
+    return (strcmp(mn, "equals") == 0 && strcmp(md, "(Ljava/lang/Object;)Z") == 0) || (strcmp(mn, "hashCode") == 0 && strcmp(md, "()I") == 0)
+        || (strcmp(mn, "toString") == 0 && strcmp(md, "()Ljava/lang/String;") == 0) || (strcmp(mn, "getClass") == 0 && strcmp(md, "()Ljava/lang/Class;") == 0);
+}
+
 static void *mh_run(void *h, void **args, int n);
 static int mh_take(void *h, int avail);
 static void *call_closure(nabu_closure_t *cl, void **sam_args, int sam_params) {
@@ -1513,7 +1553,7 @@ static int array_desc_assignable(const char *from, const char *to) {
     return class_is_a(fn, tn, 0);
 }
 
-static int interp_instanceof(void *obj, const char *cname) {
+int interp_instanceof(void *obj, const char *cname) {
     if (obj == NULL || cname == NULL) return 0;
     if (strcmp(cname, "java/lang/Object") == 0) return 1;
     {   /* an array: only the array classes it fits, Cloneable and Serializable */
@@ -2466,6 +2506,28 @@ const char *nabu_interp_uncaught_exception(void) {
     return interp_pending_exception != NULL ? interp_type_name(interp_pending_exception) : NULL;
 }
 
+/* The message of the uncaught exception (NULL when it has none), and of its cause chain when `cause_depth` > 0. */
+const char *nabu_interp_uncaught_message(void) {
+    void *ex = interp_pending_exception;
+    if (ex == NULL) return NULL;
+    static char text[4096];
+    text[0] = 0;
+    interp_pending_exception = NULL;
+    for (int depth = 0; ex != NULL && depth < 6; depth++) {
+        const char *tn = interp_type_name(ex);
+        nabu_interp_method_t *gm = tn != NULL ? nabu_interp_resolve_in_hierarchy(tn, "getMessage", "()Ljava/lang/String;", 0) : NULL;
+        nabu_interp_method_t *gc = tn != NULL ? nabu_interp_resolve_in_hierarchy(tn, "getCause", "()Ljava/lang/Throwable;", 0) : NULL;
+        void *a[1] = { ex };
+        const char *msg = gm != NULL ? (const char *)nabu_interp_invoke(gm, a, 1) : NULL;
+        size_t used = strlen(text);
+        snprintf(text + used, sizeof text - used, "%s%s%s%s", depth > 0 ? "\n  caused by " : "", depth > 0 && tn ? tn : "", depth > 0 && msg ? ": " : "", msg ? msg : "");
+        void *cause = gc != NULL ? nabu_interp_invoke(gc, a, 1) : NULL;
+        if (cause == ex) break;
+        ex = cause;
+    }
+    return text;
+}
+
 /* The interpreter prefers a native to the bytecode of the same method: a method object for it, made once. */
 static nabu_interp_method_t *native_method_for(const char *cls, const char *name, const char *desc) {
     typedef struct nm_entry { char *key; nabu_interp_method_t *m; struct nm_entry *next; } nm_entry;
@@ -2723,7 +2785,7 @@ static nabu_interp_method_t *resolve_invoke_target(nabu_interp_frame_t *f, nabu_
         if (f->stack_top > pc) {
             void *recv = f->stack[f->stack_top - 1 - pc];
             /* a JDK receiver is only looked at when it can be a heap pointer */
-            const char *rt = (recv != NULL && (!jdk || (uintptr_t)recv == 0x570D007 || ((uintptr_t)recv >= 0x100000000ull && (uintptr_t)recv < 0x800000000000ull)))
+            const char *rt = (recv != NULL && (!jdk || (uintptr_t)recv == 0x570D007 || (uintptr_t)recv == 0x570D008 || ((uintptr_t)recv >= 0x100000000ull && (uintptr_t)recv < 0x800000000000ull)))
                 ? interp_type_name(recv) : NULL;
             if (rt != NULL && (cur == NULL || cur->class_name == NULL || strcmp(rt, cur->class_name) != 0)) {
                 nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy(rt, mname, mdesc, 0);
@@ -2757,7 +2819,9 @@ void *nabu_interp_invoke(nabu_interp_method_t *m, void **args, int nargs) {
 static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
     if (m == NULL) return NULL;
     { static int trace_calls = -1; if (trace_calls < 0) trace_calls = getenv("NABU_TRACE_CALLS") != NULL;
-      if (trace_calls) fprintf(stderr, "call %s.%s%s\n", m->class_name ? m->class_name : "?", m->name ? m->name : "?", m->desc ? m->desc : ""); }
+      if (trace_calls) { fprintf(stderr, "call %s.%s%s", m->class_name ? m->class_name : "?", m->name ? m->name : "?", m->desc ? m->desc : "");
+          if (trace_calls == 1 && getenv("NABU_TRACE_ARGS") != NULL) { fprintf(stderr, " ["); for (int ai = 0; ai < nargs && ai < 4; ai++) fprintf(stderr, "%s%p", ai ? "," : "", args[ai]); fprintf(stderr, "]"); }
+          fprintf(stderr, "\n"); } }
     if (m->class_name != NULL && m->name != NULL && strcmp(m->name, "<clinit>") != 0) ensure_clinit(m->class_name);
     /* If JIT-compiled and not deoptimized, call the compiled function directly. */
 #if 1   /* JIT: also on Windows */
@@ -2785,6 +2849,22 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
             if (m->reentrant == 0) m->reentrant = nabu_native_is_reentrant(m->class_name, m->name) ? 1 : 2;
             int counts = m->reentrant != 1;   /* a native that only calls Java (reflection) is no reason to hold the turn */
             if (counts) interp_native_depth++;
+            if (nargs > 0 && (uintptr_t)args[0] == 0x570D008) {
+                /* System.err: the PrintStream natives write to stdout, so for the call fd 1 is the standard error */
+                fflush(stdout);
+#ifdef _WIN32
+                int saved = _dup(1); _dup2(2, 1);
+#else
+                int saved = dup(1); dup2(2, 1);
+#endif
+                ((native_fn_t)m->native_fn)(f, args, nargs);
+                fflush(stdout);
+#ifdef _WIN32
+                _dup2(saved, 1); _close(saved);
+#else
+                dup2(saved, 1); close(saved);
+#endif
+            } else
             ((native_fn_t)m->native_fn)(f, args, nargs);
             if (counts) interp_native_depth--;
         }
@@ -3321,6 +3401,8 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                             val = (void *)(intptr_t)1; resolved = 1;   /* assertions are off, as in a JVM without -ea */
                         } else if (cname && fname && strcmp(cname, "java/lang/System") == 0 && strcmp(fname, "out") == 0) {
                             val = (void *)0x570D007; resolved = 1;
+                        } else if (cname && fname && strcmp(cname, "java/lang/System") == 0 && strcmp(fname, "err") == 0) {
+                            val = (void *)0x570D008; resolved = 1;
                         } else if (cname && fname && strcmp(cname, "java/lang/Boolean") == 0 && (strcmp(fname, "TRUE") == 0 || strcmp(fname, "FALSE") == 0)) {
                             val = nabu_box_bool(fname[0] == 'T'); resolved = 1;
                         } else if (cname && fname && strcmp(fname, "TYPE") == 0 && primitive_of_wrapper(cname) != NULL) {
@@ -3441,7 +3523,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                         nabu_closure_t *cc = nabu_as_closure(f->stack[f->stack_top - 1 - k]);
                         if (cc != NULL) { cl = cc; sam_params = k; break; }
                     }
-                    if (cl != NULL && invoke_is_default_method(m->const_pool, idx)) cl = NULL;
+                    if (cl != NULL && (invoke_is_default_method(m->const_pool, idx) || invoke_is_object_method(m->const_pool, idx))) cl = NULL;
                     if (cl != NULL) {
                         if (sam_params < 0) sam_params = 0;
                         void **sam_args = (void **)malloc(sizeof(void *) * (sam_params > 0 ? sam_params : 1));
@@ -3682,7 +3764,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                         nabu_closure_t *cc = nabu_as_closure(f->stack[f->stack_top - 1 - k]);
                         if (cc != NULL) { cl = cc; sam_params = k; break; }
                     }
-                    if (cl != NULL && invoke_is_default_method(m->const_pool, idx)) cl = NULL;
+                    if (cl != NULL && (invoke_is_default_method(m->const_pool, idx) || invoke_is_object_method(m->const_pool, idx))) cl = NULL;
                     if (cl != NULL) {
                         int impl_pcnt = count_params(cl->impl_desc);
                         if (sam_params < 0) sam_params = 0;
@@ -4131,7 +4213,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                                 char *p = mh_str + 3; /* skip "MH:" */
                                 char *slash = strchr(p, '/');
                                 char *space = slash ? strchr(slash, ' ') : NULL; /* actually desc follows name without space? format cls/name desc? we stored "MH:cls/name desc"? Let's parse: stored as "MH:%s/%s%s" => MH:cls/name desc (no space between name and desc). Actually format "MH:%s/%s%s" => cls/name + desc (desc starts with '('). */
-                                char impl_class[256], impl_name[128], impl_desc[256];
+                                char impl_class[256], impl_name[128], impl_desc[2048];
                                 memset(impl_class, 0, sizeof(impl_class));
                                 memset(impl_name, 0, sizeof(impl_name));
                                 memset(impl_desc, 0, sizeof(impl_desc));
@@ -4178,6 +4260,10 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                                 cl->captured_count = pcnt;
                                 cl->captured = captured;
                                 cl->sam_name = strdup(mname != NULL ? mname : "apply");
+                                if (mdesc != NULL) {   /* "(captured)Lpkg/Iface;" */
+                                    const char *rp = strchr(mdesc, ')');
+                                    if (rp != NULL && rp[1] == 'L') { cl->iface = strdup(rp + 2); size_t il = strlen(cl->iface); if (il > 0 && cl->iface[il - 1] == ';') cl->iface[il - 1] = 0; }
+                                }
                                 /* register */
                                 nabu_closure_register(cl);
                                 push(f, (void *)cl);
@@ -4289,6 +4375,10 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
     return result;
 }
 
+/* The class whose main() the program was started with (what a StackWalker finds at the bottom of the stack). */
+char nabu_main_class[300];
+const char *nabu_interp_main_class(void) { return nabu_main_class[0] ? nabu_main_class : NULL; }
+
 void *nabu_interp_invoke_by_name(const char *class_name, const char *name,
                                  const char *desc, void **args, int nargs) {
     nabu_interp_method_t *m = nabu_interp_find_method(class_name, name, desc);
@@ -4297,6 +4387,7 @@ void *nabu_interp_invoke_by_name(const char *class_name, const char *name,
                 class_name ? class_name : "?", name ? name : "?", desc ? desc : "");
         return NULL;
     }
+    if (strcmp(name, "main") == 0 && nabu_main_class[0] == 0) snprintf(nabu_main_class, sizeof nabu_main_class, "%s", class_name);
     return nabu_interp_invoke(m, args, nargs);
 }
 

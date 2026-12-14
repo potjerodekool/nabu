@@ -137,6 +137,9 @@ int nabu_classfile_load_class(const char *internal_name);
 void nabu_register_interfaces(const char *class_name, char **ifaces, int count);
 const char *nabu_class_super_name(const char *class_name);
 const char *nabu_interp_uncaught_exception(void);
+const char *nabu_interp_main_class(void);
+const char *nabu_interp_closure_class(void *p);   /* the synthetic class of a lambda, NULL for anything else */   /* the class main() started with, or NULL */
+const char *nabu_interp_uncaught_message(void);   /* getMessage() of it, or NULL */
 void nabu_interp_set_static(const char *cls, const char *name, void *value);
 /* Threads of the interpreter: natives of java.lang.Thread (nabu_interpreter.c). */
 void nabu_interp_thread_start(nabu_interp_frame_t *frame, void **args, int nargs);
@@ -161,6 +164,7 @@ void nabu_interp_tag_array(void *arr, const char *desc);
 int nabu_interp_take_exception(char *cls, int ccap, char *msg, int mcap);
 const char *nabu_interp_array_desc(const void *p);
 int nabu_interp_class_is_a(const char *cls, const char *target);
+int interp_instanceof(void *obj, const char *cname);   /* the instanceof of the interpreter */
 void *nabu_interp_mh_closure(void *mh);
 void *nabu_interp_call_functional(void *obj, const char *name, const char *desc, void **args, int n);
 void *nabu_interp_mh_make(int kind, const char *cls, void *inner, void *inner2, int pos, int aux, int flag, void **vals, int nvals, void *mtype,

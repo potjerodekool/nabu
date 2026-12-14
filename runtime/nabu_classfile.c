@@ -3837,6 +3837,12 @@ static void native_lookup_findVarHandle(nabu_interp_frame_t *frame, void **args,
 static void native_lookup_findStaticVarHandle(nabu_interp_frame_t *frame, void **args, int nargs) {
     frame->result = nargs > 3 ? nabu_interp_varhandle_new(1, class_handle_name(args[1]), (const char *)args[2]) : NULL; frame->has_result = 1;
 }
+static void native_mh_byteArrayViewVarHandle(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (Class viewArrayClass, ByteOrder) */
+    const char *cn = nargs > 0 ? class_handle_name(args[0]) : NULL;
+    char *ord = nargs > 1 ? nabu_interp_object_to_string(args[1]) : NULL;
+    frame->result = nabu_interp_varhandle_new(3, cn != NULL ? cn : "[I", ord != NULL && strstr(ord, "BIG") != NULL ? "big" : "little"); frame->has_result = 1;
+    free(ord);
+}
 static void native_mh_arrayElementVarHandle(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = nabu_interp_varhandle_new(2, "", ""); frame->has_result = 1; }
 /* The shared Cleaner: nothing is ever collected out from under an object, so a registered action never runs. */
 static void native_cleaner(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = nabu_interp_new_object("java/lang/Object"); frame->has_result = 1; }
@@ -3932,6 +3938,62 @@ static void native_system_mapLibraryName(nabu_interp_frame_t *frame, void **args
     sprintf(r, "lib%s.so", nm);
 #endif
     frame->result = r; frame->has_result = 1;
+}
+/* Security.SecPropLoader.loadMaster: the java.security file of java.home (conf/security) when there is one, else the default providers. The JDK
+ * reads it through sun.nio.fs, which needs native file system calls. */
+static void sec_set(void *props, const char *k, const char *v) {
+    nabu_interp_method_t *m = nabu_interp_resolve_in_hierarchy("java/util/Properties", "setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", 0);
+    if (m == NULL) return;
+    void *a[3] = { props, strdup(k), strdup(v) };
+    nabu_interp_invoke(m, a, 3);
+}
+static void native_secproploader_loadMaster(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs; frame->has_result = 0;
+    void **slot = (void **)nabu_interp_static_address("java/security/Security", "props");
+    void *props = slot != NULL ? *slot : NULL;
+    if (props == NULL) return;
+    int loaded = 0;
+    const char *jh = getenv("NABU_JAVA_HOME");
+    if (jh != NULL) {
+        char path[1100]; snprintf(path, sizeof path, "%s/conf/security/java.security", jh);
+        FILE *fp = fopen(path, "r");
+        if (fp != NULL) {
+            char line[4096], acc[8192]; acc[0] = 0;
+            while (fgets(line, sizeof line, fp) != NULL) {
+                size_t n = strlen(line); while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
+                char *p = line; while (*p == ' ' || *p == '\t') p++;
+                if (acc[0] == 0 && (*p == '#' || *p == 0)) continue;
+                int cont = n > 0 && line[n - 1] == '\\';
+                if (cont) line[n - 1] = 0;
+                strncat(acc, acc[0] ? p : line, sizeof acc - strlen(acc) - 1);
+                if (cont) continue;
+                char *eq = strchr(acc, '='); 
+                if (eq != NULL) { *eq = 0; char *k = acc, *v = eq + 1; char *ke = k + strlen(k); while (ke > k && (ke[-1] == ' ' || ke[-1] == '\t')) *--ke = 0; while (*v == ' ' || *v == '\t') v++; sec_set(props, k, v); }
+                acc[0] = 0;
+            }
+            fclose(fp); loaded = 1;
+        }
+    }
+    if (!loaded) {
+        sec_set(props, "security.provider.1", "SUN"); sec_set(props, "security.provider.2", "SunRsaSign");
+        sec_set(props, "security.provider.3", "SunEC"); sec_set(props, "security.provider.4", "SunJSSE");
+        sec_set(props, "security.provider.5", "SunJCE");
+        sec_set(props, "securerandom.source", "file:/dev/random"); sec_set(props, "keystore.type", "pkcs12");
+    }
+}
+static void native_class_isAssignableFrom(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *a = nargs > 0 ? class_handle_name(args[0]) : NULL, *b = nargs > 1 ? class_handle_name(args[1]) : NULL;
+    int r = 0;
+    if (a != NULL && b != NULL) {
+        char x[300], y[300]; snprintf(x, sizeof x, "%s", a); snprintf(y, sizeof y, "%s", b);
+        for (char *q = x; *q; q++) if (*q == '.') *q = '/';
+        for (char *q = y; *q; q++) if (*q == '.') *q = '/';
+        int prim = strchr(y, '/') == NULL && y[0] != '[' && (strcmp(y, "int") == 0 || strcmp(y, "long") == 0 || strcmp(y, "double") == 0 || strcmp(y, "float") == 0 || strcmp(y, "boolean") == 0 || strcmp(y, "char") == 0 || strcmp(y, "short") == 0 || strcmp(y, "byte") == 0 || strcmp(y, "void") == 0);
+        if (strcmp(x, y) == 0) r = 1;
+        else if (!prim && strcmp(x, "java/lang/Object") == 0) r = 1;
+        else if (!prim && y[0] != '[') { nabu_classfile_load_class(y); r = nabu_interp_class_is_a(y, x); }
+    }
+    frame->result = (void *)(intptr_t)r; frame->has_result = 1;
 }
 static void native_system_setProperty(nabu_interp_frame_t *frame, void **args, int nargs) {
     system_properties();
@@ -5177,6 +5239,8 @@ static void register_builtins(void) {
     register_native("java/lang/String", "trim", "()Ljava/lang/String;", native_string_trim);
     register_native("java/lang/String", "toUpperCase", "()Ljava/lang/String;", native_string_toUpperCase);
     register_native("java/lang/String", "toLowerCase", "()Ljava/lang/String;", native_string_toLowerCase);
+    register_native("java/lang/String", "toUpperCase", "(Ljava/util/Locale;)Ljava/lang/String;", native_string_toUpperCase);
+    register_native("java/lang/String", "toLowerCase", "(Ljava/util/Locale;)Ljava/lang/String;", native_string_toLowerCase);
     register_native("java/lang/String", "replace", "(CC)Ljava/lang/String;", native_string_replace);
     register_native("java/lang/System", "arraycopy", "(Ljava/lang/Object;ILjava/lang/Object;II)V", native_system_arraycopy);
     /* Math */
@@ -5250,6 +5314,8 @@ static void register_builtins(void) {
     register_native("java/lang/String", "stripIndent", "()Ljava/lang/String;", native_string_stripIndent);
     register_native("java/lang/String", "translateEscapes", "()Ljava/lang/String;", native_string_translateEscapes);
     register_native("java/lang/String", "transform", "(Ljava/util/function/Function;)Ljava/lang/Object;", native_string_transform);
+    register_native("java/security/Security$SecPropLoader", "loadMaster", "()V", native_secproploader_loadMaster);
+    register_native("java/lang/Class", "isAssignableFrom", "(Ljava/lang/Class;)Z", native_class_isAssignableFrom);
     register_native("java/lang/System", "mapLibraryName", "(Ljava/lang/String;)Ljava/lang/String;", native_system_mapLibraryName);
     register_native("jdk/internal/util/StaticProperty", "userLanguage", "()Ljava/lang/String;", native_sp_userLanguage);
     register_native("jdk/internal/util/StaticProperty", "userScript", "()Ljava/lang/String;", native_sp_userScript);
@@ -5386,6 +5452,9 @@ static void register_builtins(void) {
     }
     register_native("java/lang/invoke/MethodHandles", "lookup", "()Ljava/lang/invoke/MethodHandles$Lookup;", native_mh_lookup);
     register_native("java/lang/invoke/MethodHandles", "privateLookupIn", "(Ljava/lang/Class;Ljava/lang/invoke/MethodHandles$Lookup;)Ljava/lang/invoke/MethodHandles$Lookup;", native_mh_privateLookupIn);
+    register_native("java/lang/invoke/VarHandle", "withInvokeExactBehavior", "()Ljava/lang/invoke/VarHandle;", native_mh_self);
+    register_native("java/lang/invoke/VarHandle", "withInvokeBehavior", "()Ljava/lang/invoke/VarHandle;", native_mh_self);
+    register_native("java/lang/invoke/MethodHandles", "byteArrayViewVarHandle", "(Ljava/lang/Class;Ljava/nio/ByteOrder;)Ljava/lang/invoke/VarHandle;", native_mh_byteArrayViewVarHandle);
     register_native("java/lang/invoke/MethodHandles", "arrayElementVarHandle", "(Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;", native_mh_arrayElementVarHandle);
     register_native("java/lang/invoke/MethodHandles$Lookup", "findVarHandle", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;", native_lookup_findVarHandle);
     register_native("java/lang/invoke/MethodHandles$Lookup", "findStaticVarHandle", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;", native_lookup_findStaticVarHandle);

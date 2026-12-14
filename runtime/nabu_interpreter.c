@@ -1328,6 +1328,8 @@ static int class_is_a(const char *cls, const char *target, int depth) {
     return 0;
 }
 
+int nabu_interp_class_is_a(const char *cls, const char *target) { return class_is_a(cls, target, 0); }
+
 /* Whether an exception is an instance of a catch type: the registered type chain, then the class hierarchy. */
 static int exception_is(void *exc, const char *tname) {
     if (exc == NULL || tname == NULL) return 0;
@@ -1592,7 +1594,7 @@ static int invoke_returns_void(nabu_interp_method_t *m, int idx) {
  * static field (its static slot) or the elements of an array. A call on it (invokevirtual of a signature-polymorphic method) is
  * done here, on the stack of the frame. The threads run one at a time, so a compare-and-set needs no atomic instruction. */
 const char *interp_lookup_caller = NULL;   /* set where MethodHandles.lookup() is called: the class that asked */
-typedef struct { void *obj; int kind; int fi; nabu_static_t *slot; } vh_t;   /* kind: 0 instance field, 1 static field, 2 array */
+typedef struct { void *obj; int kind; int fi; nabu_static_t *slot; int vsize; int big; int vsigned; } vh_t;   /* kind: 0 instance field, 1 static field, 2 array, 3 byte array view (vsize bytes, big or little endian) */
 static vh_t *vhandles = NULL; static int vh_count = 0, vh_cap = 0;
 
 void *nabu_interp_varhandle_new(int kind, const char *cls, const char *name) {
@@ -1600,6 +1602,11 @@ void *nabu_interp_varhandle_new(int kind, const char *cls, const char *name) {
     for (char *q = cn; *q; q++) if (*q == '.') *q = '/';
     vh_t v; memset(&v, 0, sizeof v);
     v.kind = kind; v.fi = -1;
+    if (kind == 3) {   /* cls: the descriptor of the view array ("[I"), name: "big" or "little" */
+        char c = cn[0] == '[' ? cn[1] : 'I';
+        v.vsize = (c == 'S' || c == 'C') ? 2 : (c == 'J' || c == 'D') ? 8 : 4;
+        v.vsigned = c != 'C'; v.big = name != NULL && strcmp(name, "big") == 0;
+    }
     if (kind == 0) {
         v.fi = nabu_interp_field_index(cn, name);
         if (v.fi < 0) { nabu_classfile_load_class(cn); v.fi = nabu_interp_field_index(cn, name); }   /* the class may not be loaded yet */
@@ -1625,11 +1632,34 @@ static void varhandle_call(nabu_interp_frame_t *f, const char *name, int nparams
     void *self = pop(f);
     vh_t *h = vh_find(self);
     void *result = NULL; int pushes = !returns_void;
+    if (strncmp(name, "withInvoke", 10) == 0) { if (pushes) push(f, self); return; }   /* the same handle: the behaviour (exact or not) is not checked */
     if (h == NULL) { fprintf(stderr, "interp: VarHandle.%s on an unknown handle\n", name); if (pushes) push(f, NULL); return; }
     void **slot = NULL; int esize = 8; char *elem = NULL;
     int coord = 0;   /* the number of coordinate arguments */
     if (h->kind == 0) { if (n < 1 || a[0] == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); if (pushes) push(f, NULL); return; } slot = &((void **)((char *)a[0] + sizeof(nabu_object)))[h->fi]; coord = 1; }
     else if (h->kind == 1) { slot = &h->slot->value; coord = 0; }
+    else if (h->kind == 3) {   /* a view of a byte[] as int, long, short or char: (byte[] array, int byteIndex [, value]) */
+        void *arr = n > 0 ? a[0] : NULL; int idx = n > 1 ? (int)(intptr_t)a[1] : 0;
+        if (arr == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); if (pushes) push(f, NULL); return; }
+        if (idx < 0 || idx > *(int *)arr - h->vsize) { nabu_interp_throw("java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException"); if (pushes) push(f, NULL); return; }
+        unsigned char *p = (unsigned char *)arr + 8 + idx;
+        if (strncmp(name, "get", 3) == 0 || strncmp(name, "set", 3) == 0 || strcmp(name, "setVolatile") == 0) {
+            if (name[0] == 'g') {
+                uint64_t u = 0;
+                for (int k = 0; k < h->vsize; k++) u = (u << 8) | p[h->big ? k : h->vsize - 1 - k];
+                int64_t r = h->vsize == 8 ? (int64_t)u : h->vsize == 4 ? (int64_t)(int32_t)u : h->vsigned ? (int64_t)(int16_t)u : (int64_t)u;
+                if (pushes) push(f, (void *)(intptr_t)r);
+            } else {
+                uint64_t u = n > 2 ? (uint64_t)(intptr_t)a[2] : 0;
+                for (int k = 0; k < h->vsize; k++) p[h->big ? h->vsize - 1 - k : k] = (unsigned char)(u >> (8 * k));
+                if (pushes) push(f, NULL);
+            }
+            return;
+        }
+        fprintf(stderr, "interp: unsupported byte array view VarHandle method %s\n", name);
+        if (pushes) push(f, NULL);
+        return;
+    }
     else {
         void *arr = n > 0 ? a[0] : NULL; int idx = n > 1 ? (int)(intptr_t)a[1] : 0;
         if (arr == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); if (pushes) push(f, NULL); return; }
@@ -3037,6 +3067,11 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                         } else if (cname && fname) {
                             ensure_clinit(cname);
                             nabu_static_t *sl = static_slot(cname, fname, 0);
+                            /* a static field of a superclass or interface, named through a subclass (SHA2.padding is DigestBase's) */
+                            for (const char *sup = sl == NULL ? nabu_class_super_name(cname) : NULL; sup != NULL && sl == NULL; sup = nabu_class_super_name(sup)) {
+                                ensure_clinit(sup);
+                                sl = static_slot(sup, fname, 0);
+                            }
                             val = sl != NULL ? sl->value : NULL; resolved = 1;
                         }
                     }
@@ -3056,7 +3091,9 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                         char *fname = (nat > 0) ? nabu_cp_utf8(m->const_pool, m->const_pool->entries[nat].nat_name) : NULL;
                         if (cname && fname) {
                             if (strcmp(m->name, "<clinit>") != 0 || strcmp(m->class_name, cname) != 0) ensure_clinit(cname);
-                            nabu_static_t *sl = static_slot(cname, fname, 1);
+                            nabu_static_t *sl = static_slot(cname, fname, 0);
+                            for (const char *sup = sl == NULL ? nabu_class_super_name(cname) : NULL; sup != NULL && sl == NULL; sup = nabu_class_super_name(sup)) sl = static_slot(sup, fname, 0);
+                            if (sl == NULL) sl = static_slot(cname, fname, 1);
                             if (sl != NULL) sl->value = val;
                         }
                     }

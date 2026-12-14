@@ -2376,92 +2376,256 @@ static void fmt_group(char *digits, char *out, size_t cap) {
     out[o] = 0;
 }
 
-/* String.format: %[flags][width][.precision]conversion with the conversions d x X o f e E g s S c b n %, and the flags - + space 0 , # */
-static void native_string_format(nabu_interp_frame_t *frame, void **args, int nargs) {
-    const char *fmt = (args != NULL) ? (const char *)args[0] : NULL;
-    if (fmt == NULL) { frame->result = (void *)strdup(""); frame->has_result = 1; return; }
-    void **fargs = NULL;
-    int fargc = 0;
-    if (nargs > 1 && args[1] != NULL) { fargs = (void **)((char *)args[1] + 8); fargc = *(int *)args[1]; }
-    size_t cap = 256, len = 0;
-    char *buf = (char *)malloc(cap);
-    buf[0] = 0;
-    int argi = 0;
+/* ---- String.format: a port of java.util.Formatter's rules for the conversions b h s c d o x e f g a(no) % n ----
+ * %[index$][flags][width][.precision]conversion, flags - # + space 0 , ( <, argument index forms n$ and <, and the exceptions
+ * MissingFormatArgument, IllegalFormatConversion and UnknownFormatConversion. Floating point values are formatted from the shortest digits
+ * that identify the double (as Double.toString does), rounded HALF_UP, like the JDK. */
+typedef struct { char *p; size_t len, cap; } fb_t;
+static void fb_add(fb_t *b, const char *s, size_t n) {
+    if (b->len + n + 1 > b->cap) { b->cap = (b->len + n + 1) * 2; b->p = (char *)realloc(b->p, b->cap); }
+    memcpy(b->p + b->len, s, n); b->len += n; b->p[b->len] = 0;
+}
+static void fb_str(fb_t *b, const char *s) { fb_add(b, s, strlen(s)); }
+typedef struct { int kind; int64_t i; double d; char *text; const char *cls; } farg_t;   /* kind: 0 null, I int, J long, D double/float, B BigInteger, M BigDecimal, C char, Z boolean, S other */
+static void fmt_classify(void *v, farg_t *a) {
+    memset(a, 0, sizeof *a);
+    if (v == NULL) return;
+    int bk = nabu_box_kind(v);
+    if (bk == 1) { a->kind = 'Z'; a->i = ((uintptr_t)v & 1) != 0; a->cls = "java/lang/Boolean"; return; }
+    if (bk == 2) { a->kind = 'C'; a->i = (int64_t)((uintptr_t)v & 0xffff); a->cls = "java/lang/Character"; return; }
+    if (bk == 3) {
+        int t = (int)((uintptr_t)v & 3);
+        if (t == 1 || t == 2) { a->kind = 'D'; a->d = 0.0; a->cls = t == 1 ? "java/lang/Double" : "java/lang/Float"; }
+        else { a->kind = 'I'; a->i = 0; a->cls = "java/lang/Integer"; }
+        return;
+    }
+    char k; int64_t bits;
+    if (nabu_interp_heap_box(v, &k, &bits)) {
+        if (k == 'D') { a->kind = 'D'; memcpy(&a->d, &bits, sizeof a->d); a->cls = "java/lang/Double"; }
+        else if (k == 'F') { int32_t b = (int32_t)bits; float fl; memcpy(&fl, &b, sizeof fl); a->kind = 'D'; a->d = fl; a->cls = "java/lang/Float"; }
+        else { a->kind = 'J'; a->i = bits; a->cls = "java/lang/Long"; }
+        return;
+    }
+    { int64_t sv = (int64_t)(intptr_t)v; if (sv >= -2147483648LL && sv < 0x100000000LL) { a->kind = 'I'; a->i = sv; a->cls = "java/lang/Integer"; return; } }
+    const char *tn = nabu_compiled_type_name(v);
+    if (tn != NULL && strcmp(tn, "java/math/BigInteger") == 0) { a->kind = 'B'; a->cls = tn; return; }
+    if (tn != NULL && strcmp(tn, "java/math/BigDecimal") == 0) { a->kind = 'M'; a->cls = tn; return; }
+    a->kind = 'S'; a->cls = tn != NULL ? tn : "java/lang/String";
+}
+static void fmt_throw(const char *cls, const char *super, const char *msg) {
+    nabu_classfile_load_class(cls);
+    nabu_interp_throw_msg(cls, super, msg);
+}
+static void fmt_illegal_conv(int conv, const char *cls) {
+    char m[300]; snprintf(m, sizeof m, "%c != %s", conv, cls); for (char *q = m; *q; q++) if (*q == '/') *q = '.';
+    fmt_throw("java/util/IllegalFormatConversionException", "java/util/IllegalFormatException", m);
+}
+/* the decimal digits of a number: digits without leading zeros, and where the point sits (value = 0.DIGITS * 10^point) */
+typedef struct { char dig[420]; int nd; int point; int neg; int special; /* 1 NaN, 2 Infinity */ } fdig_t;
+static void fd_from_double(double v, fdig_t *f) {
+    memset(f, 0, sizeof *f);
+    if (v != v) { f->special = 1; return; }
+    f->neg = signbit(v) != 0;
+    if (v - v != 0) { f->special = 2; return; }
+    if (f->neg) v = -v;
+    if (v == 0) { f->nd = 0; f->point = 1; return; }
+    char e[64]; int p;
+    for (p = 0; p < 17; p++) { snprintf(e, sizeof e, "%.*e", p, v); if (strtod(e, NULL) == v) break; }
+    for (const char *q = e; *q && *q != 'e'; q++) if (*q >= '0' && *q <= '9' && f->nd < 30) f->dig[f->nd++] = *q;
+    f->point = atoi(strchr(e, 'e') + 1) + 1;
+    while (f->nd > 1 && f->dig[f->nd - 1] == '0') f->nd--;
+}
+static void fd_from_plain(const char *s, fdig_t *f) {   /* "-123.4500" */
+    memset(f, 0, sizeof *f);
+    if (*s == '-') { f->neg = 1; s++; }
+    int seen_point = 0, ip = 0, lead = 1;
+    for (; *s; s++) {
+        if (*s == '.') { seen_point = 1; continue; }
+        if (*s < '0' || *s > '9') continue;
+        if (!seen_point) ip++;
+        if (lead && *s == '0') { if (seen_point) f->point--; else ip--; continue; }
+        lead = 0;
+        if (f->nd < 410) f->dig[f->nd++] = *s;
+    }
+    f->point += ip;
+    if (f->nd == 0) f->point = 1;
+    while (f->nd > 1 && f->dig[f->nd - 1] == '0') f->nd--;
+}
+/* keep `n` digits, rounding HALF_UP (n may be 0 or negative: the value rounds to zero or to one unit) */
+static void fd_round(fdig_t *f, int n) {
+    if (f->nd <= n) return;
+    if (n < 0) { f->nd = 0; return; }
+    int up = f->dig[n] >= '5';
+    f->nd = n;
+    if (up) {
+        int i = n - 1;
+        for (; i >= 0; i--) { if (f->dig[i] == '9') f->dig[i] = '0'; else { f->dig[i]++; break; } }
+        if (i < 0) { memmove(f->dig + 1, f->dig, (size_t)f->nd); f->dig[0] = '1'; f->nd++; f->point++; }
+    }
+    while (f->nd > 1 && f->dig[f->nd - 1] == '0') f->nd--;
+    if (f->nd == 1 && f->dig[0] == '0') f->nd = 0;
+}
+static char fd_at(const fdig_t *f, int i) { return i >= 0 && i < f->nd ? f->dig[i] : '0'; }
+static void fd_fixed(fdig_t *f, int prec, fb_t *out, int group) {   /* integer part, '.', prec digits */
+    fd_round(f, f->point + prec);
+    char ip[420]; int il = 0;
+    if (f->nd == 0 || f->point <= 0) ip[il++] = '0';
+    else for (int i = 0; i < f->point && il < 410; i++) ip[il++] = fd_at(f, i);
+    ip[il] = 0;
+    if (group) { char g[640]; fmt_group(ip, g, sizeof g); fb_str(out, g); } else fb_add(out, ip, (size_t)il);
+    if (prec > 0) {
+        fb_add(out, ".", 1);
+        for (int k = 0; k < prec; k++) { char c = f->nd == 0 ? '0' : fd_at(f, f->point + k); fb_add(out, &c, 1); }
+    }
+}
+static void fd_sci(fdig_t *f, int prec, fb_t *out) {   /* d.ddd e+XX */
+    if (f->nd == 0) { fb_add(out, "0", 1); if (prec > 0) { fb_add(out, ".", 1); for (int k = 0; k < prec; k++) fb_add(out, "0", 1); } fb_str(out, "e+00"); return; }
+    fd_round(f, prec + 1);
+    char c = fd_at(f, 0); fb_add(out, &c, 1);
+    if (prec > 0) { fb_add(out, ".", 1); for (int k = 1; k <= prec; k++) { c = fd_at(f, k); fb_add(out, &c, 1); } }
+    int e = f->point - 1; char eb[16]; snprintf(eb, sizeof eb, "e%c%02d", e < 0 ? '-' : '+', e < 0 ? -e : e); fb_str(out, eb);
+}
+enum { FF_LEFT = 1, FF_ALT = 2, FF_PLUS = 4, FF_SPACE = 8, FF_ZERO = 16, FF_GROUP = 32, FF_PAREN = 64 };
+static void fmt_upper(char *s) { for (char *q = s; *q; q++) *q = (char)toupper((unsigned char)*q); }
+/* a number: sign, prefix, digits, padded to the width as the flags say */
+static void fmt_emit_num(fb_t *out, const char *body, int neg, const char *prefix, int flags, int width, int upper, int allow_zero) {
+    const char *sign = neg ? ((flags & FF_PAREN) ? "(" : "-") : (flags & FF_PLUS) ? "+" : (flags & FF_SPACE) ? " " : "";
+    const char *suffix = neg && (flags & FF_PAREN) ? ")" : "";
+    size_t total = strlen(sign) + strlen(prefix) + strlen(body) + strlen(suffix);
+    size_t pad = (width > 0 && (size_t)width > total) ? (size_t)width - total : 0;
+    fb_t t = {0};
+    fb_add(&t, "", 0);
+    if (flags & FF_LEFT) { fb_str(&t, sign); fb_str(&t, prefix); fb_str(&t, body); fb_str(&t, suffix); for (size_t k = 0; k < pad; k++) fb_add(&t, " ", 1); }
+    else if ((flags & FF_ZERO) && allow_zero) { fb_str(&t, sign); fb_str(&t, prefix); for (size_t k = 0; k < pad; k++) fb_add(&t, "0", 1); fb_str(&t, body); fb_str(&t, suffix); }
+    else { for (size_t k = 0; k < pad; k++) fb_add(&t, " ", 1); fb_str(&t, sign); fb_str(&t, prefix); fb_str(&t, body); fb_str(&t, suffix); }
+    if (upper) fmt_upper(t.p);
+    fb_str(out, t.p); free(t.p);
+}
+/* a text: cut to the precision, padded to the width */
+static void fmt_emit_text(fb_t *out, const char *text, int flags, int width, int prec, int upper) {
+    char *own = strdup(text);
+    if (prec >= 0) {
+        if (!u8_ascii(own)) { int pn; uint16_t *pu = u16_from(own, &pn); if (prec < pn) { char *cut = u8_from(pu, 0, prec); free(own); own = cut; } free(pu); }
+        else if ((size_t)prec < strlen(own)) own[prec] = 0;
+    }
+    if (upper) {
+        if (u8_ascii(own)) fmt_upper(own);
+        else { int pn; uint16_t *pu = u16_from(own, &pn); for (int k = 0; k < pn; k++) pu[k] = (uint16_t)cp_upper(pu[k]); free(own); own = u8_from(pu, 0, pn); free(pu); }
+    }
+    size_t pw = u8_ascii(own) ? strlen(own) : (size_t)u16_count(own);
+    size_t pad = (width > 0 && (size_t)width > pw) ? (size_t)width - pw : 0;
+    if (!(flags & FF_LEFT)) for (size_t k = 0; k < pad; k++) fb_add(out, " ", 1);
+    fb_str(out, own);
+    if (flags & FF_LEFT) for (size_t k = 0; k < pad; k++) fb_add(out, " ", 1);
+    free(own);
+}
+static int fmt_hash(void *v, farg_t *a) {
+    switch (a->kind) {
+        case 'I': return (int32_t)a->i;
+        case 'J': return (int32_t)(a->i ^ (int64_t)((uint64_t)a->i >> 32));
+        case 'Z': return a->i ? 1231 : 1237;
+        case 'C': return (int32_t)a->i;
+        case 'D': { uint64_t b; memcpy(&b, &a->d, 8); return (int32_t)(b ^ (b >> 32)); }
+    }
+    const char *tn = nabu_compiled_type_name(v);
+    if (tn == NULL) { int n; uint16_t *u = u16_from((const char *)v, &n); int32_t h = 0; for (int k = 0; k < n; k++) h = 31 * h + u[k]; free(u); return h; }
+    void *ca[1] = { v };
+    return (int)(intptr_t)nabu_interp_invoke_by_name(tn, "hashCode", "()I", ca, 1);
+}
+static void *format_core(const char *fmt, void *arr) {
+    void **fargs = NULL; int fargc = 0;
+    if (arr != NULL) { fargs = (void **)((char *)arr + 8); fargc = *(int *)arr; }
+    fb_t out = {0}; fb_add(&out, "", 0);
+    int ordinary = 0, last = -1;
     for (const char *p = fmt; *p; ) {
-        if (*p != '%' || p[1] == 0) {
-            if (len + 2 > cap) { cap *= 2; buf = (char *)realloc(buf, cap); }
-            buf[len++] = *p++; buf[len] = 0;
-            continue;
-        }
+        if (*p != '%') { fb_add(&out, p, 1); p++; continue; }
         const char *sp = p + 1;
-        char flags[8] = ""; int nf = 0, group = 0, width = 0, prec = -1;
-        while ((*sp == '-' || *sp == '+' || *sp == ' ' || *sp == '0' || *sp == '#' || *sp == ',') && nf < 7) { if (*sp == ',') group = 1; else flags[nf++] = *sp; sp++; }
-        flags[nf] = 0;
+        int index = 0, flags = 0, width = 0, prec = -1, prev = 0;
+        { const char *q = sp; int n = 0; while (*q >= '0' && *q <= '9') n = n * 10 + (*q++ - '0'); if (*q == '$' && q > sp) { index = n; sp = q + 1; } }
+        for (;; sp++) {
+            if (*sp == '-') flags |= FF_LEFT; else if (*sp == '#') flags |= FF_ALT; else if (*sp == '+') flags |= FF_PLUS; else if (*sp == ' ') flags |= FF_SPACE;
+            else if (*sp == '0') flags |= FF_ZERO; else if (*sp == ',') flags |= FF_GROUP; else if (*sp == '(') flags |= FF_PAREN; else if (*sp == '<') prev = 1; else break;
+        }
         while (*sp >= '0' && *sp <= '9') width = width * 10 + (*sp++ - '0');
         if (*sp == '.') { sp++; prec = 0; while (*sp >= '0' && *sp <= '9') prec = prec * 10 + (*sp++ - '0'); }
-        char spec = *sp;
-        if (spec == 0) { buf[len++] = *p++; buf[len] = 0; continue; }
-        char *tmp = NULL;
-        char spc[64], num[128], *owned = NULL;
-        void *v = NULL; int64_t iv = 0; double dv = 0; int kind = 0;
-        if (spec != 'n' && spec != '%') { v = (argi < fargc && fargs) ? fargs[argi++] : NULL; kind = fmt_number(v, &iv, &dv); }
-        const char *piece = "";
-        if (spec == 'n') piece = "\n";
-        else if (spec == '%') piece = "%";
-        else if (spec == 'd') {
-            snprintf(spc, sizeof spc, "%%%s%dlld", group ? "" : flags, group ? 0 : width);
-            snprintf(num, sizeof num, spc, (long long)iv);
-            if (group) { char g[160]; fmt_group(num, g, sizeof g); snprintf(num, sizeof num, "%s", g); }
-            piece = num;
-        } else if (spec == 'x' || spec == 'X' || spec == 'o') {
-            snprintf(spc, sizeof spc, "%%%s%dll%c", flags, 0, spec);
-            unsigned long long u = kind == 'I' ? (unsigned long long)(uint32_t)iv : (unsigned long long)iv;
-            snprintf(num, sizeof num, spc, u);
-            piece = num;
-        } else if (spec == 'f' || spec == 'e' || spec == 'E' || spec == 'g') {
-            if (spec == 'f') {
-                char fixed[512]; fmt_fixed_half_up(dv, prec >= 0 ? prec : 6, fixed, sizeof fixed);
-                if (strchr(flags, '+') && fixed[0] != '-') { memmove(fixed + 1, fixed, strlen(fixed) + 1); fixed[0] = '+'; }
-                else if (strchr(flags, ' ') && fixed[0] != '-') { memmove(fixed + 1, fixed, strlen(fixed) + 1); fixed[0] = ' '; }
-                snprintf(num, sizeof num, "%s", fixed);
-            } else {
-                snprintf(spc, sizeof spc, "%%%s.%d%c", flags, prec >= 0 ? prec : 6, spec);
-                snprintf(num, sizeof num, spc, dv);
-            }
-            if (group) { char *dot = strchr(num, '.'); char head[128]; size_t hl = dot ? (size_t)(dot - num) : strlen(num); memcpy(head, num, hl); head[hl] = 0; char g[160]; fmt_group(head, g, sizeof g); snprintf(num, sizeof num, "%s%s", g, dot ? dot : ""); }
-            piece = num;
-        } else if (spec == 'c') {
-            if (kind) { int w = u8_put(iv, num); num[w] = 0; piece = num; }
-            else { owned = nabu_interp_object_to_string(v); piece = owned != NULL ? owned : ""; }
-        } else if (spec == 'b' || spec == 'B') {
-            char *t = v != NULL ? nabu_interp_object_to_string(v) : NULL;
-            piece = (v != NULL && (t == NULL || strcmp(t, "false") != 0)) ? "true" : "false";
-            free(t);
-        } else {   /* s, S and the rest */
-            owned = nabu_interp_object_to_string(v);
-            if (prec >= 0 && !u8_ascii(owned)) { int pn; uint16_t *pu = u16_from(owned, &pn); if (prec < pn) { char *cut = u8_from(pu, 0, prec); free(owned); owned = cut; } free(pu); }
-            else if (prec >= 0 && (size_t)prec < strlen(owned)) owned[prec] = 0;
-            if (spec == 'S') for (char *q = owned; *q; q++) *q = (char)toupper((unsigned char)*q);
-            piece = owned;
+        int conv = (unsigned char)*sp;
+        char specText[80];
+        { size_t sl = (size_t)(sp - p) + (conv ? 1 : 0); if (sl >= sizeof specText) sl = sizeof specText - 1; memcpy(specText, p, sl); specText[sl] = 0; }
+        if (conv == 0 || !strchr("bBhHsScCdoxXeEfgG%n", conv)) {
+            char m[40]; snprintf(m, sizeof m, "Conversion = '%c'", conv ? conv : '%');
+            fmt_throw("java/util/UnknownFormatConversionException", "java/util/IllegalFormatException", m); free(out.p); return NULL;
         }
-        size_t pl = strlen(piece);
-        size_t pw = u8_ascii(piece) ? pl : (size_t)u16_count(piece);   /* the width counts chars, not bytes */
-        size_t pad = (width > 0 && (size_t)width > pw && spec != 'n' && spec != '%' && spec != 'd') ? (size_t)width - pw : 0;
-        if (spec == 'd' && group && width > 0 && (size_t)width > pw) pad = (size_t)width - pw;
-        if ((spec == 'x' || spec == 'X' || spec == 'o') && width > 0 && (size_t)width > pw) pad = (size_t)width - pw;
-        int left = strchr(flags, '-') != NULL;
-        int zero = strchr(flags, '0') != NULL && !left && spec != 's' && spec != 'S' && spec != 'c' && spec != 'b';
-        while (len + pl + pad + 2 > cap) { cap *= 2; buf = (char *)realloc(buf, cap); }
-        if (!left && zero && pad > 0 && (piece[0] == '-' || piece[0] == '+')) { buf[len++] = piece[0]; piece++; pl--; }   /* the sign goes before the zeros */
-        if (!left) for (size_t k = 0; k < pad; k++) buf[len++] = zero ? '0' : ' ';
-        memcpy(buf + len, piece, pl); len += pl;
-        if (left) for (size_t k = 0; k < pad; k++) buf[len++] = ' ';
-        buf[len] = 0;
-        (void)tmp; free(owned);
         p = sp + 1;
+        if (conv == 'n') { fb_add(&out, "\n", 1); continue; }
+        if (conv == '%') { fmt_emit_text(&out, "%", flags, width, -1, 0); continue; }
+        int ai = prev ? last : index > 0 ? index - 1 : ordinary++;
+        if (ai < 0 || ai >= fargc) {
+            char m[120]; snprintf(m, sizeof m, "Format specifier '%s'", specText);
+            fmt_throw("java/util/MissingFormatArgumentException", "java/util/IllegalFormatException", m); free(out.p); return NULL;
+        }
+        last = ai;
+        void *v = fargs[ai]; farg_t a; fmt_classify(v, &a);
+        int upper = conv >= 'A' && conv <= 'Z';
+        int lc = tolower(conv);
+        if (lc == 'b') fmt_emit_text(&out, a.kind == 0 ? "false" : a.kind == 'Z' ? (a.i ? "true" : "false") : "true", flags, width, prec, upper);
+        else if (lc == 'h') { if (a.kind == 0) fmt_emit_text(&out, "null", flags, width, prec, upper); else { char h[16]; snprintf(h, sizeof h, "%x", (unsigned)fmt_hash(v, &a)); fmt_emit_text(&out, h, flags, width, prec, upper); } }
+        else if (lc == 's') {
+            if (a.kind == 0) fmt_emit_text(&out, "null", flags, width, prec, upper);
+            else { char *t = nabu_interp_object_to_string(v); fmt_emit_text(&out, t != NULL ? t : "null", flags, width, prec, upper); free(t); }
+        } else if (lc == 'c') {
+            if (a.kind == 0) fmt_emit_text(&out, "null", flags, width, prec, upper);
+            else if (a.kind == 'C' || a.kind == 'I') { char cb[8]; int w = u8_put((int)a.i, cb); cb[w] = 0; fmt_emit_text(&out, cb, flags, width, -1, upper); }
+            else { fmt_illegal_conv(conv, a.cls); free(out.p); return NULL; }
+        } else if (lc == 'd') {
+            if (a.kind == 0) { fmt_emit_text(&out, "null", flags, width, -1, 0); continue; }
+            char num[512]; int neg = 0;
+            if (a.kind == 'I' || a.kind == 'J') { neg = a.i < 0; unsigned long long m = neg ? 0ULL - (unsigned long long)a.i : (unsigned long long)a.i; snprintf(num, sizeof num, "%llu", m); }
+            else if (a.kind == 'B') { char *t = nabu_interp_object_to_string(v); const char *d = t != NULL ? t : "0"; neg = *d == '-'; snprintf(num, sizeof num, "%s", neg ? d + 1 : d); free(t); }
+            else { fmt_illegal_conv(conv, a.cls); free(out.p); return NULL; }
+            char g[700]; if (flags & FF_GROUP) { fmt_group(num, g, sizeof g); } else snprintf(g, sizeof g, "%s", num);
+            fmt_emit_num(&out, g, neg, "", flags, width, 0, 1);
+        } else if (lc == 'x' || lc == 'o') {
+            if (a.kind == 0) { fmt_emit_text(&out, "null", flags, width, -1, 0); continue; }
+            char num[600]; int neg = 0;
+            if (a.kind == 'I') snprintf(num, sizeof num, lc == 'x' ? "%x" : "%o", (unsigned)(uint32_t)a.i);
+            else if (a.kind == 'J') snprintf(num, sizeof num, lc == 'x' ? "%llx" : "%llo", (unsigned long long)a.i);
+            else if (a.kind == 'B') { void *ca[2] = { v, (void *)(intptr_t)(lc == 'x' ? 16 : 8) }; char *t = (char *)nabu_interp_invoke_by_name("java/math/BigInteger", "toString", "(I)Ljava/lang/String;", ca, 2); const char *d = t != NULL ? t : "0"; neg = *d == '-'; snprintf(num, sizeof num, "%s", neg ? d + 1 : d); }
+            else { fmt_illegal_conv(conv, a.cls); free(out.p); return NULL; }
+            fmt_emit_num(&out, num, neg, (flags & FF_ALT) ? (lc == 'x' ? "0x" : "0") : "", flags, width, upper, 1);
+        } else {   /* e f g */
+            if (a.kind == 0) { fmt_emit_text(&out, "null", flags, width, -1, 0); continue; }
+            fdig_t f;
+            if (a.kind == 'D') fd_from_double(a.d, &f);
+            else if (a.kind == 'M') { void *ca[1] = { v }; char *t = (char *)nabu_interp_invoke_by_name("java/math/BigDecimal", "toPlainString", "()Ljava/lang/String;", ca, 1); fd_from_plain(t != NULL ? t : "0", &f); }
+            else { fmt_illegal_conv(conv, a.cls); free(out.p); return NULL; }
+            if (f.special) { fmt_emit_num(&out, f.special == 1 ? "NaN" : "Infinity", f.special == 2 && f.neg, "", flags, width, upper, 0); continue; }
+            fb_t body = {0}; fb_add(&body, "", 0);
+            if (lc == 'f') fd_fixed(&f, prec < 0 ? 6 : prec, &body, (flags & FF_GROUP) != 0);
+            else if (lc == 'e') fd_sci(&f, prec < 0 ? 6 : prec, &body);
+            else {
+                int pr = prec < 0 ? 6 : prec == 0 ? 1 : prec;
+                if (f.nd == 0) fd_fixed(&f, pr - 1, &body, (flags & FF_GROUP) != 0);
+                else {
+                    fd_round(&f, pr);
+                    int e = f.point - 1;
+                    if (e < -4 || e >= pr) fd_sci(&f, pr - 1, &body); else fd_fixed(&f, pr - f.point, &body, (flags & FF_GROUP) != 0);
+                }
+            }
+            fmt_emit_num(&out, body.p, f.neg, "", flags, width, upper, 1);
+            free(body.p);
+        }
     }
-    frame->result = (void *)buf;
-    frame->has_result = 1;
+    return out.p;
+}
+static void native_string_format(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *fmt = (args != NULL && nargs > 0) ? (const char *)args[0] : NULL;
+    if (fmt == NULL) { frame->result = (void *)strdup(""); frame->has_result = 1; return; }
+    frame->result = format_core(fmt, nargs > 1 ? args[1] : NULL); frame->has_result = 1;
+}
+static void native_string_format_l(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (Locale, String, Object[]): the locale is ignored */
+    const char *fmt = (args != NULL && nargs > 1) ? (const char *)args[1] : NULL;
+    if (fmt == NULL) { frame->result = (void *)strdup(""); frame->has_result = 1; return; }
+    frame->result = format_core(fmt, nargs > 2 ? args[2] : NULL); frame->has_result = 1;
 }
 
 static void native_math_sqrt(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -4641,6 +4805,24 @@ static void native_formatter_format(nabu_interp_frame_t *f, void **a, int n) { f
 static void native_formatter_format_l(nabu_interp_frame_t *f, void **a, int n) { format_into(f, a, n, 1, 0); }
 static void native_writer_printf(nabu_interp_frame_t *f, void **a, int n) { format_into(f, a, n, 0, 1); }
 static void native_writer_printf_l(nabu_interp_frame_t *f, void **a, int n) { format_into(f, a, n, 1, 1); }
+/* System.out.printf / format: System.out is a sentinel, not an object: the text goes to the standard output. */
+static void stream_printf(nabu_interp_frame_t *f, void **a, int n, int locale) {
+    if ((uintptr_t)a[0] != 0x570D007) { format_into(f, a, n, locale, 1); return; }
+    void *text = format_text(n > 1 + locale ? a[1 + locale] : NULL, n > 2 + locale ? a[2 + locale] : NULL);
+    fputs(text != NULL ? (const char *)text : "null", stdout);
+    f->result = a[0]; f->has_result = 1;
+}
+/* System.out.print of the other types (print(String) and print(int) are above). */
+static void *print_arg(void **a, int n) { return a != NULL ? a[n > 1 ? 1 : 0] : NULL; }
+static void native_println_nothing(nabu_interp_frame_t *f, void **a, int n) { (void)a; (void)n; fputc('\n', stdout); f->has_result = 0; }
+static void native_print_obj(nabu_interp_frame_t *f, void **a, int n) { char *t = nabu_interp_object_to_string(print_arg(a, n)); fputs(t, stdout); free(t); f->has_result = 0; }
+static void native_print_char(nabu_interp_frame_t *f, void **a, int n) { char b[8]; int k = u8_put((int)(intptr_t)print_arg(a, n) & 0xffff, b); fwrite(b, 1, (size_t)k, stdout); f->has_result = 0; }
+static void native_print_long(nabu_interp_frame_t *f, void **a, int n) { printf("%lld", (long long)(int64_t)(intptr_t)print_arg(a, n)); f->has_result = 0; }
+static void native_print_bool(nabu_interp_frame_t *f, void **a, int n) { fputs(((int)(intptr_t)print_arg(a, n)) != 0 ? "true" : "false", stdout); f->has_result = 0; }
+static void native_print_float(nabu_interp_frame_t *f, void **a, int n) { int b = (int)(intptr_t)print_arg(a, n); float v; memcpy(&v, &b, sizeof v); char *t = nabu_interp_float_to_string(v); fputs(t, stdout); free(t); f->has_result = 0; }
+static void native_print_double(nabu_interp_frame_t *f, void **a, int n) { int64_t b = (int64_t)(intptr_t)print_arg(a, n); double v; memcpy(&v, &b, sizeof v); char *t = nabu_interp_double_to_string(v); fputs(t, stdout); free(t); f->has_result = 0; }
+static void native_stream_printf(nabu_interp_frame_t *f, void **a, int n) { stream_printf(f, a, n, 0); }
+static void native_stream_printf_l(nabu_interp_frame_t *f, void **a, int n) { stream_printf(f, a, n, 1); }
 static void native_string_formatted(nabu_interp_frame_t *frame, void **args, int nargs) {
     frame->result = format_text(args[0], nargs > 1 ? args[1] : NULL); frame->has_result = 1;
 }
@@ -5734,11 +5916,16 @@ static void register_builtins(void) {
     register_native("java/lang/StringBuilder", "indexOf", "(Ljava/lang/String;)I", native_sb_indexOf);
     register_native("java/lang/ClassLoader", "registerAsParallelCapable", "()Z", native_true);
     register_native("java/lang/Object", "clone", "()Ljava/lang/Object;", native_object_clone);
+    register_native("java/lang/String", "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;", native_string_format_l);
     register_native("java/lang/String", "formatted", "([Ljava/lang/Object;)Ljava/lang/String;", native_string_formatted);
     register_native("java/util/Formatter", "format", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/util/Formatter;", native_formatter_format);
     register_native("java/util/Formatter", "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/util/Formatter;", native_formatter_format_l);
     register_native("java/io/PrintWriter", "printf", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;", native_writer_printf);
     register_native("java/io/PrintWriter", "format", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;", native_writer_printf);
+    register_native("java/io/PrintStream", "printf", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintStream;", native_stream_printf);
+    register_native("java/io/PrintStream", "format", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintStream;", native_stream_printf);
+    register_native("java/io/PrintStream", "printf", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintStream;", native_stream_printf_l);
+    register_native("java/io/PrintStream", "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintStream;", native_stream_printf_l);
     register_native("java/io/PrintWriter", "printf", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;", native_writer_printf_l);
     register_native("java/io/PrintWriter", "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;", native_writer_printf_l);
     register_sb_natives("java/lang/StringBuilder");
@@ -5963,6 +6150,13 @@ static void register_builtins(void) {
     register_native("java/io/PrintStream", "println", "(S)V", native_println_byte);
     register_native("java/io/PrintStream", "print", "(I)V", native_print_int);
     register_native("java/io/PrintStream", "print", "(Ljava/lang/String;)V", native_print_str);
+    register_native("java/io/PrintStream", "print", "(Ljava/lang/Object;)V", native_print_obj);
+    register_native("java/io/PrintStream", "println", "()V", native_println_nothing);
+    register_native("java/io/PrintStream", "print", "(C)V", native_print_char);
+    register_native("java/io/PrintStream", "print", "(J)V", native_print_long);
+    register_native("java/io/PrintStream", "print", "(Z)V", native_print_bool);
+    register_native("java/io/PrintStream", "print", "(F)V", native_print_float);
+    register_native("java/io/PrintStream", "print", "(D)V", native_print_double);
 }
 
 /* Sentinel for System.out */
@@ -6108,7 +6302,9 @@ static const char *const synth_exc[][2] = {
     {"java/util/concurrent/TimeoutException", "java/lang/Exception"}, {"java/util/concurrent/ExecutionException", "java/lang/Exception"},
     {"java/lang/VirtualMachineError", "java/lang/Error"}, {"java/lang/OutOfMemoryError", "java/lang/VirtualMachineError"},
     {"java/lang/StackOverflowError", "java/lang/VirtualMachineError"}, {"java/lang/AssertionError", "java/lang/Error"},
-    {"java/lang/LinkageError", "java/lang/Error"}, {"java/lang/NoClassDefFoundError", "java/lang/LinkageError"},
+    {"java/lang/LinkageError", "java/lang/Error"},
+    {"java/util/IllegalFormatException", "java/lang/IllegalArgumentException"}, {"java/util/MissingFormatArgumentException", "java/util/IllegalFormatException"},
+    {"java/util/IllegalFormatConversionException", "java/util/IllegalFormatException"}, {"java/util/UnknownFormatConversionException", "java/util/IllegalFormatException"}, {"java/lang/NoClassDefFoundError", "java/lang/LinkageError"},
 };
 static void thr_set(void *self, int slot, void *v) { if (self != NULL) ((void **)((char *)self + sizeof(nabu_object)))[slot] = v; }
 static void *thr_get(void *self, int slot) { return self != NULL ? ((void **)((char *)self + sizeof(nabu_object)))[slot] : NULL; }

@@ -2558,7 +2558,13 @@ static void *format_core(const char *fmt, void *arr) {
             fmt_throw("java/util/UnknownFormatConversionException", "java/util/IllegalFormatException", m); free(out.p); return NULL;
         }
         p = sp + 1;
-        if (conv == 'n') { fb_add(&out, "\n", 1); continue; }
+        if (conv == 'n') {
+#ifdef _WIN32
+            fb_add(&out, "\r\n", 2);
+#else
+            fb_add(&out, "\n", 1);
+#endif
+            continue; }
         if (conv == '%') { fmt_emit_text(&out, "%", flags, width, -1, 0); continue; }
         int ai = prev ? last : index > 0 ? index - 1 : ordinary++;
         if (ai < 0 || ai >= fargc) {

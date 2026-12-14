@@ -3,6 +3,8 @@
  * field `fd` of the FileDescriptor, so the JDK's own classes (File, FileReader, Scanner(File), PrintWriter(File) ...) run on them
  * as bytecode. Included by nabu_classfile.c, after str_new_array and register_native. Paths are UTF-8 and used as they are (on
  * Windows the ANSI functions: a file name outside the code page does not work). */
+#include <stdlib.h>
+#include <time.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -12,6 +14,7 @@
 #include <io.h>
 #include <direct.h>
 #define FIO_BINARY O_BINARY
+int rand_s(unsigned int *);   /* msvcrt, declared by stdlib.h only with _CRT_RAND_S */
 #define fio_mkdir(p) _mkdir(p)
 #define rmdir _rmdir
 #else
@@ -324,6 +327,20 @@ static void fio_getChannel_impl(nabu_interp_frame_t *frame, void *stream, const 
 static void fio_getChannel_in(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; fio_getChannel_impl(frame, args[0], "java/nio/channels/Channels$ReadableByteChannelImpl", "(Ljava/io/InputStream;)V"); }
 static void fio_getChannel_out(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; fio_getChannel_impl(frame, args[0], "java/nio/channels/Channels$WritableByteChannelImpl", "(Ljava/io/OutputStream;)V"); }
 
+/* SeedGenerator.getSystemEntropy: the JDK mixes properties, the network adapters and a listing of the temp directory (through sun.nio.fs); the
+ * operating system's own random bytes do the same job */
+static void fio_getSystemEntropy(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+    void *arr = str_new_array(20, 1); unsigned char *b = (unsigned char *)arr + 8;
+#ifdef _WIN32
+    for (int i = 0; i < 20; i += 4) { unsigned int v = 0; rand_s(&v); memcpy(b + i, &v, 4); }
+#else
+    int fd = open("/dev/urandom", O_RDONLY);
+    if (fd < 0 || read(fd, b, 20) != 20) { for (int i = 0; i < 20; i++) b[i] = (unsigned char)(rand() ^ (int)time(NULL)); }
+    if (fd >= 0) close(fd);
+#endif
+    frame->result = arr; frame->has_result = 1;
+}
 static void register_fileio_natives(void) {
     static const char *const fs[] = { "java/io/UnixFileSystem", "java/io/WinNTFileSystem" };
     for (int i = 0; i < 2; i++) {
@@ -350,6 +367,7 @@ static void register_fileio_natives(void) {
         register_native(c, "getDriveDirectory", "(I)Ljava/lang/String;", fio_getDriveDirectory);
         register_native(c, "listRoots0", "()I", fio_listRoots0);
     }
+    register_native("sun/security/provider/SeedGenerator", "getSystemEntropy", "()[B", fio_getSystemEntropy);
     register_native("java/io/FileDescriptor", "initIDs", "()V", fio_noop);
     register_native("java/io/FileDescriptor", "close0", "()V", fio_FileDescriptor_close0);
     register_native("java/io/FileDescriptor", "getHandle", "(I)J", fio_getHandle);

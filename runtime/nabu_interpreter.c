@@ -7,8 +7,16 @@
 #include <stdlib.h>
 #include <string.h>
 #include <setjmp.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#undef near
+#undef far
+#define NABU_DLOPEN(p) ((void *)LoadLibraryA(p))
+#define NABU_DLSYM(h, n) ((void *)GetProcAddress((HMODULE)(h), (n)))
+#else
 #include <dlfcn.h>
+#define NABU_DLOPEN(p) dlopen((p), RTLD_NOW | RTLD_LOCAL)
+#define NABU_DLSYM(h, n) dlsym((h), (n))
 #endif
 #include <math.h>
 
@@ -561,7 +569,7 @@ static void ensure_clinit(const char *cls) {
  * A compiled method has the type int64_t f(const int64_t *args): one argument per value, an int sign extended, a float as
  * its 32 bits and a double as its 64 bits; the result goes back the same way. */
 
-#ifndef _WIN32
+#if 1   /* JIT: also on Windows */
 typedef struct {
     int (*cp_int)(void *cp, int idx, int32_t *out);
     int (*cp_long)(void *cp, int idx, int64_t *out);
@@ -695,7 +703,7 @@ static void jit_host_throw_arith_i(void) {
     nabu_init_object_ex(exc, "java/lang/ArithmeticException", "java/lang/RuntimeException");
     interp_pending_exception = exc;
 }
-#ifndef _WIN32
+#if 1   /* JIT: also on Windows */
 
 /* A field named by the constant pool: its descriptor, and the byte offset in the object or the address of the static's slot. */
 static int jit_resolve_field(void *cpv, int idx, int is_static, int64_t *out, char *kind) {
@@ -964,11 +972,17 @@ static int jit_load(void) {
     if (off != NULL && off[0] == '0') return 0;
     void *handle = NULL;
     const char *lib = getenv("NABU_JIT_LIB");
-    if (lib != NULL && *lib) handle = dlopen(lib, RTLD_NOW | RTLD_LOCAL);
-    if (handle == NULL) handle = dlopen("libnabu_jit.so", RTLD_NOW | RTLD_LOCAL);
+    if (lib != NULL && *lib) handle = NABU_DLOPEN(lib);
+    if (handle == NULL) handle = NABU_DLOPEN(
+#ifdef _WIN32
+        "nabu_jit.dll"
+#else
+        "libnabu_jit.so"
+#endif
+        );
     if (handle == NULL) return 0;
-    int (*init)(const nabu_jit_host_t *) = (int (*)(const nabu_jit_host_t *))dlsym(handle, "nabu_jit_init");
-    jit_compile_fn = (void *(*)(const uint8_t *, size_t, const char *, int, int, void *, void *, int, const int *, const int *, const int *, const int *))dlsym(handle, "nabu_jit_compile");
+    int (*init)(const nabu_jit_host_t *) = (int (*)(const nabu_jit_host_t *))NABU_DLSYM(handle, "nabu_jit_init");
+    jit_compile_fn = (void *(*)(const uint8_t *, size_t, const char *, int, int, void *, void *, int, const int *, const int *, const int *, const int *))NABU_DLSYM(handle, "nabu_jit_compile");
     if (init == NULL || jit_compile_fn == NULL) return 0;
     static nabu_jit_host_t host = { jit_cp_int, jit_cp_long, jit_cp_float, jit_cp_double, jit_resolve_static,
                                     jit_host_call, jit_host_throw_arith, &interp_pending_exception,
@@ -1003,7 +1017,7 @@ void *nabu_jit_try_compile(nabu_interp_method_t *m) {
             }
         }
     }
-#ifndef _WIN32
+#if 1   /* JIT: also on Windows */
     if (!jit_load() || m->desc == NULL || m->class_name == NULL || is_jdk_class(m->class_name)) return NULL;   /* the JDK relies on the interpreter's lenient null arrays */
     interp_jit_compiling++;
     void *code = jit_compile_fn(m->code, (size_t)m->code_len, m->desc, (m->access & 0x0008) != 0, m->max_locals, m->const_pool, m,
@@ -1016,7 +1030,7 @@ void *nabu_jit_try_compile(nabu_interp_method_t *m) {
 #endif
 }
 
-#ifndef _WIN32
+#if 1   /* JIT: also on Windows */
 /* A call of a compiled method from the interpreter. */
 static void *jit_invoke(nabu_interp_method_t *m, void **args, int nargs) {
     int64_t buf[64];
@@ -2506,7 +2520,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
       if (trace_calls) fprintf(stderr, "call %s.%s%s\n", m->class_name ? m->class_name : "?", m->name ? m->name : "?", m->desc ? m->desc : ""); }
     if (m->class_name != NULL && m->name != NULL && strcmp(m->name, "<clinit>") != 0) ensure_clinit(m->class_name);
     /* If JIT-compiled and not deoptimized, call the compiled function directly. */
-#ifndef _WIN32
+#if 1   /* JIT: also on Windows */
     if (m->compiled_fn != NULL && !m->deoptimized) return jit_invoke(m, args, nargs);
 #endif
     /* Hot method detection: increment call counter. */
@@ -2519,7 +2533,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
         void *compiled = nabu_jit_try_compile(m);
         if (compiled != NULL) {
             m->compiled_fn = compiled;
-#ifndef _WIN32
+#if 1   /* JIT: also on Windows */
             return jit_invoke(m, args, nargs);   /* this call too */
 #endif
         }

@@ -2640,6 +2640,75 @@ static void native_float_toIntBits(nabu_interp_frame_t *frame, void **args, int 
     if (f != f) b = 0x7fc00000;
     frame->result = (void *)(intptr_t)b; frame->has_result = 1;
 }
+/* ---- Resources: Class.getResourceAsStream / ClassLoader.getResourceAsStream ----
+ * Read from the directories and jars of NABU_CLASSPATH, then from the class files of the JDK (NABU_DEV_DIR/jdkclasses/classes, where
+ * currency.data and the other resources of java.base are). The stream is a ByteArrayInputStream of the bytes, so the JDK classes must be
+ * loadable; where they are not (an executable without them), the answer is null as before. */
+static void *str_new_array(int n, int esize);
+static unsigned char *resource_file(const char *path, size_t *len) {
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) return NULL;
+    fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
+    if (sz < 0) { fclose(f); return NULL; }
+    unsigned char *b = (unsigned char *)malloc((size_t)sz + 1);
+    size_t n = fread(b, 1, (size_t)sz, f);
+    fclose(f);
+    *len = n;
+    return b;
+}
+static unsigned char *resource_bytes(const char *name, size_t *len) {
+    const char *cp = getenv("NABU_CLASSPATH");
+    if (cp != NULL && *cp) {
+        char *copy = strdup(cp), *save = NULL;
+        for (char *dir = strtok_r(copy, NABU_CP_SEP, &save); dir != NULL; dir = strtok_r(NULL, NABU_CP_SEP, &save)) {
+            unsigned char *b;
+            if (is_jar_path(dir)) b = zip_read(dir, name, len);
+            else { char path[1200]; snprintf(path, sizeof path, "%s/%s", dir, name); b = resource_file(path, len); }
+            if (b != NULL) { free(copy); return b; }
+        }
+        free(copy);
+    }
+    char path[1200];
+    snprintf(path, sizeof path, "%s/jdkclasses/classes/%s", nabu_dev_dir(), name);
+    return resource_file(path, len);
+}
+static void *resource_stream(const char *name) {
+    size_t n = 0;
+    unsigned char *b = resource_bytes(name, &n);
+    if (b == NULL) return NULL;
+    if (nabu_classfile_load_class("java/io/ByteArrayInputStream") != 0) { free(b); return NULL; }
+    nabu_interp_method_t *init = nabu_interp_resolve_in_hierarchy("java/io/ByteArrayInputStream", "<init>", "([B)V", 0);
+    void *o = nabu_interp_new_object("java/io/ByteArrayInputStream");
+    if (init == NULL || o == NULL) { free(b); return NULL; }
+    void *arr = str_new_array((int)n, 1);
+    memcpy((char *)arr + 8, b, n);
+    free(b);
+    void *ia[2] = { o, arr };
+    nabu_interp_invoke(init, ia, 2);
+    return o;
+}
+static void native_class_getResourceAsStream(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *cn = nargs > 0 ? class_handle_name(args[0]) : NULL;
+    const char *nm = nargs > 1 && args[1] != NULL ? (const char *)args[1] : NULL;
+    frame->has_result = 1; frame->result = NULL;
+    if (nm == NULL) return;
+    char full[1100];
+    if (nm[0] == '/') snprintf(full, sizeof full, "%s", nm + 1);
+    else {
+        char pkg[600]; pkg[0] = 0;
+        if (cn != NULL) { snprintf(pkg, sizeof pkg, "%s", cn); char *sl = strrchr(pkg, '/'); if (sl != NULL) sl[1] = 0; else pkg[0] = 0; for (char *q = pkg; *q; q++) if (*q == '.') *q = '/'; }
+        snprintf(full, sizeof full, "%s%s", pkg, nm);
+    }
+    frame->result = resource_stream(full);
+}
+static void native_loader_getResourceAsStream(nabu_interp_frame_t *frame, void **args, int nargs) {   /* instance: (this, name) */
+    const char *nm = nargs > 1 && args[1] != NULL ? (const char *)args[1] : NULL;
+    frame->has_result = 1; frame->result = nm != NULL ? resource_stream(nm[0] == '/' ? nm + 1 : nm) : NULL;
+}
+static void native_loader_getSystemResourceAsStream(nabu_interp_frame_t *frame, void **args, int nargs) {   /* static: (name) */
+    const char *nm = nargs > 0 && args[0] != NULL ? (const char *)args[0] : NULL;
+    frame->has_result = 1; frame->result = nm != NULL ? resource_stream(nm[0] == '/' ? nm + 1 : nm) : NULL;
+}
 static void native_math_sqrt(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     int64_t bits = (args != NULL) ? (int64_t)(intptr_t)args[0] : 0;
@@ -5043,6 +5112,9 @@ static void native_string_init_chars(nabu_interp_frame_t *frame, void **args, in
 static void native_string_init_chars_range(nabu_interp_frame_t *frame, void **args, int nargs) { STR_RESULT(frame, str_from_chars(nargs > 1 ? args[1] : NULL, nargs > 2 ? (int)(intptr_t)args[2] : 0, nargs > 3 ? (int)(intptr_t)args[3] : -1)); }
 static void native_string_init_bytes(nabu_interp_frame_t *frame, void **args, int nargs) { STR_RESULT(frame, str_from_bytes_cs(nargs > 1 ? args[1] : NULL, 0, -1, nargs > 2 ? charset_kind(args[2]) : 0)); }
 static void native_string_init_bytes_range(nabu_interp_frame_t *frame, void **args, int nargs) { STR_RESULT(frame, str_from_bytes_cs(nargs > 1 ? args[1] : NULL, nargs > 2 ? (int)(intptr_t)args[2] : 0, nargs > 3 ? (int)(intptr_t)args[3] : -1, nargs > 4 ? charset_kind(args[4]) : 0)); }
+/* The JDK-internal static factories (DataInputStream.readUTF, ...): a String here is a UTF-8 C string, not a byte[] plus coder. */
+static void native_string_newNoRepl(nabu_interp_frame_t *frame, void **args, int nargs) { STR_RESULT(frame, str_from_bytes_cs(nargs > 0 ? args[0] : NULL, 0, -1, nargs > 1 ? charset_kind(args[1]) : 0)); }
+static void native_string_newUTF8NoRepl(nabu_interp_frame_t *frame, void **args, int nargs) { STR_RESULT(frame, str_from_bytes_cs(nargs > 0 ? args[0] : NULL, nargs > 1 ? (int)(intptr_t)args[1] : 0, nargs > 2 ? (int)(intptr_t)args[2] : -1, 0)); }
 static void native_string_valueOf_chars(nabu_interp_frame_t *frame, void **args, int nargs) { STR_RESULT(frame, str_from_chars(nargs > 0 ? args[0] : NULL, 0, -1)); }
 static void native_string_toCharArray(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
@@ -5894,6 +5966,8 @@ static void register_builtins(void) {
     register_native("java/lang/String", "lastIndexOf", "(Ljava/lang/String;I)I", native_string_lastIndexOf_str_from);
     register_native("java/lang/String", "startsWith", "(Ljava/lang/String;I)Z", native_string_startsWith_from);
     register_native("java/lang/String", "getBytes", "()[B", native_string_getBytes);
+    register_native("java/lang/String", "newStringNoRepl", "([BLjava/nio/charset/Charset;)Ljava/lang/String;", native_string_newNoRepl);
+    register_native("java/lang/String", "newStringUTF8NoRepl", "([BIIZ)Ljava/lang/String;", native_string_newUTF8NoRepl);
     register_native("java/lang/String", "getBytesNoRepl", "(Ljava/lang/String;Ljava/nio/charset/Charset;)[B", native_string_getBytes);
     register_native("java/lang/String", "getBytesUTF8NoRepl", "(Ljava/lang/String;)[B", native_string_getBytes);
     register_native("java/lang/String", "getBytes", "(Ljava/nio/charset/Charset;)[B", native_string_getBytes);
@@ -6118,6 +6192,9 @@ static void register_builtins(void) {
     register_native("java/lang/ClassLoader", "findResource", "(Ljava/lang/String;)Ljava/net/URL;", native_null_return);
     register_native("java/lang/ClassLoader", "findResources", "(Ljava/lang/String;)Ljava/util/Enumeration;", native_null_return);
     register_native("java/lang/ClassLoader", "getResource", "(Ljava/lang/String;)Ljava/net/URL;", native_null_return);
+    register_native("java/lang/Class", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", native_class_getResourceAsStream);
+    register_native("java/lang/ClassLoader", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", native_loader_getResourceAsStream);
+    register_native("java/lang/ClassLoader", "getSystemResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", native_loader_getSystemResourceAsStream);
     register_native("java/lang/ClassLoader", "getResources", "(Ljava/lang/String;)Ljava/util/Enumeration;", native_null_return);
     register_native("java/lang/ClassLoader", "findResource", "(Ljava/lang/String;)Ljava/net/URL;", native_null_return);
     register_native("java/lang/ClassLoader", "findResources", "(Ljava/lang/String;)Ljava/util/Enumeration;", native_null_return);

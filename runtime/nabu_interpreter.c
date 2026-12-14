@@ -24,11 +24,8 @@
  * nabu_compiled_type_name reads the first word of whatever it gets. */
 static inline const char *interp_type_name(const void *p) {
     if ((uintptr_t)p == 0x570D007) return "java/io/PrintStream";   /* System.out */
-#ifdef _WIN32
-    if ((uintptr_t)p < (1u << 20)) return NULL;
-#else
+    /* the heap of a 64-bit process lies above 4 GB (also on Windows, outside a debugger) and below 2^47; an identity boxed int of a million or more is below */
     if ((uintptr_t)p < 0x100000000ull || (uintptr_t)p >= 0x800000000000ull) return NULL;
-#endif
     return nabu_compiled_type_name(p);
 }
 
@@ -43,11 +40,11 @@ NABU_TLS_VAR(int, interp_jmp_active, 0)
 static void *interp_pending_exception = NULL;
 /* Floats and doubles in a slot (the 32 or 64 bits), and the conversions of the JVM (a NaN gives 0, the range saturates). */
 static inline void *F2S(float v) { int b; memcpy(&b, &v, sizeof b); return (void *)(intptr_t)b; }
-static inline void *D2S(double v) { long b; memcpy(&b, &v, sizeof b); return (void *)(intptr_t)b; }
+static inline void *D2S(double v) { int64_t b; memcpy(&b, &v, sizeof b); return (void *)(intptr_t)b; }
 static inline float S2F(void *s) { int b = (int)(intptr_t)s; float v; memcpy(&v, &b, sizeof v); return v; }
-static inline double S2D(void *s) { long b = (long)(intptr_t)s; double v; memcpy(&v, &b, sizeof v); return v; }
+static inline double S2D(void *s) { int64_t b = (int64_t)(intptr_t)s; double v; memcpy(&v, &b, sizeof v); return v; }
 static inline int J_D2I(double v) { return v != v ? 0 : v >= 2147483647.0 ? 2147483647 : v <= -2147483648.0 ? (-2147483647 - 1) : (int)v; }
-static inline long J_D2L(double v) { return v != v ? 0 : v >= 9223372036854775807.0 ? 9223372036854775807L : v <= -9223372036854775808.0 ? (-9223372036854775807L - 1) : (long)v; }
+static inline int64_t J_D2L(double v) { return v != v ? 0 : v >= 9223372036854775807.0 ? 9223372036854775807L : v <= -9223372036854775808.0 ? (-9223372036854775807L - 1) : (int64_t)v; }
 
 static void jit_host_throw_arith_i(void);
 static void *interp_new_object(const char *cname);
@@ -1267,8 +1264,8 @@ char *nabu_interp_object_to_string(void *av) {
     if (nabu_box_kind(av)) { char bb[8]; return strdup(nabu_box_text(av, bb)); }
     if ((uintptr_t)av < 0x100000000ull || (uintptr_t)av >= 0x800000000000ull) {   /* a boxed number is its value */
         char num[32];
-        long lv = (long)(intptr_t)av;
-        if (lv >= -2147483648L && lv <= 2147483647L) snprintf(num, sizeof num, "%d", (int)lv); else snprintf(num, sizeof num, "%ld", lv);
+        int64_t lv = (int64_t)(intptr_t)av;
+        if (lv >= -2147483648L && lv <= 2147483647L) snprintf(num, sizeof num, "%d", (int)lv); else snprintf(num, sizeof num, "%lld", lv);
         return strdup(num);
     }
     if (nabu_as_closure(av) == NULL) {
@@ -2203,7 +2200,7 @@ char *nabu_interp_number_text(void *v) {
     if (!nabu_interp_heap_box(v, &k, &bits)) return NULL;
     if (k == 'D') { double d; memcpy(&d, &bits, sizeof d); return nabu_interp_double_to_string(d); }
     if (k == 'F') { int32_t b = (int32_t)bits; float f; memcpy(&f, &b, sizeof f); return nabu_interp_float_to_string(f); }
-    char t[32]; snprintf(t, sizeof t, "%ld", (long)bits); return strdup(t);
+    char t[32]; snprintf(t, sizeof t, "%lld", (int64_t)bits); return strdup(t);
 }
 
 /* A new object of a class: the class is loaded first so that the number of fields is right. */
@@ -2621,8 +2618,8 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
             case 0x0b: { float v = 0.0f; int bits; memcpy(&bits, &v, sizeof(bits)); push(f, (void *)(intptr_t)bits); break; }
             case 0x0c: { float v = 1.0f; int bits; memcpy(&bits, &v, sizeof(bits)); push(f, (void *)(intptr_t)bits); break; }
             case 0x0d: { float v = 2.0f; int bits; memcpy(&bits, &v, sizeof(bits)); push(f, (void *)(intptr_t)bits); break; }
-            case 0x0e: { double v = 0.0; long bits; memcpy(&bits, &v, sizeof(bits)); push(f, (void *)(intptr_t)bits); break; }
-            case 0x0f: { double v = 1.0; long bits; memcpy(&bits, &v, sizeof(bits)); push(f, (void *)(intptr_t)bits); break; }
+            case 0x0e: { double v = 0.0; int64_t bits; memcpy(&bits, &v, sizeof(bits)); push(f, (void *)(intptr_t)bits); break; }
+            case 0x0f: { double v = 1.0; int64_t bits; memcpy(&bits, &v, sizeof(bits)); push(f, (void *)(intptr_t)bits); break; }
             case 0x10: { int8_t v = (int8_t)m->code[f->pc++]; push(f, (void *)(intptr_t)v); break; }
             case 0x11: { int16_t v = (int16_t)((m->code[f->pc] << 8) | m->code[f->pc+1]); f->pc += 2; push(f, (void *)(intptr_t)v); break; }
             case 0x12: {
@@ -2750,8 +2747,8 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 int idx = (int)(intptr_t)pop(f);
                 void *arr = pop(f);
                 INTERP_ARRAY_CHECK(arr, idx)
-                long v = 0;
-                if (arr != NULL) v = *(long *)((char *)arr + 8 + (size_t)idx * 8);
+                int64_t v = 0;
+                if (arr != NULL) v = *(int64_t *)((char *)arr + 8 + (size_t)idx * 8);
                 push(f, (void *)(intptr_t)v);
                 break;
             }
@@ -2771,7 +2768,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 INTERP_ARRAY_CHECK(arr, idx)
                 double v = 0.0;
                 if (arr != NULL) v = *(double *)((char *)arr + 8 + (size_t)idx * 8);
-                long bits; memcpy(&bits, &v, sizeof(bits));
+                int64_t bits; memcpy(&bits, &v, sizeof(bits));
                 push(f, (void *)(intptr_t)bits);
                 break;
             }
@@ -2836,11 +2833,11 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 break;
             }
             case 0x50: { /* lastore */
-                long val = (long)(intptr_t)pop(f);
+                int64_t val = (int64_t)(intptr_t)pop(f);
                 int idx = (int)(intptr_t)pop(f);
                 void *arr = pop(f);
                 INTERP_ARRAY_CHECK(arr, idx)
-                if (arr != NULL) *(long *)((char *)arr + 8 + (size_t)idx * 8) = val;
+                if (arr != NULL) *(int64_t *)((char *)arr + 8 + (size_t)idx * 8) = val;
                 break;
             }
             case 0x51: { /* fastore */
@@ -2853,7 +2850,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 break;
             }
             case 0x52: { /* dastore */
-                long bits = (long)(intptr_t)pop(f);
+                int64_t bits = (int64_t)(intptr_t)pop(f);
                 double val; memcpy(&val, &bits, sizeof(val));
                 int idx = (int)(intptr_t)pop(f);
                 void *arr = pop(f);
@@ -2930,49 +2927,49 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 push(f,(void*)(intptr_t)(b==-1?0:a%b)); break; }
             case 0x74: { int a=(int)(intptr_t)pop(f); push(f,(void*)(intptr_t)(-a)); break; }
             /* long/float/double arithmetic */
-            case 0x61: { long b=(long)(intptr_t)pop(f); long a=(long)(intptr_t)pop(f); push(f,(void*)(intptr_t)(a+b)); break; }
+            case 0x61: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)(a+b)); break; }
             case 0x62: { int bb=(int)(intptr_t)pop(f); int aa=(int)(intptr_t)pop(f); float fb,fa; memcpy(&fb,&bb,sizeof(fb)); memcpy(&fa,&aa,sizeof(fa)); float r=fa+fb; int rb; memcpy(&rb,&r,sizeof(rb)); push(f,(void*)(intptr_t)rb); break; }
-            case 0x63: { long bb=(long)(intptr_t)pop(f); long aa=(long)(intptr_t)pop(f); double db,da; memcpy(&db,&bb,sizeof(db)); memcpy(&da,&aa,sizeof(da)); double r=da+db; long rb; memcpy(&rb,&r,sizeof(rb)); push(f,(void*)(intptr_t)rb); break; }
-            case 0x65: { long b=(long)(intptr_t)pop(f); long a=(long)(intptr_t)pop(f); push(f,(void*)(intptr_t)(a-b)); break; }
+            case 0x63: { int64_t bb=(int64_t)(intptr_t)pop(f); int64_t aa=(int64_t)(intptr_t)pop(f); double db,da; memcpy(&db,&bb,sizeof(db)); memcpy(&da,&aa,sizeof(da)); double r=da+db; int64_t rb; memcpy(&rb,&r,sizeof(rb)); push(f,(void*)(intptr_t)rb); break; }
+            case 0x65: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)(a-b)); break; }
             case 0x66: { int bb=(int)(intptr_t)pop(f); int aa=(int)(intptr_t)pop(f); float fb,fa; memcpy(&fb,&bb,sizeof(fb)); memcpy(&fa,&aa,sizeof(fa)); float r=fa-fb; int rb; memcpy(&rb,&r,sizeof(rb)); push(f,(void*)(intptr_t)rb); break; }
-            case 0x67: { long bb=(long)(intptr_t)pop(f); long aa=(long)(intptr_t)pop(f); double db,da; memcpy(&db,&bb,sizeof(db)); memcpy(&da,&aa,sizeof(da)); double r=da-db; long rb; memcpy(&rb,&r,sizeof(rb)); push(f,(void*)(intptr_t)rb); break; }
-            case 0x69: { long b=(long)(intptr_t)pop(f); long a=(long)(intptr_t)pop(f); push(f,(void*)(intptr_t)(a*b)); break; }
+            case 0x67: { int64_t bb=(int64_t)(intptr_t)pop(f); int64_t aa=(int64_t)(intptr_t)pop(f); double db,da; memcpy(&db,&bb,sizeof(db)); memcpy(&da,&aa,sizeof(da)); double r=da-db; int64_t rb; memcpy(&rb,&r,sizeof(rb)); push(f,(void*)(intptr_t)rb); break; }
+            case 0x69: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)(a*b)); break; }
             case 0x6a: { int bb=(int)(intptr_t)pop(f); int aa=(int)(intptr_t)pop(f); float fb,fa; memcpy(&fb,&bb,sizeof(fb)); memcpy(&fa,&aa,sizeof(fa)); float r=fa*fb; int rb; memcpy(&rb,&r,sizeof(rb)); push(f,(void*)(intptr_t)rb); break; }
-            case 0x6b: { long bb=(long)(intptr_t)pop(f); long aa=(long)(intptr_t)pop(f); double db,da; memcpy(&db,&bb,sizeof(db)); memcpy(&da,&aa,sizeof(da)); double r=da*db; long rb; memcpy(&rb,&r,sizeof(rb)); push(f,(void*)(intptr_t)rb); break; }
-            case 0x6d: { long b=(long)(intptr_t)pop(f); long a=(long)(intptr_t)pop(f); push(f,(void*)(intptr_t)(b==0?0:(b==-1?(long)(0ul-(unsigned long)a):a/b))); break; }
+            case 0x6b: { int64_t bb=(int64_t)(intptr_t)pop(f); int64_t aa=(int64_t)(intptr_t)pop(f); double db,da; memcpy(&db,&bb,sizeof(db)); memcpy(&da,&aa,sizeof(da)); double r=da*db; int64_t rb; memcpy(&rb,&r,sizeof(rb)); push(f,(void*)(intptr_t)rb); break; }
+            case 0x6d: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)(b==0?0:(b==-1?(int64_t)(0ul-(uint64_t)a):a/b))); break; }
             case 0x6e: { float b=S2F(pop(f)); float a=S2F(pop(f)); push(f,F2S(a/b)); break; }
             case 0x6f: { double b=S2D(pop(f)); double a=S2D(pop(f)); push(f,D2S(a/b)); break; }
-            case 0x71: { long b=(long)(intptr_t)pop(f); long a=(long)(intptr_t)pop(f); push(f,(void*)(intptr_t)(b==0?0:(b==-1?0:a%b))); break; }
+            case 0x71: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)(b==0?0:(b==-1?0:a%b))); break; }
             case 0x72: { float b=S2F(pop(f)); float a=S2F(pop(f)); push(f,F2S(fmodf(a,b))); break; }
             case 0x73: { double b=S2D(pop(f)); double a=S2D(pop(f)); push(f,D2S(fmod(a,b))); break; }
-            case 0x75: { long a=(long)(intptr_t)pop(f); push(f,(void*)(intptr_t)(-a)); break; }
+            case 0x75: { int64_t a=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)(-a)); break; }
             case 0x76: { int a=(int)(intptr_t)pop(f); float fa; memcpy(&fa,&a,sizeof(fa)); float r=-fa; int rb; memcpy(&rb,&r,sizeof(rb)); push(f,(void*)(intptr_t)rb); break; }
-            case 0x77: { long a=(long)(intptr_t)pop(f); double da; memcpy(&da,&a,sizeof(da)); double r=-da; long rb; memcpy(&rb,&r,sizeof(rb)); push(f,(void*)(intptr_t)rb); break; }
+            case 0x77: { int64_t a=(int64_t)(intptr_t)pop(f); double da; memcpy(&da,&a,sizeof(da)); double r=-da; int64_t rb; memcpy(&rb,&r,sizeof(rb)); push(f,(void*)(intptr_t)rb); break; }
             case 0x78: { int sh=(int)(intptr_t)pop(f); int v=(int)(intptr_t)pop(f); push(f,(void*)(intptr_t)(int)((unsigned int)v<<(sh&31))); break; }
             case 0x7a: { int sh=(int)(intptr_t)pop(f); int v=(int)(intptr_t)pop(f); push(f,(void*)(intptr_t)(v>>(sh&31))); break; }
             case 0x80: { int b=(int)(intptr_t)pop(f); int a=(int)(intptr_t)pop(f); push(f,(void*)(intptr_t)(a|b)); break; }
-            case 0x79: { int s=(int)(intptr_t)pop(f); long v=(long)(intptr_t)pop(f); push(f,(void*)(intptr_t)(long)((unsigned long)v<<(s&63))); break; }
-            case 0x7b: { int s=(int)(intptr_t)pop(f); long v=(long)(intptr_t)pop(f); push(f,(void*)(intptr_t)(v>>(s&63))); break; }
+            case 0x79: { int s=(int)(intptr_t)pop(f); int64_t v=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)(int64_t)((uint64_t)v<<(s&63))); break; }
+            case 0x7b: { int s=(int)(intptr_t)pop(f); int64_t v=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)(v>>(s&63))); break; }
             case 0x7c: { int s=(int)(intptr_t)pop(f); int v=(int)(intptr_t)pop(f); push(f,(void*)(intptr_t)((int)((unsigned int)v>>(s&31)))); break; }
-            case 0x7d: { int s=(int)(intptr_t)pop(f); long v=(long)(intptr_t)pop(f); push(f,(void*)(intptr_t)((unsigned long)v>>(s&63))); break; }
+            case 0x7d: { int s=(int)(intptr_t)pop(f); int64_t v=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)((uint64_t)v>>(s&63))); break; }
             case 0x7e: { int b=(int)(intptr_t)pop(f); int a=(int)(intptr_t)pop(f); push(f,(void*)(intptr_t)(a&b)); break; }
-            case 0x7f: { long b=(long)(intptr_t)pop(f); long a=(long)(intptr_t)pop(f); push(f,(void*)(intptr_t)(a&b)); break; }
-            case 0x81: { long b=(long)(intptr_t)pop(f); long a=(long)(intptr_t)pop(f); push(f,(void*)(intptr_t)(a|b)); break; }
+            case 0x7f: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)(a&b)); break; }
+            case 0x81: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)(a|b)); break; }
             case 0x82: { int b=(int)(intptr_t)pop(f); int a=(int)(intptr_t)pop(f); push(f,(void*)(intptr_t)(a^b)); break; }
-            case 0x83: { long b=(long)(intptr_t)pop(f); long a=(long)(intptr_t)pop(f); push(f,(void*)(intptr_t)(a^b)); break; }
+            case 0x83: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)(a^b)); break; }
             /* comparisons */
-            case 0x94: { long b=(long)(intptr_t)pop(f); long a=(long)(intptr_t)pop(f); int r = (a>b)?1:((a<b)?-1:0); push(f,(void*)(intptr_t)r); break; }
+            case 0x94: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); int r = (a>b)?1:((a<b)?-1:0); push(f,(void*)(intptr_t)r); break; }
             case 0x95: { int b=(int)(intptr_t)pop(f); int a=(int)(intptr_t)pop(f); float fb,fa; memcpy(&fb,&b,sizeof(fb)); memcpy(&fa,&a,sizeof(fa)); int r; if (fa>fb) r=1; else if (fa<fb) r=-1; else if (fa==fb) r=0; else r=-1; push(f,(void*)(intptr_t)r); break; }
             case 0x96: { int b=(int)(intptr_t)pop(f); int a=(int)(intptr_t)pop(f); float fb,fa; memcpy(&fb,&b,sizeof(fb)); memcpy(&fa,&a,sizeof(fa)); int r; if (fa>fb) r=1; else if (fa<fb) r=-1; else if (fa==fb) r=0; else r=1; push(f,(void*)(intptr_t)r); break; }
-            case 0x97: { long b=(long)(intptr_t)pop(f); long a=(long)(intptr_t)pop(f); double db,da; memcpy(&db,&b,sizeof(db)); memcpy(&da,&a,sizeof(da)); int r; if (da>db) r=1; else if (da<db) r=-1; else if (da==db) r=0; else r=-1; push(f,(void*)(intptr_t)r); break; }
-            case 0x98: { long b=(long)(intptr_t)pop(f); long a=(long)(intptr_t)pop(f); double db,da; memcpy(&db,&b,sizeof(db)); memcpy(&da,&a,sizeof(da)); int r; if (da>db) r=1; else if (da<db) r=-1; else if (da==db) r=0; else r=1; push(f,(void*)(intptr_t)r); break; }
+            case 0x97: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); double db,da; memcpy(&db,&b,sizeof(db)); memcpy(&da,&a,sizeof(da)); int r; if (da>db) r=1; else if (da<db) r=-1; else if (da==db) r=0; else r=-1; push(f,(void*)(intptr_t)r); break; }
+            case 0x98: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); double db,da; memcpy(&db,&b,sizeof(db)); memcpy(&da,&a,sizeof(da)); int r; if (da>db) r=1; else if (da<db) r=-1; else if (da==db) r=0; else r=1; push(f,(void*)(intptr_t)r); break; }
             /* conversions */
-            case 0x85: { int v=(int)(intptr_t)pop(f); push(f,(void*)(intptr_t)(long)v); break; }
+            case 0x85: { int v=(int)(intptr_t)pop(f); push(f,(void*)(intptr_t)(int64_t)v); break; }
             case 0x86: { int v=(int)(intptr_t)pop(f); push(f,F2S((float)v)); break; }
             case 0x87: { int v=(int)(intptr_t)pop(f); push(f,D2S((double)v)); break; }
-            case 0x88: { long v=(long)(intptr_t)pop(f); push(f,(void*)(intptr_t)(int)v); break; }
-            case 0x89: { long v=(long)(intptr_t)pop(f); push(f,F2S((float)v)); break; }
-            case 0x8a: { long v=(long)(intptr_t)pop(f); push(f,D2S((double)v)); break; }
+            case 0x88: { int64_t v=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)(int)v); break; }
+            case 0x89: { int64_t v=(int64_t)(intptr_t)pop(f); push(f,F2S((float)v)); break; }
+            case 0x8a: { int64_t v=(int64_t)(intptr_t)pop(f); push(f,D2S((double)v)); break; }
             case 0x8b: { float v=S2F(pop(f)); push(f,(void*)(intptr_t)J_D2I((double)v)); break; }
             case 0x8c: { float v=S2F(pop(f)); push(f,(void*)(intptr_t)J_D2L((double)v)); break; }
             case 0x8d: { float v=S2F(pop(f)); push(f,D2S((double)v)); break; }
@@ -3222,8 +3219,8 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                         for (int i = proxy_sam - 1; i >= 0; i--) sam_args[i] = pop(f);
                         pop(f); /* proxy receiver */
                         char *mn = proxy_method_name ? proxy_method_name : "greet";
-                        long a0 = (proxy_sam > 0) ? (long)(intptr_t)sam_args[0] : 0;
-                        long a1 = (proxy_sam > 1) ? (long)(intptr_t)sam_args[1] : 0;
+                        int64_t a0 = (proxy_sam > 0) ? (int64_t)(intptr_t)sam_args[0] : 0;
+                        int64_t a1 = (proxy_sam > 1) ? (int64_t)(intptr_t)sam_args[1] : 0;
                         const char *hcls = handler ? interp_type_name(handler) : NULL;
                         if (hcls == NULL) hcls = "java/lang/Object";
                         char *desc = "(Ljava/lang/String;JJ)Ljava/lang/String;";
@@ -3518,8 +3515,8 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                              /* Fall back to invokeMethod shim. */
                              char *desc = "(Ljava/lang/String;JJ)J";
                              nabu_interp_method_t *hm2 = nabu_interp_find_method(hcls, "invokeMethod", desc);
-                             long a0 = (proxy_sam > 0) ? (long)(intptr_t)sam_args[0] : 0;
-                             long a1 = (proxy_sam > 1) ? (long)(intptr_t)sam_args[1] : 0;
+                             int64_t a0 = (proxy_sam > 0) ? (int64_t)(intptr_t)sam_args[0] : 0;
+                             int64_t a1 = (proxy_sam > 1) ? (int64_t)(intptr_t)sam_args[1] : 0;
                              if (hm2 != NULL) {
                                  void *cargs[4] = { handler, (void *)strdup(mn), (void *)(intptr_t)a0, (void *)(intptr_t)a1 };
                                  r = nabu_interp_invoke(hm2, cargs, 4);
@@ -3803,7 +3800,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                                         void *av = args[argi];
                                         if (t == 'F' || t == 'D') {
                                             if (t == 'F') { int bits = (int)(intptr_t)av; float fv; memcpy(&fv, &bits, sizeof(fv)); dyn = nabu_interp_float_to_string(fv); }
-                                            else { long bits = (long)(intptr_t)av; double dv; memcpy(&dv, &bits, sizeof(dv)); dyn = nabu_interp_double_to_string(dv); }
+                                            else { int64_t bits = (int64_t)(intptr_t)av; double dv; memcpy(&dv, &bits, sizeof(dv)); dyn = nabu_interp_double_to_string(dv); }
                                         } else if (t == 'L' || t == '[') {
                                             dyn = nabu_interp_object_to_string(av);
                                         } else if (t == 'Z') {
@@ -3813,7 +3810,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                                         } else if (t == 'I' || t == 'B' || t == 'S') {
                                             snprintf(tmp, sizeof(tmp), "%d", (int)(intptr_t)av);
                                         } else if (t == 'J') {
-                                            snprintf(tmp, sizeof(tmp), "%ld", (long)(intptr_t)av);
+                                            snprintf(tmp, sizeof(tmp), "%lld", (int64_t)(intptr_t)av);
                                         } else {
                                             snprintf(tmp, sizeof(tmp), "%d", (int)(intptr_t)av);
                                         }
@@ -4076,7 +4073,7 @@ static void jt_throw_interrupted(void) { nabu_interp_throw("java/lang/Interrupte
  * negative: for ever). Returns 1 when the condition held, 0 on a timeout and -1 when interrupted (the flag is cleared; no exception). */
 static int jt_wait(jthread *self, int state, int (*done)(void *), void *arg, int64_t ms, int interruptible) {
     struct timespec end; clock_gettime(CLOCK_REALTIME, &end);
-    if (ms > 0) { end.tv_sec += (time_t)(ms / 1000); end.tv_nsec += (long)(ms % 1000) * 1000000L; if (end.tv_nsec >= 1000000000L) { end.tv_sec++; end.tv_nsec -= 1000000000L; } }
+    if (ms > 0) { end.tv_sec += (time_t)(ms / 1000); end.tv_nsec += (int64_t)(ms % 1000) * 1000000L; if (end.tv_nsec >= 1000000000L) { end.tv_sec++; end.tv_nsec -= 1000000000L; } }
     int result = 0;
     self->state = state;
     for (;;) {
@@ -4090,7 +4087,7 @@ static int jt_wait(jthread *self, int state, int (*done)(void *), void *arg, int
         }
         if (!nabu_threads_active) {   /* alone: only time passes */
             if (wait < 0) break;
-            struct timespec ts = { (time_t)(wait / 1000), (long)(wait % 1000) * 1000000L };
+            struct timespec ts = { (time_t)(wait / 1000), (int64_t)(wait % 1000) * 1000000L };
 #ifdef _WIN32
             Sleep((DWORD)wait);
 #else

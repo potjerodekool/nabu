@@ -240,8 +240,8 @@ static void native_println_char(nabu_interp_frame_t *frame, void **args, int nar
 static void native_println_long(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)frame;
     int idx = (nargs > 1) ? 1 : 0;
-    long v = (long)(intptr_t)(args != NULL ? args[idx] : NULL);
-    printf("%ld\n", v);
+    int64_t v = (int64_t)(intptr_t)(args != NULL ? args[idx] : NULL);
+    printf("%lld\n", v);
     frame->has_result = 0;
 }
 
@@ -257,7 +257,7 @@ static void native_println_float(nabu_interp_frame_t *frame, void **args, int na
 
 static void native_println_double(nabu_interp_frame_t *frame, void **args, int nargs) {
     int idx = (nargs > 1) ? 1 : 0;
-    long bits = (long)(intptr_t)(args != NULL ? args[idx] : NULL);
+    int64_t bits = (int64_t)(intptr_t)(args != NULL ? args[idx] : NULL);
     double v; memcpy(&v, &bits, sizeof(v));
     char *text = nabu_interp_double_to_string(v);
     printf("%s\n", text);
@@ -845,7 +845,7 @@ static void *box_by_desc(char d, void *raw) {
     if (d == 'Z') return nabu_box_bool(raw != NULL);
     if (d == 'C') return nabu_box_char((int)(intptr_t)raw);
     if (d == 'F') { int bits = (int)(intptr_t)raw; float fl; memcpy(&fl, &bits, sizeof fl); return nabu_interp_box_float(fl); }
-    if (d == 'D') { long bits = (long)(intptr_t)raw; double dv; memcpy(&dv, &bits, sizeof dv); return nabu_interp_box_double(dv); }
+    if (d == 'D') { int64_t bits = (int64_t)(intptr_t)raw; double dv; memcpy(&dv, &bits, sizeof dv); return nabu_interp_box_double(dv); }
     return raw;
 }
 
@@ -1176,10 +1176,10 @@ typedef struct {
 typedef struct { short count[16]; short symbol[288]; } nabu_huff;
 
 static int infl_bits(nabu_infl *s, int need) {
-    long val = s->bit_buf;
+    int64_t val = s->bit_buf;
     while (s->bit_cnt < need) {
         if (s->in_pos >= s->in_len) { s->failed = 1; return 0; }
-        val |= (long)s->in[s->in_pos++] << s->bit_cnt;
+        val |= (int64_t)s->in[s->in_pos++] << s->bit_cnt;
         s->bit_cnt += 8;
     }
     s->bit_buf = (unsigned)(val >> need);
@@ -1343,13 +1343,13 @@ static nabu_zip *zip_open(const char *path) {
     FILE *f = fopen(path, "rb");
     if (f == NULL) return NULL;
     fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    long tail = size < 65557 ? size : 65557;
+    int64_t size = ftell(f);
+    int64_t tail = size < 65557 ? size : 65557;
     unsigned char *buf = (unsigned char *)malloc((size_t)tail);
     fseek(f, size - tail, SEEK_SET);
     if (buf == NULL || fread(buf, 1, (size_t)tail, f) != (size_t)tail) { fclose(f); free(buf); return NULL; }
-    long eocd = -1;
-    for (long i = tail - 22; i >= 0; i--) {
+    int64_t eocd = -1;
+    for (int64_t i = tail - 22; i >= 0; i--) {
         if (buf[i] == 'P' && buf[i + 1] == 'K' && buf[i + 2] == 5 && buf[i + 3] == 6) { eocd = i; break; }
     }
     if (eocd < 0) { fclose(f); free(buf); return NULL; }
@@ -1357,7 +1357,7 @@ static nabu_zip *zip_open(const char *path) {
     unsigned cd_size = zip_u32(buf + eocd + 12), cd_offset = zip_u32(buf + eocd + 16);
     free(buf);
     unsigned char *cd = (unsigned char *)malloc(cd_size);
-    fseek(f, (long)cd_offset, SEEK_SET);
+    fseek(f, (int64_t)cd_offset, SEEK_SET);
     if (cd == NULL || fread(cd, 1, cd_size, f) != cd_size) { fclose(f); free(cd); return NULL; }
     fclose(f);
     z->entries = (nabu_zip_entry *)calloc((size_t)(count > 0 ? count : 1), sizeof(nabu_zip_entry));
@@ -1390,9 +1390,9 @@ static unsigned char *zip_read(const char *jar, const char *entry, size_t *len) 
         FILE *f = fopen(jar, "rb");
         if (f == NULL) return NULL;
         unsigned char local[30];
-        fseek(f, (long)e->offset, SEEK_SET);
+        fseek(f, (int64_t)e->offset, SEEK_SET);
         if (fread(local, 1, 30, f) != 30 || zip_u32(local) != 0x04034b50u) { fclose(f); return NULL; }
-        fseek(f, (long)(e->offset + 30 + zip_u16(local + 26) + zip_u16(local + 28)), SEEK_SET);
+        fseek(f, (int64_t)(e->offset + 30 + zip_u16(local + 26) + zip_u16(local + 28)), SEEK_SET);
         unsigned char *packed = (unsigned char *)malloc(e->csize > 0 ? e->csize : 1);
         unsigned char *out = (unsigned char *)malloc((size_t)e->usize + 1);
         int ok = packed != NULL && out != NULL && fread(packed, 1, e->csize, f) == e->csize;
@@ -1460,7 +1460,7 @@ static int collect_service_impls(const char *iface, char impls[64][256]) {
                 FILE *sf = fopen(path, "rb");
                 if (sf != NULL) {
                     fseek(sf, 0, SEEK_END);
-                    long size = ftell(sf);
+                    int64_t size = ftell(sf);
                     fseek(sf, 0, SEEK_SET);
                     text = (unsigned char *)malloc((size_t)size + 1);
                     if (text != NULL) {
@@ -1850,7 +1850,7 @@ static void native_math_abs_int(nabu_interp_frame_t *frame, void **args, int nar
 
 static void native_math_abs_long(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
-    long v = (args != NULL) ? (long)(intptr_t)args[0] : 0;
+    int64_t v = (args != NULL) ? (int64_t)(intptr_t)args[0] : 0;
     frame->result = (void *)(intptr_t)(v < 0 ? -v : v);
     frame->has_result = 1;
 }
@@ -1996,9 +1996,9 @@ static void native_system_identityHashCode(nabu_interp_frame_t *frame, void **ar
 
 static void native_long_toString(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
-    long v = (args != NULL) ? (long)(intptr_t)args[0] : 0;
+    int64_t v = (args != NULL) ? (int64_t)(intptr_t)args[0] : 0;
     char buf[64];
-    snprintf(buf, sizeof(buf), "%ld", v);
+    snprintf(buf, sizeof(buf), "%lld", v);
     frame->result = (void *)strdup(buf);
     frame->has_result = 1;
 }
@@ -2006,7 +2006,7 @@ static void native_long_toString(nabu_interp_frame_t *frame, void **args, int na
 static void native_long_parseLong(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     const char *s = (args != NULL) ? (const char *)args[0] : NULL;
-    long v = s ? atol(s) : 0;
+    int64_t v = s ? atol(s) : 0;
     frame->result = (void *)(intptr_t)v;
     frame->has_result = 1;
 }
@@ -2014,7 +2014,7 @@ static void native_long_parseLong(nabu_interp_frame_t *frame, void **args, int n
 static void native_double_toString(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     /* args[0] may be double bits */
-    long bits = (args != NULL) ? (long)(intptr_t)args[0] : 0;
+    int64_t bits = (args != NULL) ? (int64_t)(intptr_t)args[0] : 0;
     double v; memcpy(&v, &bits, sizeof(v));
     frame->result = (void *)nabu_interp_double_to_string(v);
     frame->has_result = 1;
@@ -2280,21 +2280,21 @@ static void native_string_format(nabu_interp_frame_t *frame, void **args, int na
 
 static void native_math_sqrt(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
-    long bits = (args != NULL) ? (long)(intptr_t)args[0] : 0;
+    int64_t bits = (args != NULL) ? (int64_t)(intptr_t)args[0] : 0;
     double v; memcpy(&v, &bits, sizeof(v));
     double r = sqrt(v);
-    long rb; memcpy(&rb, &r, sizeof(rb));
+    int64_t rb; memcpy(&rb, &r, sizeof(rb));
     frame->result = (void *)(intptr_t)rb;
     frame->has_result = 1;
 }
 
 static void native_math_pow(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
-    long b1 = (args != NULL) ? (long)(intptr_t)args[0] : 0;
-    long b2 = (nargs > 1) ? (long)(intptr_t)args[1] : 0;
+    int64_t b1 = (args != NULL) ? (int64_t)(intptr_t)args[0] : 0;
+    int64_t b2 = (nargs > 1) ? (int64_t)(intptr_t)args[1] : 0;
     double a, b; memcpy(&a, &b1, sizeof(a)); memcpy(&b, &b2, sizeof(b));
     double r = pow(a, b);
-    long rb; memcpy(&rb, &r, sizeof(rb));
+    int64_t rb; memcpy(&rb, &r, sizeof(rb));
     frame->result = (void *)(intptr_t)rb;
     frame->has_result = 1;
 }
@@ -2623,7 +2623,7 @@ static void native_double_parseDouble(nabu_interp_frame_t *frame, void **args, i
     (void)nargs;
     const char *s = (args != NULL) ? (const char *)args[0] : NULL;
     double v = s ? atof(s) : 0.0;
-    long bits; memcpy(&bits, &v, sizeof(bits));
+    int64_t bits; memcpy(&bits, &v, sizeof(bits));
     frame->result = (void *)(intptr_t)bits;
     frame->has_result = 1;
 }
@@ -2684,7 +2684,7 @@ static void native_math_round_float(nabu_interp_frame_t *frame, void **args, int
 
 static void native_math_round_double(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
-    long bits = (args != NULL) ? (long)(intptr_t)args[0] : 0;
+    int64_t bits = (args != NULL) ? (int64_t)(intptr_t)args[0] : 0;
     double v; memcpy(&v, &bits, sizeof(v));
     long long r = v != v ? 0 : v >= 9.2233720368547758e18 ? INT64_MAX : v <= -9.2233720368547758e18 ? INT64_MIN : (long long)floor(v + 0.5);
     frame->result = (void *)(intptr_t)r;
@@ -2693,20 +2693,20 @@ static void native_math_round_double(nabu_interp_frame_t *frame, void **args, in
 
 static void native_math_floor(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
-    long bits = (args != NULL) ? (long)(intptr_t)args[0] : 0;
+    int64_t bits = (args != NULL) ? (int64_t)(intptr_t)args[0] : 0;
     double v; memcpy(&v, &bits, sizeof(v));
     double r = floor(v);
-    long rb; memcpy(&rb, &r, sizeof(rb));
+    int64_t rb; memcpy(&rb, &r, sizeof(rb));
     frame->result = (void *)(intptr_t)rb;
     frame->has_result = 1;
 }
 
 static void native_math_ceil(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
-    long bits = (args != NULL) ? (long)(intptr_t)args[0] : 0;
+    int64_t bits = (args != NULL) ? (int64_t)(intptr_t)args[0] : 0;
     double v; memcpy(&v, &bits, sizeof(v));
     double r = ceil(v);
-    long rb; memcpy(&rb, &r, sizeof(rb));
+    int64_t rb; memcpy(&rb, &r, sizeof(rb));
     frame->result = (void *)(intptr_t)rb;
     frame->has_result = 1;
 }
@@ -2821,14 +2821,14 @@ static void native_reflect_call(nabu_interp_frame_t *frame, void **args, int nar
     const char *cls = (const char *)(args != NULL ? args[0] : NULL);
     const char *method = (args != NULL && nargs > 1) ? (const char *)args[1] : NULL;
     const char *desc = (args != NULL && nargs > 2) ? (const char *)args[2] : NULL;
-    long a0 = (args != NULL && nargs > 3) ? (long)(intptr_t)args[3] : 0;
-    long a1 = (args != NULL && nargs > 4) ? (long)(intptr_t)args[4] : 0;
+    int64_t a0 = (args != NULL && nargs > 3) ? (int64_t)(intptr_t)args[3] : 0;
+    int64_t a1 = (args != NULL && nargs > 4) ? (int64_t)(intptr_t)args[4] : 0;
     if (cls == NULL || method == NULL || desc == NULL) {
         frame->result = (void *)(intptr_t)0; frame->has_result = 1; return;
     }
     int pcnt = count_params_desc(desc);
     void **cargs = (void **)malloc(sizeof(void *) * (pcnt > 0 ? pcnt : 1));
-    long vals[2] = { a0, a1 };
+    int64_t vals[2] = { a0, a1 };
     for (int i = 0; i < pcnt && i < 2; i++) {
         char t = 0;
         /* find i-th param type */
@@ -2875,7 +2875,7 @@ static void native_reflect_call(nabu_interp_frame_t *frame, void **args, int nar
         const char *rp = strchr(desc, ')');
         if (rp && rp[1] == 'V') r = (void *)(intptr_t)0;
     }
-    frame->result = (void *)(intptr_t)(long)(intptr_t)r;
+    frame->result = (void *)(intptr_t)(int64_t)(intptr_t)r;
     frame->has_result = 1;
 }
 
@@ -2912,8 +2912,8 @@ static void native_reflect_callInstance(nabu_interp_frame_t *frame, void **args,
     void *target = (args != NULL) ? args[0] : NULL;
     const char *method = (args != NULL && nargs > 1) ? (const char *)args[1] : NULL;
     const char *desc = (args != NULL && nargs > 2) ? (const char *)args[2] : NULL;
-    long a0 = (args != NULL && nargs > 3) ? (long)(intptr_t)args[3] : 0;
-    long a1 = (args != NULL && nargs > 4) ? (long)(intptr_t)args[4] : 0;
+    int64_t a0 = (args != NULL && nargs > 3) ? (int64_t)(intptr_t)args[3] : 0;
+    int64_t a1 = (args != NULL && nargs > 4) ? (int64_t)(intptr_t)args[4] : 0;
     if (target == NULL || method == NULL || desc == NULL) {
         frame->result = (void *)(intptr_t)0; frame->has_result = 1; return;
     }
@@ -2924,7 +2924,7 @@ static void native_reflect_callInstance(nabu_interp_frame_t *frame, void **args,
     int total = pcnt + 1; /* includes this */
     void **cargs = (void **)malloc(sizeof(void *) * (total > 0 ? total : 1));
     cargs[0] = target;
-    long vals[2] = { a0, a1 };
+    int64_t vals[2] = { a0, a1 };
     for (int i = 1; i <= pcnt && (i - 1) < 2; i++) {
         char t = 0;
         const char *p = strchr(desc, '(');
@@ -2969,7 +2969,7 @@ static void native_reflect_callInstance(nabu_interp_frame_t *frame, void **args,
         const char *rp = strchr(desc, ')');
         if (rp && rp[1] == 'V') r = (void *)(intptr_t)0;
     }
-    frame->result = (void *)(intptr_t)(long)(intptr_t)r;
+    frame->result = (void *)(intptr_t)(int64_t)(intptr_t)r;
     frame->has_result = 1;
 }
 
@@ -3035,8 +3035,8 @@ static void native_sb_append_char(nabu_interp_frame_t *frame, void **args, int n
 
 static void native_sb_append_long(nabu_interp_frame_t *frame, void **args, int nargs) {
     void *obj = (args != NULL) ? args[0] : NULL;
-    long v = (nargs > 1) ? (long)(intptr_t)args[1] : 0;
-    char tmp[32]; snprintf(tmp, sizeof tmp, "%ld", v);
+    int64_t v = (nargs > 1) ? (int64_t)(intptr_t)args[1] : 0;
+    char tmp[32]; snprintf(tmp, sizeof tmp, "%lld", v);
     sb_append_text(frame, obj, strdup(tmp));
 }
 
@@ -3048,7 +3048,7 @@ static void native_sb_append_bool(nabu_interp_frame_t *frame, void **args, int n
 
 static void native_sb_append_double(nabu_interp_frame_t *frame, void **args, int nargs) {
     void *obj = (args != NULL) ? args[0] : NULL;
-    long bits = (nargs > 1) ? (long)(intptr_t)args[1] : 0;
+    int64_t bits = (nargs > 1) ? (int64_t)(intptr_t)args[1] : 0;
     double v; memcpy(&v, &bits, sizeof v);
     sb_append_text(frame, obj, nabu_interp_double_to_string(v));
 }
@@ -3106,9 +3106,9 @@ static void native_char_forDigit(nabu_interp_frame_t *frame, void **args, int na
     NATIVE_RET_INT(frame, (d >= 0 && d < radix && radix >= 2 && radix <= 36) ? (d < 10 ? '0' + d : 'a' + d - 10) : 0);
 }
 
-static double arg_double(void **args, int i, int nargs) { long bits = (i < nargs) ? (long)(intptr_t)args[i] : 0; double v; memcpy(&v, &bits, sizeof v); return v; }
+static double arg_double(void **args, int i, int nargs) { int64_t bits = (i < nargs) ? (int64_t)(intptr_t)args[i] : 0; double v; memcpy(&v, &bits, sizeof v); return v; }
 static float arg_float(void **args, int i, int nargs) { int bits = (i < nargs) ? (int)(intptr_t)args[i] : 0; float v; memcpy(&v, &bits, sizeof v); return v; }
-static void ret_double(nabu_interp_frame_t *frame, double v) { long bits; memcpy(&bits, &v, sizeof bits); frame->result = (void *)(intptr_t)bits; frame->has_result = 1; }
+static void ret_double(nabu_interp_frame_t *frame, double v) { int64_t bits; memcpy(&bits, &v, sizeof bits); frame->result = (void *)(intptr_t)bits; frame->has_result = 1; }
 static void ret_float(nabu_interp_frame_t *frame, float v) { int bits; memcpy(&bits, &v, sizeof bits); frame->result = (void *)(intptr_t)bits; frame->has_result = 1; }
 
 static void native_math_abs_d(nabu_interp_frame_t *frame, void **args, int nargs) { ret_double(frame, fabs(arg_double(args, 0, nargs))); }
@@ -3117,8 +3117,8 @@ static void native_math_max_d(nabu_interp_frame_t *frame, void **args, int nargs
 static void native_math_min_d(nabu_interp_frame_t *frame, void **args, int nargs) { double a = arg_double(args, 0, nargs), b = arg_double(args, 1, nargs); ret_double(frame, (a != a || b != b) ? a + b : (a < b ? a : b)); }
 static void native_math_max_f(nabu_interp_frame_t *frame, void **args, int nargs) { float a = arg_float(args, 0, nargs), b = arg_float(args, 1, nargs); ret_float(frame, (a != a || b != b) ? a + b : (a > b ? a : b)); }
 static void native_math_min_f(nabu_interp_frame_t *frame, void **args, int nargs) { float a = arg_float(args, 0, nargs), b = arg_float(args, 1, nargs); ret_float(frame, (a != a || b != b) ? a + b : (a < b ? a : b)); }
-static void native_math_max_l(nabu_interp_frame_t *frame, void **args, int nargs) { long a = nargs > 0 ? (long)(intptr_t)args[0] : 0, b = nargs > 1 ? (long)(intptr_t)args[1] : 0; frame->result = (void *)(intptr_t)(a > b ? a : b); frame->has_result = 1; }
-static void native_math_min_l(nabu_interp_frame_t *frame, void **args, int nargs) { long a = nargs > 0 ? (long)(intptr_t)args[0] : 0, b = nargs > 1 ? (long)(intptr_t)args[1] : 0; frame->result = (void *)(intptr_t)(a < b ? a : b); frame->has_result = 1; }
+static void native_math_max_l(nabu_interp_frame_t *frame, void **args, int nargs) { int64_t a = nargs > 0 ? (int64_t)(intptr_t)args[0] : 0, b = nargs > 1 ? (int64_t)(intptr_t)args[1] : 0; frame->result = (void *)(intptr_t)(a > b ? a : b); frame->has_result = 1; }
+static void native_math_min_l(nabu_interp_frame_t *frame, void **args, int nargs) { int64_t a = nargs > 0 ? (int64_t)(intptr_t)args[0] : 0, b = nargs > 1 ? (int64_t)(intptr_t)args[1] : 0; frame->result = (void *)(intptr_t)(a < b ? a : b); frame->has_result = 1; }
 static void native_math_sin(nabu_interp_frame_t *frame, void **args, int nargs) { ret_double(frame, sin(arg_double(args, 0, nargs))); }
 static void native_math_cos(nabu_interp_frame_t *frame, void **args, int nargs) { ret_double(frame, cos(arg_double(args, 0, nargs))); }
 static void native_math_tan(nabu_interp_frame_t *frame, void **args, int nargs) { ret_double(frame, tan(arg_double(args, 0, nargs))); }
@@ -3261,7 +3261,7 @@ static void native_sb_deleteCharAt(nabu_interp_frame_t *frame, void **args, int 
  * An object is its header followed by one 8-byte slot per field; an array is its length (8 bytes) followed by the elements.
  * A field offset is therefore the byte offset in the object, and arrayBaseOffset is 8. */
 
-#define UNSAFE_ADDR(args, nargs) ((char *)((nargs > 1) ? args[1] : NULL) + ((nargs > 2) ? (long)(intptr_t)args[2] : 0))
+#define UNSAFE_ADDR(args, nargs) ((char *)((nargs > 1) ? args[1] : NULL) + ((nargs > 2) ? (int64_t)(intptr_t)args[2] : 0))
 
 static int numbers_equal(void *a, void *b);
 static void native_unsafe_getUnsafe(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -3275,14 +3275,14 @@ static void native_unsafe_objectFieldOffset(nabu_interp_frame_t *frame, void **a
     const char *cls = (nargs > 1) ? class_handle_name(args[1]) : NULL;
     const char *name = (nargs > 2 && args[2] != NULL) ? (const char *)args[2] : NULL;
     int fi = (cls != NULL && name != NULL) ? nabu_interp_field_index(cls, name) : -1;
-    frame->result = (void *)(intptr_t)(fi >= 0 ? (long)(sizeof(nabu_object) + (size_t)fi * sizeof(void *)) : -1L);
+    frame->result = (void *)(intptr_t)(fi >= 0 ? (int64_t)(sizeof(nabu_object) + (size_t)fi * sizeof(void *)) : -1L);
     frame->has_result = 1;
 }
 
 static void native_unsafe_objectFieldOffsetField(nabu_interp_frame_t *frame, void **args, int nargs) {
     nabu_field_info_t *fi = (nargs > 1) ? nabu_lookup_field_info(args[1]) : NULL;
     int idx = fi != NULL ? nabu_interp_field_index(fi->cls, fi->name) : -1;
-    frame->result = (void *)(intptr_t)(idx >= 0 ? (long)(sizeof(nabu_object) + (size_t)idx * sizeof(void *)) : -1L);
+    frame->result = (void *)(intptr_t)(idx >= 0 ? (int64_t)(sizeof(nabu_object) + (size_t)idx * sizeof(void *)) : -1L);
     frame->has_result = 1;
 }
 
@@ -3317,13 +3317,13 @@ static void native_unsafe_putByte(nabu_interp_frame_t *frame, void **args, int n
 static void native_unsafe_copyMemory(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (this, src, srcOff, dst, dstOff, bytes) */
     frame->has_result = 0;
     if (nargs < 6) return;
-    memmove((char *)args[3] + (long)(intptr_t)args[4], (char *)args[1] + (long)(intptr_t)args[2], (size_t)(intptr_t)args[5]);
+    memmove((char *)args[3] + (int64_t)(intptr_t)args[4], (char *)args[1] + (int64_t)(intptr_t)args[2], (size_t)(intptr_t)args[5]);
 }
 static void native_unsafe_copyMemoryChecks(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->has_result = 0; }
 static void native_unsafe_setMemory(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (this, obj, off, bytes, value) */
     frame->has_result = 0;
     if (nargs < 5) return;
-    memset((char *)args[1] + (long)(intptr_t)args[2], (int)(intptr_t)args[4] & 0xff, (size_t)(intptr_t)args[3]);
+    memset((char *)args[1] + (int64_t)(intptr_t)args[2], (int)(intptr_t)args[4] & 0xff, (size_t)(intptr_t)args[3]);
 }
 
 static void native_unsafe_casInt(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -4223,7 +4223,7 @@ static void native_comparable_compareTo(nabu_interp_frame_t *frame, void **args,
     }
     char ba[8], bb[8];
     if (nabu_box_kind(a) || nabu_box_kind(b)) { const char *x = nabu_box_kind(a) ? nabu_box_text(a, ba) : "", *y = nabu_box_kind(b) ? nabu_box_text(b, bb) : ""; NATIVE_RET_INT(frame, strcmp(x, y)); return; }
-    long x = (long)(intptr_t)nabu_unbox(a), y = (long)(intptr_t)nabu_unbox(b);
+    int64_t x = (int64_t)(intptr_t)nabu_unbox(a), y = (int64_t)(intptr_t)nabu_unbox(b);
     NATIVE_RET_INT(frame, x < y ? -1 : (x > y ? 1 : 0));
 }
 
@@ -4232,7 +4232,7 @@ static void native_integer_compare(nabu_interp_frame_t *frame, void **args, int 
     NATIVE_RET_INT(frame, x < y ? -1 : (x > y ? 1 : 0));
 }
 static void native_long_compare(nabu_interp_frame_t *frame, void **args, int nargs) {
-    long x = nargs > 0 ? (long)(intptr_t)args[0] : 0, y = nargs > 1 ? (long)(intptr_t)args[1] : 0;
+    int64_t x = nargs > 0 ? (int64_t)(intptr_t)args[0] : 0, y = nargs > 1 ? (int64_t)(intptr_t)args[1] : 0;
     NATIVE_RET_INT(frame, x < y ? -1 : (x > y ? 1 : 0));
 }
 
@@ -4420,7 +4420,7 @@ static void native_box_int(nabu_interp_frame_t *frame, void **args, int nargs) {
     frame->result = v == NULL ? nabu_box_zero(0) : v; frame->has_result = 1;
 }
 static void native_box_double(nabu_interp_frame_t *frame, void **args, int nargs) {
-    long bits = (nargs > 0) ? (long)(intptr_t)args[0] : 0;
+    int64_t bits = (nargs > 0) ? (int64_t)(intptr_t)args[0] : 0;
     double d; memcpy(&d, &bits, sizeof d);
     frame->result = nabu_interp_box_double(d); frame->has_result = 1;
 }
@@ -4437,15 +4437,15 @@ static void unbox_convert(nabu_interp_frame_t *frame, void **args, int nargs, ch
     void *arg = nargs > 0 ? args[0] : NULL;
     void *raw = nabu_unbox(arg);
     { char k; int64_t bits; if (nabu_interp_heap_box(arg, &k, &bits)) { from = k; raw = (void *)(intptr_t)bits; } }
-    double d = 0; long l = 0;
-    if (from == 'I') { l = (long)(int)(intptr_t)raw; d = (double)l; }
-    else if (from == 'J') { l = (long)(intptr_t)raw; d = (double)l; }
-    else if (from == 'F') { int b = (int)(intptr_t)raw; float f; memcpy(&f, &b, sizeof f); d = f; l = (long)f; }
-    else { long b = (long)(intptr_t)raw; memcpy(&d, &b, sizeof d); l = (long)d; }
+    double d = 0; int64_t l = 0;
+    if (from == 'I') { l = (int64_t)(int)(intptr_t)raw; d = (double)l; }
+    else if (from == 'J') { l = (int64_t)(intptr_t)raw; d = (double)l; }
+    else if (from == 'F') { int b = (int)(intptr_t)raw; float f; memcpy(&f, &b, sizeof f); d = f; l = (int64_t)f; }
+    else { int64_t b = (int64_t)(intptr_t)raw; memcpy(&d, &b, sizeof d); l = (int64_t)d; }
     if (to == 'I') frame->result = (void *)(intptr_t)(int)l;
     else if (to == 'J') frame->result = (void *)(intptr_t)l;
     else if (to == 'F') { float f = (float)d; int b; memcpy(&b, &f, sizeof b); frame->result = (void *)(intptr_t)b; }
-    else { long b; memcpy(&b, &d, sizeof b); frame->result = (void *)(intptr_t)b; }
+    else { int64_t b; memcpy(&b, &d, sizeof b); frame->result = (void *)(intptr_t)b; }
     frame->has_result = 1;
 }
 #define UNBOX_NATIVE(name, from, to) static void name(nabu_interp_frame_t *frame, void **args, int nargs) { unbox_convert(frame, args, nargs, from, to); }
@@ -4469,7 +4469,7 @@ UNBOX_NATIVE(native_float_to_double, 'F', 'D')
 static void native_int_sum(nabu_interp_frame_t *frame, void **args, int nargs) { NATIVE_RET_INT(frame, (int)((nargs > 0 ? (int)(intptr_t)args[0] : 0) + (nargs > 1 ? (int)(intptr_t)args[1] : 0))); }
 static void native_int_max(nabu_interp_frame_t *frame, void **args, int nargs) { int a = nargs > 0 ? (int)(intptr_t)args[0] : 0, b = nargs > 1 ? (int)(intptr_t)args[1] : 0; NATIVE_RET_INT(frame, a > b ? a : b); }
 static void native_int_min(nabu_interp_frame_t *frame, void **args, int nargs) { int a = nargs > 0 ? (int)(intptr_t)args[0] : 0, b = nargs > 1 ? (int)(intptr_t)args[1] : 0; NATIVE_RET_INT(frame, a < b ? a : b); }
-static void native_long_sum(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = (void *)(intptr_t)((nargs > 0 ? (long)(intptr_t)args[0] : 0) + (nargs > 1 ? (long)(intptr_t)args[1] : 0)); frame->has_result = 1; }
+static void native_long_sum(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = (void *)(intptr_t)((nargs > 0 ? (int64_t)(intptr_t)args[0] : 0) + (nargs > 1 ? (int64_t)(intptr_t)args[1] : 0)); frame->has_result = 1; }
 static void native_double_sum(nabu_interp_frame_t *frame, void **args, int nargs) { ret_double(frame, arg_double(args, 0, nargs) + arg_double(args, 1, nargs)); }
 /* ---- equals, hashCode, toString and compareTo of boxed values ---- */
 
@@ -4776,7 +4776,7 @@ static void native_bigdecimal_toString(nabu_interp_frame_t *frame, void **args, 
     int neg = dg[0] == '-'; const char *coeff = dg + neg; int cl = (int)strlen(coeff);
     char *out = (char *)malloc((size_t)cl + 64); int w = 0;
     if (neg) out[w++] = '-';
-    long adjusted = -(long)scale + (cl - 1);
+    int64_t adjusted = -(int64_t)scale + (cl - 1);
     if (scale == 0) { memcpy(out + w, coeff, (size_t)cl); w += cl; }
     else if (scale > 0 && adjusted >= -6) {
         int pad = scale - cl;
@@ -4785,7 +4785,7 @@ static void native_bigdecimal_toString(nabu_interp_frame_t *frame, void **args, 
     } else {
         out[w++] = coeff[0];
         if (cl > 1) { out[w++] = '.'; memcpy(out + w, coeff + 1, (size_t)(cl - 1)); w += cl - 1; }
-        if (adjusted != 0) { out[w++] = 'E'; if (adjusted > 0) out[w++] = '+'; w += snprintf(out + w, 24, "%ld", adjusted); }
+        if (adjusted != 0) { out[w++] = 'E'; if (adjusted > 0) out[w++] = '+'; w += snprintf(out + w, 24, "%lld", adjusted); }
     }
     out[w] = 0;
     frame->result = out; frame->has_result = 1;
@@ -4865,11 +4865,11 @@ static void native_array_getLength(nabu_interp_frame_t *frame, void **args, int 
 }
 static int array_read(void *arr, int i) {
     int esize = ((int *)arr)[1]; char *e = (char *)arr + 8;
-    return esize == 1 ? ((signed char *)e)[i] : esize == 2 ? ((short *)e)[i] : esize == 4 ? ((int *)e)[i] : (int)((long *)e)[i];
+    return esize == 1 ? ((signed char *)e)[i] : esize == 2 ? ((short *)e)[i] : esize == 4 ? ((int *)e)[i] : (int)((int64_t *)e)[i];
 }
 static void array_write(void *arr, int i, int v) {
     int esize = ((int *)arr)[1]; char *e = (char *)arr + 8;
-    if (esize == 1) ((char *)e)[i] = (char)v; else if (esize == 2) ((short *)e)[i] = (short)v; else if (esize == 4) ((int *)e)[i] = v; else ((long *)e)[i] = v;
+    if (esize == 1) ((char *)e)[i] = (char)v; else if (esize == 2) ((short *)e)[i] = (short)v; else if (esize == 4) ((int *)e)[i] = v; else ((int64_t *)e)[i] = v;
 }
 static void native_array_getInt(nabu_interp_frame_t *frame, void **args, int nargs) {
     void *arr = nargs > 0 ? args[0] : NULL; int i = nargs > 1 ? (int)(intptr_t)args[1] : 0;
@@ -5671,7 +5671,7 @@ char **nabu_get_interfaces(const char *class_name) {
     return NULL;
 }
 
-static int nabu_classfile_load_bytes(unsigned char *buf, long sz, const char *origin);
+static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char *origin);
 
 /* A class that is an entry of a jar on NABU_CLASSPATH: loaded from the bytes of the entry; -1 when no jar has it. */
 static int nabu_classfile_load_from_jar(const char *internal_name) {
@@ -5689,7 +5689,7 @@ static int nabu_classfile_load_from_jar(const char *internal_name) {
         size_t len = 0;
         unsigned char *bytes = zip_read(dir, entry, &len);
         if (bytes == NULL) continue;
-        rc = nabu_classfile_load_bytes(bytes, (long)len, dir);   /* takes the bytes */
+        rc = nabu_classfile_load_bytes(bytes, (int64_t)len, dir);   /* takes the bytes */
     }
     free(copy);
     return rc;
@@ -5712,7 +5712,7 @@ int nabu_classfile_load(const char *path) {
         return -1;
     }
     fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
+    int64_t sz = ftell(f);
     fseek(f, 0, SEEK_SET);
     unsigned char *buf = (unsigned char *)malloc(sz);
     if (fread(buf, 1, sz, f) != (size_t)sz) {
@@ -5723,7 +5723,7 @@ int nabu_classfile_load(const char *path) {
 }
 
 /* Loads the class file in buf (sz bytes; freed here); origin names where it came from, for messages. */
-static int nabu_classfile_load_bytes(unsigned char *buf, long sz, const char *path) {
+static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char *path) {
     register_builtins();
     (void)sz;
 
@@ -5764,7 +5764,7 @@ static int nabu_classfile_load_bytes(unsigned char *buf, long sz, const char *pa
                 /* takes two slots; store raw 64-bit bits in long_val */
                 unsigned long long bits = 0;
                 for (int b = 0; b < 8; b++) bits = (bits << 8) | p[b];
-                cp->entries[i].long_val = (long)bits;
+                cp->entries[i].long_val = (int64_t)bits;
                 p += 8;
                 i++; /* skip next slot */
                 break;

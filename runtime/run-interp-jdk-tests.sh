@@ -168,4 +168,8 @@ check WideParamsTest '3.75|115|1.5'
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/OracleMixTest.class" OracleMixTest 2>&1)
 out_j=$(cd "$O" && java -cp classes OracleMixTest 2>&1)
 if [ "$out_n" == "$out_j" ]; then echo "PASS OracleMixTest against java"; else echo "FAIL OracleMixTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
+# the class of an array (getClass, instanceof, Arrays.deepToString, copyOf, Array.newInstance, ArrayStoreException), against java
+out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/ArrayClassTest.class" ArrayClassTest 2>&1)
+out_j=$(cd "$O" && java -Duser.language=en -cp classes ArrayClassTest 2>&1)
+if [ "$out_n" == "$out_j" ]; then echo "PASS ArrayClassTest against java"; else echo "FAIL ArrayClassTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
 exit $fail

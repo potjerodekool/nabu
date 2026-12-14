@@ -273,6 +273,43 @@ static int elem_size_for(char t) {
     }
 }
 
+/* ---- Array classes ----
+ * An array is [int length][int element size | array type id << 8][elements]; the id names its class (nabu_array_type_name, the
+ * same table the compiled runtime uses), so getClass(), instanceof and Arrays.deepToString know int[] from String[]. An array without
+ * an id (made by a native that does not know its class) answers as Object[]. */
+#define ARRAY_ID_CACHE 256
+static struct { char *name; int32_t id; } array_id_cache[ARRAY_ID_CACHE];
+static int32_t interp_array_id(const char *desc) {
+    unsigned h = 2166136261u;
+    for (const char *q = desc; *q; q++) h = (h ^ (unsigned char)*q) * 16777619u;
+    h &= ARRAY_ID_CACHE - 1;
+    if (array_id_cache[h].name != NULL && strcmp(array_id_cache[h].name, desc) == 0) return array_id_cache[h].id;
+    int32_t id = nabu_array_type_id(desc);
+    char *copy = strdup(desc);
+    if (copy != NULL) { array_id_cache[h].id = id; array_id_cache[h].name = copy; }
+    return id;
+}
+/* desc is the JVM descriptor of the array class ("[I", "[Ljava/lang/String;", "[[I"). */
+void nabu_interp_tag_array(void *arr, const char *desc) {
+    if (arr == NULL || desc == NULL || desc[0] != '[') return;
+    int32_t id = interp_array_id(desc);
+    ((int32_t *)arr)[1] = (((int32_t *)arr)[1] & 0xff) | (int32_t)((uint32_t)id << 8);
+}
+/* The descriptor of the class of an array that carries a type id, else NULL (also for anything that is no array: the checks are the
+ * ones the compiled runtime uses to tell an array from a String or an object). */
+const char *nabu_interp_array_desc(const void *p) {
+    if ((uintptr_t)p < 0x100000000ull || (uintptr_t)p >= 0x800000000000ull) return NULL;
+    const int32_t *w = (const int32_t *)p;
+    int32_t es = w[1] & 0xff;
+    if (w[0] < 0 || !(es == 1 || es == 2 || es == 4 || es == 8)) return NULL;
+    return nabu_array_type_name((int32_t)((uint32_t)w[1] >> 8));
+}
+/* "[" + the class name as the constant pool gives it ("java/lang/String" or "[I") */
+static void interp_ref_array_desc(const char *cname, char *out, size_t cap) {
+    if (cname[0] == '[') snprintf(out, cap, "[%s", cname);
+    else snprintf(out, cap, "[L%s;", cname);
+}
+
 static void *alloc_multi(const char *desc, int *counts, int n) {
     if (desc == NULL || desc[0] != '[' || n <= 0) return NULL;
     int size = counts[0];
@@ -283,7 +320,8 @@ static void *alloc_multi(const char *desc, int *counts, int n) {
         /* reference array (of arrays or objects) */
         arr = calloc(1, 8 + (size_t)size * sizeof(void *));
         if (arr != NULL) {
-            *(int *)arr = size;
+            *(int *)arr = size; ((int *)arr)[1] = (int)sizeof(void *);
+            nabu_interp_tag_array(arr, desc);
             if (n > 1) {
                 void **elems = (void **)((char *)arr + 8);
                 for (int i = 0; i < size; i++) {
@@ -294,7 +332,7 @@ static void *alloc_multi(const char *desc, int *counts, int n) {
     } else {
         int esize = elem_size_for(comp[0]);
         arr = calloc(1, 8 + (size_t)size * esize);
-        if (arr != NULL) { *(int *)arr = size; ((int *)arr)[1] = esize; }   /* the element size sits next to the length */
+        if (arr != NULL) { *(int *)arr = size; ((int *)arr)[1] = esize; nabu_interp_tag_array(arr, desc); }   /* the element size sits next to the length */
     }
     return arr;
 }
@@ -744,7 +782,11 @@ static void *jit_new_array(int atype, int count) {
     int esize = 1;
     switch (atype) { case 5: case 9: esize = 2; break; case 6: case 10: esize = 4; break; case 7: case 11: case 12: esize = 8; break; default: esize = 1; break; }
     void *arr = calloc(1, 8 + (size_t)(count > 0 ? count : 0) * esize);
-    if (arr != NULL) { *(int *)arr = count; ((int *)arr)[1] = esize; }
+    if (arr != NULL) {
+        *(int *)arr = count; ((int *)arr)[1] = esize;
+        static const char *const descs[] = { "[Z", "[C", "[F", "[D", "[B", "[S", "[I", "[J" };   /* newarray types 4..11; 12 (anewarray) is untyped here */
+        if (atype >= 4 && atype <= 11) nabu_interp_tag_array(arr, descs[atype - 4]);
+    }
     return arr;
 }
 
@@ -1351,9 +1393,27 @@ static int exception_is(void *exc, const char *tname) {
 }
 
 /* instanceof for the objects of the interpreter, its closures and its Strings (a char *). */
+/* Is an array of class `from` ("[Ljava/lang/String;") an instance of the array class `to` ("[Ljava/lang/Object;")? */
+static int array_desc_assignable(const char *from, const char *to) {
+    if (strcmp(from, to) == 0) return 1;
+    if (from[0] != '[' || to[0] != '[') return 0;
+    from++; to++;
+    if (*to == '[') return *from == '[' ? array_desc_assignable(from, to) : 0;
+    if (*to != 'L' || (*from != 'L' && *from != '[')) return 0;
+    char tn[256]; snprintf(tn, sizeof tn, "%s", to + 1); char *semi = strchr(tn, ';'); if (semi) *semi = 0;
+    if (strcmp(tn, "java/lang/Object") == 0) return 1;
+    if (*from == '[') return 0;
+    char fn[256]; snprintf(fn, sizeof fn, "%s", from + 1); semi = strchr(fn, ';'); if (semi) *semi = 0;
+    return class_is_a(fn, tn, 0);
+}
+
 static int interp_instanceof(void *obj, const char *cname) {
     if (obj == NULL || cname == NULL) return 0;
     if (strcmp(cname, "java/lang/Object") == 0) return 1;
+    {   /* an array: only the array classes it fits, Cloneable and Serializable */
+        const char *ad = nabu_interp_array_desc(obj);
+        if (ad != NULL) return cname[0] == '[' ? array_desc_assignable(ad, cname) : (strcmp(cname, "java/lang/Cloneable") == 0 || strcmp(cname, "java/io/Serializable") == 0);
+    }
     if (nabu_as_closure(obj) != NULL) return 1;   /* a lambda is an instance of its functional interface */
     const char *rt = interp_type_name(obj);
     if (rt != NULL) return class_is_a(rt, cname, 0);
@@ -1362,6 +1422,34 @@ static int interp_instanceof(void *obj, const char *cname) {
         return strcmp(cname, "java/lang/String") == 0 || strcmp(cname, "java/lang/CharSequence") == 0 || strcmp(cname, "java/lang/Comparable") == 0;
     }
     return 0;
+}
+
+/* aastore into an array of a class: a value that is not an instance of the component class is an ArrayStoreException (pending after the
+ * call returns 1). Only values whose class is known are checked: a raw boxed number could be an Integer, Long, Short or Byte, and
+ * a C string is told from other pointers only by the checks of instanceof. */
+static int interp_array_store_bad(void *arr, void *val) {
+    const char *ad = nabu_interp_array_desc(arr);
+    if (ad == NULL || ad[1] != 'L') return 0;
+    char cn[256]; snprintf(cn, sizeof cn, "%s", ad + 2);
+    char *semi = strchr(cn, ';'); if (semi) *semi = 0;
+    if (strcmp(cn, "java/lang/Object") == 0) return 0;
+    const char *vt = NULL;
+    int bk = nabu_box_kind(val);
+    if (bk == 1) vt = "java/lang/Boolean";
+    else if (bk == 2) vt = "java/lang/Character";
+    else if (bk == 3 || ((uintptr_t)val < 0x100000000ull)) vt = (strncmp(cn, "java/", 5) == 0 && strcmp(cn, "java/lang/String") != 0) ? NULL : "java/lang/Integer";   /* a raw number: only a class that is no box can tell */
+    else vt = interp_type_name(val);
+    if (vt == NULL || nabu_as_closure(val) != NULL) return 0;
+    if (class_is_a(vt, cn, 0)) return 0;
+    void *exc = nabu_interp_new_object("java/lang/ArrayStoreException");
+    if (exc == NULL) return 0;
+    int fi = nabu_interp_field_index("java/lang/Throwable", "detailMessage");
+    if (fi >= 0) {
+        char *msg = strdup(vt); for (char *q = msg; *q; q++) if (*q == '/') *q = '.';
+        ((void **)((char *)exc + sizeof(nabu_object)))[fi] = msg;
+    }
+    interp_pending_exception = exc;
+    return 1;
 }
 
 /* ---- Which stack entries are long or double ----
@@ -1675,7 +1763,7 @@ static void varhandle_call(nabu_interp_frame_t *f, const char *name, int nparams
         void *arr = n > 0 ? a[0] : NULL; int idx = n > 1 ? (int)(intptr_t)a[1] : 0;
         if (arr == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); if (pushes) push(f, NULL); return; }
         if (idx < 0 || idx >= *(int *)arr) { nabu_interp_throw("java/lang/ArrayIndexOutOfBoundsException", "java/lang/RuntimeException"); if (pushes) push(f, NULL); return; }
-        esize = *(int *)((char *)arr + 4);
+        esize = *(int *)((char *)arr + 4) & 0xff;   /* the upper bits are the array class */
         elem = (char *)arr + 8 + (size_t)idx * (size_t)esize; coord = 2;
     }
     #define VH_LOAD() (elem == NULL ? *slot : esize == 4 ? (void *)(intptr_t)*(int *)elem : esize == 2 ? (void *)(intptr_t)*(short *)elem : esize == 1 ? (void *)(intptr_t)*(signed char *)elem : *(void **)elem)
@@ -2805,6 +2893,10 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 int idx = (int)(intptr_t)pop(f);
                 void *arr = pop(f);
                 INTERP_ARRAY_CHECK(arr, idx)
+                if (arr != NULL && val != NULL && interp_array_store_bad(arr, val)) {
+                    if (interp_jmp_active) longjmp(interp_jmp_buf, 1);
+                    running = 0; break;
+                }
                 if (arr != NULL) ((void **)((char *)arr + 8))[idx] = val;
                 break;
             }
@@ -3936,11 +4028,26 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 int esize = 1;
                 switch (type) { case 4: case 8: esize=1; break; case 5: case 9: esize=2; break; case 6: case 10: esize=4; break; case 7: case 11: esize=8; break; default: esize=1; break; }
                 void *arr = calloc(1, 8 + (size_t)count * esize);
-                if (arr != NULL) { *(int *)arr = count; ((int *)arr)[1] = esize; }
+                if (arr != NULL) {
+                    *(int *)arr = count; ((int *)arr)[1] = esize;
+                    static const char *const descs[] = { "[Z", "[C", "[F", "[D", "[B", "[S", "[I", "[J" };
+                    if (type >= 4 && type <= 11) nabu_interp_tag_array(arr, descs[type - 4]);
+                }
                 push(f, arr);
                 break;
             }
-            case 0xbd: { f->pc += 2; int count=(int)(intptr_t)pop(f); void *arr=calloc(1,8+(size_t)count*sizeof(void*)); if(arr!=NULL)*(int*)arr=count; push(f,arr); break; }
+            case 0xbd: {
+                int idx = (m->code[f->pc] << 8) | m->code[f->pc+1]; f->pc += 2;
+                int count = (int)(intptr_t)pop(f);
+                void *arr = calloc(1, 8 + (size_t)count * sizeof(void *));
+                if (arr != NULL) {
+                    *(int *)arr = count; ((int *)arr)[1] = (int)sizeof(void *);
+                    const char *cn = (m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) ? nabu_cp_class_name(m->const_pool, idx) : NULL;
+                    if (cn != NULL) { char d[300]; interp_ref_array_desc(cn, d, sizeof d); nabu_interp_tag_array(arr, d); }
+                }
+                push(f, arr);
+                break;
+            }
             case 0xbe: { void *arr=pop(f); int len=0; if (arr == NULL && strict_nulls(m)) { interp_array_dbg(NULL, -1, m, f->pc); interp_throw_array(1); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; } if(arr!=NULL) len=*(int*)arr; push(f,(void*)(intptr_t)len); break; }
             case 0xbf: {
                 void *exc = pop(f);

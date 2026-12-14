@@ -1500,6 +1500,7 @@ static int desc_return_void(const char *desc) {
 
 /* The effect of one instruction on the kinds of the stack (1 normal, 2 wide); returns the length of the instruction, or 0 when
  * it is not known. next[] gets the successors (up to 2 + switch targets are handled by the caller through `*jumps`). */
+#define WIDE_SUCC_DROP 0x40000000   /* a successor whose stack lacks the top entry (the code after a jsr) */
 static int wide_effect(nabu_interp_method_t *m, int pc, unsigned char *st, int *sp, int *succ, int *nsucc, unsigned char *masks) {
     const unsigned char *c = m->code;
     int op = c[pc];
@@ -1591,6 +1592,16 @@ static int wide_effect(nabu_interp_method_t *m, int pc, unsigned char *st, int *
             } else if (op == 0xa7) {
                 succ[(*nsucc)++] = pc + (int16_t)((c[pc + 1] << 8) | c[pc + 2]);
                 return 3;
+            } else if (op == 0xa8 || op == 0xc9) {   /* jsr, jsr_w: the subroutine starts with the return address on the stack; the code after the call has the stack as before it */
+                int wide_jsr = op == 0xc9;
+                int off = wide_jsr ? (int32_t)(((uint32_t)c[pc + 1] << 24) | ((uint32_t)c[pc + 2] << 16) | ((uint32_t)c[pc + 3] << 8) | c[pc + 4]) : (int16_t)((c[pc + 1] << 8) | c[pc + 2]);
+                len = wide_jsr ? 5 : 3;
+                PUSH1();
+                succ[(*nsucc)++] = pc + off;
+                succ[(*nsucc)++] = (pc + len) | WIDE_SUCC_DROP;
+                return len;
+            } else if (op == 0xa9) {   /* ret: goes where its jsr came from (explored from the jsr) */
+                return 0;
             } else if (op == 0xc8) {
                 succ[(*nsucc)++] = pc + (int32_t)(((uint32_t)c[pc + 1] << 24) | ((uint32_t)c[pc + 2] << 16) | ((uint32_t)c[pc + 3] << 8) | c[pc + 4]);
                 return 5;
@@ -1689,11 +1700,13 @@ static unsigned char *wide_masks_of(nabu_interp_method_t *m) {
         if (len == 0 || sp > 62) continue;
         for (int i = 0; i < ns; i++) {
             int t = succ[i];
+            int dsp = sp;
+            if (t & WIDE_SUCC_DROP) { t &= ~WIDE_SUCC_DROP; dsp = sp > 0 ? sp - 1 : 0; }
             if (t < 0 || t >= n) continue;
             if (!has[t]) {
                 has[t] = 1;
-                states[t].depth = (unsigned char)sp;
-                memcpy(states[t].k, cur, (size_t)sp);
+                states[t].depth = (unsigned char)dsp;
+                memcpy(states[t].k, cur, (size_t)dsp);
                 if (wn < n + 60) work[wn++] = t;
             }
         }
@@ -3159,6 +3172,9 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 break;
             }
             case 0xa7: { int16_t off=(int16_t)((m->code[f->pc]<<8)|m->code[f->pc+1]); f->pc+=2; f->pc += off-3; break; }
+            case 0xa8: { int16_t off=(int16_t)((m->code[f->pc]<<8)|m->code[f->pc+1]); f->pc+=2; push(f, (void *)(intptr_t)f->pc); f->pc += off-3; break; }   /* jsr: the return address is the pc after the instruction */
+            case 0xa9: { int ridx = m->code[f->pc]; f->pc = (int)(intptr_t)f->locals[ridx]; break; }   /* ret */
+            case 0xc9: { int32_t off = (int32_t)(((uint32_t)m->code[f->pc] << 24) | ((uint32_t)m->code[f->pc+1] << 16) | ((uint32_t)m->code[f->pc+2] << 8) | m->code[f->pc+3]); f->pc += 4; push(f, (void *)(intptr_t)f->pc); f->pc += off - 5; break; }   /* jsr_w */
             case 0xaa: { /* tableswitch */
                 int ts_base = f->pc - 1; /* address of tableswitch opcode */
                 /* padding to 4-byte boundary relative to method start */
@@ -4133,6 +4149,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 if (wop == 0x84) { int16_t inc = (int16_t)((m->code[f->pc] << 8) | m->code[f->pc+1]); f->pc += 2; f->locals[widx] = (void *)(intptr_t)((int)(intptr_t)f->locals[widx] + inc); }
                 else if (wop >= 0x15 && wop <= 0x19) push(f, f->locals[widx]);
                 else if (wop >= 0x36 && wop <= 0x3a) f->locals[widx] = pop(f);
+                else if (wop == 0xa9) f->pc = (int)(intptr_t)f->locals[widx];   /* wide ret */
                 else { fprintf(stderr, "interp: unsupported wide opcode 0x%x\n", wop); running = 0; }
                 break;
             }

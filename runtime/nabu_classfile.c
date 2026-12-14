@@ -1944,6 +1944,7 @@ static void native_string_substring(nabu_interp_frame_t *frame, void **args, int
     const char *s = (args != NULL) ? (const char *)args[0] : NULL;
     int start = (nargs > 1) ? (int)(intptr_t)args[1] : 0;
     if (!s) { frame->result = (void *)strdup(""); frame->has_result = 1; return; }
+    if (start == 0 && (nargs <= 2 || (int)(intptr_t)args[2] == (u8_ascii(s) ? (int)strlen(s) : u16_count(s)))) { frame->result = (void *)s; frame->has_result = 1; return; }   /* the whole string: this, as in Java */
     if (!u8_ascii(s)) {
         int n; uint16_t *u = u16_from(s, &n);
         int end = (nargs > 2) ? (int)(intptr_t)args[2] : n;
@@ -3623,6 +3624,7 @@ static void native_string_repeat(nabu_interp_frame_t *frame, void **args, int na
 static void native_string_substring_from(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = arg_cstr(args, 0, nargs);
     int from = nargs > 1 ? (int)(intptr_t)args[1] : 0;
+    if (from == 0 && args != NULL && args[0] != NULL) { frame->result = args[0]; frame->has_result = 1; return; }
     if (!u8_ascii(s)) { int n; uint16_t *u = u16_from(s, &n); char *r = from >= 0 && from <= n ? u8_from(u, from, n) : strdup(""); free(u); U8_RET_STR(frame, r); return; }
     int len = (int)strlen(s);
     frame->result = strdup(from >= 0 && from <= len ? s + from : "");
@@ -5299,12 +5301,7 @@ static void native_string_regionMatches(nabu_interp_frame_t *frame, void **args,
     STR_RESULT(frame, (void *)(intptr_t)ok);
 }
 static void native_string_intern(nabu_interp_frame_t *frame, void **args, int nargs) {
-    static char **table = NULL; static int count = 0, cap = 0;
-    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
-    for (int i = 0; i < count; i++) if (strcmp(table[i], s) == 0) { STR_RESULT(frame, table[i]); return; }
-    if (count >= cap) { cap = cap ? cap * 2 : 64; table = (char **)realloc(table, sizeof(char *) * (size_t)cap); }
-    table[count] = strdup(s);
-    STR_RESULT(frame, table[count++]);
+    STR_RESULT(frame, (void *)nabu_interp_intern(nargs > 0 && args[0] != NULL ? (const char *)args[0] : ""));
 }
 static void native_string_indent(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : ""; int n = nargs > 1 ? (int)(intptr_t)args[1] : 0;
@@ -6694,7 +6691,7 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
                     void *cval = NULL; int have = 1;
                     if (ce->tag == 3 || ce->tag == 4) cval = (void *)(intptr_t)ce->int_val;
                     else if (ce->tag == 5 || ce->tag == 6) cval = (void *)(intptr_t)ce->long_val;
-                    else if (ce->tag == 8) { char *sv = nabu_cp_utf8(cp, ce->str_index); cval = sv ? strdup(sv) : NULL; }
+                    else if (ce->tag == 8) { char *sv = nabu_cp_utf8(cp, ce->str_index); cval = sv ? (void *)nabu_interp_intern(sv) : NULL; }
                     else have = 0;
                     if (have) nabu_interp_set_static(this_class_name, fname, cval);
                 }

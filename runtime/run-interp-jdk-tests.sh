@@ -115,6 +115,10 @@ if [ "$java_out" == "$df_out" ]; then echo "PASS DecimalFormatTest"; else echo "
 java_out=$(cd "$O" && java -Duser.language=en -Duser.country=US -cp classes CurrencyTest 2>&1)
 cu_out=$(cd "$O" && NABU_JDK_CLINIT='java/io/:java/nio/:java/text/:java/net/:java/security/:jdk/:sun/:java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/:-java/lang/invoke/' timeout 120 ./test_run "$O/classes/CurrencyTest.class" CurrencyTest 2>&1)
 if [ "$java_out" == "$cu_out" ]; then echo "PASS CurrencyTest"; else echo "FAIL CurrencyTest"; diff <(echo "$java_out") <(echo "$cu_out"); fail=1; fi
+# the locale data of java.base (CLDR bundles): needs literals and intern() to be one object (Control.toBundleName compares with "")
+java_out=$(cd "$O" && java -Duser.language=en -Duser.country=US -cp classes LocaleDataTest 2>&1)
+ld_out=$(cd "$O" && NABU_JDK_CLINIT='java/io/:java/nio/:java/text/:java/net/:java/security/:jdk/:sun/:java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/:-java/lang/invoke/' timeout 120 ./test_run "$O/classes/LocaleDataTest.class" LocaleDataTest 2>&1)
+if [ "$java_out" == "$ld_out" ]; then echo "PASS LocaleDataTest"; else echo "FAIL LocaleDataTest"; diff <(echo "$java_out") <(echo "$ld_out"); fail=1; fi
 java_out=$(cd "$O" && java -cp classes WrappersTest 2>&1)
 wr_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/WrappersTest.class" WrappersTest 2>&1)
 if [ "$java_out" == "$wr_out" ]; then echo "PASS WrappersTest"; else echo "FAIL WrappersTest"; diff <(echo "$java_out") <(echo "$wr_out"); fail=1; fi

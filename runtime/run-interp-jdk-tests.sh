@@ -143,6 +143,10 @@ if [ "$java_out" == "$nio_out" ]; then echo "PASS NioFilesTest"; else echo "FAIL
 java_out=$(cd "$O" && java -cp classes PreemptTest 2>&1 | grep -v warning)
 pre_out=$(cd "$O" && NABU_JDK_CLINIT='java/io/:java/nio/:java/text/:java/net/:java/security/:jdk/:sun/:java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/:-java/lang/invoke/' timeout 120 ./test_run "$O/classes/PreemptTest.class" PreemptTest 2>&1)
 if [ "$java_out" == "$pre_out" ]; then echo "PASS PreemptTest"; else echo "FAIL PreemptTest"; diff <(echo "$java_out") <(echo "$pre_out"); fail=1; fi
+# System.exit: output, shutdown hook and exit code
+java_out=$(cd "$O" && java -cp classes ExitTest 2>&1; echo "rc=$?")
+ex_out=$(cd "$O" && NABU_JDK_CLINIT='java/io/:java/nio/:java/text/:java/net/:java/security/:jdk/:sun/:java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/:-java/lang/invoke/' timeout 120 ./test_run "$O/classes/ExitTest.class" ExitTest 2>&1; echo "rc=$?")
+if [ "$java_out" == "$ex_out" ]; then echo "PASS ExitTest"; else echo "FAIL ExitTest"; diff <(echo "$java_out") <(echo "$ex_out"); fail=1; fi
 java_out=$(cd "$O" && java -cp classes WrappersTest 2>&1)
 wr_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/WrappersTest.class" WrappersTest 2>&1)
 if [ "$java_out" == "$wr_out" ]; then echo "PASS WrappersTest"; else echo "FAIL WrappersTest"; diff <(echo "$java_out") <(echo "$wr_out"); fail=1; fi

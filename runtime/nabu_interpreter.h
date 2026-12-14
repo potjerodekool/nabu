@@ -236,6 +236,8 @@ void *nabu_class_object_for_name(const char *name);
 /* Throw an exception of the given class (and its superclass) when the current native returns. */
 void nabu_interp_throw(const char *class_name, const char *super_class_name);
 /* The same with a message (the Throwable field detailMessage). */
+/* The one String of this content (a literal, String.intern): == works on literals like in Java. Never freed. */
+const char *nabu_interp_intern(const char *s);
 void nabu_interp_throw_msg(const char *class_name, const char *super_class_name, const char *message);
 void nabu_interp_register_field_ex(const char *class_name, const char *field_name, int index, const char *desc, int access);
 

@@ -26,7 +26,7 @@ typedef struct {
     int nat_name, nat_desc;
     int ref_class, ref_nat;
     int int_val;
-    long long_val;   /* for CP long (tag 5) and double bits (tag 6) */
+    int64_t long_val;   /* for CP long (tag 5) and double bits (tag 6) */
     int str_index;
 } nabu_cp_entry;
 

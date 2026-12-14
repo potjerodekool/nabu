@@ -317,14 +317,16 @@ static void nio_Files_copy(nabu_interp_frame_t *frame, void **args, int nargs) {
     if (nio_copy_file((const char *)args[0], (const char *)args[1], nio_has_option(nargs > 2 ? args[2] : NULL, "REPLACE_EXISTING"))) nio_ret(frame, args[1]); else nio_void(frame);
 }
 static void nio_Files_move(nabu_interp_frame_t *frame, void **args, int nargs) {
-    const char *a = (const char *)args[0], *b = (const char *)args[1]; struct stat st;
-    if (stat(a, &st) != 0) { nio_throw_errno(a, errno); nio_void(frame); return; }
-    if (stat(b, &st) == 0) { if (!nio_has_option(nargs > 2 ? args[2] : NULL, "REPLACE_EXISTING")) { nio_throw_errno(b, EEXIST); nio_void(frame); return; }
+    const char *a = (const char *)args[0], *b = (const char *)args[1]; int replace = nio_has_option(nargs > 2 ? args[2] : NULL, "REPLACE_EXISTING"); int ok;
 #ifdef _WIN32
-        remove(b);
+    ok = MoveFileExA(a, b, replace ? MOVEFILE_REPLACE_EXISTING : 0) != 0; if (!ok) errno = GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND ? ENOENT : GetLastError() == ERROR_ALREADY_EXISTS || GetLastError() == ERROR_FILE_EXISTS ? EEXIST : EACCES;
+#else
+    if (replace) ok = rename(a, b) == 0;
+    else if (link(a, b) == 0) ok = unlink(a) == 0;   /* fails when b exists: no gap between looking and moving */
+    else if (errno == EPERM || errno == EXDEV) ok = rename(a, b) == 0;   /* a directory, or another file system */
+    else ok = 0;
 #endif
-    }
-    if (rename(a, b) != 0) { nio_throw_errno(a, errno); nio_void(frame); return; }
+    if (!ok) { int e = errno; nio_throw_errno(e == EEXIST ? b : a, e); nio_void(frame); return; }
     nio_ret(frame, args[1]);
 }
 static char *nio_temp_name(const char *dir, const char *prefix, const char *suffix) {

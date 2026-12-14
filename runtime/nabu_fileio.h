@@ -80,15 +80,25 @@ static void fio_getLength0(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *p = nargs > 1 ? fio_path_of(args[1]) : NULL; struct stat st;
     FIO_RET_LONG(frame, p != NULL && stat(p, &st) == 0 ? (int64_t)st.st_size : 0);
 }
+/* changes permission bits through an open descriptor: no gap between looking at the file and changing it */
+static int fio_chmod_bits(const char *p, int set_bits, int clear_bits) {
+#ifdef _WIN32
+    (void)set_bits; if (clear_bits & S_IWUSR) return chmod(p, S_IREAD) == 0; return 1;
+#else
+    int fd = open(p, O_RDONLY); struct stat st; int ok = 0;
+    if (fd < 0) return 0;
+    if (fstat(fd, &st) == 0) ok = fchmod(fd, ((st.st_mode | (mode_t)set_bits) & ~(mode_t)clear_bits) & 07777) == 0;
+    close(fd); return ok;
+#endif
+}
 static void fio_setPermission0(nabu_interp_frame_t *frame, void **args, int nargs) {
 #ifdef _WIN32
     (void)args; (void)nargs; FIO_RET_INT(frame, 1);
 #else
     const char *p = nargs > 1 ? fio_path_of(args[1]) : NULL; int access_bits = nargs > 2 ? (int)(intptr_t)args[2] : 0, enable = nargs > 3 ? (int)(intptr_t)args[3] != 0 : 1, owner = nargs > 4 ? (int)(intptr_t)args[4] != 0 : 1;
-    struct stat st; if (p == NULL || stat(p, &st) != 0) { FIO_RET_INT(frame, 0); return; }
+    if (p == NULL) { FIO_RET_INT(frame, 0); return; }
     mode_t m = 0; if (access_bits & 4) m |= owner ? S_IRUSR : (S_IRUSR | S_IRGRP | S_IROTH); if (access_bits & 2) m |= owner ? S_IWUSR : (S_IWUSR | S_IWGRP | S_IWOTH); if (access_bits & 1) m |= owner ? S_IXUSR : (S_IXUSR | S_IXGRP | S_IXOTH);
-    mode_t nm = enable ? (st.st_mode | m) : (st.st_mode & ~m);
-    FIO_RET_INT(frame, chmod(p, nm & 07777) == 0);
+    FIO_RET_INT(frame, enable ? fio_chmod_bits(p, (int)m, 0) : fio_chmod_bits(p, 0, (int)m));
 #endif
 }
 static void fio_createFileExclusively0(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -139,12 +149,12 @@ static void fio_setLastModifiedTime0(nabu_interp_frame_t *frame, void **args, in
 #endif
 }
 static void fio_setReadOnly0(nabu_interp_frame_t *frame, void **args, int nargs) {
-    const char *p = nargs > 1 ? fio_path_of(args[1]) : NULL; struct stat st;
-    FIO_RET_INT(frame, p != NULL && stat(p, &st) == 0 && chmod(p, st.st_mode & ~(S_IWUSR
+    const char *p = nargs > 1 ? fio_path_of(args[1]) : NULL;
+    FIO_RET_INT(frame, p != NULL && fio_chmod_bits(p, 0, S_IWUSR
 #ifndef _WIN32
         | S_IWGRP | S_IWOTH
 #endif
-        ) & 07777) == 0);
+        ));
 }
 static void fio_getSpace0(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; FIO_RET_LONG(frame, 0); }
 static void fio_getNameMax0(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; FIO_RET_LONG(frame, 255); }
@@ -193,10 +203,10 @@ static void fio_cleanupClose0(nabu_interp_frame_t *frame, void **args, int nargs
 
 static int fio_open_checked(void *self, const char *cls, const char *path, int flags, int mode_bits) {
     if (path == NULL) { nabu_interp_throw_msg("java/lang/NullPointerException", "java/lang/RuntimeException", NULL); return -1; }
-    struct stat st;
-    if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) { char msg[1200]; snprintf(msg, sizeof msg, "%s (Is a directory)", path); nabu_interp_throw_msg("java/io/FileNotFoundException", "java/io/IOException", msg); return -1; }
     int fd = open(path, flags | FIO_BINARY, mode_bits);
     if (fd < 0) { fio_throw_errno("java/io/FileNotFoundException", path, errno); return -1; }
+    struct stat st;
+    if (fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) { char msg[1200]; close(fd); snprintf(msg, sizeof msg, "%s (Is a directory)", path); nabu_interp_throw_msg("java/io/FileNotFoundException", "java/io/IOException", msg); return -1; }
     fio_set_fd(self, cls, fd);
     return fd;
 }

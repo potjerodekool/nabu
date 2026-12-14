@@ -202,6 +202,24 @@ static void native_print_int(nabu_interp_frame_t *frame, void **args, int nargs)
     frame->has_result = 0;
 }
 
+/* System.out as an OutputStream (new PrintWriter(System.out), a StreamEncoder writing to it): write(byte[],int,int), write(int), flush(). */
+static void native_stdout_write_bytes(nabu_interp_frame_t *frame, void **args, int nargs) {
+    void *arr = nargs > 1 ? args[1] : NULL; int off = nargs > 2 ? (int)(intptr_t)args[2] : 0, n = nargs > 3 ? (int)(intptr_t)args[3] : 0;
+    if (arr != NULL && off >= 0 && n >= 0 && off + n <= *(int *)arr) fwrite((char *)arr + 8 + off, 1, (size_t)n, stdout);
+    frame->has_result = 0;
+}
+static void native_stdout_write_byte(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs > 1) fputc((int)(intptr_t)args[1] & 0xff, stdout);
+    frame->has_result = 0;
+}
+static void native_stdout_charset(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+    nabu_classfile_load_class("java/nio/charset/Charset");
+    frame->result = nabu_interp_invoke_by_name("java/nio/charset/Charset", "defaultCharset", "()Ljava/nio/charset/Charset;", NULL, 0);
+    frame->has_result = 1;
+}
+static void native_stdout_flush(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; fflush(stdout); frame->has_result = 0; }
+
 static void native_print_str(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)frame;
     int idx = (nargs > 1) ? 1 : 0;
@@ -4204,6 +4222,40 @@ static void register_sb_natives(const char *cls) {
 #undef SBREG
 }
 
+/* Formatter.format, PrintWriter.printf/format, PrintStream.printf/format and String.formatted: the text of String.format, given to the sink.
+ * (The JDK's Formatter parses with regular expression machinery that does not run here.) */
+static void *format_text(void *fmt, void *arr) {
+    nabu_interp_frame_t tmp; memset(&tmp, 0, sizeof tmp);
+    void *a[2] = { fmt, arr };
+    native_string_format(&tmp, a, 2);
+    return tmp.result;
+}
+static void format_into(nabu_interp_frame_t *frame, void **args, int nargs, int locale, int kind) {   /* kind 0: Formatter, 1: a Writer/PrintStream */
+    void *self = args[0];
+    void *fmt = nargs > 1 + locale ? args[1 + locale] : NULL, *arr = nargs > 2 + locale ? args[2 + locale] : NULL;
+    void *text = format_text(fmt, arr);
+    const char *tn = nabu_compiled_type_name(self);
+    if (kind == 0) {
+        int fi = nabu_interp_field_index("java/util/Formatter", "a");
+        void *sink = (fi >= 0 && self != NULL) ? ((void **)((char *)self + sizeof(nabu_object)))[fi] : NULL;
+        const char *sn = sink != NULL ? nabu_compiled_type_name(sink) : NULL;
+        nabu_interp_method_t *m = sn != NULL ? nabu_interp_resolve_in_hierarchy(sn, "append", "(Ljava/lang/CharSequence;)Ljava/lang/Appendable;", 0) : NULL;
+        if (m == NULL && sn != NULL) m = nabu_interp_resolve_in_hierarchy(sn, "append", "(Ljava/lang/CharSequence;)Ljava/lang/StringBuilder;", 0);
+        if (m != NULL) { void *ca[2] = { sink, text }; nabu_interp_invoke(m, ca, 2); }
+    } else if (tn != NULL) {
+        nabu_interp_method_t *m = nabu_interp_resolve_in_hierarchy(tn, "print", "(Ljava/lang/String;)V", 0);
+        if (m != NULL) { void *ca[2] = { self, text }; nabu_interp_invoke(m, ca, 2); }
+    }
+    frame->result = self; frame->has_result = 1;
+}
+static void native_formatter_format(nabu_interp_frame_t *f, void **a, int n) { format_into(f, a, n, 0, 0); }
+static void native_formatter_format_l(nabu_interp_frame_t *f, void **a, int n) { format_into(f, a, n, 1, 0); }
+static void native_writer_printf(nabu_interp_frame_t *f, void **a, int n) { format_into(f, a, n, 0, 1); }
+static void native_writer_printf_l(nabu_interp_frame_t *f, void **a, int n) { format_into(f, a, n, 1, 1); }
+static void native_string_formatted(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->result = format_text(args[0], nargs > 1 ? args[1] : NULL); frame->has_result = 1;
+}
+
 static void native_box_int(nabu_interp_frame_t *frame, void **args, int nargs) {
     void *v = (nargs > 0) ? args[0] : NULL;
     frame->result = v == NULL ? nabu_box_zero(0) : v; frame->has_result = 1;
@@ -4355,6 +4407,15 @@ static void native_string_toCharArray(nabu_interp_frame_t *frame, void **args, i
     void *arr = str_new_array(n, 2);
     for (int i = 0; i < n; i++) ((unsigned short *)((char *)arr + 8))[i] = (unsigned char)s[i];
     STR_RESULT(frame, arr);
+}
+static void native_string_getChars(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (srcBegin, srcEnd, char[] dst, dstBegin) */
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    int n = (int)strlen(s), sb = (int)(intptr_t)args[1], se = (int)(intptr_t)args[2], db = (int)(intptr_t)args[4];
+    void *dst = args[3];
+    if (sb < 0 || sb > se || se > n) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    if (dst == NULL || db < 0 || db + (se - sb) > *(int *)dst) { nabu_interp_throw("java/lang/ArrayIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    for (int i = sb; i < se; i++) ((unsigned short *)((char *)dst + 8))[db + i - sb] = (unsigned char)s[i];
+    frame->has_result = 0;
 }
 static void native_string_getBytes(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
@@ -4848,12 +4909,21 @@ static void register_builtins(void) {
     register_native("java/lang/String", "valueOf", "([C)Ljava/lang/String;", native_string_valueOf_chars);
     register_native("java/lang/String", "copyValueOf", "([C)Ljava/lang/String;", native_string_valueOf_chars);
     register_native("java/lang/String", "toCharArray", "()[C", native_string_toCharArray);
+    register_native("java/lang/String", "getChars", "(II[CI)V", native_string_getChars);
     register_native("java/lang/String", "getBytes", "()[B", native_string_getBytes);
     register_native("java/lang/String", "getBytes", "(Ljava/nio/charset/Charset;)[B", native_string_getBytes);
     register_native("java/lang/String", "strip", "()Ljava/lang/String;", native_string_strip);
     register_native("java/lang/String", "chars", "()Ljava/util/stream/IntStream;", native_string_chars);
     register_native("java/lang/String", "lines", "()Ljava/util/stream/Stream;", native_string_lines);
     register_native("java/lang/StringBuilder", "indexOf", "(Ljava/lang/String;)I", native_sb_indexOf);
+    register_native("java/lang/ClassLoader", "registerAsParallelCapable", "()Z", native_true);
+    register_native("java/lang/String", "formatted", "([Ljava/lang/Object;)Ljava/lang/String;", native_string_formatted);
+    register_native("java/util/Formatter", "format", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/util/Formatter;", native_formatter_format);
+    register_native("java/util/Formatter", "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/util/Formatter;", native_formatter_format_l);
+    register_native("java/io/PrintWriter", "printf", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;", native_writer_printf);
+    register_native("java/io/PrintWriter", "format", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;", native_writer_printf);
+    register_native("java/io/PrintWriter", "printf", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;", native_writer_printf_l);
+    register_native("java/io/PrintWriter", "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;", native_writer_printf_l);
     register_sb_natives("java/lang/StringBuilder");
     register_sb_natives("java/lang/StringBuffer");
     {   /* StringBuffer: the same natives as StringBuilder (no locking needed under the GIL) */
@@ -5056,6 +5126,10 @@ static void register_builtins(void) {
     register_native("java/lang/reflect/Proxy", "isProxyClass", "(Ljava/lang/Class;)Z", native_reflect_isProxyClass);
     register_native("java/lang/reflect/Proxy", "getInvocationHandler", "(Ljava/lang/Object;)Ljava/lang/Object;", native_reflect_getInvocationHandler);
     register_native("java/lang/reflect/Proxy", "newProxyInstance", "(Ljava/lang/ClassLoader;[Ljava/lang/Class;Ljava/lang/reflect/InvocationHandler;)Ljava/lang/Object;", native_proxy_newProxyInstance);
+    register_native("java/io/PrintStream", "write", "([BII)V", native_stdout_write_bytes);
+    register_native("java/io/PrintStream", "write", "(I)V", native_stdout_write_byte);
+    register_native("java/io/PrintStream", "flush", "()V", native_stdout_flush);
+    register_native("java/io/PrintStream", "charset", "()Ljava/nio/charset/Charset;", native_stdout_charset);
     register_native("java/io/PrintStream", "println", "(I)V", native_println_int);
     register_native("java/io/PrintStream", "println", "(Ljava/lang/String;)V", native_println_str);
     register_native("java/io/PrintStream", "println", "(Ljava/lang/Object;)V", native_println_obj);

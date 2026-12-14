@@ -1644,9 +1644,10 @@ static void varhandle_call(nabu_interp_frame_t *f, const char *name, int nparams
  * are done at the invokevirtual, on the stack, like the VarHandle methods. Arguments are passed as they are (no boxing or
  * widening between the call site and the target: an int is an Integer here, and asType only changes the type). */
 enum { MH_STATIC = 0, MH_VIRTUAL, MH_CONSTRUCTOR, MH_GETTER, MH_SETTER, MH_STATIC_GETTER, MH_STATIC_SETTER, MH_BOUND, MH_INSERT, MH_DROP,
-       MH_FILTER_RETURN, MH_FILTER_ARGS, MH_CONSTANT, MH_IDENTITY, MH_GUARD, MH_SAME };
+       MH_FILTER_RETURN, MH_FILTER_ARGS, MH_CONSTANT, MH_IDENTITY, MH_GUARD, MH_SAME,
+       MH_PERMUTE, MH_FOLD, MH_COLLECT_ARGS, MH_CATCH, MH_SPREAD, MH_COLLECT_ARRAY, MH_AS_TYPE, MH_ARRAY_GET, MH_ARRAY_SET, MH_ARRAY_LEN, MH_THROW };
 typedef struct mh_s { void *obj; int kind; char *cls; char *name; char *desc; int fi; nabu_static_t *slot;
-                      void *inner; void *inner2; void *inner3; int pos; void **vals; int nvals; } mh_t;
+                      void *inner; void *inner2; void *inner3; int pos; void **vals; int nvals; int aux; char *sdesc; char *tdesc; } mh_t;
 static mh_t **mhandles = NULL; static int mh_count = 0, mh_cap = 0;
 
 static mh_t *mh_find(void *obj) {
@@ -1702,11 +1703,119 @@ void *nabu_interp_mh_derive(int kind, void *inner, void *inner2, int pos, void *
     if (nvals > 0 && vals != NULL) { e->vals = (void **)malloc(sizeof(void *) * (size_t)nvals); memcpy(e->vals, vals, sizeof(void *) * (size_t)nvals); }
     return h;
 }
+/* A handle of the combinators that need more than derive gives: the exception class (cls), a count or element kind (aux), and the
+ * descriptors of the two types an asType converts between. */
+void *nabu_interp_mh_make(int kind, const char *cls, void *inner, void *inner2, int pos, int aux, int flag, void **vals, int nvals, void *mtype,
+                          const char *sdesc, const char *tdesc) {
+    void *h = nabu_interp_mh_new(kind, cls, NULL, NULL, mtype);
+    mh_t *e = mh_find(h);
+    if (e == NULL) return NULL;
+    e->inner = inner; e->inner2 = inner2; e->pos = pos; e->aux = aux; e->nvals = nvals; e->fi = flag;
+    if (nvals > 0 && vals != NULL) { e->vals = (void **)malloc(sizeof(void *) * (size_t)nvals); memcpy(e->vals, vals, sizeof(void *) * (size_t)nvals); }
+    if (sdesc != NULL) e->sdesc = strdup(sdesc);
+    if (tdesc != NULL) e->tdesc = strdup(tdesc);
+    return h;
+}
 void nabu_interp_mh_set_third(void *h, void *third) { mh_t *e = mh_find(h); if (e != NULL) e->inner3 = third; }
 void *nabu_interp_mh_type(void *h) { return mh_type_of(h); }
 void *nabu_interp_mt_derive(void *mt, const char *name, const char *desc, void **extra, int nextra) { return mt_derive(mt, name, desc, extra, nextra); }
 
 static void *call_functional(void *obj, const char *name, const char *desc, void **args, int n);
+
+/* The kind of a value in a descriptor: 'L' for a reference ('[' too), else the letter of the primitive. */
+static char mh_kind(char c) { return c == '[' ? 'L' : c; }
+/* A value of the primitive `from` as the primitive or reference `to` (boxing, unboxing and widening of asType and invoke). */
+static void *mh_convert(void *v, char from, char to) {
+    from = mh_kind(from); to = mh_kind(to);
+    if (to == 'V') return NULL;
+    if (from == to) return v;
+    if (from == 'L' && to == 'L') return v;
+    if (to == 'L') {   /* boxing */
+        switch (from) {
+        case 'Z': return nabu_box_bool(v != NULL);
+        case 'C': return nabu_box_char((int)(intptr_t)v);
+        case 'F': { int b = (int)(intptr_t)v; float fv; memcpy(&fv, &b, sizeof fv); return nabu_interp_box_float(fv); }
+        case 'D': { int64_t b = (int64_t)(intptr_t)v; double dv; memcpy(&dv, &b, sizeof dv); return nabu_interp_box_double(dv); }
+        case 'J': return nabu_interp_box_long((int64_t)(intptr_t)v);
+        default: return v == NULL ? nabu_box_zero(0) : v;
+        }
+    }
+    /* the value as an integer, a float or a double, whatever it is now */
+    int64_t iv = 0; double dv = 0; int is_f = 0;
+    if (from == 'L') {
+        char k; int64_t bits;
+        if (nabu_interp_heap_box(v, &k, &bits)) {
+            if (k == 'D') { memcpy(&dv, &bits, sizeof dv); is_f = 1; }
+            else if (k == 'F') { int b = (int)bits; float fv; memcpy(&fv, &b, sizeof fv); dv = fv; is_f = 1; }
+            else iv = bits;
+        } else iv = (int64_t)(intptr_t)nabu_unbox(v);
+    } else if (from == 'F') { int b = (int)(intptr_t)v; float fv; memcpy(&fv, &b, sizeof fv); dv = fv; is_f = 1; }
+    else if (from == 'D') { int64_t b = (int64_t)(intptr_t)v; memcpy(&dv, &b, sizeof dv); is_f = 1; }
+    else iv = (int64_t)(intptr_t)v;
+    if (is_f) iv = (int64_t)dv; else dv = (double)iv;
+    switch (to) {
+    case 'F': { float fv = (float)dv; int b; memcpy(&b, &fv, sizeof b); return (void *)(intptr_t)b; }
+    case 'D': { int64_t b; memcpy(&b, &dv, sizeof b); return (void *)(intptr_t)b; }
+    case 'Z': return (void *)(intptr_t)(iv != 0);
+    case 'B': return (void *)(intptr_t)(int8_t)iv;
+    case 'S': return (void *)(intptr_t)(int16_t)iv;
+    case 'C': return (void *)(intptr_t)(uint16_t)iv;
+    case 'J': return (void *)(intptr_t)iv;
+    default: return (void *)(intptr_t)(int32_t)iv;
+    }
+}
+/* The next parameter of a descriptor, as its kind; advances p. */
+static char mh_next_param(const char **p) {
+    char c = **p;
+    if (c == '[') { while (**p == '[') (*p)++; if (**p == 'L') { while (**p && **p != ';') (*p)++; } if (**p) (*p)++; return 'L'; }
+    if (c == 'L') { while (**p && **p != ';') (*p)++; if (**p) (*p)++; return 'L'; }
+    (*p)++; return c;
+}
+
+static void *mh_run(void *h, void **args, int n);
+/* Runs `inner` (a handle of type `tdesc`) as if it had type `sdesc`: every argument and the result are converted. */
+static void *mh_run_converted(void *inner, const char *sdesc, const char *tdesc, void **args, int n) {
+    const char *sp = strchr(sdesc, '('), *tp = strchr(tdesc, '(');
+    if (sp == NULL || tp == NULL) return mh_run(inner, args, n);
+    sp++; tp++;
+    { const char *a = sp, *b = tp; int ca = 0, cb = 0;   /* a handle whose type has another number of parameters is run as it is */
+      while (*a && *a != ')') { mh_next_param(&a); ca++; }
+      while (*b && *b != ')') { mh_next_param(&b); cb++; }
+      if (ca != cb || ca != n) return mh_run(inner, args, n); }
+    void **all = (void **)malloc(sizeof(void *) * (size_t)(n > 0 ? n : 1));
+    for (int i = 0; i < n; i++) {
+        char sc = *sp != ')' ? mh_next_param(&sp) : 'L', tc = *tp != ')' ? mh_next_param(&tp) : 'L';
+        all[i] = mh_convert(args[i], sc, tc);
+    }
+    void *r = mh_run(inner, all, n);
+    free(all);
+    const char *sr = strchr(sdesc, ')'), *tr = strchr(tdesc, ')');
+    if (interp_pending_exception != NULL || sr == NULL || tr == NULL) return r;
+    return mh_convert(r, tr[1], sr[1]);
+}
+
+/* The elements of an array of the interpreter: the count and the n-th, as a value of the kind of the array (comp: its component letter). */
+static void *mh_array_get(void *arr, int i, char comp) {
+    char *b = (char *)arr + 8;
+    switch (comp) {
+    case 'B': return (void *)(intptr_t)((int8_t *)b)[i];
+    case 'Z': return (void *)(intptr_t)((uint8_t *)b)[i];
+    case 'S': return (void *)(intptr_t)((int16_t *)b)[i];
+    case 'C': return (void *)(intptr_t)((uint16_t *)b)[i];
+    case 'I': case 'F': return (void *)(intptr_t)((int32_t *)b)[i];
+    default: return ((void **)b)[i];
+    }
+}
+static void mh_array_set(void *arr, int i, char comp, void *v) {
+    char *b = (char *)arr + 8;
+    switch (comp) {
+    case 'B': case 'Z': ((int8_t *)b)[i] = (int8_t)(intptr_t)v; break;
+    case 'S': case 'C': ((int16_t *)b)[i] = (int16_t)(intptr_t)v; break;
+    case 'I': case 'F': ((int32_t *)b)[i] = (int32_t)(intptr_t)v; break;
+    default: ((void **)b)[i] = v;
+    }
+}
+static int mh_comp_size(char comp) { return (comp == 'B' || comp == 'Z') ? 1 : (comp == 'S' || comp == 'C') ? 2 : (comp == 'I' || comp == 'F') ? 4 : 8; }
 
 /* Runs a handle on `n` arguments; the result of the target (NULL for void). */
 static void *mh_run(void *h, void **args, int n) {
@@ -1795,18 +1904,79 @@ static void *mh_run(void *h, void **args, int n) {
         return (((intptr_t)t & 0xffffffff) != 0 && t != nabu_box_bool(0)) ? mh_run(e->inner2, args, n) : mh_run(e->inner3, args, n);
     }
     case MH_SAME: return mh_run(e->inner, args, n);
+    case MH_AS_TYPE: return e->sdesc != NULL && e->tdesc != NULL ? mh_run_converted(e->inner, e->sdesc, e->tdesc, args, n) : mh_run(e->inner, args, n);
+    case MH_PERMUTE: {   /* permuteArguments: argument i of the target is argument vals[i] of this handle */
+        void **all = (void **)malloc(sizeof(void *) * (size_t)(e->nvals > 0 ? e->nvals : 1));
+        for (int i = 0; i < e->nvals; i++) { int k = (int)(intptr_t)e->vals[i]; all[i] = (k >= 0 && k < n) ? args[k] : NULL; }
+        void *r = mh_run(e->inner, all, e->nvals);
+        free(all); return r;
+    }
+    case MH_FOLD: case MH_COLLECT_ARGS: {   /* the combiner (inner2) takes aux arguments from pos; its result, unless void (fi = 1), goes to the target at pos */
+        void *r = mh_run(e->inner2, args + e->pos, e->aux);
+        if (interp_pending_exception != NULL) return NULL;
+        int drop = e->kind == MH_COLLECT_ARGS ? e->aux : 0;   /* collectArguments replaces its arguments, foldArguments keeps them */
+        void **all = (void **)malloc(sizeof(void *) * (size_t)(n + 2));
+        int w = 0;
+        for (int i = 0; i < e->pos && i < n; i++) all[w++] = args[i];
+        if (!e->fi) all[w++] = r;
+        for (int i = e->pos + drop; i < n; i++) all[w++] = args[i];
+        void *res = mh_run(e->inner, all, w);
+        free(all); return res;
+    }
+    case MH_CATCH: {   /* catchException(target, exceptionType (cls), handler): the handler takes the exception and (aux - 1) arguments */
+        void *r = mh_run(e->inner, args, n);
+        if (interp_pending_exception == NULL || !exception_is(interp_pending_exception, e->cls)) return r;
+        void *exc = interp_pending_exception; interp_pending_exception = NULL;
+        void **all = (void **)malloc(sizeof(void *) * (size_t)(n + 1));
+        all[0] = exc; for (int i = 0; i < n; i++) all[i + 1] = args[i];
+        void *res = mh_run(e->inner2, all, e->aux < n + 1 ? e->aux : n + 1);
+        free(all); return res;
+    }
+    case MH_SPREAD: {   /* asSpreader(pos, arrayType, count): the array at pos holds `aux` arguments */
+        void *arr = e->pos < n ? args[e->pos] : NULL;
+        char comp = (char)e->nvals;
+        void **all = (void **)malloc(sizeof(void *) * (size_t)(n + e->aux + 1));
+        int w = 0;
+        for (int i = 0; i < e->pos && i < n; i++) all[w++] = args[i];
+        for (int i = 0; i < e->aux; i++) all[w++] = arr != NULL ? mh_array_get(arr, i, comp) : NULL;
+        for (int i = e->pos + 1; i < n; i++) all[w++] = args[i];
+        void *res = mh_run(e->inner, all, w);
+        free(all); return res;
+    }
+    case MH_COLLECT_ARRAY: {   /* asCollector(pos, arrayType, count): `aux` arguments from pos go into an array */
+        char comp = (char)e->nvals;
+        int esz = mh_comp_size(comp);
+        void *arr = calloc(1, 8 + (size_t)e->aux * (size_t)esz);
+        ((int *)arr)[0] = e->aux; ((int *)arr)[1] = esz;
+        for (int i = 0; i < e->aux; i++) mh_array_set(arr, i, comp, e->pos + i < n ? args[e->pos + i] : NULL);
+        void **all = (void **)malloc(sizeof(void *) * (size_t)(n + 1));
+        int w = 0;
+        for (int i = 0; i < e->pos && i < n; i++) all[w++] = args[i];
+        all[w++] = arr;
+        for (int i = e->pos + e->aux; i < n; i++) all[w++] = args[i];
+        void *res = mh_run(e->inner, all, w);
+        free(all); return res;
+    }
+    case MH_ARRAY_GET: return (n > 1 && args[0] != NULL) ? mh_array_get(args[0], (int)(intptr_t)args[1], (char)e->aux) : NULL;
+    case MH_ARRAY_SET: if (n > 2 && args[0] != NULL) mh_array_set(args[0], (int)(intptr_t)args[1], (char)e->aux, args[2]); return NULL;
+    case MH_ARRAY_LEN: return (n > 0 && args[0] != NULL) ? (void *)(intptr_t)*(int *)args[0] : NULL;
+    case MH_THROW: if (n > 0) { interp_pending_exception = args[0]; } return NULL;
     }
     return NULL;
 }
 
 /* A call of invoke / invokeExact: the arguments are on the stack of `f`. */
-static void methodhandle_call(nabu_interp_frame_t *f, int nparams, int returns_void, int returns_bool_object) {
+static void methodhandle_call(nabu_interp_frame_t *f, int nparams, int returns_void, const char *site_desc) {
     void *a[16]; int n = nparams < 16 ? nparams : 16;
     for (int i = nparams - 1; i >= 0; i--) { void *v = pop(f); if (i < 16) a[i] = v; }
     void *self = pop(f);
-    void *r = mh_run(self, a, n);
+    void *r;
+    char hd[512]; hd[0] = 0;
+    if (site_desc != NULL && mh_find(self) != NULL && mh_type_of(self) != NULL) nabu_mt_descriptor(mh_type_of(self), hd, sizeof hd);
+    /* invoke (not invokeExact) adapts the arguments to the type of the handle: boxing, unboxing and widening */
+    if (hd[0] != 0 && strcmp(hd, site_desc) != 0) r = mh_run_converted(self, site_desc, hd, a, n);
+    else r = mh_run(self, a, n);
     if (!returns_void) push(f, r);
-    (void)returns_bool_object;
 }
 
 /* MethodHandle.invokeWithArguments(Object...) / (List) */
@@ -2811,7 +2981,8 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                     char *vcls = ve->tag != 0 ? nabu_cp_class_name(m->const_pool, ve->ref_class) : NULL;
                     if (vcls != NULL && strcmp(vcls, "java/lang/invoke/MethodHandle") == 0 && (strcmp(proxy_method_name, "invoke") == 0 || strcmp(proxy_method_name, "invokeExact") == 0)) {
                         int np = invoke_param_count(m, idx);
-                        methodhandle_call(f, np < 0 ? 0 : np, invoke_returns_void(m, idx), 0);
+                        const char *site = strcmp(proxy_method_name, "invoke") == 0 ? nabu_cp_utf8(m->const_pool, m->const_pool->entries[ve->ref_nat].nat_desc) : NULL;
+                        methodhandle_call(f, np < 0 ? 0 : np, invoke_returns_void(m, idx), site);
                         if (interp_pending_exception != NULL) { if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; }
                         break;
                     }

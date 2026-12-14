@@ -345,7 +345,26 @@ static void native_class_toString(nabu_interp_frame_t *frame, void **args, int n
 static void native_class_getSimpleName(nabu_interp_frame_t *frame, void **args, int nargs) {
     native_class_getName(frame, args, nargs);
     /* strip package */
-    if (frame->result != NULL) {
+    if (frame->result != NULL && ((char *)frame->result)[0] == '[') {   /* an array: "[I" is int[], "[[Ljava.lang.String;" String[][] */
+        char *s = (char *)frame->result;
+        int dims = 0; while (s[dims] == '[') dims++;
+        const char *e = s + dims;
+        char el[256];
+        const char *prim = *e == 'I' ? "int" : *e == 'J' ? "long" : *e == 'Z' ? "boolean" : *e == 'B' ? "byte" : *e == 'S' ? "short"
+                         : *e == 'C' ? "char" : *e == 'F' ? "float" : *e == 'D' ? "double" : NULL;
+        if (prim != NULL) snprintf(el, sizeof el, "%s", prim);
+        else {
+            snprintf(el, sizeof el, "%s", *e == 'L' ? e + 1 : e);
+            char *semi = strchr(el, ';'); if (semi) *semi = 0;
+            char *dot = strrchr(el, '.'); if (dot) memmove(el, dot + 1, strlen(dot + 1) + 1);
+            char *dollar = strrchr(el, '$'); if (dollar) memmove(el, dollar + 1, strlen(dollar + 1) + 1);
+        }
+        char *out = (char *)malloc(strlen(el) + (size_t)dims * 2 + 1);
+        strcpy(out, el);
+        for (int i = 0; i < dims; i++) strcat(out, "[]");
+        free(s);
+        frame->result = out;
+    } else if (frame->result != NULL) {
         char *s = (char *)frame->result;
         char *dot = strrchr(s, '.');
         char *base = strdup(dot ? dot + 1 : s);
@@ -1666,14 +1685,6 @@ static void native_reflect_getInvocationHandler(nabu_interp_frame_t *frame, void
     void *obj = (args != NULL) ? args[0] : NULL;
     void *h = nabu_proxy_handler(obj);
     frame->result = h;
-    frame->has_result = 1;
-}
-
-static void native_integer_parseInt(nabu_interp_frame_t *frame, void **args, int nargs) {
-    (void)nargs;
-    const char *s = (args != NULL) ? (const char *)args[0] : NULL;
-    int v = s ? atoi(s) : 0;
-    frame->result = (void *)(intptr_t)v;
     frame->has_result = 1;
 }
 
@@ -3297,7 +3308,8 @@ static void native_null(nabu_interp_frame_t *frame, void **args, int nargs) { (v
 /* ---- MethodHandle natives ----
  * Lookup.find* and unreflect* make handles that the interpreter runs itself (see nabu_interpreter.c). */
 enum { K_STATIC = 0, K_VIRTUAL, K_CONSTRUCTOR, K_GETTER, K_SETTER, K_STATIC_GETTER, K_STATIC_SETTER, K_BOUND, K_INSERT, K_DROP,
-       K_FILTER_RETURN, K_FILTER_ARGS, K_CONSTANT, K_IDENTITY, K_GUARD, K_SAME };
+       K_FILTER_RETURN, K_FILTER_ARGS, K_CONSTANT, K_IDENTITY, K_GUARD, K_SAME,
+       K_PERMUTE, K_FOLD, K_COLLECT_ARGS, K_CATCH, K_SPREAD, K_COLLECT_ARRAY, K_AS_TYPE, K_ARRAY_GET, K_ARRAY_SET, K_ARRAY_LEN, K_THROW };
 
 static void append_type_desc(char *buf, size_t cap, const char *name) {
     size_t l = strlen(buf);
@@ -3317,6 +3329,8 @@ static void append_type_desc(char *buf, size_t cap, const char *name) {
 }
 
 /* The descriptor "(params)ret" of a MethodType (its rtype and ptypes). */
+static void mt_descriptor(void *mt, char *buf, size_t cap);
+void nabu_mt_descriptor(void *mt, char *buf, size_t cap) { mt_descriptor(mt, buf, cap); }
 static void mt_descriptor(void *mt, char *buf, size_t cap) {
     buf[0] = 0;
     int fr = nabu_interp_field_index("java/lang/invoke/MethodType", "rtype"), fp = nabu_interp_field_index("java/lang/invoke/MethodType", "ptypes");
@@ -3460,8 +3474,48 @@ static void native_mh_bindTo(nabu_interp_frame_t *frame, void **args, int nargs)
     void *ty = nabu_interp_mt_derive(nabu_interp_mh_type(args[0]), "dropParameterTypes", "(II)Ljava/lang/invoke/MethodType;", ex, 2);
     mh_result(frame, nabu_interp_mh_derive(K_BOUND, args[0], NULL, 0, &args[1], 1, ty));
 }
+/* asType and explicitCastArguments: the handle with another type; arguments and result are converted (boxing, unboxing, widening). */
 static void native_mh_asType(nabu_interp_frame_t *frame, void **args, int nargs) {
-    mh_result(frame, nargs > 1 ? nabu_interp_mh_derive(K_SAME, args[0], NULL, 0, NULL, 0, args[1]) : NULL);
+    if (nargs < 2) { mh_result(frame, NULL); return; }
+    char sd[512], td[512];
+    mt_descriptor(args[1], sd, sizeof sd); mt_descriptor(nabu_interp_mh_type(args[0]), td, sizeof td);
+    mh_result(frame, nabu_interp_mh_make(K_AS_TYPE, NULL, args[0], NULL, 0, 0, 0, NULL, 0, args[1], sd, td));
+}
+
+/* helpers of the combinators below */
+static int mt_params(void *mt) { return (int)(intptr_t)nabu_interp_mt_derive(mt, "parameterCount", "()I", NULL, 0); }
+static int mt_is_void(void *mt) {
+    void *rt = nabu_interp_mt_derive(mt, "returnType", "()Ljava/lang/Class;", NULL, 0);
+    const char *n = class_handle_name(rt);
+    return n != NULL && strcmp(n, "void") == 0;
+}
+static void *class_array_of(void **cls, int n) {
+    void *a = calloc(1, 8 + (size_t)(n > 0 ? n : 1) * 8);
+    ((int *)a)[0] = n; ((int *)a)[1] = 8;
+    for (int i = 0; i < n; i++) ((void **)((char *)a + 8))[i] = cls[i];
+    return a;
+}
+static void *mt_drop(void *mt, int from, int to) {
+    void *ex[2] = { (void *)(intptr_t)from, (void *)(intptr_t)to };
+    return nabu_interp_mt_derive(mt, "dropParameterTypes", "(II)Ljava/lang/invoke/MethodType;", ex, 2);
+}
+static void *mt_insert(void *mt, int at, void *class_array) {
+    void *ex[2] = { (void *)(intptr_t)at, class_array };
+    return nabu_interp_mt_derive(mt, "insertParameterTypes", "(I[Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", ex, 2);
+}
+/* The letter of the component of an array class ("[I" gives 'I', an array of references 'L') and its class. */
+static char array_comp_char(void *arrayClass) {
+    const char *n = class_handle_name(arrayClass);
+    return (n != NULL && n[0] == '[') ? ((n[1] == 'L' || n[1] == '[') ? 'L' : n[1]) : 'L';
+}
+static void *array_comp_class(void *arrayClass) {
+    const char *n = class_handle_name(arrayClass);
+    char tmp[300];
+    if (n == NULL || n[0] != '[') return nabu_class_object_for_name("java/lang/Object");
+    snprintf(tmp, sizeof tmp, "%s", n + 1);
+    for (char *q = tmp; *q; q++) if (*q == '.') *q = '/';
+    const char *p = tmp;
+    return desc_to_class(&p);
 }
 static void native_mh_self(nabu_interp_frame_t *frame, void **args, int nargs) { mh_result(frame, nargs > 0 ? args[0] : NULL); }
 
@@ -3489,7 +3543,19 @@ static void native_mhs_filterReturnValue(nabu_interp_frame_t *frame, void **args
 static void native_mhs_filterArguments(nabu_interp_frame_t *frame, void **args, int nargs) {   /* target, int pos, MethodHandle... filters */
     if (nargs < 3) { mh_result(frame, NULL); return; }
     int n = args[2] != NULL ? *(int *)args[2] : 0;
-    mh_result(frame, nabu_interp_mh_derive(K_FILTER_ARGS, args[0], NULL, (int)(intptr_t)args[1], n > 0 ? (void **)((char *)args[2] + 8) : NULL, n, nabu_interp_mh_type(args[0])));
+    void **flt = n > 0 ? (void **)((char *)args[2] + 8) : NULL;
+    void *ty = nabu_interp_mh_type(args[0]);
+    for (int i = 0; i < n && ty != NULL; i++) {   /* the parameter a filter takes replaces the one of the target */
+        if (flt[i] == NULL) continue;
+        void *ft = nabu_interp_mh_type(flt[i]);
+        void *pi[1] = { (void *)(intptr_t)0 };
+        void *pt = ft != NULL ? nabu_interp_mt_derive(ft, "parameterType", "(I)Ljava/lang/Class;", pi, 1) : NULL;
+        if (pt == NULL) continue;
+        void *ex[2] = { (void *)(intptr_t)((int)(intptr_t)args[1] + i), pt };
+        void *t2 = nabu_interp_mt_derive(ty, "changeParameterType", "(ILjava/lang/Class;)Ljava/lang/invoke/MethodType;", ex, 2);
+        if (t2 != NULL) ty = t2;
+    }
+    mh_result(frame, nabu_interp_mh_derive(K_FILTER_ARGS, args[0], NULL, (int)(intptr_t)args[1], flt, n, ty));
 }
 static void native_mhs_constant(nabu_interp_frame_t *frame, void **args, int nargs) {
     if (nargs < 2) { mh_result(frame, NULL); return; }
@@ -3507,8 +3573,100 @@ static void native_mhs_guardWithTest(nabu_interp_frame_t *frame, void **args, in
     nabu_interp_mh_set_third(h, args[2]);
     mh_result(frame, h);
 }
-static void native_mhs_explicitCast(nabu_interp_frame_t *frame, void **args, int nargs) {
-    mh_result(frame, nargs > 1 ? nabu_interp_mh_derive(K_SAME, args[0], NULL, 0, NULL, 0, args[1]) : NULL);
+static void native_mhs_explicitCast(nabu_interp_frame_t *frame, void **args, int nargs) { native_mh_asType(frame, args, nargs); }
+
+static void native_mhs_permuteArguments(nabu_interp_frame_t *frame, void **args, int nargs) {   /* target, MethodType newType, int... reorder */
+    if (nargs < 3) { mh_result(frame, NULL); return; }
+    int n = args[2] != NULL ? *(int *)args[2] : 0;
+    void *vals[32]; if (n > 32) n = 32;
+    for (int i = 0; i < n; i++) vals[i] = (void *)(intptr_t)((int *)((char *)args[2] + 8))[i];
+    mh_result(frame, nabu_interp_mh_make(K_PERMUTE, NULL, args[0], NULL, 0, 0, 0, vals, n, args[1], NULL, NULL));
+}
+static void fold_or_collect(nabu_interp_frame_t *frame, void *target, int pos, void *combiner, int kind) {
+    void *tt = nabu_interp_mh_type(target), *ct = nabu_interp_mh_type(combiner);
+    int cv = mt_is_void(ct), k = mt_params(ct);
+    void *ty = tt;
+    if (kind == K_FOLD) { if (!cv) ty = mt_drop(tt, pos, pos + 1); }
+    else {
+        if (!cv) ty = mt_drop(tt, pos, pos + 1);
+        void *pa = nabu_interp_mt_derive(ct, "parameterArray", "()[Ljava/lang/Class;", NULL, 0);
+        if (pa != NULL && ty != NULL) ty = mt_insert(ty, pos, pa);
+    }
+    mh_result(frame, nabu_interp_mh_make(kind, NULL, target, combiner, pos, k, cv, NULL, 0, ty, NULL, NULL));
+}
+static void native_mhs_foldArguments(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs == 2) fold_or_collect(frame, args[0], 0, args[1], K_FOLD);
+    else if (nargs >= 3) fold_or_collect(frame, args[0], (int)(intptr_t)args[1], args[2], K_FOLD);
+    else mh_result(frame, NULL);
+}
+static void native_mhs_collectArguments(nabu_interp_frame_t *frame, void **args, int nargs) {   /* target, int pos, filter */
+    if (nargs < 3) { mh_result(frame, NULL); return; }
+    fold_or_collect(frame, args[0], (int)(intptr_t)args[1], args[2], K_COLLECT_ARGS);
+}
+static void native_mhs_catchException(nabu_interp_frame_t *frame, void **args, int nargs) {   /* target, Class exception, handler */
+    if (nargs < 3) { mh_result(frame, NULL); return; }
+    const char *ex = class_handle_name(args[1]);
+    char cn[256]; snprintf(cn, sizeof cn, "%s", ex != NULL ? ex : "java/lang/Throwable");
+    for (char *q = cn; *q; q++) if (*q == '.') *q = '/';
+    mh_result(frame, nabu_interp_mh_make(K_CATCH, cn, args[0], args[2], 0, mt_params(nabu_interp_mh_type(args[2])), 0, NULL, 0, nabu_interp_mh_type(args[0]), NULL, NULL));
+}
+/* asSpreader(Class arrayType, int count) and asSpreader(int pos, Class arrayType, int count) */
+static void spreader(nabu_interp_frame_t *frame, void *h, int pos, void *arrayClass, int count) {
+    void *tt = nabu_interp_mh_type(h);
+    if (pos < 0) pos = mt_params(tt) - count;
+    void *ty = mt_drop(tt, pos, pos + count);
+    void *one[1] = { arrayClass };
+    if (ty != NULL) ty = mt_insert(ty, pos, class_array_of(one, 1));
+    mh_result(frame, nabu_interp_mh_make(K_SPREAD, NULL, h, NULL, pos, count, 0, NULL, (int)array_comp_char(arrayClass), ty, NULL, NULL));
+}
+static void native_mh_asSpreader(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs == 3) spreader(frame, args[0], -1, args[1], (int)(intptr_t)args[2]);
+    else if (nargs >= 4) spreader(frame, args[0], (int)(intptr_t)args[1], args[2], (int)(intptr_t)args[3]);
+    else mh_result(frame, NULL);
+}
+static void collector(nabu_interp_frame_t *frame, void *h, int pos, void *arrayClass, int count) {
+    void *tt = nabu_interp_mh_type(h);
+    if (pos < 0) pos = mt_params(tt) - 1;
+    void *ty = mt_drop(tt, pos, pos + 1);
+    void *comp = array_comp_class(arrayClass), *many[64]; int c = count < 64 ? count : 64;
+    for (int i = 0; i < c; i++) many[i] = comp;
+    if (ty != NULL) ty = mt_insert(ty, pos, class_array_of(many, c));
+    mh_result(frame, nabu_interp_mh_make(K_COLLECT_ARRAY, NULL, h, NULL, pos, count, 0, NULL, (int)array_comp_char(arrayClass), ty, NULL, NULL));
+}
+static void native_mh_asCollector(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs == 3) collector(frame, args[0], -1, args[1], (int)(intptr_t)args[2]);
+    else if (nargs >= 4) collector(frame, args[0], (int)(intptr_t)args[1], args[2], (int)(intptr_t)args[3]);
+    else mh_result(frame, NULL);
+}
+static void native_mhs_arrayElementGetter(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs < 1) { mh_result(frame, NULL); return; }
+    void *p[2] = { args[0], nabu_class_object_for_name("int") };
+    mh_result(frame, nabu_interp_mh_make(K_ARRAY_GET, NULL, NULL, NULL, 0, (int)array_comp_char(args[0]), 0, NULL, 0, mt_make(array_comp_class(args[0]), p, 2), NULL, NULL));
+}
+static void native_mhs_arrayElementSetter(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs < 1) { mh_result(frame, NULL); return; }
+    void *p[2] = { args[0], nabu_class_object_for_name("int") }, *comp[1] = { array_comp_class(args[0]) };
+    void *ty = mt_make(nabu_class_object_for_name("void"), p, 2);
+    if (ty != NULL) ty = nabu_interp_mt_derive(ty, "appendParameterTypes", "([Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", (void *[]){ class_array_of(comp, 1) }, 1);
+    mh_result(frame, nabu_interp_mh_make(K_ARRAY_SET, NULL, NULL, NULL, 0, (int)array_comp_char(args[0]), 0, NULL, 0, ty, NULL, NULL));
+}
+static void native_mhs_arrayLength(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs < 1) { mh_result(frame, NULL); return; }
+    void *p[1] = { args[0] };
+    mh_result(frame, nabu_interp_mh_make(K_ARRAY_LEN, NULL, NULL, NULL, 0, 0, 0, NULL, 0, mt_make(nabu_class_object_for_name("int"), p, 1), NULL, NULL));
+}
+static void native_mhs_throwException(nabu_interp_frame_t *frame, void **args, int nargs) {   /* Class returnType, Class exceptionType */
+    if (nargs < 2) { mh_result(frame, NULL); return; }
+    void *p[1] = { args[1] };
+    mh_result(frame, nabu_interp_mh_make(K_THROW, NULL, NULL, NULL, 0, 0, 0, NULL, 0, mt_make(args[0], p, 1), NULL, NULL));
+}
+static void native_mhs_zero(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs < 1) { mh_result(frame, NULL); return; }
+    mh_result(frame, nabu_interp_mh_derive(K_CONSTANT, NULL, NULL, 0, NULL, 0, mt_make(args[0], NULL, 0)));
+}
+static void native_mhs_empty(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs < 1) { mh_result(frame, NULL); return; }
+    mh_result(frame, nabu_interp_mh_derive(K_CONSTANT, NULL, NULL, 0, NULL, 0, args[0]));
 }
 
 /* VarHandles: MethodHandles.lookup() gives a bare Lookup; the find methods make handles that the interpreter runs itself. */
@@ -4410,7 +4568,6 @@ static void register_builtins(void) {
     register_native("java/lang/Math", "round", "(D)J", native_math_round_double);
     register_native("java/lang/Math", "floor", "(D)D", native_math_floor);
     register_native("java/lang/Math", "ceil", "(D)D", native_math_ceil);
-    register_native("java/lang/Integer", "parseInt", "(Ljava/lang/String;)I", native_integer_parseInt);
     /* String extra */
     register_native("java/lang/String", "indexOf", "(I)I", native_string_indexOf_char);
     register_native("java/lang/String", "indexOf", "(Ljava/lang/String;)I", native_string_indexOf_str);
@@ -4547,6 +4704,10 @@ static void register_builtins(void) {
         register_native(L, "bind", "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", native_lookup_bind);
         register_native(MH, "bindTo", "(Ljava/lang/Object;)Ljava/lang/invoke/MethodHandle;", native_mh_bindTo);
         register_native(MH, "asType", "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", native_mh_asType);
+        register_native(MH, "asSpreader", "(Ljava/lang/Class;I)Ljava/lang/invoke/MethodHandle;", native_mh_asSpreader);
+        register_native(MH, "asSpreader", "(ILjava/lang/Class;I)Ljava/lang/invoke/MethodHandle;", native_mh_asSpreader);
+        register_native(MH, "asCollector", "(Ljava/lang/Class;I)Ljava/lang/invoke/MethodHandle;", native_mh_asCollector);
+        register_native(MH, "asCollector", "(ILjava/lang/Class;I)Ljava/lang/invoke/MethodHandle;", native_mh_asCollector);
         register_native(MH, "withVarargs", "(Z)Ljava/lang/invoke/MethodHandle;", native_mh_self);
         register_native(MH, "asFixedArity", "()Ljava/lang/invoke/MethodHandle;", native_mh_self);
         register_native(MH, "invokeWithArguments", "([Ljava/lang/Object;)Ljava/lang/Object;", nabu_interp_mh_invokeWithArguments);
@@ -4559,6 +4720,17 @@ static void register_builtins(void) {
         register_native(MHS, "identity", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mhs_identity);
         register_native(MHS, "guardWithTest", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_guardWithTest);
         register_native(MHS, "explicitCastArguments", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", native_mhs_explicitCast);
+        register_native(MHS, "permuteArguments", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;[I)Ljava/lang/invoke/MethodHandle;", native_mhs_permuteArguments);
+        register_native(MHS, "foldArguments", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_foldArguments);
+        register_native(MHS, "foldArguments", "(Ljava/lang/invoke/MethodHandle;ILjava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_foldArguments);
+        register_native(MHS, "collectArguments", "(Ljava/lang/invoke/MethodHandle;ILjava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_collectArguments);
+        register_native(MHS, "catchException", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/Class;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_catchException);
+        register_native(MHS, "arrayElementGetter", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mhs_arrayElementGetter);
+        register_native(MHS, "arrayElementSetter", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mhs_arrayElementSetter);
+        register_native(MHS, "arrayLength", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mhs_arrayLength);
+        register_native(MHS, "throwException", "(Ljava/lang/Class;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mhs_throwException);
+        register_native(MHS, "zero", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mhs_zero);
+        register_native(MHS, "empty", "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", native_mhs_empty);
         register_native(MHS, "publicLookup", "()Ljava/lang/invoke/MethodHandles$Lookup;", native_mh_lookup);
     }
     register_native("java/lang/invoke/MethodHandles", "lookup", "()Ljava/lang/invoke/MethodHandles$Lookup;", native_mh_lookup);

@@ -13,7 +13,7 @@ use std::os::raw::{c_char, c_int};
 use std::sync::Mutex;
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
-use cranelift_codegen::ir::{types, AbiParam, BlockArg, InstBuilder, MemFlagsData, Signature, StackSlotData, StackSlotKind, Type, Value};
+use cranelift_codegen::ir::{types, AbiParam, Block, BlockArg, InstBuilder, MemFlagsData, Signature, StackSlotData, StackSlotKind, Type, Value};
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
@@ -70,6 +70,8 @@ pub struct Host {
     /// The countdown to the next safepoint (a backward branch counts it down) and what to call when it is spent: the other threads get their turn.
     pub poll_budget: *mut c_int,
     pub poll: extern "C" fn(),
+    /// multianewarray: the array of the class at a constant pool index, with `dims` counts.
+    pub new_multi: extern "C" fn(cp: *mut c_void, idx: c_int, dims: c_int, counts: *const c_int) -> *mut c_void,
 }
 
 struct Jit {
@@ -280,6 +282,7 @@ fn decode(code: &[u8]) -> Option<(Vec<Insn>, Vec<SwitchInfo>)> {
                 return None;
             }
             0xbd => (u2(pc + 1)?, 3),
+            0xc5 => (u2(pc + 1)? | ((*code.get(pc + 3)? as i32) << 16), 4),
             0x99..=0xa7 | 0xc6 | 0xc7 => (pc as i32 + s2(pc + 1)?, 3),
             0xb6..=0xb8 | 0xbb | 0xc0 | 0xc1 => (u2(pc + 1)?, 3),
             0xb9 | 0xba => (u2(pc + 1)?, 5),
@@ -471,6 +474,12 @@ fn apply_types(insn: &Insn, st: &mut Vec<Ty>, host: &Host, cp: *mut c_void) -> O
         }
         0xbc | 0xbd => {
             pop_ty(st)?;
+            st.push(A);
+        }
+        0xc5 => {
+            for _ in 0..(insn.a >> 16) {
+                pop_ty(st)?;
+            }
             st.push(A);
         }
         0xb2 | 0xb4 => {
@@ -713,7 +722,10 @@ fn apply_types(insn: &Insn, st: &mut Vec<Ty>, host: &Host, cp: *mut c_void) -> O
                 st.push(r);
             }
         }
-        _ => return None,
+        _ => {
+            if std::env::var("NABU_JIT_TRACE").is_ok() { eprintln!("jit: no stack effect known for opcode 0x{:02x} at pc {}", insn.op, insn.pc); }
+            return None;
+        }
     }
     Some(())
 }
@@ -774,7 +786,8 @@ fn compile(jit: &mut Jit, code: &[u8], desc: &str, is_static: bool, max_locals: 
         params.insert(0, Ty::A);
     }
     let host = jit.host;
-    let (insns, switches) = decode(code)?;
+    let trace = std::env::var("NABU_JIT_TRACE").is_ok();
+    let (insns, switches) = match decode(code) { Some(x) => x, None => { if trace { eprintln!("jit: decode failed ({} bytes, {})", code.len(), desc); } return None; } };
     let index: BTreeMap<usize, usize> = insns.iter().enumerate().map(|(i, x)| (x.pc, i)).collect();
     // leaders: the start, the targets of branches and what follows a branch or a return
     let mut leaders: BTreeSet<usize> = BTreeSet::new();
@@ -805,7 +818,7 @@ fn compile(jit: &mut Jit, code: &[u8], desc: &str, is_static: bool, max_locals: 
         }
         leaders.insert(h.pc);
     }
-    let entry_types = stack_types(&insns, &index, &leaders, &switches, &handlers, &host, cp)?;
+    let entry_types = match stack_types(&insns, &index, &leaders, &switches, &handlers, &host, cp) { Some(x) => x, None => { if trace { eprintln!("jit: stack types failed ({} bytes, {})", code.len(), desc); } return None; } };
 
     let ptr = jit.module.target_config().pointer_type();
     let cc = jit.module.target_config().default_call_conv;
@@ -882,9 +895,9 @@ fn compile(jit: &mut Jit, code: &[u8], desc: &str, is_static: bool, max_locals: 
             let mut i = index[&start];
             loop {
                 let insn = insns[i];
-                let done = emit(
+                let done = match emit(
                     &mut b, &insn, &mut stack, &mut var, &blocks, &host, cp, ret, throw_fn, call_fn, drem_fn, ptr, cc, self_method, self_ref, pending_addr, &mut refs, throw_exc_fn, new_array_fn, &ex,
-                )?;
+                ) { Some(d) => d, None => { if trace { eprintln!("jit: emit failed at opcode 0x{:02x} pc {} ({})", insn.op, insn.pc, desc); } return None; } };
                 if done {
                     break;
                 }
@@ -1068,15 +1081,31 @@ fn emit(
         }
         0xaa | 0xab => {
             let key = st.pop()?;
-            if !st.is_empty() {
-                return None;
-            }
             let info = &ex.switches[insn.sw];
             let mut sw = cranelift_frontend::Switch::new();
-            for (k, t) in &info.cases {
-                sw.set_entry(*k as u32 as u128, *ex.blocks.get(t)?);
+            if st.is_empty() {
+                for (k, t) in &info.cases {
+                    sw.set_entry(*k as u32 as u128, *ex.blocks.get(t)?);
+                }
+                sw.emit(b, key, *ex.blocks.get(&info.default)?);
+            } else {
+                // values below the key stay on the stack: the switch jumps to a block without parameters that passes them on
+                let mut tramp: BTreeMap<usize, Block> = BTreeMap::new();
+                for t in std::iter::once(&info.default).chain(info.cases.iter().map(|c| &c.1)) {
+                    if !tramp.contains_key(t) {
+                        tramp.insert(*t, b.create_block());
+                    }
+                }
+                for (k, t) in &info.cases {
+                    sw.set_entry(*k as u32 as u128, tramp[t]);
+                }
+                sw.emit(b, key, tramp[&info.default]);
+                let args: Vec<BlockArg> = st.iter().map(|v| (*v).into()).collect();
+                for (t, tb) in &tramp {
+                    b.switch_to_block(*tb);
+                    b.ins().jump(*ex.blocks.get(t)?, &args);
+                }
             }
-            sw.emit(b, key, *ex.blocks.get(&info.default)?);
             return Some(true);
         }
         0x00 => {}
@@ -1140,6 +1169,31 @@ fn emit(
             let f = b.ins().iconst(ptr, new_array_fn);
             let at = b.ins().iconst(types::I32, if op == 0xbd { 12 } else { insn.a as i64 });
             let call = b.ins().call_indirect(sigref, f, &[at, count]);
+            let r = b.inst_results(call)[0];
+            refs.insert(r);
+            st.push(r);
+        }
+        0xc5 => {
+            let dims = (insn.a >> 16) as usize;
+            let idx = insn.a & 0xffff;
+            let slot = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, (dims.max(1) * 4) as u32, 2));
+            for d in (0..dims).rev() {
+                let c = st.pop()?;
+                b.ins().stack_store(ptr, c, slot, (d * 4) as i32);
+            }
+            let mut sg = Signature::new(cc);
+            sg.params.push(AbiParam::new(ptr));
+            sg.params.push(AbiParam::new(types::I32));
+            sg.params.push(AbiParam::new(types::I32));
+            sg.params.push(AbiParam::new(ptr));
+            sg.returns.push(AbiParam::new(ptr));
+            let sigref = b.import_signature(sg);
+            let f = b.ins().iconst(ptr, host.new_multi as usize as i64);
+            let cpv = b.ins().iconst(ptr, cp as usize as i64);
+            let idxv = b.ins().iconst(types::I32, idx as i64);
+            let dv = b.ins().iconst(types::I32, dims as i64);
+            let addr = b.ins().stack_addr(ptr, slot, 0);
+            let call = b.ins().call_indirect(sigref, f, &[cpv, idxv, dv, addr]);
             let r = b.inst_results(call)[0];
             refs.insert(r);
             st.push(r);

@@ -128,6 +128,7 @@
                     <include>nabu_interpreter.h</include>
                     <include>nabu_classfile.c</include>
                     <include>nabu_unicode.h</include>
+                    <include>nabu_fileio.h</include>
                 </includes>
             </resource>
         </resources>

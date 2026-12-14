@@ -1928,7 +1928,7 @@ static void native_string_indexOf_char(nabu_interp_frame_t *frame, void **args, 
     const char *s = (args != NULL && nargs > 0 && args[0] != NULL) ? (const char *)args[0] : "";
     int ch = (nargs > 1) ? (int)(intptr_t)args[1] : 0;
     if (!u8_ascii(s)) { int n; uint16_t *u = u16_from(s, &n); uint16_t t[2]; int r = u16_index_of(u, n, t, cp_units(ch, t), 0); free(u); U8_RET_INT(frame, r); return; }
-    const char *p = (ch >= 0 && ch < 0x80) ? strchr(s, (char)ch) : NULL;
+    const char *p = (ch > 0 && ch < 0x80) ? strchr(s, (char)ch) : NULL;   /* a C string has no NUL char: strchr would find the terminator */
     U8_RET_INT(frame, p ? (int)(p - s) : -1);
 }
 
@@ -5592,6 +5592,7 @@ static void native_array_set(nabu_interp_frame_t *frame, void **args, int nargs)
     if ((((int *)arr)[1] & 0xff) == 8) ((void **)((char *)arr + 8))[i] = v; else array_write(arr, i, (int)(intptr_t)nabu_unbox(v));
 }
 
+#include "nabu_fileio.h"
 static void register_builtins(void) {
     static int done = 0;
     if (done) return;
@@ -6081,6 +6082,7 @@ static void register_builtins(void) {
     register_native("java/io/PrintStream", "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintStream;", native_stream_printf_l);
     register_native("java/io/PrintWriter", "printf", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;", native_writer_printf_l);
     register_native("java/io/PrintWriter", "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;", native_writer_printf_l);
+    register_fileio_natives();
     register_sb_natives("java/lang/StringBuilder");
     register_sb_natives("java/lang/StringBuffer");
     {   /* StringBuffer: the same natives as StringBuilder (no locking needed under the GIL) */

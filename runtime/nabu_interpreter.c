@@ -543,7 +543,7 @@ static int inited_count = 0, inited_cap = 0;
  * default the packages that were found to work. The rest of the JDK runs without <clinit>: its statics read as null. */
 static int jdk_clinit_allowed(const char *cls) {
     const char *list = getenv("NABU_JDK_CLINIT");
-    if (list == NULL) list = "java/util/:java/math/:java/time/:java/lang/:jdk/internal/util/StaticProperty:-java/lang/reflect/:-java/lang/invoke/";   /* the default; NABU_JDK_CLINIT= switches it off */
+    if (list == NULL) list = "java/util/:java/math/:java/time/:java/lang/:jdk/internal/util/StaticProperty:java/nio/charset/StandardCharsets:sun/nio/cs/:-java/lang/reflect/:-java/lang/invoke/";   /* the default; NABU_JDK_CLINIT= switches it off */
     int allowed = 0;
     while (*list) {
         const char *end = strchr(list, ':');
@@ -2503,7 +2503,7 @@ static void *record_object_method(const char *cls, nabu_bootstrap_method_t *bm, 
         if (is_to_string) {
             char tmp[64]; const char *piece; char *owned = NULL;
             if (kind == 'Z') piece = ((int)(intptr_t)v) ? "true" : "false";
-            else if (kind == 'C') { tmp[0] = (char)(intptr_t)v; tmp[1] = 0; piece = tmp; }
+            else if (kind == 'C') { nabu_char_text((unsigned)(intptr_t)v, tmp); piece = tmp; }
             else if (kind == 'D') { double d; memcpy(&d, &v, sizeof d); owned = nabu_interp_double_to_string(d); piece = owned; }
             else if (kind == 'F') { float fl; int bits = (int)(intptr_t)v; memcpy(&fl, &bits, sizeof fl); owned = nabu_interp_float_to_string(fl); piece = owned; }
             else if (kind == 'J') { snprintf(tmp, sizeof tmp, "%lld", (long long)(intptr_t)v); piece = tmp; }
@@ -3898,7 +3898,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                                         } else if (t == 'Z') {
                                             snprintf(tmp, sizeof(tmp), "%s", ((int)(intptr_t)av) ? "true" : "false");
                                         } else if (t == 'C') {
-                                            snprintf(tmp, sizeof(tmp), "%c", (char)(intptr_t)av);
+                                            nabu_char_text((unsigned)(intptr_t)av, tmp);
                                         } else if (t == 'I' || t == 'B' || t == 'S') {
                                             snprintf(tmp, sizeof(tmp), "%d", (int)(intptr_t)av);
                                         } else if (t == 'J') {

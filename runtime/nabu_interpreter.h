@@ -213,11 +213,19 @@ static inline int nabu_box_kind(void *p) {   /* 1 Boolean, 2 Character, 0 not a 
 }
 /* The raw value of a possibly boxed primitive. */
 static inline void *nabu_unbox(void *p) { int k = nabu_box_kind(p); return k == 3 ? NULL : k ? (void *)(uintptr_t)((uintptr_t)p & 0xffffffffu) : p; }
+/* A char (one UTF-16 unit) as UTF-8 text; buf holds at least 4 bytes. */
+static inline const char *nabu_char_text(unsigned c, char *buf) {
+    c &= 0xffff;
+    if (c < 0x80) { buf[0] = (char)c; buf[1] = 0; }
+    else if (c < 0x800) { buf[0] = (char)(0xC0 | (c >> 6)); buf[1] = (char)(0x80 | (c & 0x3F)); buf[2] = 0; }
+    else { buf[0] = (char)(0xE0 | (c >> 12)); buf[1] = (char)(0x80 | ((c >> 6) & 0x3F)); buf[2] = (char)(0x80 | (c & 0x3F)); buf[3] = 0; }
+    return buf;
+}
 /* The text of a tagged box ("true", "x"), or NULL when p is not one; buf holds at least 8 bytes. */
 static inline const char *nabu_box_text(void *p, char *buf) {
     int k = nabu_box_kind(p);
     if (k == 1) return ((uintptr_t)p & 1) ? "true" : "false";
-    if (k == 2) { buf[0] = (char)((uintptr_t)p & 0xff); buf[1] = 0; return buf; }
+    if (k == 2) return nabu_char_text((unsigned)((uintptr_t)p & 0xffff), buf);
     if (k == 3) return ((uintptr_t)p & 3) ? "0.0" : "0";
     return NULL;
 }

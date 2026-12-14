@@ -88,6 +88,13 @@ class ThreadsE2eIT {
                 output("exitFromThreadAfterMainReturned", java.util.Map.of("NABU_CONTINUATIONS", "0"), 3));
     }
 
+    /** System.exit runs the shutdown hooks and does not wait for a thread that sleeps; the exit code is the one given. */
+    @Test
+    void exitWithHookAndSleepingThread() throws Exception {
+        assertEquals(expected("exitWithHookAndSleepingThread"),
+                output("exitWithHookAndSleepingThread", java.util.Map.of("NABU_CONTINUATIONS", "0"), 3));
+    }
+
     /**
      * A thread of a lambda without captured variables: the inliner removed the lambda's empty constructor call, and the
      * backend then gave the lambda object to the Thread constructor as its receiver (start threw

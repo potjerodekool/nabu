@@ -2084,6 +2084,9 @@ static void *condy_static_arg(nabu_cp *cp, nabu_bootstrap_method_t *bm, int k) {
     if (sa == NULL) return NULL;
     if (strncmp(sa, "INT:", 4) == 0) return (void *)(intptr_t)atoi(sa + 4);
     if (strncmp(sa, "CL:", 3) == 0) return nabu_class_object_for_name(sa + 3);
+    if (strncmp(sa, "FLOAT:", 6) == 0) return (void *)(intptr_t)atoi(sa + 6);
+    if (strncmp(sa, "LONG:", 5) == 0) return (void *)(intptr_t)strtoll(sa + 5, NULL, 10);
+    if (strncmp(sa, "DOUBLE:", 7) == 0) return (void *)(intptr_t)strtoll(sa + 7, NULL, 10);
     if (strncmp(sa, "DY:", 3) == 0) return condy_value(cp, atoi(sa + 3));
     return strdup(sa);
 }
@@ -2132,6 +2135,15 @@ static void *condy_value(nabu_cp *cp, int idx) {
         /* (byte) 300, (long) 5, (double) 3: the value of the argument converted to the type of the constant */
         val = condy_static_arg(cp, bm, 0);
         int64_t iv = (int64_t)(intptr_t)val;
+        const char *sa = bm->static_args[0];   /* "INT:", "LONG:", "FLOAT:", "DOUBLE:" ... when the argument is not an int */
+        if (sa != NULL && (strncmp(sa, "FLOAT:", 6) == 0 || strncmp(sa, "DOUBLE:", 7) == 0)) {
+            double dv0;
+            if (sa[0] == 'F') { int b = (int)iv; float fv; memcpy(&fv, &b, sizeof fv); dv0 = fv; }
+            else { memcpy(&dv0, &iv, sizeof dv0); }
+            if (desc[0] == 'D') { int64_t b; memcpy(&b, &dv0, sizeof b); val = (void *)(intptr_t)b; goto explicit_done; }
+            if (desc[0] == 'F') { float fv = (float)dv0; int b; memcpy(&b, &fv, sizeof b); val = (void *)(intptr_t)b; goto explicit_done; }
+            iv = (int64_t)dv0; val = (void *)(intptr_t)iv;
+        }
         switch (desc[0]) {
         case 'B': val = (void *)(intptr_t)(int8_t)iv; break;
         case 'S': val = (void *)(intptr_t)(int16_t)iv; break;
@@ -2143,6 +2155,7 @@ static void *condy_value(nabu_cp *cp, int idx) {
         case 'D': { double dv = (double)iv; int64_t b; memcpy(&b, &dv, sizeof b); val = (void *)(intptr_t)b; break; }
         default: break;   /* a reference stays as it is */
         }
+        explicit_done:;
     } else if ((strcmp(bn, "java/lang/invoke/ConstantBootstraps.fieldVarHandle") == 0 || strcmp(bn, "java/lang/invoke/ConstantBootstraps.staticFieldVarHandle") == 0)
                && name != NULL && bm->num_static_args > 0 && bm->static_args[0] != NULL && strncmp(bm->static_args[0], "CL:", 3) == 0) {
         val = nabu_interp_varhandle_new(strstr(bn, "staticField") != NULL ? 1 : 0, bm->static_args[0] + 3, name);

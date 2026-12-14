@@ -500,7 +500,7 @@ static int inited_count = 0, inited_cap = 0;
  * default the packages that were found to work. The rest of the JDK runs without <clinit>: its statics read as null. */
 static int jdk_clinit_allowed(const char *cls) {
     const char *list = getenv("NABU_JDK_CLINIT");
-    if (list == NULL) list = "java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/:-java/lang/invoke/";   /* the default; NABU_JDK_CLINIT= switches it off */
+    if (list == NULL) list = "java/util/:java/math/:java/time/:java/lang/:jdk/internal/util/StaticProperty:-java/lang/reflect/:-java/lang/invoke/";   /* the default; NABU_JDK_CLINIT= switches it off */
     int allowed = 0;
     while (*list) {
         const char *end = strchr(list, ':');
@@ -1047,6 +1047,22 @@ static const char *primitive_of_wrapper(const char *cls) {
 
 /* Call the implementation method of a lambda or method reference with the arguments of its functional method. */
 static nabu_interp_method_t *native_method_for(const char *cls, const char *name, const char *desc);
+/* Whether the invoke at a constant pool index names a default method of the interface (Function.andThen, Comparator.thenComparing):
+ * a lambda is not called for it, the default method runs with the lambda as `this`. */
+static int invoke_is_default_method(nabu_cp *cp, int idx) {
+    if (cp == NULL || idx <= 0 || idx >= cp->count) return 0;
+    nabu_cp_entry *e = &cp->entries[idx];
+    if ((e->tag != 10 && e->tag != 11) || e->ref_class <= 0 || e->ref_nat <= 0) return 0;
+    const char *cn = nabu_cp_class_name(cp, e->ref_class);
+    const char *mn = nabu_cp_utf8(cp, cp->entries[e->ref_nat].nat_name);
+    const char *md = nabu_cp_utf8(cp, cp->entries[e->ref_nat].nat_desc);
+    if (cn == NULL || mn == NULL || md == NULL || cn[0] == '[') return 0;
+    if (strcmp(mn, "equals") == 0 || strcmp(mn, "hashCode") == 0 || strcmp(mn, "toString") == 0 || strcmp(mn, "getClass") == 0) return 0;
+    nabu_classfile_load_class(cn);
+    nabu_interp_method_t *t = nabu_interp_find_method(cn, mn, md);
+    return t != NULL && t->code != NULL && !t->is_native && !(t->access & 0x0008);
+}
+
 static void *call_closure(nabu_closure_t *cl, void **sam_args, int sam_params) {
     int total = cl->captured_count + sam_params;
     void **args = (void **)malloc(sizeof(void *) * (total > 0 ? total : 1));
@@ -3076,6 +3092,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                         nabu_closure_t *cc = nabu_as_closure(f->stack[f->stack_top - 1 - k]);
                         if (cc != NULL) { cl = cc; sam_params = k; break; }
                     }
+                    if (cl != NULL && invoke_is_default_method(m->const_pool, idx)) cl = NULL;
                     if (cl != NULL) {
                         if (sam_params < 0) sam_params = 0;
                         void **sam_args = (void **)malloc(sizeof(void *) * (sam_params > 0 ? sam_params : 1));
@@ -3311,6 +3328,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                         nabu_closure_t *cc = nabu_as_closure(f->stack[f->stack_top - 1 - k]);
                         if (cc != NULL) { cl = cc; sam_params = k; break; }
                     }
+                    if (cl != NULL && invoke_is_default_method(m->const_pool, idx)) cl = NULL;
                     if (cl != NULL) {
                         int impl_pcnt = count_params(cl->impl_desc);
                         if (sam_params < 0) sam_params = 0;
@@ -3996,6 +4014,8 @@ static void *call_functional(void *obj, const char *name, const char *desc, void
     free(all);
     return r;
 }
+
+void *nabu_interp_call_functional(void *obj, const char *name, const char *desc, void **args, int n) { return call_functional(obj, name, desc, args, n); }
 
 static void jthread_uncaught(void *thread, void *exc) {
     int fi = nabu_interp_field_index("java/lang/Thread", "uncaughtExceptionHandler");

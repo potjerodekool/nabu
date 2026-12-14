@@ -1063,7 +1063,12 @@ static int invoke_is_default_method(nabu_cp *cp, int idx) {
     return t != NULL && t->code != NULL && !t->is_native && !(t->access & 0x0008);
 }
 
+static void *mh_run(void *h, void **args, int n);
+static int mh_take(void *h, int avail);
 static void *call_closure(nabu_closure_t *cl, void **sam_args, int sam_params) {
+    if (cl->impl_class != NULL && strcmp(cl->impl_class, "$MH") == 0) {   /* MethodHandleProxies: an interface instance that runs a method handle */
+        return mh_run(cl->captured[0], sam_args, mh_take(cl->captured[0], sam_params));
+    }
     int total = cl->captured_count + sam_params;
     void **args = (void **)malloc(sizeof(void *) * (total > 0 ? total : 1));
     /* Detect instance method ref. */
@@ -1753,6 +1758,17 @@ void *nabu_interp_mt_derive(void *mt, const char *name, const char *desc, void *
 
 static void *call_functional(void *obj, const char *name, const char *desc, void **args, int n);
 
+/* An interface instance (a closure) whose single method runs the method handle. */
+void *nabu_interp_mh_closure(void *mh) {
+    nabu_closure_t *cl = (nabu_closure_t *)calloc(1, sizeof(nabu_closure_t));
+    cl->impl_class = strdup("$MH"); cl->impl_name = strdup("run"); cl->impl_desc = strdup("()V");
+    cl->captured_count = 1; cl->captured = (void **)malloc(sizeof(void *)); cl->captured[0] = mh;
+    cl->sam_name = strdup("apply");
+    if (nabu_closures == NULL) nabu_closures = (nabu_closure_t **)calloc(NABU_MAX_CLOSURES, sizeof(nabu_closure_t *));
+    if (nabu_closure_count < NABU_MAX_CLOSURES) nabu_closures[nabu_closure_count++] = cl;
+    return cl;
+}
+
 /* The kind of a value in a descriptor: 'L' for a reference ('[' too), else the letter of the primitive. */
 static char mh_kind(char c) { return c == '[' ? 'L' : c; }
 /* A value of the primitive `from` as the primitive or reference `to` (boxing, unboxing and widening of asType and invoke). */
@@ -1804,6 +1820,13 @@ static char mh_next_param(const char **p) {
 }
 
 static void *mh_run(void *h, void **args, int n);
+/* The number of arguments a handle takes out of `avail` (the loop passes its handles a prefix of its variables and arguments). */
+static int mh_take(void *h, int avail) {
+    void *ty = mh_type_of(h);
+    if (ty == NULL) return avail;
+    int pc = (int)(intptr_t)mt_derive(ty, "parameterCount", "()I", NULL, 0);
+    return pc < avail ? pc : avail;
+}
 /* Runs `inner` (a handle of type `tdesc`) as if it had type `sdesc`: every argument and the result are converted. */
 static void *mh_run_converted(void *inner, const char *sdesc, const char *tdesc, void **args, int n) {
     const char *sp = strchr(sdesc, '('), *tp = strchr(tdesc, '(');
@@ -1991,7 +2014,35 @@ static void *mh_run(void *h, void **args, int n) {
     case MH_ARRAY_GET: return (n > 1 && args[0] != NULL) ? mh_array_get(args[0], (int)(intptr_t)args[1], (char)e->aux) : NULL;
     case MH_ARRAY_SET: if (n > 2 && args[0] != NULL) mh_array_set(args[0], (int)(intptr_t)args[1], (char)e->aux, args[2]); return NULL;
     case MH_ARRAY_LEN: return (n > 0 && args[0] != NULL) ? (void *)(intptr_t)*(int *)args[0] : NULL;
-    case MH_LOOP: {   /* aux: 0 countedLoop, 1 whileLoop, 2 doWhileLoop, 3 iteratedLoop. inner: init (or none), inner2: iterations / predicate / iterator, inner3: body. fi: the body has no value (void) */
+    case MH_LOOP: if (e->aux == 4) {   /* the general loop: vals holds 5 entries per clause (init, step, pred, fini, variable index or -1); pos is the number of variables */
+        int nv = e->pos, nc = e->nvals / 5;
+        void **all = (void **)malloc(sizeof(void *) * (size_t)(nv + n + 1));
+        for (int k = 0; k <= nv; k++) all[k] = NULL;
+        for (int c = 0; c < nc; c++) {
+            void *init = e->vals[c * 5]; int vi = (int)(intptr_t)e->vals[c * 5 + 4];
+            if (init == NULL) continue;
+            void *r = mh_run(init, args, mh_take(init, n));
+            if (interp_pending_exception != NULL) { free(all); return NULL; }
+            if (vi >= 0) all[vi] = r;
+        }
+        for (;;) for (int c = 0; c < nc; c++) {
+            void *step = e->vals[c * 5 + 1], *pred = e->vals[c * 5 + 2], *fini = e->vals[c * 5 + 3]; int vi = (int)(intptr_t)e->vals[c * 5 + 4];
+            for (int k = 0; k < n; k++) all[nv + k] = args[k];
+            if (step != NULL) {
+                void *r = mh_run(step, all, mh_take(step, nv + n));
+                if (interp_pending_exception != NULL) { free(all); return NULL; }
+                if (vi >= 0) all[vi] = r;
+            }
+            if (pred != NULL) {
+                void *t = mh_run(pred, all, mh_take(pred, nv + n));
+                if (interp_pending_exception != NULL) { free(all); return NULL; }
+                if (((intptr_t)t & 0xffffffff) == 0 || t == nabu_box_bool(0)) {
+                    void *res = fini != NULL ? mh_run(fini, all, mh_take(fini, nv + n)) : NULL;
+                    free(all); return res;
+                }
+            }
+        }
+    } else {   /* aux: 0 countedLoop, 1 whileLoop, 2 doWhileLoop, 3 iteratedLoop. inner: init (or none), inner2: iterations / predicate / iterator, inner3: body. fi: the body has no value (void) */
         int has_v = !e->fi;
         void *v = NULL;
         void *it = NULL; int64_t count = 0;

@@ -145,6 +145,7 @@ void nabu_interp_monitor_exit(void *obj);
 void nabu_interp_object_notifyAll(nabu_interp_frame_t *frame, void **args, int nargs);
 void nabu_interp_thread_holdsLock(nabu_interp_frame_t *frame, void **args, int nargs);
 int nabu_interp_call_equals(void *a, void *b);
+void *nabu_interp_mh_closure(void *mh);
 void *nabu_interp_call_functional(void *obj, const char *name, const char *desc, void **args, int n);
 void *nabu_interp_mh_make(int kind, const char *cls, void *inner, void *inner2, int pos, int aux, int flag, void **vals, int nvals, void *mtype,
                           const char *sdesc, const char *tdesc);

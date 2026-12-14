@@ -17,6 +17,14 @@ public class MethodHandles2Test {
     static double half(double d) { return d / 2; }
     static String show(Object o) { return "obj:" + o; }
     static void noop(String s) { }
+    static int addOne(int v, int i, int base) { return v + i + base; }
+    static int zeroInit(int base) { return 0; }
+    static int times(int base) { return base; }
+    static boolean below(int v, int limit) { return v < limit; }
+    static int doubleIt(int v, int limit) { return v * 2; }
+    static int startOne(int limit) { return 1; }
+    static int sumItems(int v, Integer item) { return v + item; }
+    static int zero0(Iterable<Integer> l) { return 0; }
     static int count;
     static void bump(String s) { count++; }
 
@@ -100,6 +108,21 @@ public class MethodHandles2Test {
         check("array get/set", (int) get.invoke(arr, 1) + "," + (int) MethodHandles.arrayLength(int[].class).invoke(arr), "9,3");
         MethodHandle sget = MethodHandles.arrayElementGetter(String[].class);
         check("array of String", (String) sget.invoke(new String[] { "a", "b" }, 1), "b");
+
+        // loop combinators
+        MethodHandle loopBody = l.findStatic(MethodHandles2Test.class, "addOne", MethodType.methodType(int.class, int.class, int.class, int.class));
+        MethodHandle init = l.findStatic(MethodHandles2Test.class, "zeroInit", MethodType.methodType(int.class, int.class));
+        MethodHandle iters = l.findStatic(MethodHandles2Test.class, "times", MethodType.methodType(int.class, int.class));
+        MethodHandle counted = MethodHandles.countedLoop(iters, init, loopBody);
+        check("countedLoop", (int) counted.invoke(4), 0 + 1 + 2 + 3 + 4 * 4);
+        MethodHandle winit = l.findStatic(MethodHandles2Test.class, "startOne", MethodType.methodType(int.class, int.class));
+        MethodHandle pred = l.findStatic(MethodHandles2Test.class, "below", MethodType.methodType(boolean.class, int.class, int.class));
+        MethodHandle dbl = l.findStatic(MethodHandles2Test.class, "doubleIt", MethodType.methodType(int.class, int.class, int.class));
+        check("whileLoop", (int) MethodHandles.whileLoop(winit, pred, dbl).invoke(100), 128);
+        check("doWhileLoop", (int) MethodHandles.doWhileLoop(winit, dbl, pred).invoke(1), 2);
+        MethodHandle items = l.findStatic(MethodHandles2Test.class, "sumItems", MethodType.methodType(int.class, int.class, Integer.class));
+        MethodHandle zinit = l.findStatic(MethodHandles2Test.class, "zero0", MethodType.methodType(int.class, Iterable.class));
+        check("iteratedLoop", (int) MethodHandles.iteratedLoop(null, zinit, items).invoke(Arrays.asList(5, 6, 7)), 18);
 
         // throwException, zero, empty
         MethodHandle thrower = MethodHandles.throwException(int.class, IllegalStateException.class);

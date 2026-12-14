@@ -1645,7 +1645,7 @@ static void varhandle_call(nabu_interp_frame_t *f, const char *name, int nparams
  * widening between the call site and the target: an int is an Integer here, and asType only changes the type). */
 enum { MH_STATIC = 0, MH_VIRTUAL, MH_CONSTRUCTOR, MH_GETTER, MH_SETTER, MH_STATIC_GETTER, MH_STATIC_SETTER, MH_BOUND, MH_INSERT, MH_DROP,
        MH_FILTER_RETURN, MH_FILTER_ARGS, MH_CONSTANT, MH_IDENTITY, MH_GUARD, MH_SAME,
-       MH_PERMUTE, MH_FOLD, MH_COLLECT_ARGS, MH_CATCH, MH_SPREAD, MH_COLLECT_ARRAY, MH_AS_TYPE, MH_ARRAY_GET, MH_ARRAY_SET, MH_ARRAY_LEN, MH_THROW };
+       MH_PERMUTE, MH_FOLD, MH_COLLECT_ARGS, MH_CATCH, MH_SPREAD, MH_COLLECT_ARRAY, MH_AS_TYPE, MH_ARRAY_GET, MH_ARRAY_SET, MH_ARRAY_LEN, MH_THROW, MH_LOOP };
 typedef struct mh_s { void *obj; int kind; char *cls; char *name; char *desc; int fi; nabu_static_t *slot;
                       void *inner; void *inner2; void *inner3; int pos; void **vals; int nvals; int aux; char *sdesc; char *tdesc; } mh_t;
 static mh_t **mhandles = NULL; static int mh_count = 0, mh_cap = 0;
@@ -1960,6 +1960,53 @@ static void *mh_run(void *h, void **args, int n) {
     case MH_ARRAY_GET: return (n > 1 && args[0] != NULL) ? mh_array_get(args[0], (int)(intptr_t)args[1], (char)e->aux) : NULL;
     case MH_ARRAY_SET: if (n > 2 && args[0] != NULL) mh_array_set(args[0], (int)(intptr_t)args[1], (char)e->aux, args[2]); return NULL;
     case MH_ARRAY_LEN: return (n > 0 && args[0] != NULL) ? (void *)(intptr_t)*(int *)args[0] : NULL;
+    case MH_LOOP: {   /* aux: 0 countedLoop, 1 whileLoop, 2 doWhileLoop, 3 iteratedLoop. inner: init (or none), inner2: iterations / predicate / iterator, inner3: body. fi: the body has no value (void) */
+        int has_v = !e->fi;
+        void *v = NULL;
+        void *it = NULL; int64_t count = 0;
+        if (e->aux == 0) { void *c = mh_run(e->inner2, args, n); if (interp_pending_exception != NULL) return NULL; count = (int32_t)(intptr_t)c; }
+        if (e->aux == 3) {
+            if (e->inner2 != NULL) it = mh_run(e->inner2, args, n);
+            else if (n > 0 && args[0] != NULL) it = call_functional(args[0], "iterator", "()Ljava/util/Iterator;", NULL, 0);
+            if (interp_pending_exception != NULL) return NULL;
+        }
+        if (e->inner != NULL) { v = mh_run(e->inner, args, n); if (interp_pending_exception != NULL) return NULL; }
+        void **all = (void **)malloc(sizeof(void *) * (size_t)(n + 3));
+        void *result = v;
+        for (int64_t i = 0; ; i++) {
+            if (e->aux == 0 && i >= count) break;
+            void *elem = NULL;
+            if (e->aux == 3) {
+                void *more = call_functional(it, "hasNext", "()Z", NULL, 0);
+                if (interp_pending_exception != NULL) { free(all); return NULL; }
+                if (((intptr_t)more & 0xffffffff) == 0 || more == nabu_box_bool(0)) break;
+                elem = call_functional(it, "next", "()Ljava/lang/Object;", NULL, 0);
+                if (interp_pending_exception != NULL) { free(all); return NULL; }
+            }
+            if (e->aux == 1) {   /* the predicate runs before the body */
+                int w = 0; if (has_v) all[w++] = v; for (int k = 0; k < n; k++) all[w++] = args[k];
+                void *t = mh_run(e->inner2, all, w);
+                if (interp_pending_exception != NULL) { free(all); return NULL; }
+                if (((intptr_t)t & 0xffffffff) == 0 || t == nabu_box_bool(0)) break;
+            }
+            int w = 0;
+            if (has_v) all[w++] = v;
+            if (e->aux == 0) all[w++] = (void *)(intptr_t)i;
+            if (e->aux == 3) all[w++] = elem;
+            for (int k = 0; k < n; k++) all[w++] = args[k];
+            void *r = mh_run(e->inner3, all, w);
+            if (interp_pending_exception != NULL) { free(all); return NULL; }
+            if (has_v) { v = r; result = r; }
+            if (e->aux == 2) {   /* the predicate runs after the body */
+                int w2 = 0; if (has_v) all[w2++] = v; for (int k = 0; k < n; k++) all[w2++] = args[k];
+                void *t = mh_run(e->inner2, all, w2);
+                if (interp_pending_exception != NULL) { free(all); return NULL; }
+                if (((intptr_t)t & 0xffffffff) == 0 || t == nabu_box_bool(0)) break;
+            }
+        }
+        free(all);
+        return has_v ? result : NULL;
+    }
     case MH_THROW: if (n > 0) { interp_pending_exception = args[0]; } return NULL;
     }
     return NULL;

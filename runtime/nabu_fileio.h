@@ -13,6 +13,7 @@
 #include <direct.h>
 #define FIO_BINARY O_BINARY
 #define fio_mkdir(p) _mkdir(p)
+#define rmdir _rmdir
 #else
 #define FIO_BINARY 0
 #define fio_mkdir(p) mkdir((p), 0777)
@@ -98,11 +99,7 @@ static void fio_createFileExclusively0(nabu_interp_frame_t *frame, void **args, 
     fio_throw_errno("java/io/IOException", NULL, errno); frame->has_result = 0;
 }
 static void fio_delete_path(nabu_interp_frame_t *frame, const char *p) {
-    int ok = p != NULL && (remove(p) == 0
-#ifndef _WIN32
-        || rmdir(p) == 0
-#endif
-        );
+    int ok = p != NULL && (remove(p) == 0 || rmdir(p) == 0);
     FIO_RET_INT(frame, ok);
 }
 static void fio_delete0(nabu_interp_frame_t *frame, void **args, int nargs) { fio_delete_path(frame, nargs > 1 ? fio_path_of(args[1]) : NULL); }
@@ -303,6 +300,20 @@ static void fio_RandomAccessFile_setLength0(nabu_interp_frame_t *frame, void **a
     frame->has_result = 0;
 }
 
+/* FileInputStream.getChannel() / FileOutputStream.getChannel(): the JDK's FileChannelImpl needs direct buffers and the native dispatcher, so a
+ * channel over the stream is given instead (Channels.newChannel): enough to read or write bytes (Scanner(File), Channels.newReader),
+ * not for position(), size() or transferTo. */
+static void fio_getChannel_impl(nabu_interp_frame_t *frame, void *stream, const char *impl, const char *ctor_desc) {
+    nabu_classfile_load_class(impl);
+    void *o = nabu_interp_new_object(impl);
+    nabu_interp_method_t *init = nabu_interp_resolve_in_hierarchy(impl, "<init>", ctor_desc, 0);
+    if (o != NULL && init != NULL) { void *ia[2] = { o, stream }; nabu_interp_invoke(init, ia, 2); }
+    frame->result = o; frame->has_result = 1;
+}
+/* (Channels.newChannel would ask the stream for its channel again) */
+static void fio_getChannel_in(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; fio_getChannel_impl(frame, args[0], "java/nio/channels/Channels$ReadableByteChannelImpl", "(Ljava/io/InputStream;)V"); }
+static void fio_getChannel_out(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; fio_getChannel_impl(frame, args[0], "java/nio/channels/Channels$WritableByteChannelImpl", "(Ljava/io/OutputStream;)V"); }
+
 static void register_fileio_natives(void) {
     static const char *const fs[] = { "java/io/UnixFileSystem", "java/io/WinNTFileSystem" };
     for (int i = 0; i < 2; i++) {
@@ -336,6 +347,8 @@ static void register_fileio_natives(void) {
     register_native("java/io/FileDescriptor", "sync0", "()V", fio_sync0);
     register_native("java/io/FileCleanable", "cleanupClose0", "(IJ)V", fio_cleanupClose0);
     register_native("java/io/FileInputStream", "initIDs", "()V", fio_noop);
+    register_native("java/io/FileInputStream", "getChannel", "()Ljava/nio/channels/FileChannel;", fio_getChannel_in);
+    register_native("java/io/FileOutputStream", "getChannel", "()Ljava/nio/channels/FileChannel;", fio_getChannel_out);
     register_native("java/io/FileInputStream", "open0", "(Ljava/lang/String;)V", fio_FileInputStream_open0);
     register_native("java/io/FileInputStream", "read0", "()I", fio_FileInputStream_read0);
     register_native("java/io/FileInputStream", "readBytes", "([BII)I", fio_FileInputStream_readBytes);

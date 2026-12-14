@@ -473,6 +473,7 @@ int nabu_jit_invoke_helper(void *method_ptr, int cp_index, int a0, int a1, int a
 void nabu_interp_throw(const char *cls, const char *super_cls) { nabu_interp_throw_msg(cls, super_cls, NULL); }   /* room for all the fields of Throwable */
 
 void nabu_interp_throw_msg(const char *cls, const char *super_cls, const char *msg) {
+    nabu_classfile_load_class(cls);   /* the layout of the fields (a class thrown by a native may not be loaded yet) */
     int fc = nabu_interp_field_count(cls), tc = nabu_interp_field_count("java/lang/Throwable");
     if (tc > fc) fc = tc;
     void *exc = calloc(1, sizeof(nabu_object) + (size_t)(fc > 2 ? fc : 2) * sizeof(void *));

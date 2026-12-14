@@ -107,6 +107,10 @@ if [ "$java_out" == "$pf_out" ]; then echo "PASS PrintFormatTest"; else echo "FA
 java_out=$(cd "$O" && java -cp classes DigestTest 2>&1)
 dg_out=$(cd "$O" && NABU_DEV_DIR="$O/dev" NABU_JDK_CLINIT='java/io/:java/nio/:java/text/:java/net/:java/security/:jdk/:sun/:java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/:-java/lang/invoke/' timeout 120 ./test_run "$O/classes/DigestTest.class" DigestTest 2>&1)
 if [ "$java_out" == "$dg_out" ]; then echo "PASS DigestTest"; else echo "FAIL DigestTest"; diff <(echo "$java_out") <(echo "$dg_out"); fail=1; fi
+# DecimalFormat / NumberFormat run as bytecode (StringBuilder.repeat, Double.doubleToRawLongBits as natives), with the wide <clinit> list
+java_out=$(cd "$O" && java -Duser.language=en -Duser.country=US -cp classes DecimalFormatTest 2>&1)
+df_out=$(cd "$O" && NABU_JDK_CLINIT='java/io/:java/nio/:java/text/:java/net/:java/security/:jdk/:sun/:java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/:-java/lang/invoke/' timeout 120 ./test_run "$O/classes/DecimalFormatTest.class" DecimalFormatTest 2>&1)
+if [ "$java_out" == "$df_out" ]; then echo "PASS DecimalFormatTest"; else echo "FAIL DecimalFormatTest"; diff <(echo "$java_out") <(echo "$df_out"); fail=1; fi
 java_out=$(cd "$O" && java -cp classes WrappersTest 2>&1)
 wr_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/WrappersTest.class" WrappersTest 2>&1)
 if [ "$java_out" == "$wr_out" ]; then echo "PASS WrappersTest"; else echo "FAIL WrappersTest"; diff <(echo "$java_out") <(echo "$wr_out"); fail=1; fi

@@ -145,6 +145,9 @@ void nabu_interp_monitor_exit(void *obj);
 void nabu_interp_object_notifyAll(nabu_interp_frame_t *frame, void **args, int nargs);
 void nabu_interp_thread_holdsLock(nabu_interp_frame_t *frame, void **args, int nargs);
 int nabu_interp_call_equals(void *a, void *b);
+/* Array classes: the type id in the element size word (see nabu_interpreter.c). */
+void nabu_interp_tag_array(void *arr, const char *desc);
+const char *nabu_interp_array_desc(const void *p);
 int nabu_interp_class_is_a(const char *cls, const char *target);
 void *nabu_interp_mh_closure(void *mh);
 void *nabu_interp_call_functional(void *obj, const char *name, const char *desc, void **args, int n);

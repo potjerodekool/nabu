@@ -356,9 +356,7 @@ static void native_class_getName(nabu_interp_frame_t *frame, void **args, int na
     frame->has_result = 1;
 }
 
-static void native_class_toString(nabu_interp_frame_t *frame, void **args, int nargs) {
-    native_class_getName(frame, args, nargs);
-}
+static void native_class_toString(nabu_interp_frame_t *frame, void **args, int nargs);   /* below, it needs the class table */
 
 static void native_class_getSimpleName(nabu_interp_frame_t *frame, void **args, int nargs) {
     native_class_getName(frame, args, nargs);
@@ -405,6 +403,15 @@ int nabu_is_proxy(void *p);
 static void native_object_getClass(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     void *obj = (args != NULL) ? args[0] : NULL;
+    const char *ad = obj ? nabu_interp_array_desc(obj) : NULL;   /* an array: its own class */
+    if (ad != NULL) { frame->result = make_class_object(ad); frame->has_result = 1; return; }
+    {   /* a boxed number or character is a raw or tagged value, not a pointer */
+        int bk = nabu_box_kind(obj);
+        const char *bn = bk == 1 ? "java/lang/Boolean" : bk == 2 ? "java/lang/Character"
+                       : bk == 3 ? (((uintptr_t)obj & 3) == 1 ? "java/lang/Double" : ((uintptr_t)obj & 3) == 2 ? "java/lang/Float" : "java/lang/Integer")
+                       : ((uintptr_t)obj != 0 && (uintptr_t)obj < 0x100000000ull) ? "java/lang/Integer" : NULL;
+        if (bn != NULL) { frame->result = make_class_object(bn); frame->has_result = 1; return; }
+    }
     const char *tn = obj ? nabu_compiled_type_name(obj) : NULL;
     if (obj != NULL && nabu_is_proxy(obj)) tn = "jdk/proxy1/$Proxy0";
     if (tn == NULL) tn = "java/lang/Object";
@@ -1927,8 +1934,8 @@ static void native_system_arraycopy(nabu_interp_frame_t *frame, void **args, int
     int destPos = (nargs > 3) ? (int)(intptr_t)args[3] : 0;
     int length = (nargs > 4) ? (int)(intptr_t)args[4] : 0;
     if (src && dest && length > 0) {
-        int esize = ((int *)src)[1];
-        if (esize <= 0) esize = ((int *)dest)[1] > 0 ? ((int *)dest)[1] : (int)sizeof(void *);
+        int esize = ((int *)src)[1] & 0xff;   /* the upper bits are the array class */
+        if (esize <= 0) esize = (((int *)dest)[1] & 0xff) > 0 ? (((int *)dest)[1] & 0xff) : (int)sizeof(void *);
         if (srcPos < 0 || destPos < 0 || srcPos + length > *(int *)src || destPos + length > *(int *)dest) {
             nabu_interp_throw("java/lang/ArrayIndexOutOfBoundsException", "java/lang/RuntimeException");
         } else {
@@ -2645,6 +2652,7 @@ static void native_arrays_copyOf_int(nabu_interp_frame_t *frame, void **args, in
     void *arr = calloc(1, 8 + (size_t)newLen * sizeof(int));
     if (arr != NULL) {
         *(int *)arr = newLen; ((int *)arr)[1] = 4;
+        nabu_interp_tag_array(arr, "[I");
         if (src && newLen > 0) {
             int *dst = (int *)((char *)arr + 8);
             int copyLen = (srcLen < newLen) ? srcLen : newLen;
@@ -2663,7 +2671,11 @@ static void native_arrays_copyOf_obj(nabu_interp_frame_t *frame, void **args, in
     if (newLen < 0) newLen = 0;
     void *arr = calloc(1, 8 + (size_t)newLen * sizeof(void *));
     if (arr != NULL) {
-        *(int *)arr = newLen;
+        *(int *)arr = newLen; ((int *)arr)[1] = (int)sizeof(void *);
+        {   /* the class of the copy: newType when it is given, else the one of the original */
+            const char *tn = nargs > 2 && args[2] != NULL ? class_handle_name(args[2]) : (args != NULL ? nabu_interp_array_desc(args[0]) : NULL);
+            if (tn != NULL) { char d[300]; snprintf(d, sizeof d, "%s", tn); for (char *q = d; *q; q++) if (*q == '.') *q = '/'; nabu_interp_tag_array(arr, d); }
+        }
         void **dst = (void **)((char *)arr + 8);
         if (src && newLen > 0) {
             int copyLen = (srcLen < newLen) ? srcLen : newLen;
@@ -4536,6 +4548,7 @@ static void native_string_lastChars(nabu_interp_frame_t *frame, void **args, int
 static void *str_new_array(int n, int esize) {
     void *arr = calloc(1, 8 + (size_t)(n > 0 ? n : 0) * (size_t)esize + 1);
     *(int *)arr = n; ((int *)arr)[1] = esize;
+    nabu_interp_tag_array(arr, esize == 1 ? "[B" : esize == 2 ? "[C" : esize == 4 ? "[I" : "[Ljava/lang/String;");   /* its callers: bytes, chars, int codes, lines */
     return arr;
 }
 static char *str_from_chars(void *arr, int from, int count) {   /* a char[] (2 bytes, each below 256 here) */
@@ -4845,6 +4858,39 @@ static int array_esize_for(const char *comp) {
     if (!strcmp(comp, "short") || !strcmp(comp, "char")) return 2;
     return 8;
 }
+static void native_class_toString(nabu_interp_frame_t *frame, void **args, int nargs) {
+    native_class_getName(frame, args, nargs);
+    char *nm = (char *)frame->result;
+    if (nm == NULL) return;
+    static const char *const prims[] = { "int", "long", "boolean", "byte", "short", "char", "float", "double", "void" };
+    for (int i = 0; i < 9; i++) if (strcmp(nm, prims[i]) == 0) return;   /* int.class prints as int */
+    char internal[300]; snprintf(internal, sizeof internal, "%s", nm); for (char *q = internal; *q; q++) if (*q == '.') *q = '/';
+    nabu_hier_t *h = internal[0] != '[' ? hier_find(internal) : NULL;
+    char *r = (char *)malloc(strlen(nm) + 12);
+    sprintf(r, "%s%s", h != NULL && (h->access & 0x200) ? "interface " : "class ", nm);
+    frame->result = r;
+}
+static void native_class_isArray(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *cn = class_handle_name(nargs > 0 ? args[0] : NULL);
+    NATIVE_RET_INT(frame, cn != NULL && cn[0] == '[');
+}
+/* "[I" has the component int, "[[I" int[], "[Ljava/lang/String;" String */
+static void native_class_getComponentType(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *cn = class_handle_name(nargs > 0 ? args[0] : NULL);
+    frame->has_result = 1; frame->result = NULL;
+    if (cn == NULL || cn[0] != '[') return;
+    char comp[300];
+    switch (cn[1]) {
+        case 'I': snprintf(comp, sizeof comp, "int"); break;     case 'J': snprintf(comp, sizeof comp, "long"); break;
+        case 'Z': snprintf(comp, sizeof comp, "boolean"); break; case 'B': snprintf(comp, sizeof comp, "byte"); break;
+        case 'S': snprintf(comp, sizeof comp, "short"); break;   case 'C': snprintf(comp, sizeof comp, "char"); break;
+        case 'F': snprintf(comp, sizeof comp, "float"); break;   case 'D': snprintf(comp, sizeof comp, "double"); break;
+        case 'L': snprintf(comp, sizeof comp, "%s", cn + 2); { char *semi = strchr(comp, ';'); if (semi) *semi = 0; } break;
+        default: snprintf(comp, sizeof comp, "%s", cn + 1); break;
+    }
+    for (char *q = comp; *q; q++) if (*q == '.') *q = '/';
+    frame->result = make_class_object(comp);
+}
 static void native_class_getModifiers(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *cn = class_handle_name(nargs > 0 ? args[0] : NULL);
     char internal[256]; internal[0] = 0;
@@ -4853,22 +4899,33 @@ static void native_class_getModifiers(nabu_interp_frame_t *frame, void **args, i
     if (h == NULL && internal[0] && internal[0] != '[') { nabu_classfile_load_class(internal); h = hier_find(internal); }
     NATIVE_RET_INT(frame, h != NULL ? (h->access & 0x061F) : 0);   /* public private protected static final interface abstract */
 }
+/* The descriptor of the array class with this component ("int" gives "[I", "java.lang.String" gives "[Ljava/lang/String;"). */
+static const char *array_desc_of_component(const char *comp) {
+    static __thread char buf[300];
+    if (comp == NULL) return "[Ljava/lang/Object;";
+    static const struct { const char *n; const char *d; } prim[] = { {"int","[I"},{"long","[J"},{"boolean","[Z"},{"byte","[B"},{"short","[S"},{"char","[C"},{"float","[F"},{"double","[D"} };
+    for (int i = 0; i < 8; i++) if (strcmp(comp, prim[i].n) == 0) return prim[i].d;
+    if (comp[0] == '[') snprintf(buf, sizeof buf, "[%s", comp); else snprintf(buf, sizeof buf, "[L%s;", comp);
+    for (char *q = buf; *q; q++) if (*q == '.') *q = '/';
+    return buf;
+}
 static void native_array_newInstance(nabu_interp_frame_t *frame, void **args, int nargs) {
     int n = nargs > 1 ? (int)(intptr_t)args[1] : 0;
     int esize = array_esize_for(class_handle_name(nargs > 0 ? args[0] : NULL));
     void *arr = calloc(1, 8 + (size_t)(n > 0 ? n : 0) * (size_t)esize + 1);
     *(int *)arr = n; ((int *)arr)[1] = esize;
+    nabu_interp_tag_array(arr, array_desc_of_component(class_handle_name(nargs > 0 ? args[0] : NULL)));
     frame->result = arr; frame->has_result = 1;
 }
 static void native_array_getLength(nabu_interp_frame_t *frame, void **args, int nargs) {
     NATIVE_RET_INT(frame, nargs > 0 && args[0] != NULL ? *(int *)args[0] : 0);
 }
 static int array_read(void *arr, int i) {
-    int esize = ((int *)arr)[1]; char *e = (char *)arr + 8;
+    int esize = ((int *)arr)[1] & 0xff; char *e = (char *)arr + 8;
     return esize == 1 ? ((signed char *)e)[i] : esize == 2 ? ((short *)e)[i] : esize == 4 ? ((int *)e)[i] : (int)((int64_t *)e)[i];
 }
 static void array_write(void *arr, int i, int v) {
-    int esize = ((int *)arr)[1]; char *e = (char *)arr + 8;
+    int esize = ((int *)arr)[1] & 0xff; char *e = (char *)arr + 8;
     if (esize == 1) ((char *)e)[i] = (char)v; else if (esize == 2) ((short *)e)[i] = (short)v; else if (esize == 4) ((int *)e)[i] = v; else ((int64_t *)e)[i] = v;
 }
 static void native_array_getInt(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -4888,7 +4945,7 @@ static void native_array_get(nabu_interp_frame_t *frame, void **args, int nargs)
     void *arr = nargs > 0 ? args[0] : NULL; int i = nargs > 1 ? (int)(intptr_t)args[1] : 0;
     if (arr == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); return; }
     if (i < 0 || i >= *(int *)arr) { nabu_interp_throw("java/lang/ArrayIndexOutOfBoundsException", "java/lang/RuntimeException"); return; }
-    frame->result = ((int *)arr)[1] == 8 ? ((void **)((char *)arr + 8))[i] : (void *)(intptr_t)array_read(arr, i);
+    frame->result = (((int *)arr)[1] & 0xff) == 8 ? ((void **)((char *)arr + 8))[i] : (void *)(intptr_t)array_read(arr, i);
     frame->has_result = 1;
 }
 static void native_array_set(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -4897,7 +4954,7 @@ static void native_array_set(nabu_interp_frame_t *frame, void **args, int nargs)
     if (arr == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); return; }
     if (i < 0 || i >= *(int *)arr) { nabu_interp_throw("java/lang/ArrayIndexOutOfBoundsException", "java/lang/RuntimeException"); return; }
     void *v = nargs > 2 ? args[2] : NULL;
-    if (((int *)arr)[1] == 8) ((void **)((char *)arr + 8))[i] = v; else array_write(arr, i, (int)(intptr_t)nabu_unbox(v));
+    if ((((int *)arr)[1] & 0xff) == 8) ((void **)((char *)arr + 8))[i] = v; else array_write(arr, i, (int)(intptr_t)nabu_unbox(v));
 }
 
 static void register_builtins(void) {
@@ -5179,6 +5236,8 @@ static void register_builtins(void) {
     register_native("java/lang/Class", "forName0", "(Ljava/lang/String;ZLjava/lang/ClassLoader;Ljava/lang/Class;)Ljava/lang/Class;", native_class_forName0);
     register_native("java/lang/Class", "getName0", "()Ljava/lang/String;", native_class_getName0);
     register_native("java/lang/Class", "getName", "()Ljava/lang/String;", native_class_getName);
+    register_native("java/lang/Class", "isArray", "()Z", native_class_isArray);
+    register_native("java/lang/Class", "getComponentType", "()Ljava/lang/Class;", native_class_getComponentType);
     register_native("java/lang/Class", "toString", "()Ljava/lang/String;", native_class_toString);
     register_native("java/lang/Class", "getSimpleName", "()Ljava/lang/String;", native_class_getSimpleName);
     register_native("java/lang/Object", "getClass", "()Ljava/lang/Class;", native_object_getClass);

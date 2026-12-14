@@ -4651,7 +4651,6 @@ static void register_builtins(void) {
     register_native("jdk/internal/module/ServicesCatalog", "register", "(Ljava/lang/Module;)V", native_noop);
     register_native("java/util/Objects", "requireNonNull", "(Ljava/lang/Object;)Ljava/lang/Object;", native_identity);
     register_native("java/util/Objects", "checkIndex", "(II)I", native_objects_checkIndex);
-    register_native("java/lang/ref/SoftReference", "get", "()Ljava/lang/Object;", native_null_return);
     register_native("java/lang/System", "getSecurityManager", "()Ljava/lang/SecurityManager;", native_null_return);
     register_native("java/lang/ClassLoader", "getClassLoader", "(Ljava/lang/Class;)Ljava/lang/ClassLoader;", native_null_return);
     register_native("java/lang/System", "currentTimeMillis", "()J", native_zero_long);

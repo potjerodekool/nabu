@@ -136,6 +136,13 @@ if command -v cargo >/dev/null 2>&1; then
   out_jit=$(cd "$O" && NABU_JIT_THRESHOLD=2 timeout 60 ./test_run "$O/classes/StringsTest.class" StringsTest 2>&1)
   out_java=$(cd "$O" && java -cp classes StringsTest 2>&1)
   if [ "$out_jit" == "$out_java" ]; then echo "PASS StringsTest with the JIT"; else echo "FAIL StringsTest with the JIT"; diff <(echo "$out_java") <(echo "$out_jit"); fail=1; fi
+  # almost everything compiled (threshold 2): a <clinit> that runs while the compiler works must not wait for the compiler's lock, and a
+  # compiled call of a record's toString names the record
+  for t in EnumSwitchTest PatternSwitchTest StreamsTest RecordTest; do
+    out_jit=$(cd "$O" && NABU_JIT_THRESHOLD=2 timeout 60 ./test_run "$O/classes/$t.class" $t 2>&1)
+    out_java=$(cd "$O" && java -cp classes $t 2>&1)
+    if [ "$out_jit" == "$out_java" ]; then echo "PASS $t with the JIT"; else echo "FAIL $t with the JIT"; diff <(echo "$out_java") <(echo "$out_jit"); fail=1; fi
+  done
   unset NABU_JIT_LIB NABU_JIT_THRESHOLD
 fi
 check WideParamsTest '3.75|115|1.5'

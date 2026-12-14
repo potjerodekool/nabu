@@ -89,5 +89,6 @@ public class OracleMixTest {
         String r = switch (o) { case P(String n, int a) when a > 30 -> "old " + n; case P p -> "young"; default -> "?"; };
         System.out.println(r);
         try { List.of(1).add(2); } catch (UnsupportedOperationException e) { System.out.println("UOE " + e.getMessage()); }
+        System.out.println(System.mapLibraryName("net") + " " + "h".getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
     }
 }

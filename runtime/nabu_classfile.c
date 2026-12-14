@@ -3314,6 +3314,18 @@ static void native_unsafe_putRef(nabu_interp_frame_t *frame, void **args, int na
 static void native_unsafe_getByte(nabu_interp_frame_t *frame, void **args, int nargs) { NATIVE_RET_INT(frame, *(int8_t *)UNSAFE_ADDR(args, nargs)); }
 static void native_unsafe_putByte(nabu_interp_frame_t *frame, void **args, int nargs) { *(int8_t *)UNSAFE_ADDR(args, nargs) = (nargs > 3) ? (int8_t)(intptr_t)args[3] : 0; frame->has_result = 0; }
 
+static void native_unsafe_copyMemory(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (this, src, srcOff, dst, dstOff, bytes) */
+    frame->has_result = 0;
+    if (nargs < 6) return;
+    memmove((char *)args[3] + (long)(intptr_t)args[4], (char *)args[1] + (long)(intptr_t)args[2], (size_t)(intptr_t)args[5]);
+}
+static void native_unsafe_copyMemoryChecks(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->has_result = 0; }
+static void native_unsafe_setMemory(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (this, obj, off, bytes, value) */
+    frame->has_result = 0;
+    if (nargs < 5) return;
+    memset((char *)args[1] + (long)(intptr_t)args[2], (int)(intptr_t)args[4] & 0xff, (size_t)(intptr_t)args[3]);
+}
+
 static void native_unsafe_casInt(nabu_interp_frame_t *frame, void **args, int nargs) {
     int32_t *p = (int32_t *)UNSAFE_ADDR(args, nargs);
     int32_t expect = (nargs > 3) ? (int32_t)(intptr_t)args[3] : 0, update = (nargs > 4) ? (int32_t)(intptr_t)args[4] : 0;
@@ -3909,6 +3921,18 @@ STATIC_PROP(native_sp_osName, "os.name") STATIC_PROP(native_sp_osArch, "os.arch"
 STATIC_PROP(native_sp_javaLibraryPath, "java.library.path") STATIC_PROP(native_sp_bootLibraryPath, "sun.boot.library.path")
 STATIC_PROP(native_sp_userLanguageDisplay, "user.language.display") STATIC_PROP(native_sp_userCountryDisplay, "user.country.display")
 
+static void native_system_mapLibraryName(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *nm = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    char *r = (char *)malloc(strlen(nm) + 16);
+#ifdef _WIN32
+    sprintf(r, "%s.dll", nm);
+#elif defined(__APPLE__)
+    sprintf(r, "lib%s.dylib", nm);
+#else
+    sprintf(r, "lib%s.so", nm);
+#endif
+    frame->result = r; frame->has_result = 1;
+}
 static void native_system_setProperty(nabu_interp_frame_t *frame, void **args, int nargs) {
     system_properties();
     frame->result = nargs > 1 ? props_call("setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", args[0], args[1]) : NULL; frame->has_result = 1;
@@ -4878,6 +4902,9 @@ static void register_builtins(void) {
     register_native("jdk/internal/misc/Unsafe", "staticFieldOffset", "(Ljava/lang/reflect/Field;)J", native_unsafe_staticFieldOffset);
     register_native("jdk/internal/misc/Unsafe", "staticFieldBase", "(Ljava/lang/reflect/Field;)Ljava/lang/Object;", native_unsafe_staticFieldBase);
     register_native("jdk/internal/misc/Unsafe", "objectFieldOffset", "(Ljava/lang/reflect/Field;)J", native_unsafe_objectFieldOffsetField);
+    register_native("jdk/internal/misc/Unsafe", "copyMemory", "(Ljava/lang/Object;JLjava/lang/Object;JJ)V", native_unsafe_copyMemory);
+    register_native("jdk/internal/misc/Unsafe", "copyMemoryChecks", "(Ljava/lang/Object;JLjava/lang/Object;JJ)V", native_unsafe_copyMemoryChecks);
+    register_native("jdk/internal/misc/Unsafe", "setMemory", "(Ljava/lang/Object;JJB)V", native_unsafe_setMemory);
     register_native("jdk/internal/misc/Unsafe", "arrayBaseOffset", "(Ljava/lang/Class;)I", native_unsafe_arrayBaseOffset);
     register_native("jdk/internal/misc/Unsafe", "arrayBaseOffset", "(Ljava/lang/Class;)J", native_unsafe_arrayBaseOffsetL);
     register_native("jdk/internal/misc/Unsafe", "arrayIndexScale", "(Ljava/lang/Class;)J", native_unsafe_arrayIndexScaleL);
@@ -5205,6 +5232,8 @@ static void register_builtins(void) {
     register_native("java/lang/String", "lastIndexOf", "(Ljava/lang/String;I)I", native_string_lastIndexOf_str_from);
     register_native("java/lang/String", "startsWith", "(Ljava/lang/String;I)Z", native_string_startsWith_from);
     register_native("java/lang/String", "getBytes", "()[B", native_string_getBytes);
+    register_native("java/lang/String", "getBytesNoRepl", "(Ljava/lang/String;Ljava/nio/charset/Charset;)[B", native_string_getBytes);
+    register_native("java/lang/String", "getBytesUTF8NoRepl", "(Ljava/lang/String;)[B", native_string_getBytes);
     register_native("java/lang/String", "getBytes", "(Ljava/nio/charset/Charset;)[B", native_string_getBytes);
     register_native("java/lang/String", "strip", "()Ljava/lang/String;", native_string_strip);
     register_native("java/lang/String", "codePointBefore", "(I)I", native_string_codePointBefore);
@@ -5221,6 +5250,7 @@ static void register_builtins(void) {
     register_native("java/lang/String", "stripIndent", "()Ljava/lang/String;", native_string_stripIndent);
     register_native("java/lang/String", "translateEscapes", "()Ljava/lang/String;", native_string_translateEscapes);
     register_native("java/lang/String", "transform", "(Ljava/util/function/Function;)Ljava/lang/Object;", native_string_transform);
+    register_native("java/lang/System", "mapLibraryName", "(Ljava/lang/String;)Ljava/lang/String;", native_system_mapLibraryName);
     register_native("jdk/internal/util/StaticProperty", "userLanguage", "()Ljava/lang/String;", native_sp_userLanguage);
     register_native("jdk/internal/util/StaticProperty", "userScript", "()Ljava/lang/String;", native_sp_userScript);
     register_native("jdk/internal/util/StaticProperty", "userCountry", "()Ljava/lang/String;", native_sp_userCountry);
@@ -5360,7 +5390,6 @@ static void register_builtins(void) {
     register_native("java/lang/invoke/MethodHandles$Lookup", "findVarHandle", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;", native_lookup_findVarHandle);
     register_native("java/lang/invoke/MethodHandles$Lookup", "findStaticVarHandle", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;", native_lookup_findStaticVarHandle);
     register_native("java/util/concurrent/ForkJoinPool", "managedBlock", "(Ljava/util/concurrent/ForkJoinPool$ManagedBlocker;)V", nabu_interp_managed_block);
-    register_native("jdk/internal/ref/CleanerImpl", "setCleanerImplAccess", "(Ljava/util/function/Function;)V", native_nothing);
     register_native("java/lang/String", "join", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;I)Ljava/lang/String;", native_string_join5);
     register_native("jdk/internal/access/SharedSecrets", "getJavaLangAccess", "()Ljdk/internal/access/JavaLangAccess;", native_getJavaLangAccess);
     register_native("jdk/internal/ref/CleanerFactory", "cleaner", "()Ljava/lang/ref/Cleaner;", native_cleaner);

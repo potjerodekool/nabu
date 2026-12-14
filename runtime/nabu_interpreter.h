@@ -75,6 +75,7 @@ typedef struct nabu_interp_method {
     /* Registratie in de globale tabel. */
     int id;
     struct nabu_interp_method *next;
+    int reentrant;      /* a native: 0 unknown, 1 calls back into Java and keeps nothing in C but its own stack (a thread may give up its turn inside), 2 not */
 } nabu_interp_method_t;
 
 /* Een frame tijdens uitvoering. */
@@ -252,6 +253,7 @@ void nabu_interp_register_field_ex(const char *class_name, const char *field_nam
 char *nabu_cp_utf8(nabu_cp *cp, int idx);
 char *nabu_cp_class_name(nabu_cp *cp, int idx);
 
+int nabu_native_is_reentrant(const char *cls, const char *name);
 void *nabu_find_native(const char *cls, const char *name, const char *desc);
 
 /* Proxy helpers (defined in nabu_classfile.c). */

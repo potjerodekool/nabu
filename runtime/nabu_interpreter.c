@@ -2674,9 +2674,11 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
         nabu_interp_frame_t *f = frame_new(m);
         if (m->native_fn != NULL) {
             typedef void (*native_fn_t)(nabu_interp_frame_t *, void **, int);
-            interp_native_depth++;
+            if (m->reentrant == 0) m->reentrant = nabu_native_is_reentrant(m->class_name, m->name) ? 1 : 2;
+            int counts = m->reentrant != 1;   /* a native that only calls Java (reflection) is no reason to hold the turn */
+            if (counts) interp_native_depth++;
             ((native_fn_t)m->native_fn)(f, args, nargs);
-            interp_native_depth--;
+            if (counts) interp_native_depth--;
         }
         void *r = f->has_result ? f->result : NULL;
         frame_free(f);

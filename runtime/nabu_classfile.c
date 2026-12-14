@@ -2187,7 +2187,7 @@ static void native_long_toString(nabu_interp_frame_t *frame, void **args, int na
     frame->has_result = 1;
 }
 
-static void native_long_parseLong(nabu_interp_frame_t *frame, void **args, int nargs) {
+static void __attribute__((unused)) native_long_parseLong(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     const char *s = (args != NULL) ? (const char *)args[0] : NULL;
     int64_t v = s ? atol(s) : 0;
@@ -3003,8 +3003,8 @@ static void native_objects_checkIndex(nabu_interp_frame_t *frame, void **args, i
     int index = (args != NULL) ? (int)(intptr_t)args[0] : 0;
     int length = (nargs > 1) ? (int)(intptr_t)args[1] : 0;
     if (index < 0 || index >= length) {
-        /* throw IndexOutOfBoundsException (just print and return -1) */
-        fprintf(stderr, "IndexOutOfBounds: %d (len=%d)\n", index, length);
+        char msg[96]; snprintf(msg, sizeof msg, "Index %d out of bounds for length %d", index, length);
+        nabu_interp_throw_msg("java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException", msg);
         frame->result = (void *)(intptr_t)-1;
     } else {
         frame->result = (void *)(intptr_t)index;
@@ -5144,6 +5144,50 @@ static void native_string_init_bytes_range(nabu_interp_frame_t *frame, void **ar
 /* The JDK-internal static factories (DataInputStream.readUTF, ...): a String here is a UTF-8 C string, not a byte[] plus coder. */
 static void native_string_newNoRepl(nabu_interp_frame_t *frame, void **args, int nargs) { STR_RESULT(frame, str_from_bytes_cs(nargs > 0 ? args[0] : NULL, 0, -1, nargs > 1 ? charset_kind(args[1]) : 0)); }
 static void native_string_newUTF8NoRepl(nabu_interp_frame_t *frame, void **args, int nargs) { STR_RESULT(frame, str_from_bytes_cs(nargs > 0 ? args[0] : NULL, nargs > 1 ? (int)(intptr_t)args[1] : 0, nargs > 2 ? (int)(intptr_t)args[2] : -1, 0)); }
+/* The deprecated String(byte[] ascii, int hibyte, int offset, int count) and String(byte[] ascii, int hibyte): used by Base64.encodeToString */
+static void native_string_init_hibyte4(nabu_interp_frame_t *frame, void **args, int nargs) {
+    int hi = nargs > 2 ? ((int)(intptr_t)args[2] & 0xff) : 0;
+    STR_RESULT(frame, str_from_bytes_cs(nargs > 1 ? args[1] : NULL, nargs > 3 ? (int)(intptr_t)args[3] : 0, nargs > 4 ? (int)(intptr_t)args[4] : -1, hi == 0 ? 1 : 1));
+}
+static void native_string_init_hibyte2(nabu_interp_frame_t *frame, void **args, int nargs) {
+    STR_RESULT(frame, str_from_bytes_cs(nargs > 1 ? args[1] : NULL, 0, -1, 1));
+}
+/* The internal representation the JDK classes read (String.value(), coder(), isLatin1()): a byte[] of Latin-1 when every char fits,
+ * else UTF-16 in little endian. A String here is a UTF-8 C string, so the array is made on demand. */
+static int str_is_latin1(const char *s) {
+    if (u8_ascii(s)) return 1;
+    int n; uint16_t *u = u16_from(s, &n); int r = 1;
+    for (int i = 0; i < n; i++) if (u[i] > 0xff) { r = 0; break; }
+    free(u); return r;
+}
+static void native_string_isLatin1(nabu_interp_frame_t *frame, void **args, int nargs) { NATIVE_RET_INT(frame, nargs > 0 && args[0] != NULL ? str_is_latin1((const char *)args[0]) : 1); }
+static void native_string_coder(nabu_interp_frame_t *frame, void **args, int nargs) { NATIVE_RET_INT(frame, nargs > 0 && args[0] != NULL ? !str_is_latin1((const char *)args[0]) : 0); }
+static void native_string_value(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    int n; uint16_t *u = u16_from(s, &n); int lat = 1;
+    for (int i = 0; i < n; i++) if (u[i] > 0xff) { lat = 0; break; }
+    void *arr = str_new_array(lat ? n : 2 * n, 1);
+    if (lat) { for (int i = 0; i < n; i++) ((unsigned char *)arr + 8)[i] = (unsigned char)u[i]; }
+    else { for (int i = 0; i < n; i++) { ((unsigned char *)arr + 8)[2 * i] = (unsigned char)(u[i] & 0xff); ((unsigned char *)arr + 8)[2 * i + 1] = (unsigned char)(u[i] >> 8); } }
+    free(u);
+    STR_RESULT(frame, arr);
+}
+/* StringCoding.countNonZeroAscii(String): the number of leading chars that are 1..127 */
+static void native_stringcoding_countNonZeroAscii(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const unsigned char *p = nargs > 0 && args[0] != NULL ? (const unsigned char *)args[0] : (const unsigned char *)"";
+    int n = 0; while (p[n] != 0 && p[n] < 0x80) n++;
+    NATIVE_RET_INT(frame, n);
+}
+/* new String(int[] codePoints, int offset, int count) */
+static void native_string_init_codepoints(nabu_interp_frame_t *frame, void **args, int nargs) {
+    void *arr = nargs > 1 ? args[1] : NULL;
+    int len = arr != NULL ? *(int *)arr : 0, off = nargs > 2 ? (int)(intptr_t)args[2] : 0, cnt = nargs > 3 ? (int)(intptr_t)args[3] : len;
+    if (off < 0 || cnt < 0 || off + cnt > len) { nabu_interp_throw_msg("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException", "offset/count out of range"); frame->has_result = 0; return; }
+    char *r = (char *)malloc((size_t)cnt * 4 + 1); int w = 0;
+    for (int i = 0; i < cnt; i++) w += u8_put(((int *)((char *)arr + 8))[off + i], r + w);
+    r[w] = 0;
+    STR_RESULT(frame, r);
+}
 static void native_string_valueOf_chars(nabu_interp_frame_t *frame, void **args, int nargs) { STR_RESULT(frame, str_from_chars(nargs > 0 ? args[0] : NULL, 0, -1)); }
 static void native_string_toCharArray(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
@@ -5943,7 +5987,7 @@ static void register_builtins(void) {
     register_native("java/lang/System", "identityHashCode", "(Ljava/lang/Object;)I", native_system_identityHashCode);
     /* Long */
     register_native("java/lang/Long", "toString", "(J)Ljava/lang/String;", native_long_toString);
-    register_native("java/lang/Long", "parseLong", "(Ljava/lang/String;)J", native_long_parseLong);
+    /* Long.parseLong is the JDK's bytecode: it checks the digits, throws NumberFormatException and does not clamp to a 32-bit long on Windows */
     register_native("java/lang/Double", "valueOf", "(D)Ljava/lang/Double;", native_box_double);
     /* Double */
     register_native("java/lang/Double", "toString", "(D)Ljava/lang/String;", native_double_toString);
@@ -5995,6 +6039,9 @@ static void register_builtins(void) {
     register_native("java/lang/String", "<init>", "([CII)V", native_string_init_chars_range);
     register_native("java/lang/String", "<init>", "([B)V", native_string_init_bytes);
     register_native("java/lang/String", "<init>", "([BII)V", native_string_init_bytes_range);
+    register_native("java/lang/String", "<init>", "([BIII)V", native_string_init_hibyte4);
+    register_native("java/lang/String", "<init>", "([III)V", native_string_init_codepoints);
+    register_native("java/lang/String", "<init>", "([BI)V", native_string_init_hibyte2);
     register_native("java/lang/String", "<init>", "([BLjava/nio/charset/Charset;)V", native_string_init_bytes);
     register_native("java/lang/String", "<init>", "([BIILjava/nio/charset/Charset;)V", native_string_init_bytes_range);
     register_native("java/lang/String", "valueOf", "([C)Ljava/lang/String;", native_string_valueOf_chars);
@@ -6007,6 +6054,10 @@ static void register_builtins(void) {
     register_native("java/lang/String", "lastIndexOf", "(Ljava/lang/String;I)I", native_string_lastIndexOf_str_from);
     register_native("java/lang/String", "startsWith", "(Ljava/lang/String;I)Z", native_string_startsWith_from);
     register_native("java/lang/String", "getBytes", "()[B", native_string_getBytes);
+    register_native("java/lang/String", "isLatin1", "()Z", native_string_isLatin1);
+    register_native("java/lang/String", "coder", "()B", native_string_coder);
+    register_native("java/lang/String", "value", "()[B", native_string_value);
+    register_native("java/lang/StringCoding", "countNonZeroAscii", "(Ljava/lang/String;)I", native_stringcoding_countNonZeroAscii);
     register_native("java/lang/String", "newStringNoRepl", "([BLjava/nio/charset/Charset;)Ljava/lang/String;", native_string_newNoRepl);
     register_native("java/lang/String", "newStringUTF8NoRepl", "([BIIZ)Ljava/lang/String;", native_string_newUTF8NoRepl);
     register_native("java/lang/String", "getBytesNoRepl", "(Ljava/lang/String;Ljava/nio/charset/Charset;)[B", native_string_getBytes);

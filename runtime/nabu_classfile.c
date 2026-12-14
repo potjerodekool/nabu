@@ -463,8 +463,8 @@ static void native_class_getName0(nabu_interp_frame_t *frame, void **args, int n
 
 static void native_reflection_getCallerClass(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)args; (void)nargs;
-    /* Return a handle for java.lang.Object as caller (no security). */
-    frame->result = (void *)strdup("java.lang.Object");
+    /* java.lang.Object as the caller (no security). It must be a real Class object: bytecode reads its fields (Class.module). */
+    frame->result = nabu_class_object_for_name("java/lang/Object");
     frame->has_result = 1;
 }
 

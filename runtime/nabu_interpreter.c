@@ -15,6 +15,7 @@
 /* The class of an object of the interpreter. A value that cannot be a heap pointer (an identity boxed int, a tagged box) has none:
  * nabu_compiled_type_name reads the first word of whatever it gets. */
 static inline const char *interp_type_name(const void *p) {
+    if ((uintptr_t)p == 0x570D007) return "java/io/PrintStream";   /* System.out */
 #ifdef _WIN32
     if ((uintptr_t)p < (1u << 20)) return NULL;
 #else
@@ -2371,7 +2372,7 @@ static nabu_interp_method_t *resolve_invoke_target(nabu_interp_frame_t *f, nabu_
         if (f->stack_top > pc) {
             void *recv = f->stack[f->stack_top - 1 - pc];
             /* a JDK receiver is only looked at when it can be a heap pointer */
-            const char *rt = (recv != NULL && (!jdk || ((uintptr_t)recv >= 0x100000000ull && (uintptr_t)recv < 0x800000000000ull)))
+            const char *rt = (recv != NULL && (!jdk || (uintptr_t)recv == 0x570D007 || ((uintptr_t)recv >= 0x100000000ull && (uintptr_t)recv < 0x800000000000ull)))
                 ? interp_type_name(recv) : NULL;
             if (rt != NULL && (cur == NULL || cur->class_name == NULL || strcmp(rt, cur->class_name) != 0)) {
                 nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy(rt, mname, mdesc, 0);

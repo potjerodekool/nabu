@@ -51,5 +51,7 @@ public class FieldsTest {
         fl.set(o, 3.5f);
         c.getDeclaredField("d").set(o, 4.5);
         System.out.println(o.fl + " " + o.d + " " + c.getDeclaredField("lg").getLong(o));
+        // widening: getLong of an int, getDouble of a float and an int, getInt of a short
+        System.out.println(c.getDeclaredField("sh").getInt(o) + " " + fl.getDouble(o) + " " + sh.getLong(o) + " " + by.getDouble(o) + " " + ch.getInt(o));
     }
 }

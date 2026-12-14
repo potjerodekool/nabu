@@ -23,6 +23,11 @@ public class GenCondy {
         DynamicConstantDesc<Object> toShort = DynamicConstantDesc.ofNamed(ConstantDescs.BSM_EXPLICIT_CAST, "_", ConstantDescs.CD_short, 70000);
         DynamicConstantDesc<Object> toLong = DynamicConstantDesc.ofNamed(ConstantDescs.BSM_EXPLICIT_CAST, "_", ConstantDescs.CD_long, 5);
         DynamicConstantDesc<Object> toDouble = DynamicConstantDesc.ofNamed(ConstantDescs.BSM_EXPLICIT_CAST, "_", ConstantDescs.CD_double, 3);
+        // explicitCast of a long, a double and a float argument: (int) 5000000000L, (long) 2.9, (int) 7.5f, (double) 1.5f
+        DynamicConstantDesc<Object> longToInt = DynamicConstantDesc.ofNamed(ConstantDescs.BSM_EXPLICIT_CAST, "_", ConstantDescs.CD_int, 5000000000L);
+        DynamicConstantDesc<Object> doubleToLong = DynamicConstantDesc.ofNamed(ConstantDescs.BSM_EXPLICIT_CAST, "_", ConstantDescs.CD_long, 2.9);
+        DynamicConstantDesc<Object> floatToInt = DynamicConstantDesc.ofNamed(ConstantDescs.BSM_EXPLICIT_CAST, "_", ConstantDescs.CD_int, 7.5f);
+        DynamicConstantDesc<Object> floatToDouble = DynamicConstantDesc.ofNamed(ConstantDescs.BSM_EXPLICIT_CAST, "_", ConstantDescs.CD_double, 1.5f);
         // ConstantBootstraps.fieldVarHandle: a VarHandle of the field n of CondyBox
         ClassDesc box = ClassDesc.of("CondyBox");
         DynamicConstantDesc<Object> nHandle = DynamicConstantDesc.ofNamed(ConstantDescs.BSM_VARHANDLE_FIELD, "n", ConstantDescs.CD_VarHandle, box, ConstantDescs.CD_int);
@@ -48,6 +53,10 @@ public class GenCondy {
                 b.getstatic(system, "out", printStream).ldc(toShort).invokevirtual(printStream, "println", printInt);
                 b.getstatic(system, "out", printStream).ldc(toLong).invokevirtual(printStream, "println", MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_long));
                 b.getstatic(system, "out", printStream).ldc(toDouble).invokevirtual(printStream, "println", MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_double));
+                b.getstatic(system, "out", printStream).ldc(longToInt).invokevirtual(printStream, "println", printInt);
+                b.getstatic(system, "out", printStream).ldc(doubleToLong).invokevirtual(printStream, "println", MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_long));
+                b.getstatic(system, "out", printStream).ldc(floatToInt).invokevirtual(printStream, "println", printInt);
+                b.getstatic(system, "out", printStream).ldc(floatToDouble).invokevirtual(printStream, "println", MethodTypeDesc.of(ConstantDescs.CD_void, ConstantDescs.CD_double));
                 ClassDesc vh = ConstantDescs.CD_VarHandle;
                 b.new_(box).dup().invokespecial(box, "<init>", MethodTypeDesc.of(ConstantDescs.CD_void)).astore(1);
                 b.getstatic(system, "out", printStream).ldc(nHandle).aload(1).invokevirtual(vh, "get", MethodTypeDesc.of(ConstantDescs.CD_int, box)).invokevirtual(printStream, "println", printInt);

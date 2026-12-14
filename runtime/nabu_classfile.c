@@ -408,9 +408,9 @@ static void native_object_getClass(nabu_interp_frame_t *frame, void **args, int 
     if (ad != NULL) { frame->result = make_class_object(ad); frame->has_result = 1; return; }
     {   /* a boxed number or character is a raw or tagged value, not a pointer */
         int bk = nabu_box_kind(obj);
-        const char *bn = bk == 1 ? "java/lang/Boolean" : bk == 2 ? "java/lang/Character"
+        const char *bn = bk == 1 ? "java/lang/Boolean" : bk == 2 ? "java/lang/Character" : bk == 4 ? "java/lang/Byte" : bk == 5 ? "java/lang/Short"
                        : bk == 3 ? (((uintptr_t)obj & 3) == 1 ? "java/lang/Double" : ((uintptr_t)obj & 3) == 2 ? "java/lang/Float" : "java/lang/Integer")
-                       : ((uintptr_t)obj != 0 && (uintptr_t)obj < 0x100000000ull) ? "java/lang/Integer" : NULL;
+                       : (((uintptr_t)obj != 0 && (uintptr_t)obj < 0x100000000ull) || (uintptr_t)obj >= 0xffffffff80000000ull) ? "java/lang/Integer" : NULL;   /* a negative int or long is sign extended */
         if (bn != NULL) { frame->result = make_class_object(bn); frame->has_result = 1; return; }
     }
     const char *tn = obj ? nabu_compiled_type_name(obj) : NULL;
@@ -2393,6 +2393,7 @@ static void fmt_classify(void *v, farg_t *a) {
     int bk = nabu_box_kind(v);
     if (bk == 1) { a->kind = 'Z'; a->i = ((uintptr_t)v & 1) != 0; a->cls = "java/lang/Boolean"; return; }
     if (bk == 2) { a->kind = 'C'; a->i = (int64_t)((uintptr_t)v & 0xffff); a->cls = "java/lang/Character"; return; }
+    if (bk >= 4) { a->kind = 'I'; a->i = (int64_t)(intptr_t)nabu_unbox(v); a->cls = bk == 4 ? "java/lang/Byte" : "java/lang/Short"; return; }
     if (bk == 3) {
         int t = (int)((uintptr_t)v & 3);
         if (t == 1 || t == 2) { a->kind = 'D'; a->d = 0.0; a->cls = t == 1 ? "java/lang/Double" : "java/lang/Float"; }
@@ -2587,7 +2588,7 @@ static void *format_core(const char *fmt, void *arr) {
         } else if (lc == 'x' || lc == 'o') {
             if (a.kind == 0) { fmt_emit_text(&out, "null", flags, width, -1, 0); continue; }
             char num[600]; int neg = 0;
-            if (a.kind == 'I') snprintf(num, sizeof num, lc == 'x' ? "%x" : "%o", (unsigned)(uint32_t)a.i);
+            if (a.kind == 'I') { unsigned uv = (unsigned)(uint32_t)a.i; if (strcmp(a.cls, "java/lang/Byte") == 0) uv &= 0xffu; else if (strcmp(a.cls, "java/lang/Short") == 0) uv &= 0xffffu; snprintf(num, sizeof num, lc == 'x' ? "%x" : "%o", uv); }
             else if (a.kind == 'J') snprintf(num, sizeof num, lc == 'x' ? "%llx" : "%llo", (unsigned long long)a.i);
             else if (a.kind == 'B') { void *ca[2] = { v, (void *)(intptr_t)(lc == 'x' ? 16 : 8) }; char *t = (char *)nabu_interp_invoke_by_name("java/math/BigInteger", "toString", "(I)Ljava/lang/String;", ca, 2); const char *d = t != NULL ? t : "0"; neg = *d == '-'; snprintf(num, sizeof num, "%s", neg ? d + 1 : d); }
             else { fmt_illegal_conv(conv, a.cls); free(out.p); return NULL; }
@@ -4686,7 +4687,7 @@ static void native_comparable_compareTo(nabu_interp_frame_t *frame, void **args,
         if (!nabu_box_kind(a) && b != NULL && !plain_value(b)) { NATIVE_RET_INT(frame, strcmp((const char *)a, (const char *)b)); return; }   /* Strings */
     }
     char ba[8], bb[8];
-    if (nabu_box_kind(a) || nabu_box_kind(b)) { const char *x = nabu_box_kind(a) ? nabu_box_text(a, ba) : "", *y = nabu_box_kind(b) ? nabu_box_text(b, bb) : ""; NATIVE_RET_INT(frame, strcmp(x, y)); return; }
+    if ((nabu_box_kind(a) && nabu_box_kind(a) < 4) || (nabu_box_kind(b) && nabu_box_kind(b) < 4)) { const char *x = nabu_box_kind(a) ? nabu_box_text(a, ba) : "", *y = nabu_box_kind(b) ? nabu_box_text(b, bb) : ""; NATIVE_RET_INT(frame, strcmp(x, y)); return; }
     int64_t x = (int64_t)(intptr_t)nabu_unbox(a), y = (int64_t)(intptr_t)nabu_unbox(b);
     NATIVE_RET_INT(frame, x < y ? -1 : (x > y ? 1 : 0));
 }
@@ -4933,6 +4934,8 @@ static void native_box_int(nabu_interp_frame_t *frame, void **args, int nargs) {
     void *v = (nargs > 0) ? args[0] : NULL;
     frame->result = v == NULL ? nabu_box_zero(0) : v; frame->has_result = 1;
 }
+static void native_box_byte(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = nabu_box_byte(nargs > 0 ? (int)(intptr_t)nabu_unbox(args[0]) : 0); frame->has_result = 1; }
+static void native_box_short(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = nabu_box_short(nargs > 0 ? (int)(intptr_t)nabu_unbox(args[0]) : 0); frame->has_result = 1; }
 static void native_box_double(nabu_interp_frame_t *frame, void **args, int nargs) {
     int64_t bits = (nargs > 0) ? (int64_t)(intptr_t)args[0] : 0;
     double d; memcpy(&d, &bits, sizeof d);
@@ -4963,6 +4966,24 @@ static void unbox_convert(nabu_interp_frame_t *frame, void **args, int nargs, ch
     frame->has_result = 1;
 }
 #define UNBOX_NATIVE(name, from, to) static void name(nabu_interp_frame_t *frame, void **args, int nargs) { unbox_convert(frame, args, nargs, from, to); }
+/* Number.intValue() and the others on a receiver of static type Number: a real object (BigDecimal, AtomicInteger, a user class) is asked
+ * its own method; a boxed value (raw or tagged) is converted. */
+static void number_xvalue(nabu_interp_frame_t *frame, void **args, int nargs, const char *name, const char *desc, char to) {
+    void *r = nargs > 0 ? args[0] : NULL;
+    char k; int64_t bits;
+    const char *rt = (r != NULL && !plain_value(r) && !nabu_box_kind(r)) ? nabu_compiled_type_name(r) : NULL;
+    if (rt != NULL && !nabu_interp_heap_box(r, &k, &bits)) {
+        nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy(rt, name, desc, 0);
+        if (t != NULL && (t->code != NULL || (t->is_native && strcmp(t->class_name, "java/lang/Number") != 0))) { frame->result = nabu_interp_invoke(t, args, nargs); frame->has_result = 1; return; }
+    }
+    unbox_convert(frame, args, nargs, 'I', to);
+}
+static void native_number_intValue(nabu_interp_frame_t *frame, void **args, int nargs) { number_xvalue(frame, args, nargs, "intValue", "()I", 'I'); }
+static void native_number_longValue(nabu_interp_frame_t *frame, void **args, int nargs) { number_xvalue(frame, args, nargs, "longValue", "()J", 'J'); }
+static void native_number_floatValue(nabu_interp_frame_t *frame, void **args, int nargs) { number_xvalue(frame, args, nargs, "floatValue", "()F", 'F'); }
+static void native_number_byteValue(nabu_interp_frame_t *frame, void **args, int nargs) { number_xvalue(frame, args, nargs, "byteValue", "()B", 'I'); if (frame->has_result) frame->result = (void *)(intptr_t)(int8_t)(intptr_t)frame->result; }
+static void native_number_shortValue(nabu_interp_frame_t *frame, void **args, int nargs) { number_xvalue(frame, args, nargs, "shortValue", "()S", 'I'); if (frame->has_result) frame->result = (void *)(intptr_t)(int16_t)(intptr_t)frame->result; }
+static void native_number_doubleValue(nabu_interp_frame_t *frame, void **args, int nargs) { number_xvalue(frame, args, nargs, "doubleValue", "()D", 'D'); }
 UNBOX_NATIVE(native_int_to_int, 'I', 'I')
 UNBOX_NATIVE(native_int_to_long, 'I', 'J')
 UNBOX_NATIVE(native_int_to_float, 'I', 'F')
@@ -4993,6 +5014,7 @@ static int number_of(void *v, char *kind, int64_t *bits) {
     if (nabu_interp_heap_box(v, kind, bits)) return 1;
     int k = nabu_box_kind(v);
     if (k == 3) { *kind = 'I'; *bits = 0; return 1; }
+    if (k >= 4) { *kind = 'I'; *bits = (int64_t)(intptr_t)nabu_unbox(v); return 1; }
     if (k) return 0;
     if (plain_value(v)) { *kind = 'I'; *bits = (int64_t)(intptr_t)v; return 1; }
     return 0;
@@ -5005,6 +5027,11 @@ static int numbers_equal(void *a, void *b) {
     return fa == fb && (!fa || ka == kb) && ba == bb;
 }
 
+/* Byte.compareTo and Short.compareTo are the difference of the values */
+static void native_short_compareTo(nabu_interp_frame_t *frame, void **args, int nargs) {
+    int x = nargs > 0 ? (int)(intptr_t)nabu_unbox(args[0]) : 0, y = nargs > 1 ? (int)(intptr_t)nabu_unbox(args[1]) : 0;
+    NATIVE_RET_INT(frame, x - y);
+}
 static void native_number_equals(nabu_interp_frame_t *frame, void **args, int nargs) {
     void *a = nargs > 0 ? args[0] : NULL, *b = nargs > 1 ? args[1] : NULL;
     NATIVE_RET_INT(frame, a == b || numbers_equal(a, b));
@@ -5757,11 +5784,11 @@ static void register_builtins(void) {
     register_native("java/lang/Short", "equals", "(Ljava/lang/Object;)Z", native_number_equals);
     register_native("java/lang/Short", "hashCode", "()I", native_number_hashCode);
     register_native("java/lang/Short", "toString", "()Ljava/lang/String;", native_number_toString);
-    register_native("java/lang/Short", "compareTo", "(Ljava/lang/Short;)I", native_comparable_compareTo);
+    register_native("java/lang/Short", "compareTo", "(Ljava/lang/Short;)I", native_short_compareTo);
     register_native("java/lang/Byte", "equals", "(Ljava/lang/Object;)Z", native_number_equals);
     register_native("java/lang/Byte", "hashCode", "()I", native_number_hashCode);
     register_native("java/lang/Byte", "toString", "()Ljava/lang/String;", native_number_toString);
-    register_native("java/lang/Byte", "compareTo", "(Ljava/lang/Byte;)I", native_comparable_compareTo);
+    register_native("java/lang/Byte", "compareTo", "(Ljava/lang/Byte;)I", native_short_compareTo);
     register_native("java/lang/Double", "equals", "(Ljava/lang/Object;)Z", native_number_equals);
     register_native("java/lang/Double", "hashCode", "()I", native_number_hashCode);
     register_native("java/lang/Double", "toString", "()Ljava/lang/String;", native_number_toString);
@@ -5815,8 +5842,8 @@ static void register_builtins(void) {
     register_native("java/lang/Long", "valueOf", "(J)Ljava/lang/Long;", native_box_long);
     register_native("java/lang/Boolean", "valueOf", "(Z)Ljava/lang/Boolean;", native_box_bool);
     register_native("java/lang/Character", "valueOf", "(C)Ljava/lang/Character;", native_box_char);
-    register_native("java/lang/Short", "valueOf", "(S)Ljava/lang/Short;", native_box_int);
-    register_native("java/lang/Byte", "valueOf", "(B)Ljava/lang/Byte;", native_box_int);
+    register_native("java/lang/Short", "valueOf", "(S)Ljava/lang/Short;", native_box_short);
+    register_native("java/lang/Byte", "valueOf", "(B)Ljava/lang/Byte;", native_box_byte);
     register_native("java/lang/Float", "valueOf", "(F)Ljava/lang/Float;", native_box_float);
     register_native("java/lang/Integer", "intValue", "()I", native_int_to_int);
     register_native("java/lang/Integer", "longValue", "()J", native_int_to_long);
@@ -5839,7 +5866,23 @@ static void register_builtins(void) {
     register_native("java/lang/Boolean", "booleanValue", "()Z", native_unbox);
     register_native("java/lang/Character", "charValue", "()C", native_unbox);
     register_native("java/lang/Short", "shortValue", "()S", native_int_to_int);
-    register_native("java/lang/Byte", "byteValue", "()B", native_identity_int);
+    register_native("java/lang/Number", "intValue", "()I", native_number_intValue);
+    register_native("java/lang/Number", "longValue", "()J", native_number_longValue);
+    register_native("java/lang/Number", "floatValue", "()F", native_number_floatValue);
+    register_native("java/lang/Number", "doubleValue", "()D", native_number_doubleValue);
+    register_native("java/lang/Number", "byteValue", "()B", native_number_byteValue);
+    register_native("java/lang/Number", "shortValue", "()S", native_number_shortValue);
+    register_native("java/lang/Short", "intValue", "()I", native_int_to_int);
+    register_native("java/lang/Short", "longValue", "()J", native_int_to_long);
+    register_native("java/lang/Short", "floatValue", "()F", native_int_to_float);
+    register_native("java/lang/Short", "doubleValue", "()D", native_int_to_double);
+    register_native("java/lang/Byte", "intValue", "()I", native_int_to_int);
+    register_native("java/lang/Byte", "longValue", "()J", native_int_to_long);
+    register_native("java/lang/Byte", "floatValue", "()F", native_int_to_float);
+    register_native("java/lang/Byte", "doubleValue", "()D", native_int_to_double);
+    register_native("java/lang/Byte", "shortValue", "()S", native_int_to_int);
+    register_native("java/lang/Short", "byteValue", "()B", native_int_to_int);
+    register_native("java/lang/Byte", "byteValue", "()B", native_unbox);
     register_native("java/lang/Float", "floatValue", "()F", native_identity_int);
     register_native("java/lang/Double", "doubleValue", "()D", native_identity_int);
     register_native("java/lang/Integer", "toString", "(I)Ljava/lang/String;", native_integer_toString);
@@ -7106,6 +7149,7 @@ static void bridge_from_interp(void *r, nabu_bridge_val *res) {
     int bk = nabu_box_kind(r);
     if (bk == 1) { res->kind = 'Z'; res->boxed = 1; res->i = ((uintptr_t)r & 1) != 0; return; }
     if (bk == 2) { res->kind = 'C'; res->boxed = 1; res->i = (uintptr_t)r & 0xffff; return; }
+    if (bk >= 4) { res->boxed = 1; res->kind = 'I'; res->i = (int64_t)(intptr_t)nabu_unbox(r); return; }
     if (bk == 3) { res->boxed = 1; res->kind = ((uintptr_t)r & 3) == 1 ? 'D' : ((uintptr_t)r & 3) == 2 ? 'F' : 'I'; return; }
     if ((uintptr_t)r < 0x100000000ull) { res->kind = 'I'; res->boxed = 1; res->i = (int32_t)(intptr_t)r; return; }
     if ((uintptr_t)r >= 0x800000000000ull) { res->kind = 'P'; res->p = r; return; }

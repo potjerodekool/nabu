@@ -1367,6 +1367,7 @@ int nabu_interp_hash_code(void *v) {
     if (v == NULL) return 0;
     if (nabu_box_kind(v) == 3) return 0;
     if (nabu_box_kind(v) == 2) return (int)((uintptr_t)v & 0xffff);
+    if (nabu_box_kind(v) >= 4) return (int)(intptr_t)nabu_unbox(v);   /* a Byte or Short hashes as its value */
     if (nabu_box_kind(v)) { char bb[8]; const char *t = nabu_box_text(v, bb); return strcmp(t, "true") == 0 ? 1231 : strcmp(t, "false") == 0 ? 1237 : (int)(intptr_t)v; }
     if ((uintptr_t)v < 0x100000000ull || (uintptr_t)v >= 0x800000000000ull) return (int)(intptr_t)v;   /* an identity boxed int */
     { char k; int64_t b; if (nabu_interp_heap_box(v, &k, &b)) return k == 'F' ? (int)b : (int)(b ^ ((uint64_t)b >> 32)); }
@@ -1428,7 +1429,12 @@ static int interp_instanceof(void *obj, const char *cname) {
     if (nabu_as_closure(obj) != NULL) return 1;   /* a lambda is an instance of its functional interface */
     const char *rt = interp_type_name(obj);
     if (rt != NULL) return class_is_a(rt, cname, 0);
-    {   /* a raw boxed number (an Integer, or a Short or Byte: those cannot be told apart): counts as an Integer */
+    {   /* a tagged Boolean, Character, Byte or Short */
+        int bk = nabu_box_kind(obj);
+        const char *bt = bk == 1 ? "java/lang/Boolean" : bk == 2 ? "java/lang/Character" : bk == 4 ? "java/lang/Byte" : bk == 5 ? "java/lang/Short" : NULL;
+        if (bt != NULL) return class_is_a(bt, cname, 0);
+    }
+    {   /* a raw boxed number (an Integer, or a Short or Byte that was not boxed by valueOf): counts as an Integer */
         uintptr_t u = (uintptr_t)obj;
         if (u < 0x100000000ull || u >= 0xffffffff80000000ull)
             return strcmp(cname, "java/lang/Integer") == 0 || strcmp(cname, "java/lang/Number") == 0
@@ -1454,6 +1460,8 @@ static int interp_array_store_bad(void *arr, void *val) {
     int bk = nabu_box_kind(val);
     if (bk == 1) vt = "java/lang/Boolean";
     else if (bk == 2) vt = "java/lang/Character";
+    else if (bk == 4) vt = "java/lang/Byte";
+    else if (bk == 5) vt = "java/lang/Short";
     else if (bk == 3 || ((uintptr_t)val < 0x100000000ull)) vt = (strncmp(cn, "java/", 5) == 0 && strcmp(cn, "java/lang/String") != 0) ? NULL : "java/lang/Integer";   /* a raw number: only a class that is no box can tell */
     else vt = interp_type_name(val);
     if (vt == NULL || nabu_as_closure(val) != NULL) return 0;

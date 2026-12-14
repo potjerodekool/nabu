@@ -1,6 +1,7 @@
 #ifndef NABU_INTERPRETER_H
 #define NABU_INTERPRETER_H
 
+#include <stdio.h>
 #include <stdint.h>
 #include <stddef.h>
 
@@ -205,15 +206,20 @@ void nabu_interp_register_field(const char *class_name, const char *field_name, 
 /* A boxed number whose value is 0 (Integer 0, Long 0L, Double 0.0 ...): its raw value would be the null pointer. The low bits
  * say which: 0 integral, 1 double, 2 float. */
 #define NABU_BOX_ZERO 0x5A5C000000000000ULL
+/* A boxed Byte or Short: the value (two's complement, 32 bits) under a tag, so that %x and getClass() know the width. */
+#define NABU_BOX_BYTE 0x5A5D000000000000ULL
+#define NABU_BOX_SHORT 0x5A5E000000000000ULL
+static inline void *nabu_box_byte(int v) { return (void *)(uintptr_t)(NABU_BOX_BYTE | (unsigned)(int8_t)v); }
+static inline void *nabu_box_short(int v) { return (void *)(uintptr_t)(NABU_BOX_SHORT | (unsigned)(int16_t)v); }
 static inline void *nabu_box_zero(int kind) { return (void *)(uintptr_t)(NABU_BOX_ZERO | (unsigned)kind); }
 static inline void *nabu_box_bool(int v) { return (void *)(uintptr_t)(NABU_BOX_BOOL | (v ? 1u : 0u)); }
 static inline void *nabu_box_char(int v) { return (void *)(uintptr_t)(NABU_BOX_CHAR | (unsigned)(v & 0xffff)); }
-static inline int nabu_box_kind(void *p) {   /* 1 Boolean, 2 Character, 0 not a tagged box */
+static inline int nabu_box_kind(void *p) {   /* 1 Boolean, 2 Character, 3 zero, 4 Byte, 5 Short, 0 not a tagged box */
     uintptr_t t = (uintptr_t)p >> 48;
-    return t == 0x5A5A ? 1 : t == 0x5A5B ? 2 : t == 0x5A5C ? 3 : 0;
+    return t == 0x5A5A ? 1 : t == 0x5A5B ? 2 : t == 0x5A5C ? 3 : t == 0x5A5D ? 4 : t == 0x5A5E ? 5 : 0;
 }
 /* The raw value of a possibly boxed primitive. */
-static inline void *nabu_unbox(void *p) { int k = nabu_box_kind(p); return k == 3 ? NULL : k ? (void *)(uintptr_t)((uintptr_t)p & 0xffffffffu) : p; }
+static inline void *nabu_unbox(void *p) { int k = nabu_box_kind(p); return k == 3 ? NULL : k >= 4 ? (void *)(intptr_t)(int)(uint32_t)((uintptr_t)p & 0xffffffffu) : k ? (void *)(uintptr_t)((uintptr_t)p & 0xffffffffu) : p; }
 /* A char (one UTF-16 unit) as UTF-8 text; buf holds at least 4 bytes. */
 static inline const char *nabu_char_text(unsigned c, char *buf) {
     c &= 0xffff;
@@ -228,6 +234,7 @@ static inline const char *nabu_box_text(void *p, char *buf) {
     if (k == 1) return ((uintptr_t)p & 1) ? "true" : "false";
     if (k == 2) return nabu_char_text((unsigned)((uintptr_t)p & 0xffff), buf);
     if (k == 3) return ((uintptr_t)p & 3) ? "0.0" : "0";
+    if (k >= 4) { snprintf(buf, 8, "%d", (int)(uint32_t)((uintptr_t)p & 0xffffffffu)); return buf; }
     return NULL;
 }
 

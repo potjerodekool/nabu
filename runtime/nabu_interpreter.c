@@ -587,6 +587,7 @@ typedef struct {
     int (*instance_of)(void *cp, int idx, void *obj);
     int *poll_budget;
     void (*poll)(void);
+    void *(*new_multi)(void *cp, int idx, int dims, const int *counts);
 } nabu_jit_host_t;
 
 static int jit_cp_int(void *cpv, int idx, int32_t *out) {
@@ -738,6 +739,19 @@ static void *jit_new_array(int atype, int count) {
     switch (atype) { case 5: case 9: esize = 2; break; case 6: case 10: esize = 4; break; case 7: case 11: case 12: esize = 8; break; default: esize = 1; break; }
     void *arr = calloc(1, 8 + (size_t)(count > 0 ? count : 0) * esize);
     if (arr != NULL) { *(int *)arr = count; ((int *)arr)[1] = esize; }
+    return arr;
+}
+
+/* multianewarray from compiled code. */
+static void *jit_new_multi(void *cp_v, int idx, int dims, const int *counts) {
+    nabu_cp *cp = (nabu_cp *)cp_v;
+    char *cname = NULL;
+    if (cp != NULL && idx > 0 && idx < cp->count && cp->entries[idx].tag == 7) cname = nabu_cp_class_name(cp, idx);
+    if (cname == NULL) cname = strdup("[[I");
+    int *c = (int *)malloc(sizeof(int) * (size_t)(dims > 0 ? dims : 1));
+    for (int d = 0; d < dims; d++) c[d] = counts[d];
+    void *arr = alloc_multi(cname, c, dims);
+    free(c);
     return arr;
 }
 
@@ -960,7 +974,7 @@ static int jit_load(void) {
                                     jit_resolve_field, jit_host_throw_exc, jit_new_array,
                                     jit_resolve_invoke, jit_call_virtual, jit_call_interface, jit_call_synth,
                                     jit_new_object, jit_ldc_ref, jit_throw_obj, jit_exc_match, jit_exc_take,
-                                    jit_get_static, jit_put_static, jit_instance_of, &interp_poll_budget, interp_safepoint };
+                                    jit_get_static, jit_put_static, jit_instance_of, &interp_poll_budget, interp_safepoint, jit_new_multi };
     if (init(&host) != 0) return 0;
     jit_state = 1;
     return 1;

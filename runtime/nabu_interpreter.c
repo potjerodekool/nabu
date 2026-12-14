@@ -967,13 +967,28 @@ static void *jit_new_object(void *cpv, int idx) {
     return interp_new_object(nabu_cp_class_name(cp, idx));
 }
 
+/* ---- interned Strings: a literal is one object per content ---- */
+static const char **intern_tab = NULL; static size_t intern_cap = 0, intern_n = 0;
+static size_t intern_hash(const char *s) { size_t h = 1469598103934665603ull; for (; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211ull; return h; }
+const char *nabu_interp_intern(const char *s) {
+    if (s == NULL) return NULL;
+    if (intern_n * 2 >= intern_cap) {
+        size_t nc = intern_cap ? intern_cap * 2 : 4096; const char **nt = (const char **)calloc(nc, sizeof(char *));
+        for (size_t i = 0; i < intern_cap; i++) if (intern_tab[i] != NULL) { size_t k = intern_hash(intern_tab[i]) & (nc - 1); while (nt[k] != NULL) k = (k + 1) & (nc - 1); nt[k] = intern_tab[i]; }
+        free(intern_tab); intern_tab = nt; intern_cap = nc;
+    }
+    size_t k = intern_hash(s) & (intern_cap - 1);
+    while (intern_tab[k] != NULL) { if (strcmp(intern_tab[k], s) == 0) return intern_tab[k]; k = (k + 1) & (intern_cap - 1); }
+    intern_tab[k] = strdup(s); intern_n++;
+    return intern_tab[k];
+}
 /* The constant of an ldc that is a String or a Class (as the interpreter makes them), NULL for anything else. */
 static void *jit_ldc_ref(void *cpv, int idx) {
     nabu_cp *cp = (nabu_cp *)cpv;
     if (cp == NULL || idx <= 0 || idx >= cp->count) return NULL;
     nabu_cp_entry *e = &cp->entries[idx];
     if (e->tag == 7) { char *cn = nabu_cp_class_name(cp, idx); return cn ? nabu_class_object_for_name(cn) : NULL; }
-    if (e->tag == 8) { char *str = nabu_cp_utf8(cp, e->str_index); return str ? strdup(str) : NULL; }
+    if (e->tag == 8) { char *str = nabu_cp_utf8(cp, e->str_index); return str ? (void *)nabu_interp_intern(str) : NULL; }
     return NULL;
 }
 
@@ -2762,7 +2777,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                     else if (e->tag == 5) val = (void *)(intptr_t)e->long_val; /* long */
                     else if (e->tag == 6) val = (void *)(intptr_t)e->long_val; /* double bits */
                     else if (e->tag == 7) { char *cn = nabu_cp_class_name(m->const_pool, idx); val = cn ? nabu_class_object_for_name(cn) : NULL; } /* handle (char*) */
-                    else if (e->tag == 8) { char *s = nabu_cp_utf8(m->const_pool, e->str_index); val = s ? strdup(s) : NULL; }
+                    else if (e->tag == 8) { char *s = nabu_cp_utf8(m->const_pool, e->str_index); val = s ? (void *)nabu_interp_intern(s) : NULL; }
                     else if (e->tag == 17) val = condy_value(m->const_pool, idx);
                 }
                 push(f, val);
@@ -2778,7 +2793,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                     else if (e->tag == 5) val = (void *)(intptr_t)e->long_val;
                     else if (e->tag == 6) val = (void *)(intptr_t)e->long_val;
                     else if (e->tag == 7) { char *cn = nabu_cp_class_name(m->const_pool, idx); val = cn ? nabu_class_object_for_name(cn) : NULL; }
-                    else if (e->tag == 8) { char *s = nabu_cp_utf8(m->const_pool, e->str_index); val = s ? strdup(s) : NULL; }
+                    else if (e->tag == 8) { char *s = nabu_cp_utf8(m->const_pool, e->str_index); val = s ? (void *)nabu_interp_intern(s) : NULL; }
                     else if (e->tag == 17) val = condy_value(m->const_pool, idx);
                 }
                 push(f, val);

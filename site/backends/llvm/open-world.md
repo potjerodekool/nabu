@@ -94,6 +94,11 @@ Object greeter = Interp.newObject("plugin.Greeter", "(Ljava/lang/String;)V", "He
 String text = (String) Interp.invoke(greeter, "greet", "(Ljava/lang/String;)Ljava/lang/String;", "World");
 ```
 
+## Security and modules
+
+- **No sandbox.** A plugin on `NABU_CLASSPATH` runs with the full rights of the process: it can read files, open sockets and start threads like the program itself. Only put code there that you would also link into the program.
+- **No JPMS.** Plugins are found on the class path; a `module-info.class` is ignored and module boundaries are not enforced.
+
 ## Limitations
 
 - Objects of the interpreter stay **handles**: the compiled program cannot read their fields or call them except through `invoke`. The JDK exception classes the interpreter makes up (about forty, with `getMessage`, `getCause`, `toString`) have no stack trace.

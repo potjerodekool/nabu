@@ -2380,8 +2380,7 @@ static void native_sb_insert(nabu_interp_frame_t *frame, void **args, int nargs)
     char *cur = sb_get(obj);
     if (cur == NULL) { sb_set(obj, s); frame->result = obj; frame->has_result = 1; return; }
     int len = (int)strlen(cur);
-    if (idx < 0) idx = 0;
-    if (idx > len) idx = len;
+    if (idx < 0 || idx > len) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
     int slen = (int)strlen(s);
     char *nb = (char *)malloc(len + slen + 1);
     memcpy(nb, cur, idx);
@@ -4061,6 +4060,150 @@ static void native_long_compare(nabu_interp_frame_t *frame, void **args, int nar
 }
 
 /* Boxing of numbers: the value itself, except 0, which is a tagged box so that it is not the null pointer. */
+/* ---- The rest of StringBuilder / StringBuffer on the side table (the JDK bytecode would see another state) ---- */
+static void sb_put_char(char *out, int *w, unsigned c) {
+    if (c < 0x80) out[(*w)++] = (char)c;
+    else if (c < 0x800) { out[(*w)++] = (char)(0xC0 | (c >> 6)); out[(*w)++] = (char)(0x80 | (c & 0x3F)); }
+    else if (c < 0x10000) { out[(*w)++] = (char)(0xE0 | (c >> 12)); out[(*w)++] = (char)(0x80 | ((c >> 6) & 0x3F)); out[(*w)++] = (char)(0x80 | (c & 0x3F)); }
+    else { out[(*w)++] = (char)(0xF0 | (c >> 18)); out[(*w)++] = (char)(0x80 | ((c >> 12) & 0x3F)); out[(*w)++] = (char)(0x80 | ((c >> 6) & 0x3F)); out[(*w)++] = (char)(0x80 | (c & 0x3F)); }
+}
+static const char *sb_text(void *obj) { char *c = sb_get(obj); return c != NULL ? c : ""; }
+static void sb_result(nabu_interp_frame_t *frame, void *obj) { frame->result = obj; frame->has_result = 1; }
+static void native_sb_init_int(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; if (args != NULL && args[0] != NULL) sb_set(args[0], ""); frame->has_result = 0; }
+static void native_sb_init_seq(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (args != NULL && args[0] != NULL) sb_set(args[0], nargs > 1 && args[1] != NULL ? nabu_interp_object_to_string(args[1]) : "");
+    frame->has_result = 0;
+}
+static void native_sb_append_chars(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (char[]) and (char[], offset, len) */
+    void *obj = args[0], *arr = nargs > 1 ? args[1] : NULL;
+    int len = arr != NULL ? *(int *)arr : 0, off = 0, n = len;
+    if (nargs > 3) { off = (int)(intptr_t)args[2]; n = (int)(intptr_t)args[3]; }
+    if (off < 0 || n < 0 || off + n > len) { nabu_interp_throw("java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException"); frame->has_result = 0; return; }
+    char *out = (char *)malloc((size_t)n * 3 + 1); int w = 0;
+    for (int i = 0; i < n; i++) sb_put_char(out, &w, ((uint16_t *)((char *)arr + 8))[off + i]);
+    out[w] = 0;
+    sb_append_text(frame, obj, out);
+}
+static void native_sb_append_codepoint(nabu_interp_frame_t *frame, void **args, int nargs) {
+    char tmp[8]; int w = 0; sb_put_char(tmp, &w, nargs > 1 ? (unsigned)(intptr_t)args[1] : 0); tmp[w] = 0;
+    sb_append_text(frame, args[0], strdup(tmp));
+}
+static void native_sb_setCharAt(nabu_interp_frame_t *frame, void **args, int nargs) {
+    char *cur = sb_get(args[0]); int idx = nargs > 1 ? (int)(intptr_t)args[1] : 0; unsigned c = nargs > 2 ? (unsigned)(intptr_t)args[2] & 0xffff : 0;
+    int len = cur != NULL ? (int)strlen(cur) : 0;
+    if (idx < 0 || idx >= len) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    char *nb = (char *)malloc((size_t)len + 4); int w = 0;
+    memcpy(nb, cur, (size_t)idx); w = idx; sb_put_char(nb, &w, c);
+    memcpy(nb + w, cur + idx + 1, (size_t)(len - idx - 1)); w += len - idx - 1; nb[w] = 0;
+    sb_set(args[0], nb); free(nb);
+    frame->has_result = 0;
+}
+static void native_sb_replace(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (start, end, String) */
+    const char *cur = sb_text(args[0]); int len = (int)strlen(cur);
+    int st = nargs > 1 ? (int)(intptr_t)args[1] : 0, en = nargs > 2 ? (int)(intptr_t)args[2] : 0;
+    const char *r = nargs > 3 && args[3] != NULL ? (const char *)args[3] : "";
+    if (en > len) en = len;
+    if (st < 0 || st > len || st > en) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    char *nb = (char *)malloc((size_t)len + strlen(r) + 1);
+    memcpy(nb, cur, (size_t)st); strcpy(nb + st, r); strcat(nb, cur + en);
+    sb_set(args[0], nb); free(nb);
+    sb_result(frame, args[0]);
+}
+static void native_sb_substring(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (start) and (start, end) */
+    const char *cur = sb_text(args[0]); int len = (int)strlen(cur);
+    int st = nargs > 1 ? (int)(intptr_t)args[1] : 0, en = nargs > 2 ? (int)(intptr_t)args[2] : len;
+    if (st < 0 || en > len || st > en) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    char *r = (char *)malloc((size_t)(en - st) + 1); memcpy(r, cur + st, (size_t)(en - st)); r[en - st] = 0;
+    frame->result = r; frame->has_result = 1;
+}
+static void native_sb_indexOf2(nabu_interp_frame_t *frame, void **args, int nargs) {   /* indexOf(String, from) */
+    const char *cur = sb_text(args[0]); int len = (int)strlen(cur);
+    const char *t = nargs > 1 && args[1] != NULL ? (const char *)args[1] : ""; int from = nargs > 2 ? (int)(intptr_t)args[2] : 0;
+    if (from < 0) from = 0;
+    const char *f = from <= len ? strstr(cur + from, t) : NULL;
+    frame->result = (void *)(intptr_t)(f != NULL ? (int)(f - cur) : -1); frame->has_result = 1;
+}
+static void native_sb_lastIndexOf(nabu_interp_frame_t *frame, void **args, int nargs) {   /* lastIndexOf(String) and (String, from) */
+    const char *cur = sb_text(args[0]); int len = (int)strlen(cur);
+    const char *t = nargs > 1 && args[1] != NULL ? (const char *)args[1] : ""; int tl = (int)strlen(t);
+    int from = nargs > 2 ? (int)(intptr_t)args[2] : len;
+    if (from > len - tl) from = len - tl;
+    int r = -1;
+    for (int i = from; i >= 0; i--) if (strncmp(cur + i, t, (size_t)tl) == 0) { r = i; break; }
+    frame->result = (void *)(intptr_t)r; frame->has_result = 1;
+}
+static void sb_insert_text(nabu_interp_frame_t *frame, void *obj, int idx, const char *s) {
+    const char *cur = sb_text(obj); int len = (int)strlen(cur);
+    if (idx < 0 || idx > len) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    char *nb = (char *)malloc((size_t)len + strlen(s) + 1);
+    memcpy(nb, cur, (size_t)idx); strcpy(nb + idx, s); strcat(nb, cur + idx);
+    sb_set(obj, nb); free(nb);
+    sb_result(frame, obj);
+}
+static void native_sb_insert_char(nabu_interp_frame_t *frame, void **args, int nargs) {
+    char tmp[8]; int w = 0; sb_put_char(tmp, &w, nargs > 2 ? (unsigned)(intptr_t)args[2] & 0xffff : 0); tmp[w] = 0;
+    sb_insert_text(frame, args[0], (int)(intptr_t)args[1], tmp);
+}
+static void native_sb_insert_int(nabu_interp_frame_t *frame, void **args, int nargs) { char t[32]; snprintf(t, sizeof t, "%d", nargs > 2 ? (int)(intptr_t)args[2] : 0); sb_insert_text(frame, args[0], (int)(intptr_t)args[1], t); }
+static void native_sb_insert_long(nabu_interp_frame_t *frame, void **args, int nargs) { char t[32]; snprintf(t, sizeof t, "%lld", nargs > 2 ? (long long)(intptr_t)args[2] : 0LL); sb_insert_text(frame, args[0], (int)(intptr_t)args[1], t); }
+static void native_sb_insert_bool(nabu_interp_frame_t *frame, void **args, int nargs) { sb_insert_text(frame, args[0], (int)(intptr_t)args[1], nargs > 2 && ((intptr_t)args[2] & 0xffffffff) != 0 ? "true" : "false"); }
+static void native_sb_insert_obj(nabu_interp_frame_t *frame, void **args, int nargs) { sb_insert_text(frame, args[0], (int)(intptr_t)args[1], nabu_interp_object_to_string(nargs > 2 ? args[2] : NULL)); }
+static void native_sb_isEmpty(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; frame->result = (void *)(intptr_t)(sb_text(args[0])[0] == 0); frame->has_result = 1; }
+static void native_sb_compareTo(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *a = sb_text(args[0]), *b = nargs > 1 && args[1] != NULL ? sb_text(args[1]) : "";
+    while (*a && *a == *b) { a++; b++; }
+    int d = (unsigned char)*a - (unsigned char)*b;
+    if (*a == 0 || *b == 0) d = (int)strlen(sb_text(args[0])) - (int)strlen(nargs > 1 && args[1] != NULL ? sb_text(args[1]) : "");
+    frame->result = (void *)(intptr_t)d; frame->has_result = 1;
+}
+static void native_sb_codePointAt(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *cur = sb_text(args[0]); int i = nargs > 1 ? (int)(intptr_t)args[1] : 0;
+    if (i < 0 || i >= (int)strlen(cur)) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    frame->result = (void *)(intptr_t)(unsigned char)cur[i]; frame->has_result = 1;
+}
+static void native_sb_getChars(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (srcBegin, srcEnd, char[] dst, dstBegin) */
+    const char *cur = sb_text(args[0]); int sb = (int)(intptr_t)args[1], se = (int)(intptr_t)args[2], db = nargs > 4 ? (int)(intptr_t)args[4] : 0;
+    void *dst = nargs > 3 ? args[3] : NULL;
+    if (dst == NULL || sb < 0 || se > (int)strlen(cur) || sb > se || db < 0 || db + (se - sb) > *(int *)dst) { nabu_interp_throw("java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException"); frame->has_result = 0; return; }
+    for (int i = sb; i < se; i++) ((uint16_t *)((char *)dst + 8))[db + i - sb] = (unsigned char)cur[i];
+    frame->has_result = 0;
+}
+static void native_sb_trimToSize(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->has_result = 0; }
+static void native_sb_subSequence(nabu_interp_frame_t *frame, void **args, int nargs) { native_sb_substring(frame, args, nargs); }
+
+/* The methods of StringBuilder that the side table serves, registered for StringBuilder and StringBuffer alike. */
+static void register_sb_natives(const char *cls) {
+    char self[64], d[256];
+    snprintf(self, sizeof self, "L%s;", cls);
+#define SBREG(name, fmt, fn) do { snprintf(d, sizeof d, fmt, self, self); register_native(cls, name, d, fn); } while (0)
+    register_native(cls, "<init>", "(I)V", native_sb_init_int);
+    register_native(cls, "<init>", "(Ljava/lang/CharSequence;)V", native_sb_init_seq);
+    SBREG("append", "([C)%s", native_sb_append_chars);
+    SBREG("append", "([CII)%s", native_sb_append_chars);
+    SBREG("appendCodePoint", "(I)%s", native_sb_append_codepoint);
+    register_native(cls, "setCharAt", "(IC)V", native_sb_setCharAt);
+    SBREG("replace", "(IILjava/lang/String;)%s", native_sb_replace);
+    register_native(cls, "substring", "(I)Ljava/lang/String;", native_sb_substring);
+    register_native(cls, "substring", "(II)Ljava/lang/String;", native_sb_substring);
+    register_native(cls, "subSequence", "(II)Ljava/lang/CharSequence;", native_sb_subSequence);
+    register_native(cls, "indexOf", "(Ljava/lang/String;I)I", native_sb_indexOf2);
+    register_native(cls, "lastIndexOf", "(Ljava/lang/String;)I", native_sb_lastIndexOf);
+    register_native(cls, "lastIndexOf", "(Ljava/lang/String;I)I", native_sb_lastIndexOf);
+    SBREG("insert", "(IC)%s", native_sb_insert_char);
+    SBREG("insert", "(II)%s", native_sb_insert_int);
+    SBREG("insert", "(IJ)%s", native_sb_insert_long);
+    SBREG("insert", "(IZ)%s", native_sb_insert_bool);
+    SBREG("insert", "(ILjava/lang/Object;)%s", native_sb_insert_obj);
+    SBREG("insert", "(ILjava/lang/CharSequence;)%s", native_sb_insert_obj);
+    register_native(cls, "isEmpty", "()Z", native_sb_isEmpty);
+    snprintf(d, sizeof d, "(%s)I", self); register_native(cls, "compareTo", d, native_sb_compareTo);
+    register_native(cls, "compareTo", "(Ljava/lang/Object;)I", native_sb_compareTo);
+    register_native(cls, "codePointAt", "(I)I", native_sb_codePointAt);
+    register_native(cls, "getChars", "(II[CI)V", native_sb_getChars);
+    register_native(cls, "trimToSize", "()V", native_sb_trimToSize);
+#undef SBREG
+}
+
 static void native_box_int(nabu_interp_frame_t *frame, void **args, int nargs) {
     void *v = (nargs > 0) ? args[0] : NULL;
     frame->result = v == NULL ? nabu_box_zero(0) : v; frame->has_result = 1;
@@ -4711,6 +4854,28 @@ static void register_builtins(void) {
     register_native("java/lang/String", "chars", "()Ljava/util/stream/IntStream;", native_string_chars);
     register_native("java/lang/String", "lines", "()Ljava/util/stream/Stream;", native_string_lines);
     register_native("java/lang/StringBuilder", "indexOf", "(Ljava/lang/String;)I", native_sb_indexOf);
+    register_sb_natives("java/lang/StringBuilder");
+    register_sb_natives("java/lang/StringBuffer");
+    {   /* StringBuffer: the same natives as StringBuilder (no locking needed under the GIL) */
+        static const struct { const char *name, *desc; void (*fn)(nabu_interp_frame_t *, void **, int); } both[] = {
+            { "length", "()I", native_sb_length }, { "charAt", "(I)C", native_sb_charAt }, { "setLength", "(I)V", native_sb_setLength },
+            { "<init>", "()V", native_sb_init }, { "<init>", "(Ljava/lang/String;)V", native_sb_init_str },
+            { "toString", "()Ljava/lang/String;", native_sb_toString }, { "ensureCapacity", "(I)V", native_sb_ensureCapacity },
+            { "capacity", "()I", native_sb_capacity }, { "indexOf", "(Ljava/lang/String;)I", native_sb_indexOf },
+        };
+        for (size_t i = 0; i < sizeof both / sizeof both[0]; i++) register_native("java/lang/StringBuffer", both[i].name, both[i].desc, both[i].fn);
+        static const struct { const char *name, *args; void (*fn)(nabu_interp_frame_t *, void **, int); } fluent[] = {
+            { "deleteCharAt", "(I)", native_sb_deleteCharAt }, { "append", "(Ljava/lang/String;)", native_sb_append_str }, { "append", "(I)", native_sb_append_int },
+            { "append", "(J)", native_sb_append_long }, { "append", "(C)", native_sb_append_char }, { "append", "(Z)", native_sb_append_bool },
+            { "append", "(D)", native_sb_append_double }, { "append", "(F)", native_sb_append_float }, { "append", "(Ljava/lang/CharSequence;)", native_sb_append_obj },
+            { "append", "(Ljava/lang/Object;)", native_sb_append_obj }, { "append", "(Ljava/lang/CharSequence;II)", native_sb_append_seq_range },
+            { "reverse", "()", native_sb_reverse }, { "insert", "(ILjava/lang/String;)", native_sb_insert }, { "delete", "(II)", native_sb_delete },
+        };
+        for (size_t i = 0; i < sizeof fluent / sizeof fluent[0]; i++) {
+            char d[200]; snprintf(d, sizeof d, "%sLjava/lang/StringBuffer;", fluent[i].args);
+            register_native("java/lang/StringBuffer", fluent[i].name, d, fluent[i].fn);
+        }
+    }
     register_native("java/lang/Class", "getModifiers", "()I", native_class_getModifiers);
     register_native("java/lang/reflect/Array", "newInstance", "(Ljava/lang/Class;I)Ljava/lang/Object;", native_array_newInstance);
     register_native("java/lang/reflect/Array", "getLength", "(Ljava/lang/Object;)I", native_array_getLength);

@@ -18,7 +18,7 @@ javac --release 17 -cp "$O/classes" -d "$O/jarclasses" "$R"/jtest-jar/*.java || 
 cp -r "$R"/jtest-jar/META-INF "$O/jarclasses/"
 jar cf "$O/lib.jar" -C "$O/jarclasses" . || exit 1
 JH="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
-jimage extract --dir "$O/x" --include 'regex:/java.base/(java/(lang|util|io|net|nio|security|text|time|math)|jdk/internal/(util|access|math))/.*' "$JH/lib/modules" || exit 1
+jimage extract --dir "$O/x" --include 'regex:/java.base/.*' "$JH/lib/modules" || exit 1
 mkdir -p "$O/dev/jdkclasses/classes"; cp -r "$O"/x/java.base/* "$O/dev/jdkclasses/classes/"
 printf 'ServiceTest$Greeter=ServiceTest$En\n' > "$O/dev/services.txt"
 export NABU_DEV_DIR="$O/dev" NABU_CLASSPATH="$O/classes:$O/lib.jar"
@@ -98,6 +98,9 @@ if [ "$java_out" == "$sp_out" ]; then echo "PASS SystemPropertiesTest"; else ech
 java_out=$(cd "$O" && java -cp classes FieldsTest 2>&1)
 fl_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/FieldsTest.class" FieldsTest 2>&1)
 if [ "$java_out" == "$fl_out" ]; then echo "PASS FieldsTest"; else echo "FAIL FieldsTest"; diff <(echo "$java_out") <(echo "$fl_out"); fail=1; fi
+java_out=$(cd "$O" && java -cp classes StringBuildersTest 2>&1)
+sb_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/StringBuildersTest.class" StringBuildersTest 2>&1)
+if [ "$java_out" == "$sb_out" ]; then echo "PASS StringBuildersTest"; else echo "FAIL StringBuildersTest"; diff <(echo "$java_out") <(echo "$sb_out"); fail=1; fi
 java_out=$(cd "$O" && java -cp classes WrappersTest 2>&1)
 wr_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/WrappersTest.class" WrappersTest 2>&1)
 if [ "$java_out" == "$wr_out" ]; then echo "PASS WrappersTest"; else echo "FAIL WrappersTest"; diff <(echo "$java_out") <(echo "$wr_out"); fail=1; fi

@@ -54,6 +54,9 @@ if [ "$java_out" == "$core_out" ]; then echo "PASS CoreOpsTest"; else echo "FAIL
 java_out=$(cd "$O" && java -cp classes BoxedValuesTest 2>&1)
 bx_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/BoxedValuesTest.class" BoxedValuesTest 2>&1)
 if [ "$java_out" == "$bx_out" ]; then echo "PASS BoxedValuesTest"; else echo "FAIL BoxedValuesTest"; diff <(echo "$java_out") <(echo "$bx_out"); fail=1; fi
+java_out=$(cd "$O" && java -cp classes SpringSupportTest 2>&1)
+sp_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/SpringSupportTest.class" SpringSupportTest 2>&1)
+if [ "$java_out" == "$sp_out" ]; then echo "PASS SpringSupportTest"; else echo "FAIL SpringSupportTest"; diff <(echo "$java_out") <(echo "$sp_out"); fail=1; fi
 java_out=$(cd "$O" && java -cp classes StreamsTest 2>&1)
 st_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/StreamsTest.class" StreamsTest 2>&1)
 if [ "$java_out" == "$st_out" ]; then echo "PASS StreamsTest"; else echo "FAIL StreamsTest"; diff <(echo "$java_out") <(echo "$st_out"); fail=1; fi

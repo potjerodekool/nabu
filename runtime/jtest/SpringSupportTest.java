@@ -1,0 +1,31 @@
+import java.util.*;
+import java.util.function.Supplier;
+
+/** Things that Spring Boot needs from the interpreter: same output as the JVM. */
+public class SpringSupportTest {
+    interface Marker {}
+    static class Impl implements Marker {}
+
+    public static void main(String[] args) throws Exception {
+        Object s = "abc";
+        System.out.println(s.getClass().getName() + " " + s.toString().getClass().getName());
+        System.out.println(Marker.class.isInterface() + " " + Impl.class.isInterface() + " " + Marker.class.isInstance(new Impl()) + " " + Impl.class.isInstance(s));
+        Class<?>[] is = Impl.class.getInterfaces();
+        System.out.println(is.length + " " + (is[0] == Marker.class));
+        Supplier<String> sup = () -> "x";
+        Object lam = (Runnable) () -> { };
+        System.out.println(lam.equals(lam) + " " + (lam.hashCode() == lam.hashCode()) + " " + Runnable.class.isInstance(lam) + " " + sup.get());
+        StringBuilder last = null;
+        for (int i = 0; i < 3000; i++) { last = new StringBuilder(); last.append("n").append(i).append(';'); }
+        List<StringBuilder> all = new ArrayList<>();
+        for (int i = 0; i < 2000; i++) all.add(new StringBuilder("k").append(i));
+        System.out.println(last + " " + all.get(0) + " " + all.get(1999) + " " + all.size());
+        System.out.println((ProcessHandle.current().pid() > 0) + " " + Introspect.decap("FooBar") + " " + Introspect.decap("URL"));
+        System.out.println(Class.forName("SpringSupportTest$Impl") == Impl.class);
+        System.err.println("to stderr");
+    }
+
+    static class Introspect {
+        static String decap(String n) { return n.length() > 1 && Character.isUpperCase(n.charAt(0)) && Character.isUpperCase(n.charAt(1)) ? n : Character.toLowerCase(n.charAt(0)) + n.substring(1); }
+    }
+}

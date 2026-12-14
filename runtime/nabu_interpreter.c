@@ -95,22 +95,30 @@ typedef struct {
     void *native_fn;                /* native fn (or NULL) */
     int is_native;
     int valid;
+    nabu_interp_method_t *nm;       /* the method made of the native, once */
 } nabu_itable_entry_t;
 
 #define NABU_ITABLE_SIZE 4096
 static nabu_itable_entry_t nabu_itable[NABU_ITABLE_SIZE];
 static int nabu_itable_count = 0;
 
+#define NABU_ITABLE_SLOTS 16384
+static short nabu_itable_slot[NABU_ITABLE_SLOTS];   /* index + 1 into nabu_itable, 0 free */
+static size_t itable_hash(const char *a, const char *b, const char *c, const char *d) {
+    size_t h = 1469598103934665603ull;
+    const char *ss[4] = { a, b, c, d };
+    for (int k = 0; k < 4; k++) { for (const char *p = ss[k]; p && *p; p++) h = (h ^ (unsigned char)*p) * 1099511628211ull; h = (h ^ 0x1f) * 1099511628211ull; }
+    return h;
+}
 static nabu_itable_entry_t *itable_lookup(const char *recv_type, const char *iface,
                                            const char *mname, const char *mdesc) {
-    for (int i = 0; i < nabu_itable_count; i++) {
-        if (!nabu_itable[i].valid) continue;
-        if (recv_type && nabu_itable[i].recv_type && strcmp(nabu_itable[i].recv_type, recv_type) == 0 &&
-            iface && nabu_itable[i].iface && strcmp(nabu_itable[i].iface, iface) == 0 &&
-            mname && nabu_itable[i].mname && strcmp(nabu_itable[i].mname, mname) == 0 &&
-            mdesc && nabu_itable[i].mdesc && strcmp(nabu_itable[i].mdesc, mdesc) == 0) {
-            return &nabu_itable[i];
-        }
+    if (!recv_type || !iface || !mname || !mdesc) return NULL;
+    size_t k = itable_hash(recv_type, iface, mname, mdesc) & (NABU_ITABLE_SLOTS - 1);
+    while (nabu_itable_slot[k] != 0) {
+        nabu_itable_entry_t *e = &nabu_itable[nabu_itable_slot[k] - 1];
+        if (e->valid && e->recv_type && e->iface && e->mname && e->mdesc && strcmp(e->recv_type, recv_type) == 0 && strcmp(e->iface, iface) == 0
+                && strcmp(e->mname, mname) == 0 && strcmp(e->mdesc, mdesc) == 0) return e;
+        k = (k + 1) & (NABU_ITABLE_SLOTS - 1);
     }
     return NULL;
 }
@@ -126,7 +134,13 @@ void itable_insert(const char *recv_type, const char *iface, const char *mname, 
     e->method = method;
     e->native_fn = native_fn;
     e->is_native = is_native;
+    e->nm = NULL;
     e->valid = 1;
+    if (recv_type && iface && mname && mdesc) {
+        size_t k = itable_hash(recv_type, iface, mname, mdesc) & (NABU_ITABLE_SLOTS - 1);
+        while (nabu_itable_slot[k] != 0) k = (k + 1) & (NABU_ITABLE_SLOTS - 1);
+        nabu_itable_slot[k] = (short)nabu_itable_count;
+    }
 }
 
 /* ---- Lambda closures ---- */
@@ -3802,7 +3816,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
 
                         /* Formal itable cache lookup. */
                         if (cname && mname && mdesc) {
-                            int _pcnt = count_params(mdesc);
+                            int _pcnt = invoke_param_count(m, idx);
                             if (f->stack_top >= _pcnt + 1) {
                                 void *recv = f->stack[f->stack_top - _pcnt - 1];
                                 recv_type_for_cache = (char *)interp_type_name(recv);
@@ -3813,14 +3827,17 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                         if (cached != NULL && cached->valid) {
                             /* Use cached result. */
                             if (cached->is_native && cached->native_fn != NULL) {
-                                nabu_interp_method_t *nm = (nabu_interp_method_t *)calloc(1, sizeof(nabu_interp_method_t));
-                                nm->class_name = strdup(cached->recv_type ? cached->recv_type : (cname ? cname : "?"));
-                                nm->name = strdup(cached->mname ? cached->mname : (mname ? mname : "?"));
-                                nm->desc = strdup(cached->mdesc ? cached->mdesc : (mdesc ? mdesc : "?"));
-                                nm->is_native = 1;
-                                nm->native_fn = cached->native_fn;
-                                nm->max_locals = 8; nm->max_stack = 8;
-                                target = nm;
+                                if (cached->nm == NULL) {
+                                    nabu_interp_method_t *nm = (nabu_interp_method_t *)calloc(1, sizeof(nabu_interp_method_t));
+                                    nm->class_name = strdup(cached->recv_type ? cached->recv_type : (cname ? cname : "?"));
+                                    nm->name = strdup(cached->mname ? cached->mname : (mname ? mname : "?"));
+                                    nm->desc = strdup(cached->mdesc ? cached->mdesc : (mdesc ? mdesc : "?"));
+                                    nm->is_native = 1;
+                                    nm->native_fn = cached->native_fn;
+                                    nm->max_locals = 8; nm->max_stack = 8;
+                                    cached->nm = nm;
+                                }
+                                target = cached->nm;
                             } else if (cached->method != NULL) {
                                 target = cached->method;
                             }
@@ -3975,17 +3992,18 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                     fprintf(stderr, "interp: unknown interface method idx %d\n", idx);
                     break;
                 }
-                int pcnt = count_params(target->desc);
+                int pcnt = method_nparams(target);
                 int nargs = pcnt + 1;
-                void **args = (void **)malloc(sizeof(void *) * (nargs > 0 ? nargs : 1));
+                void *argbuf[24];
+                void **args = nargs <= 24 ? argbuf : (void **)malloc(sizeof(void *) * (nargs > 0 ? nargs : 1));
                 for (int i = pcnt - 1; i >= 0; i--) args[i+1] = pop(f);
                 args[0] = pop(f);
                 void *r = nabu_interp_invoke(target, args, nargs);
-                free(args);
+                if (args != argbuf) free(args);
                 if (interp_pending_exception != NULL) {
                     if (interp_jmp_active) longjmp(interp_jmp_buf, 1);
                 }
-                if (!is_void_return(target->desc)) push(f, r);
+                if (!method_is_void(target)) push(f, r);
                 break;
             }
             case 0xba: { /* invokedynamic */

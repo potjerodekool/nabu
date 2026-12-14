@@ -474,6 +474,17 @@ void nabu_interp_throw(const char *cls, const char *super_cls) {
     interp_pending_exception = exc;
 }
 
+void nabu_interp_throw_msg(const char *cls, const char *super_cls, const char *msg) {
+    int fc = nabu_interp_field_count(cls), tc = nabu_interp_field_count("java/lang/Throwable");
+    if (tc > fc) fc = tc;
+    void *exc = calloc(1, sizeof(nabu_object) + (size_t)(fc > 2 ? fc : 2) * sizeof(void *));
+    if (exc == NULL) return;
+    nabu_init_object_ex(exc, cls, super_cls);
+    int fi = nabu_interp_field_index("java/lang/Throwable", "detailMessage");
+    if (fi >= 0 && msg != NULL) ((void **)((char *)exc + sizeof(nabu_object)))[fi] = strdup(msg);
+    interp_pending_exception = exc;
+}
+
 void nabu_interp_deoptimize_all(void) {
     for (nabu_interp_method_t *m = method_head; m != NULL; m = m->next) {
         if (m->compiled_fn != NULL) {

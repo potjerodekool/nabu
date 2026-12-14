@@ -180,6 +180,10 @@ if [ "$out_n" == "$out_j" ]; then echo "PASS Utf8Test against java"; else echo "
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/UnicodeGapsTest.class" UnicodeGapsTest 2>&1)
 out_j=$(cd "$O" && java -Duser.language=en -cp classes UnicodeGapsTest 2>&1)
 if [ "$out_n" == "$out_j" ]; then echo "PASS UnicodeGapsTest against java"; else echo "FAIL UnicodeGapsTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
+# String.format / printf (Formatter rules: flags, indexes, %g %e %h, BigInteger/BigDecimal, the format exceptions), against java
+out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/FormatTest.class" FormatTest 2>&1)
+out_j=$(cd "$O" && java -Duser.language=en -cp classes FormatTest 2>&1)
+if [ "$out_n" == "$out_j" ]; then echo "PASS FormatTest against java"; else echo "FAIL FormatTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
 # reflection: Field.getX/setX widen and refuse to narrow, against java
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/FieldWidenTest.class" FieldWidenTest 2>&1)
 out_j=$(cd "$O" && java -Duser.language=en -cp classes FieldWidenTest 2>&1)

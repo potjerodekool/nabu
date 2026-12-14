@@ -856,8 +856,20 @@ static void *box_by_desc(char d, void *raw) {
     return raw;
 }
 
+static int widen_ok(char from, char to);
+static void field_illegal(nabu_interp_frame_t *frame);
+static int prim_as_number(char kind, void *v, int64_t *iv, double *dv);
+static void *number_as_prim(char to, int is_f, int64_t iv, double dv);
 static void *unbox_by_desc(char d, void *v) {
-    if (d == 'F' || d == 'D') { char k; int64_t bits; if (nabu_interp_heap_box(v, &k, &bits) && k == d) return (void *)(intptr_t)bits; }
+    if (d == 'F' || d == 'D' || d == 'J') {   /* a boxed number is widened into the field (Integer into a long or double field, Float into a double) */
+        char k; int64_t bits;
+        if (nabu_interp_heap_box(v, &k, &bits)) {
+            if (k == d) return (void *)(intptr_t)bits;
+            int64_t iv = 0; double dv = 0; int is_f = prim_as_number(k, (void *)(intptr_t)bits, &iv, &dv);
+            return number_as_prim(d, is_f, iv, dv);
+        }
+        if (d != 'J' && nabu_box_kind(v) != 1 && nabu_box_kind(v) != 2) { int64_t iv = (int64_t)(int32_t)(intptr_t)nabu_unbox(v); return number_as_prim(d, 0, iv, 0); }
+    }
     return (d == 'L' || d == '[' || d == 0) ? v : nabu_unbox(v);
 }
 
@@ -1641,23 +1653,62 @@ static void native_field_getRaw(nabu_interp_frame_t *frame, void **args, int nar
     frame->result = val; frame->has_result = 1;
 }
 /* Field.getLong, getInt, getFloat, getDouble widen the value of a narrower field (getLong of an int field, getDouble of a float ...). */
+/* Reflection: Field.getX widens (a byte field can be read with getLong) and Field.setX widens the value (setInt on a long or double field);
+ * anything that would narrow, or a Boolean mixed with a number, or a reference field, is an IllegalArgumentException. */
+static int widen_ok(char from, char to) {
+    if (from == 0) return 0;
+    switch (to) {
+        case 'Z': return from == 'Z';
+        case 'B': return from == 'B';
+        case 'S': return from == 'B' || from == 'S';
+        case 'C': return from == 'C';
+        case 'I': return strchr("BSCI", from) != NULL;
+        case 'J': return strchr("BSCIJ", from) != NULL;
+        case 'F': return strchr("BSCIJF", from) != NULL;
+        case 'D': return strchr("BSCIJFD", from) != NULL;
+    }
+    return 0;
+}
+static void field_illegal(nabu_interp_frame_t *frame) { nabu_interp_throw("java/lang/IllegalArgumentException", "java/lang/RuntimeException"); frame->has_result = 0; }
+/* a primitive as a number: an integer in *iv, or a floating point value in *dv (returns 1 for floating point) */
+static int prim_as_number(char kind, void *v, int64_t *iv, double *dv) {
+    if (kind == 'F') { int b = (int)(intptr_t)v; float fv; memcpy(&fv, &b, sizeof fv); *dv = fv; return 1; }
+    if (kind == 'D') { int64_t b = (int64_t)(intptr_t)v; memcpy(dv, &b, sizeof *dv); return 1; }
+    *iv = kind == 'J' ? (int64_t)(intptr_t)v : (int64_t)(int32_t)(intptr_t)v;
+    return 0;
+}
+static void *number_as_prim(char to, int is_f, int64_t iv, double dv) {
+    if (!is_f) dv = (double)iv;
+    if (to == 'J') return (void *)(intptr_t)(is_f ? (int64_t)dv : iv);
+    if (to == 'F') { float fv = (float)dv; int b; memcpy(&b, &fv, sizeof b); return (void *)(intptr_t)b; }
+    if (to == 'D') { int64_t b; memcpy(&b, &dv, sizeof b); return (void *)(intptr_t)b; }
+    return (void *)(intptr_t)(int32_t)(is_f ? (int64_t)dv : iv);
+}
 static void field_get_widened(nabu_interp_frame_t *frame, void **args, int nargs, char to) {
     native_field_getRaw(frame, args, nargs);
     nabu_field_info_t *info = nabu_lookup_field_info(args != NULL ? args[0] : NULL);
     char from = info != NULL ? field_desc_char(info->cls, info->name) : to;
     if (from == to) return;
-    void *v = frame->result;
-    int64_t iv = 0; double dv = 0; int is_f = 0;
-    if (from == 'F') { int b = (int)(intptr_t)v; float fv; memcpy(&fv, &b, sizeof fv); dv = fv; is_f = 1; }
-    else if (from == 'D') { int64_t b = (int64_t)(intptr_t)v; memcpy(&dv, &b, sizeof dv); is_f = 1; }
-    else if (from == 'Z') return;
-    else iv = (int64_t)(intptr_t)v;
-    if (!is_f) dv = (double)iv;
-    if (to == 'J') frame->result = (void *)(intptr_t)(is_f ? (int64_t)dv : iv);
-    else if (to == 'I') frame->result = (void *)(intptr_t)(int32_t)iv;
-    else if (to == 'F') { float fv = (float)dv; int b; memcpy(&b, &fv, sizeof b); frame->result = (void *)(intptr_t)b; }
-    else if (to == 'D') { int64_t b; memcpy(&b, &dv, sizeof b); frame->result = (void *)(intptr_t)b; }
+    if (!widen_ok(from, to)) { field_illegal(frame); return; }
+    int64_t iv = 0; double dv = 0;
+    int is_f = prim_as_number(from, frame->result, &iv, &dv);
+    frame->result = number_as_prim(to, is_f, iv, dv);
 }
+static void field_set_widened(nabu_interp_frame_t *frame, void **args, int nargs, char from) {
+    void *fieldObj = args != NULL ? args[0] : NULL, *target = nargs > 1 ? args[1] : NULL;
+    nabu_field_info_t *info = nabu_lookup_field_info(fieldObj);
+    char to = info != NULL ? field_desc_char(info->cls, info->name) : from;
+    void **slot = info != NULL ? field_slot(info, target) : NULL;
+    if (!widen_ok(from, to)) { field_illegal(frame); return; }
+    void *v = nargs > 2 ? args[2] : NULL;
+    if (from != to) { int64_t iv = 0; double dv = 0; int is_f = prim_as_number(from, v, &iv, &dv); v = number_as_prim(to, is_f, iv, dv); }
+    if (slot != NULL) *slot = v;
+    frame->has_result = 0;
+}
+#define FIELD_GETTER(name, ch) static void native_field_get##name##W(nabu_interp_frame_t *f, void **a, int n) { field_get_widened(f, a, n, ch); }
+FIELD_GETTER(Boolean, 'Z') FIELD_GETTER(Byte, 'B') FIELD_GETTER(Short, 'S') FIELD_GETTER(Char, 'C')
+#define FIELD_SETTER(name, ch) static void native_field_set##name##W(nabu_interp_frame_t *f, void **a, int n) { field_set_widened(f, a, n, ch); }
+FIELD_SETTER(Boolean, 'Z') FIELD_SETTER(Byte, 'B') FIELD_SETTER(Short, 'S') FIELD_SETTER(Char, 'C') FIELD_SETTER(Int, 'I') FIELD_SETTER(Long, 'J') FIELD_SETTER(Float, 'F') FIELD_SETTER(Double, 'D')
 static void native_field_getLongW(nabu_interp_frame_t *f, void **a, int n) { field_get_widened(f, a, n, 'J'); }
 static void native_field_getIntW(nabu_interp_frame_t *f, void **a, int n) { field_get_widened(f, a, n, 'I'); }
 static void native_field_getFloatW(nabu_interp_frame_t *f, void **a, int n) { field_get_widened(f, a, n, 'F'); }
@@ -1682,7 +1733,12 @@ static void native_field_set(nabu_interp_frame_t *frame, void **args, int nargs)
         frame->has_result = 0; return;
     }
     void **slot = field_slot(info, target);
-    if (slot != NULL) *slot = unbox_by_desc(field_desc_char(info->cls, info->name), value);
+    char dc = field_desc_char(info->cls, info->name);
+    if (dc != 0 && strchr("ZBSCIJFD", dc) != NULL) {   /* a primitive field: null and a box that would narrow are illegal */
+        char k; int64_t bits;
+        if (value == NULL || (nabu_interp_heap_box(value, &k, &bits) && !widen_ok(k, dc))) { field_illegal(frame); return; }
+    }
+    if (slot != NULL) *slot = unbox_by_desc(dc, value);
     frame->has_result = 0;
 }
 
@@ -5582,20 +5638,20 @@ static void register_builtins(void) {
     register_native("java/lang/reflect/Field", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", native_field_get);
     register_native("java/lang/reflect/Field", "getInt", "(Ljava/lang/Object;)I", native_field_getIntW);
     register_native("java/lang/reflect/Field", "getLong", "(Ljava/lang/Object;)J", native_field_getLongW);
-    register_native("java/lang/reflect/Field", "getBoolean", "(Ljava/lang/Object;)Z", native_field_getRaw);
+    register_native("java/lang/reflect/Field", "getBoolean", "(Ljava/lang/Object;)Z", native_field_getBooleanW);
     register_native("java/lang/reflect/Field", "getDouble", "(Ljava/lang/Object;)D", native_field_getDoubleW);
     register_native("java/lang/reflect/Field", "getFloat", "(Ljava/lang/Object;)F", native_field_getFloatW);
-    register_native("java/lang/reflect/Field", "getShort", "(Ljava/lang/Object;)S", native_field_getRaw);
-    register_native("java/lang/reflect/Field", "getChar", "(Ljava/lang/Object;)C", native_field_getRaw);
-    register_native("java/lang/reflect/Field", "getByte", "(Ljava/lang/Object;)B", native_field_getRaw);
-    register_native("java/lang/reflect/Field", "setFloat", "(Ljava/lang/Object;F)V", native_field_setRaw);
-    register_native("java/lang/reflect/Field", "setShort", "(Ljava/lang/Object;S)V", native_field_setRaw);
-    register_native("java/lang/reflect/Field", "setChar", "(Ljava/lang/Object;C)V", native_field_setRaw);
-    register_native("java/lang/reflect/Field", "setByte", "(Ljava/lang/Object;B)V", native_field_setRaw);
-    register_native("java/lang/reflect/Field", "setInt", "(Ljava/lang/Object;I)V", native_field_setRaw);
-    register_native("java/lang/reflect/Field", "setLong", "(Ljava/lang/Object;J)V", native_field_setRaw);
-    register_native("java/lang/reflect/Field", "setBoolean", "(Ljava/lang/Object;Z)V", native_field_setRaw);
-    register_native("java/lang/reflect/Field", "setDouble", "(Ljava/lang/Object;D)V", native_field_setRaw);
+    register_native("java/lang/reflect/Field", "getShort", "(Ljava/lang/Object;)S", native_field_getShortW);
+    register_native("java/lang/reflect/Field", "getChar", "(Ljava/lang/Object;)C", native_field_getCharW);
+    register_native("java/lang/reflect/Field", "getByte", "(Ljava/lang/Object;)B", native_field_getByteW);
+    register_native("java/lang/reflect/Field", "setFloat", "(Ljava/lang/Object;F)V", native_field_setFloatW);
+    register_native("java/lang/reflect/Field", "setShort", "(Ljava/lang/Object;S)V", native_field_setShortW);
+    register_native("java/lang/reflect/Field", "setChar", "(Ljava/lang/Object;C)V", native_field_setCharW);
+    register_native("java/lang/reflect/Field", "setByte", "(Ljava/lang/Object;B)V", native_field_setByteW);
+    register_native("java/lang/reflect/Field", "setInt", "(Ljava/lang/Object;I)V", native_field_setIntW);
+    register_native("java/lang/reflect/Field", "setLong", "(Ljava/lang/Object;J)V", native_field_setLongW);
+    register_native("java/lang/reflect/Field", "setBoolean", "(Ljava/lang/Object;Z)V", native_field_setBooleanW);
+    register_native("java/lang/reflect/Field", "setDouble", "(Ljava/lang/Object;D)V", native_field_setDoubleW);
     register_native("java/lang/reflect/Field", "set", "(Ljava/lang/Object;Ljava/lang/Object;)V", native_field_set);
     register_native("java/lang/reflect/Constructor", "newInstance", "([Ljava/lang/Object;)Ljava/lang/Object;", native_constructor_newInstance);
     register_native("java/lang/reflect/Method", "invoke", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", native_method_invoke);

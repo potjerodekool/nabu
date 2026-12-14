@@ -63,7 +63,14 @@ class OpenWorldInterpreterE2eIT {
                     public static int sum(int[] a) { int s = 0; for (int x : a) s += x; return s; }
                     public static String join(String[] parts) { return String.join("-", parts); }
                     public static Object next(Object o) { return o instanceof Integer i ? (Object) (i + 1) : o instanceof String t ? (Object) (t + "!") : o; }
-                    public static void fail() { int[] a = new int[1]; a[2] = 1; }
+                    public static void fail() { throw new IllegalStateException("boom"); }
+                    public static void failCustom() { throw new Boom("bad", new IllegalArgumentException("inner")); }
+                    public static String caught() {
+                        try { throw new IllegalArgumentException("x" + 1); }
+                        catch (RuntimeException e) { return e.getMessage() + "/" + (e instanceof IllegalArgumentException) + "/" + e; }
+                    }
+                    public static void index() { int[] a = new int[1]; a[2] = 1; }
+                    static class Boom extends RuntimeException { Boom(String m, Throwable c) { super(m, c); } }
                 }
                 """);
         final Path pluginClasses = tempDir.resolve("pluginclasses");
@@ -116,8 +123,19 @@ class OpenWorldInterpreterE2eIT {
                         try {
                             org.nabu.interp.Interp.callStatic("plugin.Greeter", "fail", "()V");
                         } catch (RuntimeException e) {
-                            System.out.println("threw " + (e instanceof RuntimeException));
+                            System.out.println(e.getMessage() + " " + (e instanceof IllegalStateException));
                         }
+                        try {
+                            org.nabu.interp.Interp.callStatic("plugin.Greeter", "failCustom", "()V");
+                        } catch (RuntimeException e) {
+                            System.out.println(e.getMessage());
+                        }
+                        try {
+                            org.nabu.interp.Interp.callStatic("plugin.Greeter", "index", "()V");
+                        } catch (ArrayIndexOutOfBoundsException e) {
+                            System.out.println("index " + (e instanceof RuntimeException));
+                        }
+                        System.out.println(org.nabu.interp.Interp.callStatic("plugin.Greeter", "caught", "()Ljava/lang/String;"));
                     }
                 }
                 """, StandardCharsets.UTF_8);
@@ -180,7 +198,7 @@ class OpenWorldInterpreterE2eIT {
         final String output = new String(Files.readAllBytes(log), StandardCharsets.UTF_8).replace("\r\n", "\n");
         final int exit = proc.exitValue();
         assertEquals("46\nmissing\nplugin.Adder\n"
-                + "Hello, World!\nHello, Nabu!\n2\nABABAB\n78\n2.5\n5 16\n6\na-b-c\n42\nhey!\nthrew true\n", output, "exit=" + exit);
+                + "Hello, World!\nHello, Nabu!\n2\nABABAB\n78\n2.5\n5 16\n6\na-b-c\n42\nhey!\nboom true\nplugin.Greeter$Boom: bad\nindex true\nx1/true/java.lang.IllegalArgumentException: x1\n", output, "exit=" + exit);
         assertEquals(0, exit, output);
     }
 }

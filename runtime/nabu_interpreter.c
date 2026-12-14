@@ -2313,20 +2313,23 @@ static void *interp_new_object(const char *cname) {
 
 /* A method of a class, its superclasses or (default methods) its interfaces: the first one that has code or is native. */
 /* The class of an exception that nobody caught (NULL when there is none); the exception stays pending. */
-/* An exception that nobody caught, as "java.lang.IllegalStateException: message" in buf; the exception is cleared. Returns 0 when there is none. */
-int nabu_interp_take_exception(char *buf, int cap) {
+/* An exception that nobody caught: its class (internal name) in cls and its message in msg (empty without one); the exception is
+ * cleared. Returns 0 when there is none. */
+int nabu_interp_take_exception(char *cls, int ccap, char *msg, int mcap) {
     void *exc = interp_pending_exception;
     if (exc == NULL) return 0;
     interp_pending_exception = NULL;
     const char *tn = interp_type_name(exc);
-    char name[256]; snprintf(name, sizeof name, "%s", tn != NULL ? tn : "java/lang/Throwable");
-    for (char *q = name; *q; q++) if (*q == '/') *q = '.';
+    snprintf(cls, (size_t)ccap, "%s", tn != NULL ? tn : "java/lang/Throwable");
+    msg[0] = 0;
     int fi = nabu_interp_field_index("java/lang/Throwable", "detailMessage");
-    const char *msg = fi >= 0 ? (const char *)((void **)((char *)exc + sizeof(nabu_object)))[fi] : NULL;
-    if ((uintptr_t)msg < 0x100000000ull || (uintptr_t)msg >= 0x800000000000ull) msg = NULL;
-    if (msg != NULL) snprintf(buf, (size_t)cap, "%s: %s", name, msg); else snprintf(buf, (size_t)cap, "%s", name);
+    if (fi >= 0 && fi < nabu_interp_field_count(cls)) {
+        const char *m = (const char *)((void **)((char *)exc + sizeof(nabu_object)))[fi];
+        if ((uintptr_t)m >= 0x100000000ull && (uintptr_t)m < 0x800000000000ull) snprintf(msg, (size_t)mcap, "%s", m);
+    }
     return 1;
 }
+/* The class of an exception that nobody caught (NULL when there is none); the exception stays pending. */
 const char *nabu_interp_uncaught_exception(void) {
     return interp_pending_exception != NULL ? interp_type_name(interp_pending_exception) : NULL;
 }

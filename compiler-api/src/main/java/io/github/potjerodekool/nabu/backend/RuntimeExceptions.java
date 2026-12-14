@@ -14,6 +14,9 @@ public final class RuntimeExceptions {
 
     /** Internal class names. */
     public static final List<String> CLASSES = List.of(
+            "java/lang/RuntimeException",
+            "java/lang/Exception",
+            "java/lang/IllegalStateException",
             "java/lang/NullPointerException",
             "java/lang/ArrayIndexOutOfBoundsException",
             "java/lang/ArithmeticException",

@@ -6079,11 +6079,140 @@ static int nabu_classfile_load_from_jar(const char *internal_name) {
     return rc;
 }
 
+/* ---- Standard exceptions without bytecode ----
+ * An executable has no JDK class files. A plugin that throws an IllegalStateException (or extends RuntimeException) still works:
+ * the well-known exception classes are made up here, with the hierarchy and the Throwable methods as natives. When the class
+ * files of the JDK are there (NABU_DEV_DIR), they win and none of this is registered. */
+static const char *const synth_exc[][2] = {
+    {"java/lang/Throwable", "java/lang/Object"}, {"java/lang/Exception", "java/lang/Throwable"}, {"java/lang/Error", "java/lang/Throwable"},
+    {"java/lang/RuntimeException", "java/lang/Exception"}, {"java/lang/IllegalStateException", "java/lang/RuntimeException"},
+    {"java/lang/IllegalArgumentException", "java/lang/RuntimeException"}, {"java/lang/NumberFormatException", "java/lang/IllegalArgumentException"},
+    {"java/lang/UnsupportedOperationException", "java/lang/RuntimeException"}, {"java/lang/NullPointerException", "java/lang/RuntimeException"},
+    {"java/lang/ClassCastException", "java/lang/RuntimeException"}, {"java/lang/ArithmeticException", "java/lang/RuntimeException"},
+    {"java/lang/SecurityException", "java/lang/RuntimeException"}, {"java/lang/NegativeArraySizeException", "java/lang/RuntimeException"},
+    {"java/lang/ArrayStoreException", "java/lang/RuntimeException"}, {"java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException"},
+    {"java/lang/ArrayIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"},
+    {"java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"},
+    {"java/util/NoSuchElementException", "java/lang/RuntimeException"}, {"java/util/ConcurrentModificationException", "java/lang/RuntimeException"},
+    {"java/util/EmptyStackException", "java/lang/RuntimeException"}, {"java/lang/InterruptedException", "java/lang/Exception"},
+    {"java/lang/CloneNotSupportedException", "java/lang/Exception"}, {"java/lang/ReflectiveOperationException", "java/lang/Exception"},
+    {"java/lang/ClassNotFoundException", "java/lang/ReflectiveOperationException"}, {"java/lang/NoSuchMethodException", "java/lang/ReflectiveOperationException"},
+    {"java/lang/NoSuchFieldException", "java/lang/ReflectiveOperationException"}, {"java/lang/InstantiationException", "java/lang/ReflectiveOperationException"},
+    {"java/lang/IllegalAccessException", "java/lang/ReflectiveOperationException"}, {"java/io/IOException", "java/lang/Exception"},
+    {"java/io/FileNotFoundException", "java/io/IOException"}, {"java/io/UncheckedIOException", "java/lang/RuntimeException"},
+    {"java/util/concurrent/TimeoutException", "java/lang/Exception"}, {"java/util/concurrent/ExecutionException", "java/lang/Exception"},
+    {"java/lang/VirtualMachineError", "java/lang/Error"}, {"java/lang/OutOfMemoryError", "java/lang/VirtualMachineError"},
+    {"java/lang/StackOverflowError", "java/lang/VirtualMachineError"}, {"java/lang/AssertionError", "java/lang/Error"},
+    {"java/lang/LinkageError", "java/lang/Error"}, {"java/lang/NoClassDefFoundError", "java/lang/LinkageError"},
+};
+static void thr_set(void *self, int slot, void *v) { if (self != NULL) ((void **)((char *)self + sizeof(nabu_object)))[slot] = v; }
+static void *thr_get(void *self, int slot) { return self != NULL ? ((void **)((char *)self + sizeof(nabu_object)))[slot] : NULL; }
+static int thr_text(const void *p) { return (uintptr_t)p >= 0x100000000ull && (uintptr_t)p < 0x800000000000ull; }
+static void native_thr_init0(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->has_result = 0; }
+static void native_thr_init_s(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs >= 2) thr_set(args[0], 0, args[1]);
+    frame->has_result = 0;
+}
+static void native_thr_init_sc(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs >= 3) { thr_set(args[0], 0, args[1]); thr_set(args[0], 1, args[2]); }
+    frame->has_result = 0;
+}
+static void native_thr_init_c(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs >= 2) {
+        thr_set(args[0], 1, args[1]);
+        const char *cn = args[1] != NULL ? nabu_compiled_type_name(args[1]) : NULL;
+        if (cn != NULL) {
+            const char *m = thr_get(args[1], 0);
+            size_t n = strlen(cn) + (thr_text(m) ? strlen(m) : 0) + 4;
+            char *t = (char *)malloc(n);
+            snprintf(t, n, "%s%s%s", cn, thr_text(m) ? ": " : "", thr_text(m) ? m : "");
+            for (char *q = t; *q && *q != ':'; q++) if (*q == '/') *q = '.';
+            thr_set(args[0], 0, t);
+        }
+    }
+    frame->has_result = 0;
+}
+static void native_thr_getMessage(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs; frame->result = thr_get(args[0], 0); frame->has_result = 1;
+}
+static void native_thr_getCause(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs; frame->result = thr_get(args[0], 1); frame->has_result = 1;
+}
+static void native_thr_initCause(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs >= 2) thr_set(args[0], 1, args[1]);
+    frame->result = args[0]; frame->has_result = 1;
+}
+static void native_thr_toString(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs;
+    const char *cn = nabu_compiled_type_name(args[0]);
+    const char *m = thr_get(args[0], 0);
+    char *t = (char *)malloc(strlen(cn != NULL ? cn : "java/lang/Throwable") + (thr_text(m) ? strlen(m) : 0) + 4);
+    strcpy(t, cn != NULL ? cn : "java/lang/Throwable");
+    for (char *q = t; *q; q++) if (*q == '/') *q = '.';
+    if (thr_text(m)) { strcat(t, ": "); strcat(t, m); }
+    frame->result = t; frame->has_result = 1;
+}
+static void native_thr_self(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; frame->result = args[0]; frame->has_result = 1; }
+static void native_thr_stack(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+    void *arr = calloc(1, 8); ((int *)arr)[1] = (int)sizeof(void *);
+    nabu_interp_tag_array(arr, "[Ljava/lang/StackTraceElement;");
+    frame->result = arr; frame->has_result = 1;
+}
+static void native_thr_print(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs;
+    const char *cn = nabu_compiled_type_name(args[0]);
+    const char *m = thr_get(args[0], 0);
+    char *t = strdup(cn != NULL ? cn : "java/lang/Throwable");
+    for (char *q = t; *q; q++) if (*q == '/') *q = '.';
+    fprintf(stderr, "%s%s%s\n", t, thr_text(m) ? ": " : "", thr_text(m) ? m : "");
+    free(t); frame->has_result = 0;
+}
+static void synth_throwable_once(void) {
+    static int done = 0;
+    if (done) return;
+    done = 1;
+    nabu_interp_register_field_ex("java/lang/Throwable", "detailMessage", 0, "Ljava/lang/String;", 2);
+    nabu_interp_register_field_ex("java/lang/Throwable", "cause", 1, "Ljava/lang/Throwable;", 2);
+    const char *T = "java/lang/Throwable";
+    register_native(T, "<init>", "()V", native_thr_init0);
+    register_native(T, "<init>", "(Ljava/lang/String;)V", native_thr_init_s);
+    register_native(T, "<init>", "(Ljava/lang/String;Ljava/lang/Throwable;)V", native_thr_init_sc);
+    register_native(T, "<init>", "(Ljava/lang/Throwable;)V", native_thr_init_c);
+    register_native(T, "getMessage", "()Ljava/lang/String;", native_thr_getMessage);
+    register_native(T, "getLocalizedMessage", "()Ljava/lang/String;", native_thr_getMessage);
+    register_native(T, "getCause", "()Ljava/lang/Throwable;", native_thr_getCause);
+    register_native(T, "initCause", "(Ljava/lang/Throwable;)Ljava/lang/Throwable;", native_thr_initCause);
+    register_native(T, "toString", "()Ljava/lang/String;", native_thr_toString);
+    register_native(T, "fillInStackTrace", "()Ljava/lang/Throwable;", native_thr_self);
+    register_native(T, "getStackTrace", "()[Ljava/lang/StackTraceElement;", native_thr_stack);
+    register_native(T, "setStackTrace", "([Ljava/lang/StackTraceElement;)V", native_thr_init0);
+    register_native(T, "addSuppressed", "(Ljava/lang/Throwable;)V", native_thr_init0);
+    register_native(T, "printStackTrace", "()V", native_thr_print);
+}
+/* Makes a well-known exception class known (hierarchy, and Throwable's fields and methods). 0 when the name is not one of them. */
+static int synth_exception_class(const char *name) {
+    for (size_t i = 0; i < sizeof synth_exc / sizeof synth_exc[0]; i++) {
+        if (strcmp(synth_exc[i][0], name) != 0) continue;
+        register_builtins();
+        synth_throwable_once();
+        if (hier_find(name) == NULL) hier_register(name, synth_exc[i][1], NULL, 0);
+        const char *sup = synth_exc[i][1];
+        if (strcmp(sup, "java/lang/Object") != 0 && hier_find(sup) == NULL) synth_exception_class(sup);
+        return 1;
+    }
+    return 0;
+}
+
 int nabu_classfile_load_class(const char *internal_name) {
     /* Skip if already loaded (check if any method registered for this class). */
     if (nabu_interp_find_method(internal_name, NULL, NULL) != NULL) return 0;
     char *path = nabu_find_class_file(internal_name);
-    if (path == NULL) return nabu_classfile_load_from_jar(internal_name);
+    if (path == NULL) {
+        int rc = nabu_classfile_load_from_jar(internal_name);
+        if (rc != 0 && synth_exception_class(internal_name)) return 0;
+        return rc;
+    }
     int rc = nabu_classfile_load(path);
     free(path);
     return rc;
@@ -6692,7 +6821,10 @@ static int bridge_call_any(int kind, const char *cls, const char *method, const 
     for (int i = 0; i < nargs; i++) a[w++] = bridge_to_interp(&args[i]);
     void *r = nabu_interp_invoke(m, a, total);
     free(a);
-    if (nabu_interp_take_exception(err, errcap)) return -2;
+    {   /* an exception of the interpreted code: "class\nmessage" */
+        char ec[256], em[2048];
+        if (nabu_interp_take_exception(ec, (int)sizeof ec, em, (int)sizeof em)) { snprintf(err, (size_t)errcap, "%s\n%s", ec, em); return -2; }
+    }
     if (kind == 1) { res->kind = 'P'; res->p = obj; res->boxed = 0; return 0; }
     bridge_from_interp(r, res);
     return 0;

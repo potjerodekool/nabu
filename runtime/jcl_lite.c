@@ -3289,7 +3289,20 @@ static void *bridge_call(int kind, void *clsObj, void *methodObj, void *descObj,
     res.boxed = (rt != NULL && rt[1] == 'L' && strncmp(rt + 1, "Ljava/lang/String;", 18) != 0) ? 1 : 0;   /* an Object-like return: classify the value */
     int rc = nabu_interp_call_hook(kind, internal, method, desc, target, vals, nargs, &res, err, (int)sizeof err);
     if (rc == -1) { nabu_throw(jcl_throw("java/lang/NoSuchMethodException", "java/lang/ReflectiveOperationException", method)); return NULL; }
-    if (rc != 0) { nabu_throw(jcl_throw("java/lang/RuntimeException", "java/lang/Exception", err)); return NULL; }
+    if (rc != 0) {   /* the exception of the interpreted code, as the same class when the program has it, else as a RuntimeException */
+        char *nl = strchr(err, '\n');
+        const char *emsg = nl != NULL ? nl + 1 : err;
+        if (nl != NULL) *nl = 0;
+        void *real = nl != NULL ? nabu_new_exception(err, emsg[0] ? emsg : NULL) : NULL;
+        if (real == NULL) {
+            char text[1100];
+            for (char *q = err; *q; q++) if (*q == '/') *q = '.';
+            snprintf(text, sizeof text, "%s%s%s", err, emsg[0] ? ": " : "", emsg);
+            real = jcl_throw("java/lang/RuntimeException", "java/lang/Exception", text);
+        }
+        nabu_throw(real);
+        return NULL;
+    }
     return bridge_unbox_val(&res);
 }
 BIND(void *, jcl_nabu_interp_callStatic, "Interp_callStatic", (void *cls, void *method, void *desc, void *args)) { return bridge_call(0, cls, method, desc, NULL, args); }

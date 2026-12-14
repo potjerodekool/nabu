@@ -1765,38 +1765,169 @@ static void native_reflect_getInvocationHandler(nabu_interp_frame_t *frame, void
     frame->has_result = 1;
 }
 
-static void native_string_indexOf_char(nabu_interp_frame_t *frame, void **args, int nargs) {
-    (void)nargs;
-    const char *s = (args != NULL) ? (const char *)args[0] : NULL;
-    int ch = (nargs > 1) ? (int)(intptr_t)args[1] : 0;
-    int idx = -1;
-    if (s) {
-        const char *p = strchr(s, (char)ch);
-        if (p) idx = (int)(p - s);
+/* ---- Non-ASCII text ----
+ * A String of the interpreter is a UTF-8 C string; Java sees UTF-16: length, indexes and chars count 16-bit units (a character above
+ * U+FFFF is two units: a surrogate pair). An ASCII string, nearly always, keeps the plain byte code; any other string is converted
+ * to its units first (u16_from), the operation runs on those, and a result is encoded again (u8_from). A lone surrogate is kept as
+ * its own three bytes. Bytes that are no UTF-8 are read as Latin-1. */
+static int u8_ascii(const char *s) { for (; *s; s++) if ((signed char)*s < 0) return 0; return 1; }
+static int u8_decode(const unsigned char *p, int *cp) {
+    int c = p[0];
+    if (c < 0x80) { *cp = c; return 1; }
+    if (c >= 0xC2 && c < 0xE0 && (p[1] & 0xC0) == 0x80) { *cp = ((c & 0x1F) << 6) | (p[1] & 0x3F); return 2; }
+    if (c >= 0xE0 && c < 0xF0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80) { *cp = ((c & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F); return 3; }
+    if (c >= 0xF0 && c < 0xF5 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80) {
+        *cp = ((c & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F); return 4;
     }
-    frame->result = (void *)(intptr_t)idx;
-    frame->has_result = 1;
+    *cp = c; return 1;
+}
+static int u8_put(int cp, char *out) {   /* the UTF-8 bytes of a code point (a surrogate gets its three bytes); returns their number */
+    if (cp < 0x80) { out[0] = (char)cp; return 1; }
+    if (cp < 0x800) { out[0] = (char)(0xC0 | (cp >> 6)); out[1] = (char)(0x80 | (cp & 0x3F)); return 2; }
+    if (cp < 0x10000) { out[0] = (char)(0xE0 | (cp >> 12)); out[1] = (char)(0x80 | ((cp >> 6) & 0x3F)); out[2] = (char)(0x80 | (cp & 0x3F)); return 3; }
+    out[0] = (char)(0xF0 | (cp >> 18)); out[1] = (char)(0x80 | ((cp >> 12) & 0x3F)); out[2] = (char)(0x80 | ((cp >> 6) & 0x3F)); out[3] = (char)(0x80 | (cp & 0x3F)); return 4;
+}
+static int u16_count(const char *s) {   /* the length of the string in units */
+    int n = 0, cp;
+    for (const unsigned char *p = (const unsigned char *)s; *p; ) { p += u8_decode(p, &cp); n += cp > 0xFFFF ? 2 : 1; }
+    return n;
+}
+/* byte offset of the unit index `unit` (the length of the string for the unit count; -1 beyond it), and the unit index of a byte offset */
+static int u8_off(const char *s, int unit) {
+    int n = 0, cp; const unsigned char *p = (const unsigned char *)s;
+    while (*p) { if (n >= unit) return (int)(p - (const unsigned char *)s); p += u8_decode(p, &cp); n += cp > 0xFFFF ? 2 : 1; }
+    return n >= unit ? (int)(p - (const unsigned char *)s) : -1;
+}
+static int u8_idx(const char *s, int off) {
+    int n = 0, cp; const unsigned char *p = (const unsigned char *)s;
+    while (*p && p - (const unsigned char *)s < off) { p += u8_decode(p, &cp); n += cp > 0xFFFF ? 2 : 1; }
+    return n;
+}
+/* Modified UTF-8 (class files, and chars appended one at a time) writes a character above U+FFFF as two three-byte surrogates: make it one
+ * four-byte sequence, in place (the text only gets shorter). */
+static void u8_fix_cesu(char *s) {
+    unsigned char *r = (unsigned char *)s, *w = r;
+    while (*r) {
+        if (r[0] == 0xED && r[1] >= 0xA0 && r[1] <= 0xAF && (r[2] & 0xC0) == 0x80 && r[3] == 0xED && r[4] >= 0xB0 && r[4] <= 0xBF && (r[5] & 0xC0) == 0x80) {
+            int hi = 0xD000 | ((r[1] & 0x3F) << 6) | (r[2] & 0x3F), lo = 0xD000 | ((r[4] & 0x3F) << 6) | (r[5] & 0x3F);
+            int cp = 0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00);
+            w[0] = (unsigned char)(0xF0 | (cp >> 18)); w[1] = (unsigned char)(0x80 | ((cp >> 12) & 0x3F)); w[2] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F)); w[3] = (unsigned char)(0x80 | (cp & 0x3F));
+            w += 4; r += 6;
+        } else *w++ = *r++;
+    }
+    *w = 0;
+}
+static uint16_t *u16_from(const char *s, int *n_out) {
+    int n = u16_count(s), w = 0, cp;
+    uint16_t *u = (uint16_t *)malloc(sizeof(uint16_t) * (size_t)(n + 1));
+    for (const unsigned char *p = (const unsigned char *)s; *p; ) {
+        p += u8_decode(p, &cp);
+        if (cp > 0xFFFF) { cp -= 0x10000; u[w++] = (uint16_t)(0xD800 + (cp >> 10)); u[w++] = (uint16_t)(0xDC00 + (cp & 0x3FF)); }
+        else u[w++] = (uint16_t)cp;
+    }
+    if (n_out) *n_out = n;
+    return u;
+}
+static char *u8_from(const uint16_t *u, int from, int to) {   /* the units [from, to) as a new UTF-8 string */
+    if (from < 0) from = 0;
+    char *r = (char *)malloc((size_t)(to > from ? to - from : 0) * 3 + 1);
+    int w = 0;
+    for (int i = from; i < to; i++) {
+        int c = u[i];
+        if (c >= 0xD800 && c < 0xDC00 && i + 1 < to && u[i + 1] >= 0xDC00 && u[i + 1] < 0xE000) { c = 0x10000 + ((c - 0xD800) << 10) + (u[i + 1] - 0xDC00); i++; }
+        w += u8_put(c, r + w);
+    }
+    r[w] = 0;
+    return r;
+}
+/* simple case mapping and classes of the common scripts (Latin, Greek, Cyrillic; CJK, Hebrew and Arabic only as letters) */
+static int cp_lower(int c) {
+    if (c < 0x80) return c >= 'A' && c <= 'Z' ? c + 32 : c;
+    if ((c >= 0xC0 && c <= 0xDE && c != 0xD7)) return c + 32;
+    if (c >= 0x100 && c <= 0x17F) {
+        if (c == 0x130) return 'i'; if (c == 0x131 || c == 0x138 || c == 0x149 || c == 0x17F) return c; if (c == 0x178) return 0xFF;
+        if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E)) return (c & 1) ? c + 1 : c;
+        return (c & 1) ? c : c + 1;
+    }
+    if (c >= 0x391 && c <= 0x3A9 && c != 0x3A2) return c + 32;
+    if (c == 0x386) return 0x3AC; if (c >= 0x388 && c <= 0x38A) return c + 37; if (c == 0x38C) return 0x3CC; if (c == 0x38E || c == 0x38F) return c + 63;
+    if (c >= 0x410 && c <= 0x42F) return c + 32;
+    if (c >= 0x400 && c <= 0x40F) return c + 80;
+    if ((c >= 0x460 && c <= 0x481) || (c >= 0x48A && c <= 0x4BF) || (c >= 0x4D0 && c <= 0x52F)) return (c & 1) ? c : c + 1;
+    return c;
+}
+static int cp_upper(int c) {
+    if (c < 0x80) return c >= 'a' && c <= 'z' ? c - 32 : c;
+    if (c == 0xB5) return 0x39C; if (c == 0xFF) return 0x178;
+    if (c >= 0xE0 && c <= 0xFE && c != 0xF7) return c - 32;
+    if (c >= 0x100 && c <= 0x17F) {
+        if (c == 0x131) return 'I'; if (c == 0x130 || c == 0x138 || c == 0x149 || c == 0x178) return c; if (c == 0x17F) return 'S';
+        if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E)) return (c & 1) ? c : c - 1;
+        return (c & 1) ? c - 1 : c;
+    }
+    if (c >= 0x3B1 && c <= 0x3C9 && c != 0x3C2) return c - 32; if (c == 0x3C2) return 0x3A3;
+    if (c == 0x3AC) return 0x386; if (c >= 0x3AD && c <= 0x3AF) return c - 37; if (c == 0x3CC) return 0x38C; if (c == 0x3CD || c == 0x3CE) return c - 63;
+    if (c >= 0x430 && c <= 0x44F) return c - 32;
+    if (c >= 0x450 && c <= 0x45F) return c - 80;
+    if ((c >= 0x460 && c <= 0x481) || (c >= 0x48A && c <= 0x4BF) || (c >= 0x4D0 && c <= 0x52F)) return (c & 1) ? c - 1 : c;
+    return c;
+}
+static int cp_is_letter(int c) {
+    if (c < 0x80) return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    return c == 0xAA || c == 0xB5 || c == 0xBA || (c >= 0xC0 && c <= 0x24F && c != 0xD7 && c != 0xF7) || (c >= 0x370 && c <= 0x3FF && c != 0x375 && c != 0x37E && c != 0x384 && c != 0x385 && c != 0x387)
+        || (c >= 0x400 && c <= 0x481) || (c >= 0x48A && c <= 0x52F) || (c >= 0x5D0 && c <= 0x5EA) || (c >= 0x620 && c <= 0x64A) || (c >= 0x3040 && c <= 0x30FF)
+        || (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7A3);
+}
+static int cp_is_upper(int c) { return cp_lower(c) != c; }
+static int cp_is_lower(int c) { return cp_upper(c) != c || c == 0xDF || c == 0x138 || c == 0x149; }
+static int cp_is_digit(int c) { return (c >= '0' && c <= '9') || (c >= 0x660 && c <= 0x669) || (c >= 0xFF10 && c <= 0xFF19); }
+static int cp_is_space(int c) { return c == ' ' || (c >= 9 && c <= 13) || (c >= 0x1C && c <= 0x1F) || c == 0x1680 || (c >= 0x2000 && c <= 0x2006) || (c >= 0x2008 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x205F || c == 0x3000; }
+/* a result: the string, or a number */
+#define U8_RET_STR(frame, v) do { (frame)->result = (void *)(v); (frame)->has_result = 1; } while (0)
+#define U8_RET_INT(frame, v) do { (frame)->result = (void *)(intptr_t)(v); (frame)->has_result = 1; } while (0)
+static int u16_index_of(const uint16_t *u, int n, const uint16_t *t, int tn, int from) {
+    if (from < 0) from = 0;
+    for (int i = from; i + tn <= n; i++) if (memcmp(u + i, t, sizeof(uint16_t) * (size_t)tn) == 0) return i;
+    return -1;
+}
+static int u16_last_index_of(const uint16_t *u, int n, const uint16_t *t, int tn, int from) {
+    if (from > n - tn) from = n - tn;
+    for (int i = from; i >= 0; i--) if (memcmp(u + i, t, sizeof(uint16_t) * (size_t)tn) == 0) return i;
+    return -1;
+}
+/* a code point as units (1 or 2) */
+static int cp_units(int cp, uint16_t *t) {
+    if (cp > 0xFFFF && cp <= 0x10FFFF) { cp -= 0x10000; t[0] = (uint16_t)(0xD800 + (cp >> 10)); t[1] = (uint16_t)(0xDC00 + (cp & 0x3FF)); return 2; }
+    t[0] = (uint16_t)cp; return 1;
+}
+
+static void native_string_indexOf_char(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = (args != NULL && nargs > 0 && args[0] != NULL) ? (const char *)args[0] : "";
+    int ch = (nargs > 1) ? (int)(intptr_t)args[1] : 0;
+    if (!u8_ascii(s)) { int n; uint16_t *u = u16_from(s, &n); uint16_t t[2]; int r = u16_index_of(u, n, t, cp_units(ch, t), 0); free(u); U8_RET_INT(frame, r); return; }
+    const char *p = (ch >= 0 && ch < 0x80) ? strchr(s, (char)ch) : NULL;
+    U8_RET_INT(frame, p ? (int)(p - s) : -1);
 }
 
 static void native_string_indexOf_str(nabu_interp_frame_t *frame, void **args, int nargs) {
-    (void)nargs;
-    const char *s = (args != NULL) ? (const char *)args[0] : NULL;
-    const char *sub = (nargs > 1) ? (const char *)args[1] : NULL;
-    int idx = -1;
-    if (s && sub) {
-        const char *p = strstr(s, sub);
-        if (p) idx = (int)(p - s);
-    }
-    frame->result = (void *)(intptr_t)idx;
-    frame->has_result = 1;
+    const char *s = (args != NULL && nargs > 0 && args[0] != NULL) ? (const char *)args[0] : "";
+    const char *sub = (nargs > 1 && args[1] != NULL) ? (const char *)args[1] : "";
+    if (!u8_ascii(s)) { int n, tn; uint16_t *u = u16_from(s, &n), *t = u16_from(sub, &tn); int r = u16_index_of(u, n, t, tn, 0); free(u); free(t); U8_RET_INT(frame, r); return; }
+    const char *p = strstr(s, sub);
+    U8_RET_INT(frame, p ? (int)(p - s) : -1);
 }
 
 static void native_string_substring(nabu_interp_frame_t *frame, void **args, int nargs) {
-    (void)nargs;
     const char *s = (args != NULL) ? (const char *)args[0] : NULL;
     int start = (nargs > 1) ? (int)(intptr_t)args[1] : 0;
-    int end = (nargs > 2) ? (int)(intptr_t)args[2] : (s ? (int)strlen(s) : 0);
     if (!s) { frame->result = (void *)strdup(""); frame->has_result = 1; return; }
+    if (!u8_ascii(s)) {
+        int n; uint16_t *u = u16_from(s, &n);
+        int end = (nargs > 2) ? (int)(intptr_t)args[2] : n;
+        if (start < 0) start = 0; if (end > n) end = n; if (start > end) start = end;
+        char *r = u8_from(u, start, end); free(u); U8_RET_STR(frame, r); return;
+    }
+    int end = (nargs > 2) ? (int)(intptr_t)args[2] : (int)strlen(s);
     int len = (int)strlen(s);
     if (start < 0) start = 0;
     if (end > len) end = len;
@@ -1898,6 +2029,15 @@ static void native_string_toUpperCase(nabu_interp_frame_t *frame, void **args, i
     (void)nargs;
     const char *s = (args != NULL) ? (const char *)args[0] : NULL;
     if (!s) { frame->result = (void *)strdup(""); frame->has_result = 1; return; }
+    if (!u8_ascii(s)) {
+        int n, cp; uint16_t *u = u16_from(s, &n); char *r = (char *)malloc((size_t)n * 6 + 1); int w = 0;
+        for (const unsigned char *p = (const unsigned char *)s; *p; ) {
+            p += u8_decode(p, &cp);
+            if (1 && cp == 0xDF) { r[w++] = 'S'; r[w++] = 'S'; continue; }   /* sharp s */
+            w += u8_put(cp_upper(cp), r + w);
+        }
+        r[w] = 0; free(u); frame->result = (void *)r; frame->has_result = 1; return;
+    }
     char *r = strdup(s);
     for (char *p = r; *p; p++) if (*p >= 'a' && *p <= 'z') *p -= 32;
     frame->result = (void *)r;
@@ -1908,6 +2048,15 @@ static void native_string_toLowerCase(nabu_interp_frame_t *frame, void **args, i
     (void)nargs;
     const char *s = (args != NULL) ? (const char *)args[0] : NULL;
     if (!s) { frame->result = (void *)strdup(""); frame->has_result = 1; return; }
+    if (!u8_ascii(s)) {
+        int n, cp; uint16_t *u = u16_from(s, &n); char *r = (char *)malloc((size_t)n * 6 + 1); int w = 0;
+        for (const unsigned char *p = (const unsigned char *)s; *p; ) {
+            p += u8_decode(p, &cp);
+            if (0 && cp == 0xDF) { r[w++] = 'S'; r[w++] = 'S'; continue; }   /* sharp s */
+            w += u8_put(cp_lower(cp), r + w);
+        }
+        r[w] = 0; free(u); frame->result = (void *)r; frame->has_result = 1; return;
+    }
     char *r = strdup(s);
     for (char *p = r; *p; p++) if (*p >= 'A' && *p <= 'Z') *p += 32;
     frame->result = (void *)r;
@@ -1915,13 +2064,17 @@ static void native_string_toLowerCase(nabu_interp_frame_t *frame, void **args, i
 }
 
 static void native_string_replace(nabu_interp_frame_t *frame, void **args, int nargs) {
-    (void)nargs;
     const char *s = (args != NULL) ? (const char *)args[0] : NULL;
-    char oldc = (nargs > 1) ? (char)(int)(intptr_t)args[1] : 0;
-    char newc = (nargs > 2) ? (char)(int)(intptr_t)args[2] : 0;
+    int oldc = (nargs > 1) ? (int)(intptr_t)args[1] & 0xffff : 0;
+    int newc = (nargs > 2) ? (int)(intptr_t)args[2] & 0xffff : 0;
     if (!s) { frame->result = (void *)strdup(""); frame->has_result = 1; return; }
+    if (!u8_ascii(s) || oldc >= 0x80 || newc >= 0x80) {
+        int n; uint16_t *u = u16_from(s, &n);
+        for (int i = 0; i < n; i++) if (u[i] == oldc) u[i] = (uint16_t)newc;
+        char *r = u8_from(u, 0, n); free(u); U8_RET_STR(frame, r); return;
+    }
     char *r = strdup(s);
-    for (char *p = r; *p; p++) if (*p == oldc) *p = newc;
+    for (char *p = r; *p; p++) if (*p == (char)oldc) *p = (char)newc;
     frame->result = (void *)r;
     frame->has_result = 1;
 }
@@ -2045,11 +2198,13 @@ static void native_sb_reverse(nabu_interp_frame_t *frame, void **args, int nargs
     (void)nargs;
     void *obj = (args != NULL) ? args[0] : NULL;
     char *cur = sb_get(obj);
-    if (cur) {
+    if (cur && u8_ascii(cur)) {
         int len = (int)strlen(cur);
-        for (int i = 0; i < len / 2; i++) {
-            char t = cur[i]; cur[i] = cur[len - 1 - i]; cur[len - 1 - i] = t;
-        }
+        for (int i = 0; i < len / 2; i++) { char t = cur[i]; cur[i] = cur[len - 1 - i]; cur[len - 1 - i] = t; }
+    } else if (cur) {   /* by character: a surrogate pair stays in order */
+        int len = (int)strlen(cur), cp, w = len; char *t = (char *)malloc((size_t)len + 1); t[len] = 0;
+        for (const unsigned char *p = (const unsigned char *)cur; *p; ) { int k = u8_decode(p, &cp); w -= k; memcpy(t + w, p, (size_t)k); p += k; }
+        memcpy(cur, t, (size_t)len + 1); free(t);
     }
     frame->result = obj;
     frame->has_result = 1;
@@ -2253,23 +2408,24 @@ static void native_string_format(nabu_interp_frame_t *frame, void **args, int na
             if (group) { char *dot = strchr(num, '.'); char head[128]; size_t hl = dot ? (size_t)(dot - num) : strlen(num); memcpy(head, num, hl); head[hl] = 0; char g[160]; fmt_group(head, g, sizeof g); snprintf(num, sizeof num, "%s%s", g, dot ? dot : ""); }
             piece = num;
         } else if (spec == 'c') {
-            if (kind) { num[0] = (char)iv; num[1] = 0; }
-            else { owned = nabu_interp_object_to_string(v); num[0] = owned != NULL ? owned[0] : 0; num[1] = 0; }
-            piece = num;
+            if (kind) { int w = u8_put(iv, num); num[w] = 0; piece = num; }
+            else { owned = nabu_interp_object_to_string(v); piece = owned != NULL ? owned : ""; }
         } else if (spec == 'b' || spec == 'B') {
             char *t = v != NULL ? nabu_interp_object_to_string(v) : NULL;
             piece = (v != NULL && (t == NULL || strcmp(t, "false") != 0)) ? "true" : "false";
             free(t);
         } else {   /* s, S and the rest */
             owned = nabu_interp_object_to_string(v);
-            if (prec >= 0 && (size_t)prec < strlen(owned)) owned[prec] = 0;
+            if (prec >= 0 && !u8_ascii(owned)) { int pn; uint16_t *pu = u16_from(owned, &pn); if (prec < pn) { char *cut = u8_from(pu, 0, prec); free(owned); owned = cut; } free(pu); }
+            else if (prec >= 0 && (size_t)prec < strlen(owned)) owned[prec] = 0;
             if (spec == 'S') for (char *q = owned; *q; q++) *q = (char)toupper((unsigned char)*q);
             piece = owned;
         }
         size_t pl = strlen(piece);
-        size_t pad = (width > 0 && (size_t)width > pl && spec != 'n' && spec != '%' && spec != 'd') ? (size_t)width - pl : 0;
-        if (spec == 'd' && group && width > 0 && (size_t)width > pl) pad = (size_t)width - pl;
-        if ((spec == 'x' || spec == 'X' || spec == 'o') && width > 0 && (size_t)width > pl) pad = (size_t)width - pl;
+        size_t pw = u8_ascii(piece) ? pl : (size_t)u16_count(piece);   /* the width counts chars, not bytes */
+        size_t pad = (width > 0 && (size_t)width > pw && spec != 'n' && spec != '%' && spec != 'd') ? (size_t)width - pw : 0;
+        if (spec == 'd' && group && width > 0 && (size_t)width > pw) pad = (size_t)width - pw;
+        if ((spec == 'x' || spec == 'X' || spec == 'o') && width > 0 && (size_t)width > pw) pad = (size_t)width - pw;
         int left = strchr(flags, '-') != NULL;
         int zero = strchr(flags, '0') != NULL && !left && spec != 's' && spec != 'S' && spec != 'c' && spec != 'b';
         while (len + pl + pad + 2 > cap) { cap *= 2; buf = (char *)realloc(buf, cap); }
@@ -2425,37 +2581,28 @@ static void native_sl_next(nabu_interp_frame_t *frame, void **args, int nargs) {
     frame->has_result = 1;
 }
 
+static void sb_insert_text(nabu_interp_frame_t *frame, void *obj, int idx, const char *s);
 static void native_sb_insert(nabu_interp_frame_t *frame, void **args, int nargs) {
-    (void)nargs;
     void *obj = (args != NULL) ? args[0] : NULL;
     int idx = (nargs > 1) ? (int)(intptr_t)args[1] : 0;
     const char *s = (nargs > 2 && args[2]) ? (const char *)args[2] : "";
     char *cur = sb_get(obj);
     if (cur == NULL) { sb_set(obj, s); frame->result = obj; frame->has_result = 1; return; }
-    int len = (int)strlen(cur);
-    if (idx < 0 || idx > len) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
-    int slen = (int)strlen(s);
-    char *nb = (char *)malloc(len + slen + 1);
-    memcpy(nb, cur, idx);
-    memcpy(nb + idx, s, slen);
-    memcpy(nb + idx + slen, cur + idx, len - idx + 1);
-    sb_set(obj, nb);
-    free(nb);
-    frame->result = obj;
-    frame->has_result = 1;
+    sb_insert_text(frame, obj, idx, s);
 }
 
 static void native_sb_delete(nabu_interp_frame_t *frame, void **args, int nargs) {
-    (void)nargs;
     void *obj = (args != NULL) ? args[0] : NULL;
     int start = (nargs > 1) ? (int)(intptr_t)args[1] : 0;
     int end = (nargs > 2) ? (int)(intptr_t)args[2] : 0;
     char *cur = sb_get(obj);
     if (cur == NULL) { frame->result = obj; frame->has_result = 1; return; }
-    int len = (int)strlen(cur);
+    int ulen = u8_ascii(cur) ? (int)strlen(cur) : u16_count(cur);
     if (start < 0) start = 0;
-    if (end > len) end = len;
+    if (end > ulen) end = ulen;
     if (start > end) start = end;
+    start = u8_off(cur, start); end = u8_off(cur, end);
+    int len = (int)strlen(cur);
     char *nb = (char *)malloc(len - (end - start) + 1);
     memcpy(nb, cur, start);
     memcpy(nb + start, cur + end, len - end + 1);
@@ -2988,7 +3135,7 @@ static void native_reflect_callInstance(nabu_interp_frame_t *frame, void **args,
 static void native_string_length(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     const char *s = (const char *)(args != NULL ? args[0] : NULL);
-    int len = s ? (int)strlen(s) : 0;
+    int len = s ? (u8_ascii(s) ? (int)strlen(s) : u16_count(s)) : 0;
     frame->result = (void *)(intptr_t)len;
     frame->has_result = 1;
 }
@@ -2998,13 +3145,22 @@ static void native_string_charAt(nabu_interp_frame_t *frame, void **args, int na
     const char *s = (const char *)(args != NULL ? args[0] : NULL);
     int idx = (args != NULL && nargs > 1) ? (int)(intptr_t)args[1] : 0;
     int v = 0;
-    if (s && idx >= 0 && idx < (int)strlen(s)) v = (unsigned char)s[idx];
+    if (s && idx >= 0) {
+        if (u8_ascii(s)) { if (idx < (int)strlen(s)) v = (unsigned char)s[idx]; }
+        else { int n; uint16_t *u = u16_from(s, &n); if (idx < n) v = u[idx]; free(u); }
+    }
     frame->result = (void *)(intptr_t)v;
     frame->has_result = 1;
 }
 
 /* String.codePointAt: strings are C strings here (one byte per char), so a code point is the byte. */
 static void native_string_codePointAt(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = (const char *)(args != NULL ? args[0] : NULL);
+    if (s != NULL && !u8_ascii(s)) {
+        int idx = nargs > 1 ? (int)(intptr_t)args[1] : 0, n; uint16_t *u = u16_from(s, &n); int v = 0;
+        if (idx >= 0 && idx < n) { v = u[idx]; if (v >= 0xD800 && v < 0xDC00 && idx + 1 < n && u[idx + 1] >= 0xDC00 && u[idx + 1] < 0xE000) v = 0x10000 + ((v - 0xD800) << 10) + (u[idx + 1] - 0xDC00); }
+        free(u); U8_RET_INT(frame, v); return;
+    }
     native_string_charAt(frame, args, nargs);
 }
 
@@ -3023,7 +3179,8 @@ static void native_string_hashCode(nabu_interp_frame_t *frame, void **args, int 
     (void)nargs;
     const char *s = (args != NULL) ? (const char *)args[0] : NULL;
     int h = 0;
-    if (s) for (const char *p = s; *p; p++) h = 31 * h + (unsigned char)*p;
+    if (s && u8_ascii(s)) { for (const char *p = s; *p; p++) h = 31 * h + (unsigned char)*p; }
+    else if (s) { int n; uint16_t *u = u16_from(s, &n); for (int i = 0; i < n; i++) h = 31 * h + u[i]; free(u); }
     frame->result = (void *)(intptr_t)h;
     frame->has_result = 1;
 }
@@ -3043,6 +3200,7 @@ static void native_sb_append_char(nabu_interp_frame_t *frame, void **args, int n
     else if (c < 0x800) { tmp[0] = (char)(0xC0 | (c >> 6)); tmp[1] = (char)(0x80 | (c & 0x3F)); tmp[2] = 0; }
     else { tmp[0] = (char)(0xE0 | (c >> 12)); tmp[1] = (char)(0x80 | ((c >> 6) & 0x3F)); tmp[2] = (char)(0x80 | (c & 0x3F)); tmp[3] = 0; }
     sb_append_text(frame, obj, strdup(tmp));
+    if (c >= 0xDC00 && c < 0xE000) { char *cur = sb_get(obj); if (cur != NULL) { u8_fix_cesu(cur); } }   /* a low surrogate after a high one: one character */
 }
 
 static void native_sb_append_long(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -3099,14 +3257,14 @@ char *nabu_interp_sb_text(void *obj) { return sb_get(obj); }
 
 #define NATIVE_RET_INT(frame, v) do { (frame)->result = (void *)(intptr_t)(v); (frame)->has_result = 1; } while (0)
 
-static void native_char_isDigit(nabu_interp_frame_t *frame, void **args, int nargs) { int c = nargs > 0 ? (int)(intptr_t)args[0] : 0; NATIVE_RET_INT(frame, c >= '0' && c <= '9'); }
-static void native_char_isLetter(nabu_interp_frame_t *frame, void **args, int nargs) { int c = nargs > 0 ? (int)(intptr_t)args[0] : 0; NATIVE_RET_INT(frame, (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0xC0); }
-static void native_char_isLetterOrDigit(nabu_interp_frame_t *frame, void **args, int nargs) { int c = nargs > 0 ? (int)(intptr_t)args[0] : 0; NATIVE_RET_INT(frame, (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0xC0); }
-static void native_char_isUpperCase(nabu_interp_frame_t *frame, void **args, int nargs) { int c = nargs > 0 ? (int)(intptr_t)args[0] : 0; NATIVE_RET_INT(frame, c >= 'A' && c <= 'Z'); }
-static void native_char_isLowerCase(nabu_interp_frame_t *frame, void **args, int nargs) { int c = nargs > 0 ? (int)(intptr_t)args[0] : 0; NATIVE_RET_INT(frame, c >= 'a' && c <= 'z'); }
-static void native_char_isWhitespace(nabu_interp_frame_t *frame, void **args, int nargs) { int c = nargs > 0 ? (int)(intptr_t)args[0] : 0; NATIVE_RET_INT(frame, c == ' ' || (c >= 9 && c <= 13) || (c >= 0x1C && c <= 0x1F)); }
-static void native_char_toUpperCase(nabu_interp_frame_t *frame, void **args, int nargs) { int c = nargs > 0 ? (int)(intptr_t)args[0] : 0; NATIVE_RET_INT(frame, (c >= 'a' && c <= 'z') ? c - 32 : c); }
-static void native_char_toLowerCase(nabu_interp_frame_t *frame, void **args, int nargs) { int c = nargs > 0 ? (int)(intptr_t)args[0] : 0; NATIVE_RET_INT(frame, (c >= 'A' && c <= 'Z') ? c + 32 : c); }
+static void native_char_isDigit(nabu_interp_frame_t *frame, void **args, int nargs) { int c = nargs > 0 ? (int)(intptr_t)args[0] : 0; NATIVE_RET_INT(frame, cp_is_digit(c)); }
+static void native_char_isLetter(nabu_interp_frame_t *frame, void **args, int nargs) { int c = nargs > 0 ? (int)(intptr_t)args[0] : 0; NATIVE_RET_INT(frame, cp_is_letter(c)); }
+static void native_char_isLetterOrDigit(nabu_interp_frame_t *frame, void **args, int nargs) { int c = nargs > 0 ? (int)(intptr_t)args[0] : 0; NATIVE_RET_INT(frame, (cp_is_letter(c) || cp_is_digit(c))); }
+static void native_char_isUpperCase(nabu_interp_frame_t *frame, void **args, int nargs) { int c = nargs > 0 ? (int)(intptr_t)args[0] : 0; NATIVE_RET_INT(frame, cp_is_upper(c)); }
+static void native_char_isLowerCase(nabu_interp_frame_t *frame, void **args, int nargs) { int c = nargs > 0 ? (int)(intptr_t)args[0] : 0; NATIVE_RET_INT(frame, cp_is_lower(c)); }
+static void native_char_isWhitespace(nabu_interp_frame_t *frame, void **args, int nargs) { int c = nargs > 0 ? (int)(intptr_t)args[0] : 0; NATIVE_RET_INT(frame, cp_is_space(c)); }
+static void native_char_toUpperCase(nabu_interp_frame_t *frame, void **args, int nargs) { int c = nargs > 0 ? (int)(intptr_t)args[0] : 0; NATIVE_RET_INT(frame, cp_upper(c)); }
+static void native_char_toLowerCase(nabu_interp_frame_t *frame, void **args, int nargs) { int c = nargs > 0 ? (int)(intptr_t)args[0] : 0; NATIVE_RET_INT(frame, cp_lower(c)); }
 
 static void native_char_digit(nabu_interp_frame_t *frame, void **args, int nargs) {
     int c = nargs > 0 ? (int)(intptr_t)args[0] : 0, radix = nargs > 1 ? (int)(intptr_t)args[1] : 10, d = -1;
@@ -3150,11 +3308,14 @@ static void native_string_contains(nabu_interp_frame_t *frame, void **args, int 
 }
 static void native_string_lastIndexOf_char(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = arg_cstr(args, 0, nargs);
-    const char *p = strrchr(s, nargs > 1 ? (int)(intptr_t)args[1] : 0);
+    int ch = nargs > 1 ? (int)(intptr_t)args[1] : 0;
+    if (!u8_ascii(s)) { int n; uint16_t *u = u16_from(s, &n); uint16_t t[2]; int r = u16_last_index_of(u, n, t, cp_units(ch, t), n); free(u); NATIVE_RET_INT(frame, r); return; }
+    const char *p = (ch >= 0 && ch < 0x80) ? strrchr(s, ch) : NULL;
     NATIVE_RET_INT(frame, p != NULL ? (int)(p - s) : -1);
 }
 static void native_string_lastIndexOf_str(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = arg_cstr(args, 0, nargs), *t = arg_cstr(args, 1, nargs);
+    if (!u8_ascii(s)) { int n, tn; uint16_t *u = u16_from(s, &n), *tu = u16_from(t, &tn); int r = u16_last_index_of(u, n, tu, tn, n); free(u); free(tu); NATIVE_RET_INT(frame, r); return; }
     int best = -1;
     size_t tl = strlen(t);
     for (const char *p = s; (p = strstr(p, t)) != NULL; p++) { best = (int)(p - s); if (tl == 0 && !*p) break; }
@@ -3162,12 +3323,23 @@ static void native_string_lastIndexOf_str(nabu_interp_frame_t *frame, void **arg
 }
 static void native_string_compareTo(nabu_interp_frame_t *frame, void **args, int nargs) {
     const unsigned char *a = (const unsigned char *)arg_cstr(args, 0, nargs), *b = (const unsigned char *)arg_cstr(args, 1, nargs);
+    if (!u8_ascii((const char *)a) || !u8_ascii((const char *)b)) {
+        int na, nb; uint16_t *ua = u16_from((const char *)a, &na), *ub = u16_from((const char *)b, &nb);
+        int n = na < nb ? na : nb, r = na - nb;
+        for (int i = 0; i < n; i++) if (ua[i] != ub[i]) { r = (int)ua[i] - (int)ub[i]; break; }
+        free(ua); free(ub); NATIVE_RET_INT(frame, r); return;
+    }
     while (*a && *a == *b) { a++; b++; }
     NATIVE_RET_INT(frame, (int)*a - (int)*b);
 }
 static void native_string_equalsIgnoreCase(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *a = arg_cstr(args, 0, nargs), *b = arg_cstr(args, 1, nargs);
     int eq = nargs > 1 && args[1] != NULL;
+    if (eq && (!u8_ascii(a) || !u8_ascii(b))) {
+        int na, nb; uint16_t *ua = u16_from(a, &na), *ub = u16_from(b, &nb);
+        eq = na == nb; for (int i = 0; eq && i < na; i++) if (cp_lower(cp_upper(ua[i])) != cp_lower(cp_upper(ub[i]))) eq = 0;
+        free(ua); free(ub); NATIVE_RET_INT(frame, eq); return;
+    }
     for (; eq && (*a || *b); a++, b++) if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) eq = 0;
     NATIVE_RET_INT(frame, eq);
 }
@@ -3183,6 +3355,7 @@ static void native_string_repeat(nabu_interp_frame_t *frame, void **args, int na
 static void native_string_substring_from(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = arg_cstr(args, 0, nargs);
     int from = nargs > 1 ? (int)(intptr_t)args[1] : 0;
+    if (!u8_ascii(s)) { int n; uint16_t *u = u16_from(s, &n); char *r = from >= 0 && from <= n ? u8_from(u, from, n) : strdup(""); free(u); U8_RET_STR(frame, r); return; }
     int len = (int)strlen(s);
     frame->result = strdup(from >= 0 && from <= len ? s + from : "");
     frame->has_result = 1;
@@ -3241,23 +3414,28 @@ static void native_string_split(nabu_interp_frame_t *frame, void **args, int nar
 
 static void native_sb_length(nabu_interp_frame_t *frame, void **args, int nargs) {
     char *cur = sb_get(nargs > 0 ? args[0] : NULL);
-    NATIVE_RET_INT(frame, cur ? (int)strlen(cur) : 0);
+    NATIVE_RET_INT(frame, cur ? (u8_ascii(cur) ? (int)strlen(cur) : u16_count(cur)) : 0);
 }
 static void native_sb_charAt(nabu_interp_frame_t *frame, void **args, int nargs) {
     char *cur = sb_get(nargs > 0 ? args[0] : NULL);
-    int i = nargs > 1 ? (int)(intptr_t)args[1] : 0;
-    NATIVE_RET_INT(frame, (cur && i >= 0 && i < (int)strlen(cur)) ? (unsigned char)cur[i] : 0);
+    int i = nargs > 1 ? (int)(intptr_t)args[1] : 0, v = 0;
+    if (cur && i >= 0) {
+        if (u8_ascii(cur)) { if (i < (int)strlen(cur)) v = (unsigned char)cur[i]; }
+        else { int n; uint16_t *u = u16_from(cur, &n); if (i < n) v = u[i]; free(u); }
+    }
+    NATIVE_RET_INT(frame, v);
 }
 static void native_sb_setLength(nabu_interp_frame_t *frame, void **args, int nargs) {
     void *obj = nargs > 0 ? args[0] : NULL;
     char *cur = sb_get(obj);
     int n = nargs > 1 ? (int)(intptr_t)args[1] : 0;
-    int len = cur ? (int)strlen(cur) : 0;
-    char *t = (char *)malloc((size_t)(n > len ? n : len) + 1);
-    if (cur) memcpy(t, cur, (size_t)len);
-    for (int i = len; i < n; i++) t[i] = 0;
-    t[n > 0 ? n : 0] = 0;
-    sb_set(obj, n > len ? (t[len] = 0, t) : t);
+    int len = cur ? (u8_ascii(cur) ? (int)strlen(cur) : u16_count(cur)) : 0;
+    int boff = cur ? u8_off(cur, n < len ? n : len) : 0;   /* bytes that stay */
+    char *t = (char *)malloc((size_t)(n > len ? n : len) * 3 + 1);
+    if (cur) memcpy(t, cur, (size_t)boff);
+    for (int i = len; i < n; i++) t[boff + i - len] = 0;
+    t[boff + (n > len ? n - len : 0)] = 0;
+    sb_set(obj, t);
     free(t);
     frame->has_result = 0;
 }
@@ -3265,7 +3443,10 @@ static void native_sb_deleteCharAt(nabu_interp_frame_t *frame, void **args, int 
     void *obj = nargs > 0 ? args[0] : NULL;
     char *cur = sb_get(obj);
     int i = nargs > 1 ? (int)(intptr_t)args[1] : 0;
-    if (cur && i >= 0 && i < (int)strlen(cur)) { char *t = strdup(cur); memmove(t + i, t + i + 1, strlen(t + i + 1) + 1); sb_set(obj, t); free(t); }
+    if (cur && i >= 0) {
+        int off = u8_ascii(cur) ? (i < (int)strlen(cur) ? i : -1) : u8_off(cur, i);
+        if (off >= 0 && cur[off]) { int cp, k = u8_decode((const unsigned char *)cur + off, &cp); char *t = strdup(cur); memmove(t + off, t + off + k, strlen(t + off + k) + 1); sb_set(obj, t); free(t); }
+    }
     frame->result = obj; frame->has_result = 1;
 }
 
@@ -4133,27 +4314,30 @@ static void native_charseq_toString(nabu_interp_frame_t *frame, void **args, int
 }
 static void native_charseq_length(nabu_interp_frame_t *frame, void **args, int nargs) {
     if (charseq_delegate(frame, args, nargs, "length", "()I")) return;
-    NATIVE_RET_INT(frame, (int)strlen(charseq_text(nargs > 0 ? args[0] : NULL)));
+    const char *t = charseq_text(nargs > 0 ? args[0] : NULL);
+    NATIVE_RET_INT(frame, u8_ascii(t) ? (int)strlen(t) : u16_count(t));
 }
 static void native_charseq_subSequence(nabu_interp_frame_t *frame, void **args, int nargs) {
     if (charseq_delegate(frame, args, nargs, "subSequence", "(II)Ljava/lang/CharSequence;")) return;
     const char *t = charseq_text(nargs > 0 ? args[0] : NULL);
-    int len = (int)strlen(t);
+    int n; uint16_t *u = u16_from(t, &n);
     int start = nargs > 1 ? (int)(intptr_t)args[1] : 0;
-    int end = nargs > 2 ? (int)(intptr_t)args[2] : len;
+    int end = nargs > 2 ? (int)(intptr_t)args[2] : n;
     if (start < 0) start = 0;
-    if (end > len) end = len;
+    if (end > n) end = n;
     if (start > end) start = end;
-    char *r = (char *)malloc((size_t)(end - start) + 1);
-    memcpy(r, t + start, (size_t)(end - start));
-    r[end - start] = 0;
-    frame->result = r; frame->has_result = 1;
+    frame->result = u8_from(u, start, end); frame->has_result = 1;
+    free(u);
 }
 static void native_charseq_charAt(nabu_interp_frame_t *frame, void **args, int nargs) {
     if (charseq_delegate(frame, args, nargs, "charAt", "(I)C")) return;
     const char *t = charseq_text(nargs > 0 ? args[0] : NULL);
-    int i = nargs > 1 ? (int)(intptr_t)args[1] : 0;
-    NATIVE_RET_INT(frame, (i >= 0 && i < (int)strlen(t)) ? (unsigned char)t[i] : 0);
+    int i = nargs > 1 ? (int)(intptr_t)args[1] : 0, v = 0;
+    if (i >= 0) {
+        if (u8_ascii(t)) { if (i < (int)strlen(t)) v = (unsigned char)t[i]; }
+        else { int n; uint16_t *u = u16_from(t, &n); if (i < n) v = u[i]; free(u); }
+    }
+    NATIVE_RET_INT(frame, v);
 }
 
 /* A method of an object of the interpreter, found from its class upwards (iterator(), hasNext(), next() ...). */
@@ -4271,37 +4455,41 @@ static void native_sb_append_chars(nabu_interp_frame_t *frame, void **args, int 
     char *out = (char *)malloc((size_t)n * 3 + 1); int w = 0;
     for (int i = 0; i < n; i++) sb_put_char(out, &w, ((uint16_t *)((char *)arr + 8))[off + i]);
     out[w] = 0;
+    u8_fix_cesu(out);
     sb_append_text(frame, obj, out);
 }
 static void native_sb_append_codepoint(nabu_interp_frame_t *frame, void **args, int nargs) {
-    char tmp[8]; int w = 0; sb_put_char(tmp, &w, nargs > 1 ? (unsigned)(intptr_t)args[1] : 0); tmp[w] = 0;
+    char tmp[8]; int w = u8_put(nargs > 1 ? (int)(intptr_t)args[1] : 0, tmp); tmp[w] = 0;
     sb_append_text(frame, args[0], strdup(tmp));
 }
 static void native_sb_setCharAt(nabu_interp_frame_t *frame, void **args, int nargs) {
     char *cur = sb_get(args[0]); int idx = nargs > 1 ? (int)(intptr_t)args[1] : 0; unsigned c = nargs > 2 ? (unsigned)(intptr_t)args[2] & 0xffff : 0;
-    int len = cur != NULL ? (int)strlen(cur) : 0;
-    if (idx < 0 || idx >= len) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
-    char *nb = (char *)malloc((size_t)len + 4); int w = 0;
-    memcpy(nb, cur, (size_t)idx); w = idx; sb_put_char(nb, &w, c);
-    memcpy(nb + w, cur + idx + 1, (size_t)(len - idx - 1)); w += len - idx - 1; nb[w] = 0;
+    int ulen = cur != NULL ? (u8_ascii(cur) ? (int)strlen(cur) : u16_count(cur)) : 0;
+    if (idx < 0 || idx >= ulen) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    int off = u8_off(cur, idx), cp, k = u8_decode((const unsigned char *)cur + off, &cp), len = (int)strlen(cur);
+    char *nb = (char *)malloc((size_t)len + 4); int w = off;
+    memcpy(nb, cur, (size_t)off); sb_put_char(nb, &w, c);
+    memcpy(nb + w, cur + off + k, (size_t)(len - off - k)); w += len - off - k; nb[w] = 0;
     sb_set(args[0], nb); free(nb);
     frame->has_result = 0;
 }
 static void native_sb_replace(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (start, end, String) */
-    const char *cur = sb_text(args[0]); int len = (int)strlen(cur);
+    const char *cur = sb_text(args[0]); int len = u8_ascii(cur) ? (int)strlen(cur) : u16_count(cur);
     int st = nargs > 1 ? (int)(intptr_t)args[1] : 0, en = nargs > 2 ? (int)(intptr_t)args[2] : 0;
     const char *r = nargs > 3 && args[3] != NULL ? (const char *)args[3] : "";
     if (en > len) en = len;
     if (st < 0 || st > len || st > en) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
-    char *nb = (char *)malloc((size_t)len + strlen(r) + 1);
+    st = u8_off(cur, st); en = u8_off(cur, en);
+    char *nb = (char *)malloc(strlen(cur) + strlen(r) + 1);
     memcpy(nb, cur, (size_t)st); strcpy(nb + st, r); strcat(nb, cur + en);
     sb_set(args[0], nb); free(nb);
     sb_result(frame, args[0]);
 }
 static void native_sb_substring(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (start) and (start, end) */
-    const char *cur = sb_text(args[0]); int len = (int)strlen(cur);
+    const char *cur = sb_text(args[0]); int len = u8_ascii(cur) ? (int)strlen(cur) : u16_count(cur);
     int st = nargs > 1 ? (int)(intptr_t)args[1] : 0, en = nargs > 2 ? (int)(intptr_t)args[2] : len;
     if (st < 0 || en > len || st > en) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    st = u8_off(cur, st); en = u8_off(cur, en);
     char *r = (char *)malloc((size_t)(en - st) + 1); memcpy(r, cur + st, (size_t)(en - st)); r[en - st] = 0;
     frame->result = r; frame->has_result = 1;
 }
@@ -4309,22 +4497,24 @@ static void native_sb_indexOf2(nabu_interp_frame_t *frame, void **args, int narg
     const char *cur = sb_text(args[0]); int len = (int)strlen(cur);
     const char *t = nargs > 1 && args[1] != NULL ? (const char *)args[1] : ""; int from = nargs > 2 ? (int)(intptr_t)args[2] : 0;
     if (from < 0) from = 0;
-    const char *f = from <= len ? strstr(cur + from, t) : NULL;
-    frame->result = (void *)(intptr_t)(f != NULL ? (int)(f - cur) : -1); frame->has_result = 1;
+    int boff = u8_off(cur, from); if (boff < 0) boff = len + 1;
+    const char *f = boff <= len ? strstr(cur + boff, t) : NULL;
+    frame->result = (void *)(intptr_t)(f != NULL ? u8_idx(cur, (int)(f - cur)) : -1); frame->has_result = 1;
 }
 static void native_sb_lastIndexOf(nabu_interp_frame_t *frame, void **args, int nargs) {   /* lastIndexOf(String) and (String, from) */
-    const char *cur = sb_text(args[0]); int len = (int)strlen(cur);
-    const char *t = nargs > 1 && args[1] != NULL ? (const char *)args[1] : ""; int tl = (int)strlen(t);
-    int from = nargs > 2 ? (int)(intptr_t)args[2] : len;
-    if (from > len - tl) from = len - tl;
-    int r = -1;
-    for (int i = from; i >= 0; i--) if (strncmp(cur + i, t, (size_t)tl) == 0) { r = i; break; }
+    const char *cur = sb_text(args[0]); int n, tn;
+    const char *t = nargs > 1 && args[1] != NULL ? (const char *)args[1] : "";
+    uint16_t *u = u16_from(cur, &n), *tu = u16_from(t, &tn);
+    int from = nargs > 2 ? (int)(intptr_t)args[2] : n;
+    int r = u16_last_index_of(u, n, tu, tn, from);
+    free(u); free(tu);
     frame->result = (void *)(intptr_t)r; frame->has_result = 1;
 }
 static void sb_insert_text(nabu_interp_frame_t *frame, void *obj, int idx, const char *s) {
-    const char *cur = sb_text(obj); int len = (int)strlen(cur);
-    if (idx < 0 || idx > len) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
-    char *nb = (char *)malloc((size_t)len + strlen(s) + 1);
+    const char *cur = sb_text(obj); int ulen = u8_ascii(cur) ? (int)strlen(cur) : u16_count(cur);
+    if (idx < 0 || idx > ulen) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    idx = u8_off(cur, idx);
+    char *nb = (char *)malloc(strlen(cur) + strlen(s) + 1);
     memcpy(nb, cur, (size_t)idx); strcpy(nb + idx, s); strcat(nb, cur + idx);
     sb_set(obj, nb); free(nb);
     sb_result(frame, obj);
@@ -4346,15 +4536,20 @@ static void native_sb_compareTo(nabu_interp_frame_t *frame, void **args, int nar
     frame->result = (void *)(intptr_t)d; frame->has_result = 1;
 }
 static void native_sb_codePointAt(nabu_interp_frame_t *frame, void **args, int nargs) {
-    const char *cur = sb_text(args[0]); int i = nargs > 1 ? (int)(intptr_t)args[1] : 0;
-    if (i < 0 || i >= (int)strlen(cur)) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
-    frame->result = (void *)(intptr_t)(unsigned char)cur[i]; frame->has_result = 1;
+    const char *cur = sb_text(args[0]); int i = nargs > 1 ? (int)(intptr_t)args[1] : 0, n;
+    uint16_t *u = u16_from(cur, &n);
+    if (i < 0 || i >= n) { free(u); nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    int v = u[i];
+    if (v >= 0xD800 && v < 0xDC00 && i + 1 < n && u[i + 1] >= 0xDC00 && u[i + 1] < 0xE000) v = 0x10000 + ((v - 0xD800) << 10) + (u[i + 1] - 0xDC00);
+    free(u); frame->result = (void *)(intptr_t)v; frame->has_result = 1;
 }
 static void native_sb_getChars(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (srcBegin, srcEnd, char[] dst, dstBegin) */
-    const char *cur = sb_text(args[0]); int sb = (int)(intptr_t)args[1], se = (int)(intptr_t)args[2], db = nargs > 4 ? (int)(intptr_t)args[4] : 0;
+    const char *cur = sb_text(args[0]); int n, sb = (int)(intptr_t)args[1], se = (int)(intptr_t)args[2], db = nargs > 4 ? (int)(intptr_t)args[4] : 0;
+    uint16_t *u = u16_from(cur, &n);
     void *dst = nargs > 3 ? args[3] : NULL;
-    if (dst == NULL || sb < 0 || se > (int)strlen(cur) || sb > se || db < 0 || db + (se - sb) > *(int *)dst) { nabu_interp_throw("java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException"); frame->has_result = 0; return; }
-    for (int i = sb; i < se; i++) ((uint16_t *)((char *)dst + 8))[db + i - sb] = (unsigned char)cur[i];
+    if (dst == NULL || sb < 0 || se > n || sb > se || db < 0 || db + (se - sb) > *(int *)dst) { free(u); nabu_interp_throw("java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException"); frame->has_result = 0; return; }
+    for (int i = sb; i < se; i++) ((uint16_t *)((char *)dst + 8))[db + i - sb] = u[i];
+    free(u);
     frame->has_result = 0;
 }
 static void native_sb_trimToSize(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->has_result = 0; }
@@ -4551,37 +4746,58 @@ static void *str_new_array(int n, int esize) {
     nabu_interp_tag_array(arr, esize == 1 ? "[B" : esize == 2 ? "[C" : esize == 4 ? "[I" : "[Ljava/lang/String;");   /* its callers: bytes, chars, int codes, lines */
     return arr;
 }
-static char *str_from_chars(void *arr, int from, int count) {   /* a char[] (2 bytes, each below 256 here) */
+static char *str_from_chars(void *arr, int from, int count) {   /* a char[] of UTF-16 units, as UTF-8 */
     int len = arr != NULL ? *(int *)arr : 0;
     if (from < 0) from = 0;
     if (count < 0 || from + count > len) count = len - from;
     if (count < 0) count = 0;
-    char *r = (char *)malloc((size_t)count + 1);
-    for (int i = 0; i < count; i++) r[i] = (char)((unsigned short *)((char *)arr + 8))[from + i];
-    r[count] = 0;
-    return r;
+    return u8_from((const uint16_t *)((char *)arr + 8), from, from + count);
 }
-static char *str_from_bytes(void *arr, int from, int count) {
+/* The charset of a getBytes/new String call: a name (String) or a Charset object. 0 UTF-8 (also the default and any other name), 1 ISO-8859-1, 2 US-ASCII. */
+static int charset_kind(void *cs) {
+    if (cs == NULL) return 0;
+    const char *n = NULL;
+    const char *tn = nabu_compiled_type_name(cs);
+    if (tn == NULL) n = (const char *)cs;   /* a String */
+    else { void *a[1] = { cs }; n = (const char *)nabu_interp_invoke_by_name("java/nio/charset/Charset", "name", "()Ljava/lang/String;", a, 1); }
+    if (n == NULL) return 0;
+    char u[32]; size_t i = 0; for (; n[i] && i < sizeof u - 1; i++) u[i] = (char)toupper((unsigned char)n[i]); u[i] = 0;
+    if (!strcmp(u, "ISO-8859-1") || !strcmp(u, "ISO8859_1") || !strcmp(u, "LATIN1") || !strcmp(u, "ISO_8859_1") || !strcmp(u, "L1")) return 1;
+    if (!strcmp(u, "US-ASCII") || !strcmp(u, "ASCII")) return 2;
+    return 0;
+}
+static char *str_from_bytes_cs(void *arr, int from, int count, int kind) {
     int len = arr != NULL ? *(int *)arr : 0;
     if (from < 0) from = 0;
     if (count < 0 || from + count > len) count = len - from;
     if (count < 0) count = 0;
-    char *r = (char *)malloc((size_t)count + 1);
-    memcpy(r, (char *)arr + 8 + from, (size_t)count);
-    r[count] = 0;
+    const unsigned char *b = (const unsigned char *)arr + 8 + from;
+    char *r = (char *)malloc((size_t)count * 3 + 1);
+    int w = 0;
+    for (int i = 0; i < count; i++) {
+        if (kind == 0) r[w++] = (char)b[i];
+        else if (kind == 1) w += u8_put(b[i], r + w);
+        else r[w++] = b[i] < 0x80 ? (char)b[i] : '?';
+    }
+    r[w] = 0;
     return r;
 }
+static char *str_from_bytes(void *arr, int from, int count) { return str_from_bytes_cs(arr, from, count, 0); }
 #define STR_RESULT(frame, p) do { (frame)->result = (void *)(p); (frame)->has_result = 1; } while (0)
 /* new String(...): the natives return the new string; the invokespecial of the interpreter puts it where the placeholder object was. */
 static void native_string_init_empty(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; STR_RESULT(frame, strdup("")); }
 static void native_string_init_str(nabu_interp_frame_t *frame, void **args, int nargs) { STR_RESULT(frame, strdup(nargs > 1 && args[1] != NULL ? (const char *)args[1] : "")); }
 static void native_string_init_chars(nabu_interp_frame_t *frame, void **args, int nargs) { STR_RESULT(frame, str_from_chars(nargs > 1 ? args[1] : NULL, 0, -1)); }
 static void native_string_init_chars_range(nabu_interp_frame_t *frame, void **args, int nargs) { STR_RESULT(frame, str_from_chars(nargs > 1 ? args[1] : NULL, nargs > 2 ? (int)(intptr_t)args[2] : 0, nargs > 3 ? (int)(intptr_t)args[3] : -1)); }
-static void native_string_init_bytes(nabu_interp_frame_t *frame, void **args, int nargs) { STR_RESULT(frame, str_from_bytes(nargs > 1 ? args[1] : NULL, 0, -1)); }
-static void native_string_init_bytes_range(nabu_interp_frame_t *frame, void **args, int nargs) { STR_RESULT(frame, str_from_bytes(nargs > 1 ? args[1] : NULL, nargs > 2 ? (int)(intptr_t)args[2] : 0, nargs > 3 ? (int)(intptr_t)args[3] : -1)); }
+static void native_string_init_bytes(nabu_interp_frame_t *frame, void **args, int nargs) { STR_RESULT(frame, str_from_bytes_cs(nargs > 1 ? args[1] : NULL, 0, -1, nargs > 2 ? charset_kind(args[2]) : 0)); }
+static void native_string_init_bytes_range(nabu_interp_frame_t *frame, void **args, int nargs) { STR_RESULT(frame, str_from_bytes_cs(nargs > 1 ? args[1] : NULL, nargs > 2 ? (int)(intptr_t)args[2] : 0, nargs > 3 ? (int)(intptr_t)args[3] : -1, nargs > 4 ? charset_kind(args[4]) : 0)); }
 static void native_string_valueOf_chars(nabu_interp_frame_t *frame, void **args, int nargs) { STR_RESULT(frame, str_from_chars(nargs > 0 ? args[0] : NULL, 0, -1)); }
 static void native_string_toCharArray(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    if (!u8_ascii(s)) {
+        int n; uint16_t *u = u16_from(s, &n); void *arr = str_new_array(n, 2);
+        memcpy((char *)arr + 8, u, sizeof(uint16_t) * (size_t)n); free(u); STR_RESULT(frame, arr); return;
+    }
     int n = (int)strlen(s);
     void *arr = str_new_array(n, 2);
     for (int i = 0; i < n; i++) ((unsigned short *)((char *)arr + 8))[i] = (unsigned char)s[i];
@@ -4589,22 +4805,28 @@ static void native_string_toCharArray(nabu_interp_frame_t *frame, void **args, i
 }
 static void native_string_indexOf_char_from(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
-    int ch = nargs > 1 ? (int)(intptr_t)args[1] : 0, from = nargs > 2 ? (int)(intptr_t)args[2] : 0, n = (int)strlen(s), r = -1;
+    int ch = nargs > 1 ? (int)(intptr_t)args[1] : 0, from = nargs > 2 ? (int)(intptr_t)args[2] : 0, r = -1;
     if (from < 0) from = 0;
-    for (int i = from; i < n && ch >= 0 && ch < 256; i++) if ((unsigned char)s[i] == ch) { r = i; break; }
+    if (!u8_ascii(s)) { int n; uint16_t *u = u16_from(s, &n); uint16_t t[2]; r = u16_index_of(u, n, t, cp_units(ch, t), from); free(u); STR_RESULT(frame, (void *)(intptr_t)r); return; }
+    int n = (int)strlen(s);
+    for (int i = from; i < n && ch >= 0 && ch < 128; i++) if ((unsigned char)s[i] == ch) { r = i; break; }
     STR_RESULT(frame, (void *)(intptr_t)r);
 }
 static void native_string_indexOf_str_from(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
     const char *t = nargs > 1 && args[1] != NULL ? (const char *)args[1] : "";
-    int from = nargs > 2 ? (int)(intptr_t)args[2] : 0, n = (int)strlen(s);
+    int from = nargs > 2 ? (int)(intptr_t)args[2] : 0;
     if (from < 0) from = 0;
+    if (!u8_ascii(s)) { int n, tn; uint16_t *u = u16_from(s, &n), *tu = u16_from(t, &tn); int r = u16_index_of(u, n, tu, tn, from); free(u); free(tu); STR_RESULT(frame, (void *)(intptr_t)r); return; }
+    int n = (int)strlen(s);
     const char *f = from <= n ? strstr(s + from, t) : NULL;
     STR_RESULT(frame, (void *)(intptr_t)(f != NULL ? (int)(f - s) : -1));
 }
 static void native_string_lastIndexOf_char_from(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
-    int ch = nargs > 1 ? (int)(intptr_t)args[1] : 0, from = nargs > 2 ? (int)(intptr_t)args[2] : 0, n = (int)strlen(s), r = -1;
+    int ch = nargs > 1 ? (int)(intptr_t)args[1] : 0, from = nargs > 2 ? (int)(intptr_t)args[2] : 0, r = -1;
+    if (!u8_ascii(s)) { int n; uint16_t *u = u16_from(s, &n); uint16_t t[2]; r = u16_last_index_of(u, n, t, cp_units(ch, t), from); free(u); STR_RESULT(frame, (void *)(intptr_t)r); return; }
+    int n = (int)strlen(s);
     if (from >= n) from = n - 1;
     for (int i = from; i >= 0; i--) if ((unsigned char)s[i] == ch) { r = i; break; }
     STR_RESULT(frame, (void *)(intptr_t)r);
@@ -4612,7 +4834,9 @@ static void native_string_lastIndexOf_char_from(nabu_interp_frame_t *frame, void
 static void native_string_lastIndexOf_str_from(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
     const char *t = nargs > 1 && args[1] != NULL ? (const char *)args[1] : "";
-    int from = nargs > 2 ? (int)(intptr_t)args[2] : 0, n = (int)strlen(s), tl = (int)strlen(t), r = -1;
+    int from = nargs > 2 ? (int)(intptr_t)args[2] : 0, r = -1;
+    if (!u8_ascii(s) || !u8_ascii(t)) { int n, tn; uint16_t *u = u16_from(s, &n), *tu = u16_from(t, &tn); r = u16_last_index_of(u, n, tu, tn, from); free(u); free(tu); STR_RESULT(frame, (void *)(intptr_t)r); return; }
+    int n = (int)strlen(s), tl = (int)strlen(t);
     if (from > n - tl) from = n - tl;
     for (int i = from; i >= 0; i--) if (strncmp(s + i, t, (size_t)tl) == 0) { r = i; break; }
     STR_RESULT(frame, (void *)(intptr_t)r);
@@ -4625,18 +4849,28 @@ static void native_string_startsWith_from(nabu_interp_frame_t *frame, void **arg
 }
 static void native_string_getChars(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (srcBegin, srcEnd, char[] dst, dstBegin) */
     const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
-    int n = (int)strlen(s), sb = (int)(intptr_t)args[1], se = (int)(intptr_t)args[2], db = (int)(intptr_t)args[4];
+    int n, sb = (int)(intptr_t)args[1], se = (int)(intptr_t)args[2], db = (int)(intptr_t)args[4];
+    uint16_t *u = u16_from(s, &n);
     void *dst = args[3];
-    if (sb < 0 || sb > se || se > n) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
-    if (dst == NULL || db < 0 || db + (se - sb) > *(int *)dst) { nabu_interp_throw("java/lang/ArrayIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
-    for (int i = sb; i < se; i++) ((unsigned short *)((char *)dst + 8))[db + i - sb] = (unsigned char)s[i];
+    if (sb < 0 || sb > se || se > n) { free(u); nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    if (dst == NULL || db < 0 || db + (se - sb) > *(int *)dst) { free(u); nabu_interp_throw("java/lang/ArrayIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    for (int i = sb; i < se; i++) ((unsigned short *)((char *)dst + 8))[db + i - sb] = u[i];
+    free(u);
     frame->has_result = 0;
 }
 static void native_string_getBytes(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
-    int n = (int)strlen(s);
+    int kind = nargs > 1 ? charset_kind(args[1]) : 0;
+    if (kind == 0) {
+        int n = (int)strlen(s);
+        void *arr = str_new_array(n, 1);
+        memcpy((char *)arr + 8, s, (size_t)n);
+        STR_RESULT(frame, arr); return;
+    }
+    int n; uint16_t *u = u16_from(s, &n);
     void *arr = str_new_array(n, 1);
-    memcpy((char *)arr + 8, s, (size_t)n);
+    for (int i = 0; i < n; i++) ((unsigned char *)arr + 8)[i] = u[i] < (kind == 1 ? 0x100 : 0x80) ? (unsigned char)u[i] : '?';
+    free(u);
     STR_RESULT(frame, arr);
 }
 static void native_string_strip(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -4661,28 +4895,42 @@ static void native_string_stripTrailing(nabu_interp_frame_t *frame, void **args,
 }
 /* Code points of the interpreter's strings: its chars are bytes (see toCharArray). */
 static void native_string_codePointBefore(nabu_interp_frame_t *frame, void **args, int nargs) {
-    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : ""; int i = nargs > 1 ? (int)(intptr_t)args[1] : 0;
-    if (i < 1 || i > (int)strlen(s)) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
-    STR_RESULT(frame, (void *)(intptr_t)(unsigned char)s[i - 1]);
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : ""; int i = nargs > 1 ? (int)(intptr_t)args[1] : 0, n;
+    uint16_t *u = u16_from(s, &n);
+    if (i < 1 || i > n) { free(u); nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    int v = u[i - 1];
+    if (v >= 0xDC00 && v < 0xE000 && i >= 2 && u[i - 2] >= 0xD800 && u[i - 2] < 0xDC00) v = 0x10000 + ((u[i - 2] - 0xD800) << 10) + (v - 0xDC00);
+    free(u); STR_RESULT(frame, (void *)(intptr_t)v);
 }
 static void native_string_codePointCount(nabu_interp_frame_t *frame, void **args, int nargs) {
-    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : ""; int b = nargs > 1 ? (int)(intptr_t)args[1] : 0, e = nargs > 2 ? (int)(intptr_t)args[2] : 0;
-    if (b < 0 || b > e || e > (int)strlen(s)) { nabu_interp_throw("java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException"); frame->has_result = 0; return; }
-    STR_RESULT(frame, (void *)(intptr_t)(e - b));
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : ""; int b = nargs > 1 ? (int)(intptr_t)args[1] : 0, e = nargs > 2 ? (int)(intptr_t)args[2] : 0, n;
+    uint16_t *u = u16_from(s, &n);
+    if (b < 0 || b > e || e > n) { free(u); nabu_interp_throw("java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException"); frame->has_result = 0; return; }
+    int c = 0;
+    for (int i = b; i < e; i++) { c++; if (u[i] >= 0xD800 && u[i] < 0xDC00 && i + 1 < e && u[i + 1] >= 0xDC00 && u[i + 1] < 0xE000) i++; }
+    free(u); STR_RESULT(frame, (void *)(intptr_t)c);
 }
 static void native_string_offsetByCodePoints(nabu_interp_frame_t *frame, void **args, int nargs) {
-    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : ""; int i = nargs > 1 ? (int)(intptr_t)args[1] : 0, o = nargs > 2 ? (int)(intptr_t)args[2] : 0;
-    if (i < 0 || i > (int)strlen(s) || i + o < 0 || i + o > (int)strlen(s)) { nabu_interp_throw("java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException"); frame->has_result = 0; return; }
-    STR_RESULT(frame, (void *)(intptr_t)(i + o));
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : ""; int i = nargs > 1 ? (int)(intptr_t)args[1] : 0, o = nargs > 2 ? (int)(intptr_t)args[2] : 0, n;
+    uint16_t *u = u16_from(s, &n);
+    if (i < 0 || i > n) { free(u); nabu_interp_throw("java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException"); frame->has_result = 0; return; }
+    int x = i;
+    for (; o > 0 && x < n; o--) { if (u[x] >= 0xD800 && u[x] < 0xDC00 && x + 1 < n && u[x + 1] >= 0xDC00 && u[x + 1] < 0xE000) x++; x++; }
+    for (; o < 0 && x > 0; o++) { x--; if (u[x] >= 0xDC00 && u[x] < 0xE000 && x > 0 && u[x - 1] >= 0xD800 && u[x - 1] < 0xDC00) x--; }
+    free(u);
+    if (o != 0) { nabu_interp_throw("java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException"); frame->has_result = 0; return; }
+    STR_RESULT(frame, (void *)(intptr_t)x);
 }
 static void native_string_compareToIgnoreCase(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *a = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "", *b = nargs > 1 && args[1] != NULL ? (const char *)args[1] : "";
-    size_t la = strlen(a), lb = strlen(b), n = la < lb ? la : lb;
-    for (size_t i = 0; i < n; i++) {
-        int x = tolower((unsigned char)a[i]), y = tolower((unsigned char)b[i]);
-        if (x != y) { STR_RESULT(frame, (void *)(intptr_t)(x - y)); return; }
+    int la, lb; uint16_t *ua = u16_from(a, &la), *ub = u16_from(b, &lb);
+    int n = la < lb ? la : lb;
+    for (int i = 0; i < n; i++) {
+        int x = cp_lower(cp_upper(ua[i])), y = cp_lower(cp_upper(ub[i]));
+        if (x != y) { free(ua); free(ub); STR_RESULT(frame, (void *)(intptr_t)(x - y)); return; }
     }
-    STR_RESULT(frame, (void *)(intptr_t)((int)la - (int)lb));
+    free(ua); free(ub);
+    STR_RESULT(frame, (void *)(intptr_t)(la - lb));
 }
 static void native_string_contentEquals(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *a = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
@@ -4817,8 +5065,15 @@ static void native_bigdecimal_valueOf_double(nabu_interp_frame_t *frame, void **
 static void native_string_chars(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
     int n = (int)strlen(s);
-    void *arr = str_new_array(n, 4);
-    for (int i = 0; i < n; i++) ((int *)((char *)arr + 8))[i] = (unsigned char)s[i];
+    void *arr;
+    if (!u8_ascii(s)) {
+        uint16_t *u = u16_from(s, &n); arr = str_new_array(n, 4);
+        for (int i = 0; i < n; i++) ((int *)((char *)arr + 8))[i] = u[i];
+        free(u);
+    } else {
+        arr = str_new_array(n, 4);
+        for (int i = 0; i < n; i++) ((int *)((char *)arr + 8))[i] = (unsigned char)s[i];
+    }
     void *a[1] = { arr };
     nabu_classfile_load_class("java/util/Arrays");
     STR_RESULT(frame, nabu_interp_invoke_by_name("java/util/Arrays", "stream", "([I)Ljava/util/stream/IntStream;", a, 1));
@@ -4846,7 +5101,7 @@ static void native_sb_indexOf(nabu_interp_frame_t *frame, void **args, int nargs
     const char *t = nargs > 0 ? sb_get(args[0]) : NULL;
     const char *needle = nargs > 1 && args[1] != NULL ? (const char *)args[1] : "";
     const char *at = t != NULL ? strstr(t, needle) : NULL;
-    NATIVE_RET_INT(frame, at != NULL ? (int)(at - t) : -1);
+    NATIVE_RET_INT(frame, at != NULL ? u8_idx(t, (int)(at - t)) : -1);
 }
 
 
@@ -4869,6 +5124,14 @@ static void native_class_toString(nabu_interp_frame_t *frame, void **args, int n
     char *r = (char *)malloc(strlen(nm) + 12);
     sprintf(r, "%s%s", h != NULL && (h->access & 0x200) ? "interface " : "class ", nm);
     frame->result = r;
+}
+static void native_string_valueOf_char(nabu_interp_frame_t *frame, void **args, int nargs) {   /* String.valueOf(char), Character.toString(char) */
+    char tmp[8]; int w = 0; sb_put_char(tmp, &w, nargs > 0 ? (unsigned)(intptr_t)args[0] & 0xffff : 0); tmp[w] = 0;
+    frame->result = strdup(tmp); frame->has_result = 1;
+}
+static void native_string_valueOf_codepoint(nabu_interp_frame_t *frame, void **args, int nargs) {   /* Character.toString(int) */
+    char tmp[8]; int cp = nargs > 0 ? (int)(intptr_t)args[0] : 0; int w = u8_put(cp, tmp); tmp[w] = 0;
+    frame->result = strdup(tmp); frame->has_result = 1;
 }
 static void native_class_isArray(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *cn = class_handle_name(nargs > 0 ? args[0] : NULL);
@@ -5358,6 +5621,12 @@ static void register_builtins(void) {
     register_native("java/lang/String", "getBytesNoRepl", "(Ljava/lang/String;Ljava/nio/charset/Charset;)[B", native_string_getBytes);
     register_native("java/lang/String", "getBytesUTF8NoRepl", "(Ljava/lang/String;)[B", native_string_getBytes);
     register_native("java/lang/String", "getBytes", "(Ljava/nio/charset/Charset;)[B", native_string_getBytes);
+    register_native("java/lang/String", "getBytes", "(Ljava/lang/String;)[B", native_string_getBytes);
+    register_native("java/lang/String", "valueOf", "(C)Ljava/lang/String;", native_string_valueOf_char);
+    register_native("java/lang/Character", "toString", "(C)Ljava/lang/String;", native_string_valueOf_char);
+    register_native("java/lang/Character", "toString", "(I)Ljava/lang/String;", native_string_valueOf_codepoint);
+    register_native("java/lang/String", "<init>", "([BLjava/lang/String;)V", native_string_init_bytes);
+    register_native("java/lang/String", "<init>", "([BIILjava/lang/String;)V", native_string_init_bytes_range);
     register_native("java/lang/String", "strip", "()Ljava/lang/String;", native_string_strip);
     register_native("java/lang/String", "codePointBefore", "(I)I", native_string_codePointBefore);
     register_native("java/lang/String", "codePointCount", "(II)I", native_string_codePointCount);
@@ -5809,6 +6078,7 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
                 char *s = (char *)malloc(len + 1);
                 memcpy(s, p, len);
                 s[len] = 0;
+                u8_fix_cesu(s);
                 cp->entries[i].utf8 = s;
                 p += len;
                 break;

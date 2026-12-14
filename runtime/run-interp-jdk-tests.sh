@@ -172,4 +172,8 @@ if [ "$out_n" == "$out_j" ]; then echo "PASS OracleMixTest against java"; else e
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/ArrayClassTest.class" ArrayClassTest 2>&1)
 out_j=$(cd "$O" && java -Duser.language=en -cp classes ArrayClassTest 2>&1)
 if [ "$out_n" == "$out_j" ]; then echo "PASS ArrayClassTest against java"; else echo "FAIL ArrayClassTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
+# non-ASCII text (UTF-8 inside, UTF-16 for Java), against java
+out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/Utf8Test.class" Utf8Test 2>&1)
+out_j=$(cd "$O" && java -Duser.language=en -cp classes Utf8Test 2>&1)
+if [ "$out_n" == "$out_j" ]; then echo "PASS Utf8Test against java"; else echo "FAIL Utf8Test against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
 exit $fail

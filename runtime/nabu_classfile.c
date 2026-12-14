@@ -3331,7 +3331,7 @@ static void native_null(nabu_interp_frame_t *frame, void **args, int nargs) { (v
  * Lookup.find* and unreflect* make handles that the interpreter runs itself (see nabu_interpreter.c). */
 enum { K_STATIC = 0, K_VIRTUAL, K_CONSTRUCTOR, K_GETTER, K_SETTER, K_STATIC_GETTER, K_STATIC_SETTER, K_BOUND, K_INSERT, K_DROP,
        K_FILTER_RETURN, K_FILTER_ARGS, K_CONSTANT, K_IDENTITY, K_GUARD, K_SAME,
-       K_PERMUTE, K_FOLD, K_COLLECT_ARGS, K_CATCH, K_SPREAD, K_COLLECT_ARRAY, K_AS_TYPE, K_ARRAY_GET, K_ARRAY_SET, K_ARRAY_LEN, K_THROW };
+       K_PERMUTE, K_FOLD, K_COLLECT_ARGS, K_CATCH, K_SPREAD, K_COLLECT_ARRAY, K_AS_TYPE, K_ARRAY_GET, K_ARRAY_SET, K_ARRAY_LEN, K_THROW, K_LOOP };
 
 static void append_type_desc(char *buf, size_t cap, const char *name) {
     size_t l = strlen(buf);
@@ -3676,6 +3676,32 @@ static void native_mhs_arrayLength(nabu_interp_frame_t *frame, void **args, int 
     if (nargs < 1) { mh_result(frame, NULL); return; }
     void *p[1] = { args[0] };
     mh_result(frame, nabu_interp_mh_make(K_ARRAY_LEN, NULL, NULL, NULL, 0, 0, 0, NULL, 0, mt_make(nabu_class_object_for_name("int"), p, 1), NULL, NULL));
+}
+/* The loop combinators: the type is the one of the body without the loop variable (and the counter or element). */
+static void loop_handle(nabu_interp_frame_t *frame, int variant, void *init, void *pred, void *body) {
+    void *bt = nabu_interp_mh_type(body);
+    int is_void = mt_is_void(bt);
+    int drop = (is_void ? 0 : 1) + (variant == 0 || variant == 3 ? 1 : 0);
+    void *ty = drop > 0 ? mt_drop(bt, 0, drop) : bt;
+    if (variant == 3 && init == NULL && pred == NULL) { /* the first parameter is the Iterable: it is among the remaining ones */ }
+    mh_result(frame, nabu_interp_mh_make(K_LOOP, NULL, init, pred, 0, variant, is_void, NULL, 0, ty, NULL, NULL));
+    nabu_interp_mh_set_third(frame->result, body);
+}
+static void native_mhs_countedLoop(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (iterations, init, body) */
+    if (nargs < 3) { mh_result(frame, NULL); return; }
+    loop_handle(frame, 0, args[1], args[0], args[2]);
+}
+static void native_mhs_whileLoop(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (init, pred, body) */
+    if (nargs < 3) { mh_result(frame, NULL); return; }
+    loop_handle(frame, 1, args[0], args[1], args[2]);
+}
+static void native_mhs_doWhileLoop(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (init, body, pred) */
+    if (nargs < 3) { mh_result(frame, NULL); return; }
+    loop_handle(frame, 2, args[0], args[2], args[1]);
+}
+static void native_mhs_iteratedLoop(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (iterator, init, body) */
+    if (nargs < 3) { mh_result(frame, NULL); return; }
+    loop_handle(frame, 3, args[1], args[0], args[2]);
 }
 static void native_mhs_throwException(nabu_interp_frame_t *frame, void **args, int nargs) {   /* Class returnType, Class exceptionType */
     if (nargs < 2) { mh_result(frame, NULL); return; }
@@ -4751,6 +4777,10 @@ static void register_builtins(void) {
         register_native(MHS, "arrayElementSetter", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mhs_arrayElementSetter);
         register_native(MHS, "arrayLength", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mhs_arrayLength);
         register_native(MHS, "throwException", "(Ljava/lang/Class;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mhs_throwException);
+        register_native(MHS, "countedLoop", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_countedLoop);
+        register_native(MHS, "whileLoop", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_whileLoop);
+        register_native(MHS, "doWhileLoop", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_doWhileLoop);
+        register_native(MHS, "iteratedLoop", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_iteratedLoop);
         register_native(MHS, "zero", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mhs_zero);
         register_native(MHS, "empty", "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", native_mhs_empty);
         register_native(MHS, "publicLookup", "()Ljava/lang/invoke/MethodHandles$Lookup;", native_mh_lookup);

@@ -341,6 +341,10 @@ static void fio_getSystemEntropy(nabu_interp_frame_t *frame, void **args, int na
 #endif
     frame->result = arr; frame->has_result = 1;
 }
+/* System.exit: Shutdown.exit logs the exit through System.Logger first (a ServiceLoader and the module system, which crash here): no log; halt0 ends the process */
+static void fio_Shutdown_halt0(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)frame; fflush(stdout); fflush(stderr); _exit(nargs > 0 ? (int)(intptr_t)args[0] : 0);   /* exit() would wait for the other threads (Windows) */
+}
 static void register_fileio_natives(void) {
     static const char *const fs[] = { "java/io/UnixFileSystem", "java/io/WinNTFileSystem" };
     for (int i = 0; i < 2; i++) {
@@ -368,6 +372,9 @@ static void register_fileio_natives(void) {
         register_native(c, "listRoots0", "()I", fio_listRoots0);
     }
     register_native("sun/security/provider/SeedGenerator", "getSystemEntropy", "()[B", fio_getSystemEntropy);
+    register_native("java/lang/Shutdown", "logRuntimeExit", "(I)V", fio_noop);
+    register_native("java/lang/Shutdown", "halt0", "(I)V", fio_Shutdown_halt0);
+    register_native("java/lang/Shutdown", "beforeHalt", "()V", fio_noop);
     register_native("java/io/FileDescriptor", "initIDs", "()V", fio_noop);
     register_native("java/io/FileDescriptor", "close0", "()V", fio_FileDescriptor_close0);
     register_native("java/io/FileDescriptor", "getHandle", "(I)J", fio_getHandle);

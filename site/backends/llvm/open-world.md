@@ -87,7 +87,7 @@ The example is `OpenWorldInterpreterE2eIT` in the `native-backend` module: it pr
 | array of a primitive, `String[]` | the array (a `String[]` argument is copied; an array result is passed on as it is) |
 | any other object | a handle: the object the interpreter made. The program cannot look inside it, it can only pass it back to `invoke` or `callStatic` |
 
-An exception in the interpreted code reaches the program as a `RuntimeException` with the class and message as text. Example:
+An exception in the interpreted code reaches the program as an exception of the same class when the program has that class (`IllegalStateException`, `ArrayIndexOutOfBoundsException` and the other exceptions the runtime throws itself), with its message, so `getMessage()` works. Another class arrives as a `RuntimeException` whose message is `class: message`. The usual JDK exceptions (`IllegalArgumentException`, `NoSuchElementException`, `IOException` and so on) also exist inside the interpreter, so a plugin can throw, catch and extend them. Example:
 
 ```java
 Object greeter = Interp.newObject("plugin.Greeter", "(Ljava/lang/String;)V", "Hello");
@@ -96,7 +96,7 @@ String text = (String) Interp.invoke(greeter, "greet", "(Ljava/lang/String;)Ljav
 
 ## Limitations
 
-- Objects of the interpreter stay **handles**: the compiled program cannot read their fields or call them except through `invoke`. A `String[]` that the interpreter returns holds the interpreter's own strings; read it back through the interpreter. Exceptions of JDK classes that are not part of the program need the JDK classes that the interpreter does not have in an executable; a plugin that throws a plugin-defined or runtime exception works.
+- Objects of the interpreter stay **handles**: the compiled program cannot read their fields or call them except through `invoke`. A `String[]` that the interpreter returns holds the interpreter's own strings; read it back through the interpreter. The JDK exception classes the interpreter makes up (about forty, with `getMessage`, `getCause`, `toString`) have no stack trace.
 - The interpreter runs the **program of the plugin**, not the JDK: for the JDK it has its own natives (`String`, `StringBuilder`, `Math`, `Integer`, collections and so on, see [the interpreter page]({{ site.baseurl }}/backends/llvm/interpreter/#the-jdk-in-the-interpreter)). Code that needs more of the JDK than that fails with `interp: unknown method …` on standard error.
 - The [JIT]({{ site.baseurl }}/backends/llvm/interpreter/#the-jit) only exists on Linux and macOS, and only when `libnabu_jit` is found at run time.
 - Interpreted code is much slower than compiled code (the JIT narrows that for numeric loops).

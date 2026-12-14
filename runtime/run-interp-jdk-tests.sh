@@ -11,6 +11,7 @@ javac --release 21 -d "$O/classes" "$R"/jtest21/*.java || exit 1   # pattern swi
 # a class with dynamic constants (ldc of a CONSTANT_Dynamic), written with the ClassFile API of JDK 24 or later
 jdk_major=$(java -version 2>&1 | sed -n '1s/[^0-9]*\([0-9]*\).*/\1/p')
 if [ "${jdk_major:-0}" -ge 24 ]; then java "$R/jtest-gen/GenCondy.java" "$O/classes" || exit 1; fi
+java "$R/jtest-gen/GenJsr.java" "$O/classes" || exit 1   # jsr, ret, goto_w by hand (class file version 49)
 cp -r "$R"/jtest/META-INF "$O/classes/"   # service files, found through NABU_CLASSPATH
 # a jar with a class and a service provider that exist nowhere else: read from the zip by the runtime
 mkdir -p "$O/jarclasses"
@@ -164,6 +165,10 @@ fi
 java_out=$(cd "$O" && java -cp classes ReflectByNameTest 2>&1)
 rn_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/ReflectByNameTest.class" ReflectByNameTest 2>&1)
 if [ "$java_out" == "$rn_out" ]; then echo "PASS ReflectByNameTest"; else echo "FAIL ReflectByNameTest"; diff <(echo "$java_out") <(echo "$rn_out"); fail=1; fi
+# jsr, jsr_w, ret, wide ret and goto_w: interpreted, and (the JIT does not compile jsr; goto_w is a goto) with the JIT
+java_out=$(cd "$O" && java -cp classes JsrTest 2>&1)
+js_out=$(cd "$O" && NABU_JIT=0 timeout 60 ./test_run "$O/classes/JsrTest.class" JsrTest 2>&1)
+if [ "$java_out" == "$js_out" ]; then echo "PASS JsrTest"; else echo "FAIL JsrTest"; diff <(echo "$java_out") <(echo "$js_out"); fail=1; fi
 # the method JIT (runtime/jit, needs cargo): the same output with and without it, and with it for the compiled calls
 if command -v cargo >/dev/null 2>&1; then
   (cd "$R/jit" && cargo build --release -q) || exit 1
@@ -184,6 +189,8 @@ if command -v cargo >/dev/null 2>&1; then
   out_int=$(cd "$O" && NABU_JIT=0 timeout 60 ./test_run "$O/classes/JitTryTest.class" JitTryTest 2>&1)
   out_java=$(cd "$O" && java -cp classes JitTryTest 2>&1)
   if [ "$out_jit" == "$out_int" ] && [ "$out_jit" == "$out_java" ]; then echo "PASS JitTryTest"; else echo "FAIL JitTryTest"; echo "--- jit"; echo "$out_jit"; echo "--- interpreted"; echo "$out_int"; echo "--- java"; echo "$out_java"; fail=1; fi
+  out_jit=$(cd "$O" && NABU_JIT_THRESHOLD=1 timeout 60 ./test_run "$O/classes/JsrTest.class" JsrTest 2>&1)
+  if [ "$out_jit" == "$java_out" ]; then echo "PASS JsrTest (jit)"; else echo "FAIL JsrTest (jit)"; diff <(echo "$java_out") <(echo "$out_jit"); fail=1; fi
   out_jit=$(cd "$O" && timeout 60 ./test_run "$O/classes/JitSwitchTest.class" JitSwitchTest 2>&1)
   out_java=$(cd "$O" && java -cp classes JitSwitchTest 2>&1)
   if [ "$out_jit" == "$out_java" ]; then echo "PASS JitSwitchTest"; else echo "FAIL JitSwitchTest"; echo "--- jit"; echo "$out_jit"; echo "--- java"; echo "$out_java"; fail=1; fi

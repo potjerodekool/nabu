@@ -281,6 +281,12 @@ fn decode(code: &[u8]) -> Option<(Vec<Insn>, Vec<SwitchInfo>)> {
                 }
                 return None;
             }
+            0xc8 => {
+                // goto_w: the same as goto with a 32-bit offset
+                out.push(Insn { pc, op: 0xa7, a: pc as i32 + rd4(pc + 1)?, next: pc + 5, sw: 0 });
+                pc += 5;
+                continue;
+            }
             0xbd => (u2(pc + 1)?, 3),
             0xc5 => (u2(pc + 1)? | ((*code.get(pc + 3)? as i32) << 16), 4),
             0x99..=0xa7 | 0xc6 | 0xc7 => (pc as i32 + s2(pc + 1)?, 3),

@@ -90,6 +90,14 @@ static void register_native(const char *cls, const char *name, const char *desc,
     native_count++;
 }
 
+/* natives that call Java and keep no state in C outside their own stack: another thread may run while they wait for the call */
+int nabu_native_is_reentrant(const char *cls, const char *name) {
+    if (cls == NULL || name == NULL) return 0;
+    return (strcmp(cls, "java/lang/reflect/Method") == 0 && strcmp(name, "invoke") == 0)
+        || (strcmp(cls, "java/lang/reflect/Constructor") == 0 && strcmp(name, "newInstance") == 0)
+        || (strcmp(cls, "NabuReflect") == 0 && strcmp(name, "newInstance") == 0);
+}
+
 void *nabu_find_native(const char *cls, const char *name, const char *desc) {
     for (int i = 0; i < native_count; i++) {
         if (strcmp(natives[i].class_name, cls) == 0 &&

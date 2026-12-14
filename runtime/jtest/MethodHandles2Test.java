@@ -28,6 +28,12 @@ public class MethodHandles2Test {
     static int count;
     static void bump(String s) { count++; }
 
+    static int zero0() { return 0; }
+    static int one0() { return 1; }
+    static int stepI(int i) { return i + 1; }
+    static int stepAcc(int i, int acc, int n) { return acc * i; }
+    static boolean done(int i, int acc, int n) { return i >= n; }
+    static int result(int i, int acc, int n) { return acc; }
     static void check(String what, Object got, Object want) {
         System.out.println(what + ": " + (Objects.equals(got, want) ? "ok" : "FAIL got " + got + " want " + want));
     }
@@ -128,6 +134,18 @@ public class MethodHandles2Test {
         MethodHandle thrower = MethodHandles.throwException(int.class, IllegalStateException.class);
         try { int ignored = (int) thrower.invoke(new IllegalStateException("boom")); check("throw", "none", "boom"); }
         catch (IllegalStateException e) { check("throw", e.getMessage(), "boom"); }
+        // the general loop: factorial with the counter and the product as loop variables
+        MethodHandle zeroI = l.findStatic(MethodHandles2Test.class, "zero0", MethodType.methodType(int.class));
+        MethodHandle oneI = l.findStatic(MethodHandles2Test.class, "one0", MethodType.methodType(int.class));
+        MethodHandle stepI = l.findStatic(MethodHandles2Test.class, "stepI", MethodType.methodType(int.class, int.class));
+        MethodHandle stepAcc = l.findStatic(MethodHandles2Test.class, "stepAcc", MethodType.methodType(int.class, int.class, int.class, int.class));
+        MethodHandle done = l.findStatic(MethodHandles2Test.class, "done", MethodType.methodType(boolean.class, int.class, int.class, int.class));
+        MethodHandle result = l.findStatic(MethodHandles2Test.class, "result", MethodType.methodType(int.class, int.class, int.class, int.class));
+        MethodHandle fact = MethodHandles.loop(new MethodHandle[] { zeroI, stepI }, new MethodHandle[] { oneI, stepAcc, done, result });
+        check("loop", (int) fact.invoke(5), 120);
+        MethodHandle lenH = l.findVirtual(String.class, "length", MethodType.methodType(int.class));
+        java.util.function.ToIntFunction<String> fn = MethodHandleProxies.asInterfaceInstance(java.util.function.ToIntFunction.class, lenH);
+        check("MethodHandleProxies", fn.applyAsInt("abcd"), 4);
         check("zero int", (int) MethodHandles.zero(int.class).invoke(), 0);
         check("zero String", (String) MethodHandles.zero(String.class).invoke(), null);
         check("empty", (int) MethodHandles.empty(MethodType.methodType(int.class, String.class)).invoke("q"), 0);

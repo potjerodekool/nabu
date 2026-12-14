@@ -3750,6 +3750,38 @@ static void native_mhs_iteratedLoop(nabu_interp_frame_t *frame, void **args, int
     if (nargs < 3) { mh_result(frame, NULL); return; }
     loop_handle(frame, 3, args[1], args[0], args[2]);
 }
+/* loop(MethodHandle[]... clauses): each clause is {init, step, pred, fini}, some of them null. */
+static void native_mhs_loop(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs < 1 || args[0] == NULL) { mh_result(frame, NULL); return; }
+    int nc = ((int *)args[0])[0];
+    void **cl = (void **)((char *)args[0] + 8);
+    void **vals = (void **)calloc((size_t)(nc > 0 ? nc : 1) * 5, sizeof(void *));
+    int nv = 0; void *maxty = NULL; int maxp = -1; void *retty = NULL;
+    for (int c = 0; c < nc; c++) {
+        void **h = cl[c] != NULL ? (void **)((char *)cl[c] + 8) : NULL;
+        int len = cl[c] != NULL ? ((int *)cl[c])[0] : 0;
+        for (int k = 0; k < 4; k++) vals[c * 5 + k] = (h != NULL && k < len) ? h[k] : NULL;
+        void *init = vals[c * 5], *step = vals[c * 5 + 1], *fini = vals[c * 5 + 3];
+        void *vty = init != NULL ? nabu_interp_mh_type(init) : step != NULL ? nabu_interp_mh_type(step) : NULL;
+        int is_var = vty != NULL && !mt_is_void(vty);
+        vals[c * 5 + 4] = (void *)(intptr_t)(is_var ? nv++ : -1);
+        if (fini != NULL && retty == NULL) retty = nabu_interp_mh_type(fini);
+        for (int k = 1; k < 4; k++) {
+            void *x = vals[c * 5 + k]; if (x == NULL) continue;
+            void *t = nabu_interp_mh_type(x); int pc = mt_params(t);
+            if (pc > maxp) { maxp = pc; maxty = t; }
+        }
+        if (init != NULL) { void *t = nabu_interp_mh_type(init); int pc = mt_params(t) + 0; if (pc + nv > maxp && maxty == NULL) { maxp = pc + nv; maxty = t; } }
+    }
+    void *ty = maxty != NULL ? (maxp >= nv ? mt_drop(maxty, 0, nv) : maxty) : mt_make(nabu_class_object_for_name("void"), NULL, 0);
+    if (retty != NULL) { void *rt = nabu_interp_mt_derive(retty, "returnType", "()Ljava/lang/Class;", NULL, 0); ty = nabu_interp_mt_derive(ty, "changeReturnType", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", &rt, 1); }
+    else ty = nabu_interp_mt_derive(ty, "changeReturnType", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", (void *[]){ nabu_class_object_for_name("void") }, 1);
+    mh_result(frame, nabu_interp_mh_make(K_LOOP, NULL, NULL, NULL, nv, 4, 0, vals, nc * 5, ty, NULL, NULL));
+    free(vals);
+}
+static void native_mhp_asInterfaceInstance(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (Class intf, MethodHandle target) */
+    mh_result(frame, nargs > 1 ? nabu_interp_mh_closure(args[1]) : NULL);
+}
 static void native_mhs_throwException(nabu_interp_frame_t *frame, void **args, int nargs) {   /* Class returnType, Class exceptionType */
     if (nargs < 2) { mh_result(frame, NULL); return; }
     void *p[1] = { args[1] };
@@ -5316,6 +5348,8 @@ static void register_builtins(void) {
         register_native(MHS, "whileLoop", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_whileLoop);
         register_native(MHS, "doWhileLoop", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_doWhileLoop);
         register_native(MHS, "iteratedLoop", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_iteratedLoop);
+        register_native(MHS, "loop", "([[Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_loop);
+        register_native("java/lang/invoke/MethodHandleProxies", "asInterfaceInstance", "(Ljava/lang/Class;Ljava/lang/invoke/MethodHandle;)Ljava/lang/Object;", native_mhp_asInterfaceInstance);
         register_native(MHS, "zero", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mhs_zero);
         register_native(MHS, "empty", "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", native_mhs_empty);
         register_native(MHS, "publicLookup", "()Ljava/lang/invoke/MethodHandles$Lookup;", native_mh_lookup);

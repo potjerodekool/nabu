@@ -98,13 +98,42 @@ int nabu_native_is_reentrant(const char *cls, const char *name) {
         || (strcmp(cls, "NabuReflect") == 0 && strcmp(name, "newInstance") == 0);
 }
 
-void *nabu_find_native(const char *cls, const char *name, const char *desc) {
+/* The natives by class, name and descriptor in a hash (rebuilt when natives were added); the first registered wins, as in a scan. */
+static int *native_idx = NULL;
+static size_t native_idx_cap = 0;
+static int native_idx_count = -1;
+static size_t native_key_hash(const char *c, const char *n, const char *d) {
+    size_t h = 1469598103934665603ull;
+    for (; *c; c++) h = (h ^ (unsigned char)*c) * 1099511628211ull;
+    h = (h ^ '.') * 1099511628211ull;
+    for (; *n; n++) h = (h ^ (unsigned char)*n) * 1099511628211ull;
+    h = (h ^ '(') * 1099511628211ull;
+    for (; *d; d++) h = (h ^ (unsigned char)*d) * 1099511628211ull;
+    return h;
+}
+static void native_idx_rebuild(void) {
+    size_t cap = 2048; while (cap < (size_t)native_count * 2 + 16) cap *= 2;
+    free(native_idx); native_idx = (int *)malloc(cap * sizeof(int)); native_idx_cap = cap;
+    for (size_t i = 0; i < cap; i++) native_idx[i] = -1;
     for (int i = 0; i < native_count; i++) {
-        if (strcmp(natives[i].class_name, cls) == 0 &&
-            strcmp(natives[i].name, name) == 0 &&
-            strcmp(natives[i].desc, desc) == 0) {
-            return natives[i].fn;
+        size_t k = native_key_hash(natives[i].class_name, natives[i].name, natives[i].desc) & (cap - 1);
+        int dup = 0;
+        while (native_idx[k] >= 0) {
+            int j = native_idx[k];
+            if (strcmp(natives[j].class_name, natives[i].class_name) == 0 && strcmp(natives[j].name, natives[i].name) == 0 && strcmp(natives[j].desc, natives[i].desc) == 0) { dup = 1; break; }
+            k = (k + 1) & (cap - 1);
         }
+        if (!dup) native_idx[k] = i;
+    }
+    native_idx_count = native_count;
+}
+void *nabu_find_native(const char *cls, const char *name, const char *desc) {
+    if (native_idx_count != native_count) native_idx_rebuild();
+    size_t k = native_key_hash(cls, name, desc) & (native_idx_cap - 1);
+    while (native_idx[k] >= 0) {
+        int i = native_idx[k];
+        if (strcmp(natives[i].class_name, cls) == 0 && strcmp(natives[i].name, name) == 0 && strcmp(natives[i].desc, desc) == 0) return natives[i].fn;
+        k = (k + 1) & (native_idx_cap - 1);
     }
     return NULL;
 }
@@ -143,13 +172,40 @@ void nabu_interp_register_field(const char *cls, const char *name, int index) {
 }
 
 /* A field of the class or, when it is not declared there, of a superclass (a subclass names the field through its own type). */
+static int *field_idx = NULL;   /* the fields by class and name, the first registered wins (rebuilt when fields were added) */
+static size_t field_idx_cap = 0;
+static int field_idx_count = -1;
+static size_t field_key_hash(const char *c, const char *n) {
+    size_t h = 1469598103934665603ull;
+    for (; *c; c++) h = (h ^ (unsigned char)*c) * 1099511628211ull;
+    h = (h ^ '.') * 1099511628211ull;
+    for (; *n; n++) h = (h ^ (unsigned char)*n) * 1099511628211ull;
+    return h;
+}
+static void field_idx_rebuild(void) {
+    size_t cap = 4096; while (cap < (size_t)field_count_g * 2 + 16) cap *= 2;
+    free(field_idx); field_idx = (int *)malloc(cap * sizeof(int)); field_idx_cap = cap;
+    for (size_t i = 0; i < cap; i++) field_idx[i] = -1;
+    for (int i = 0; i < field_count_g; i++) {
+        size_t k = field_key_hash(fields[i].class_name, fields[i].name) & (cap - 1);
+        int dup = 0;
+        while (field_idx[k] >= 0) {
+            int j = field_idx[k];
+            if (strcmp(fields[j].class_name, fields[i].class_name) == 0 && strcmp(fields[j].name, fields[i].name) == 0) { dup = 1; break; }
+            k = (k + 1) & (cap - 1);
+        }
+        if (!dup) field_idx[k] = i;
+    }
+    field_idx_count = field_count_g;
+}
 int nabu_interp_field_index(const char *class_name, const char *field_name) {
+    if (field_idx_count != field_count_g) field_idx_rebuild();
     for (int depth = 0; class_name != NULL && depth < 64; depth++) {
-        for (int i = 0; i < field_count_g; i++) {
-            if (strcmp(fields[i].class_name, class_name) == 0 &&
-                strcmp(fields[i].name, field_name) == 0) {
-                return fields[i].index;
-            }
+        size_t k = field_key_hash(class_name, field_name) & (field_idx_cap - 1);
+        while (field_idx[k] >= 0) {
+            int i = field_idx[k];
+            if (strcmp(fields[i].class_name, class_name) == 0 && strcmp(fields[i].name, field_name) == 0) return fields[i].index;
+            k = (k + 1) & (field_idx_cap - 1);
         }
         class_name = nabu_class_super_name(class_name);
     }

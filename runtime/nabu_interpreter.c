@@ -139,15 +139,25 @@ typedef struct {
     char *sam_name;
 } nabu_closure_t;
 
-#define NABU_MAX_CLOSURES 65536
-static nabu_closure_t **nabu_closures = NULL;
-static int nabu_closure_count = 0;
-
-static int nabu_is_closure(void *p) {
-    if (p == NULL || nabu_closures == NULL) return 0;
-    for (int i = 0; i < nabu_closure_count; i++) {
-        if ((void *)nabu_closures[i] == p) return 1;
+/* The closures are the objects that are no heap object of a class: a set of their addresses (open addressing, grows), so that asking
+ * "is this a closure" costs the same for the first and the millionth lambda. */
+static void **nabu_closure_tab = NULL;
+static size_t nabu_closure_cap = 0, nabu_closure_n = 0;
+static inline size_t closure_hash(const void *p) { uintptr_t x = (uintptr_t)p; x ^= x >> 33; x *= 0xff51afd7ed558ccdULL; x ^= x >> 29; return (size_t)x; }
+static void nabu_closure_register(nabu_closure_t *cl) {
+    if (nabu_closure_n * 2 >= nabu_closure_cap) {
+        size_t nc = nabu_closure_cap ? nabu_closure_cap * 2 : 4096; void **nt = (void **)calloc(nc, sizeof(void *));
+        for (size_t i = 0; i < nabu_closure_cap; i++) if (nabu_closure_tab[i] != NULL) { size_t k = closure_hash(nabu_closure_tab[i]) & (nc - 1); while (nt[k] != NULL) k = (k + 1) & (nc - 1); nt[k] = nabu_closure_tab[i]; }
+        free(nabu_closure_tab); nabu_closure_tab = nt; nabu_closure_cap = nc;
     }
+    size_t k = closure_hash(cl) & (nabu_closure_cap - 1);
+    while (nabu_closure_tab[k] != NULL) { if (nabu_closure_tab[k] == (void *)cl) return; k = (k + 1) & (nabu_closure_cap - 1); }
+    nabu_closure_tab[k] = cl; nabu_closure_n++;
+}
+static int nabu_is_closure(void *p) {
+    if (p == NULL || nabu_closure_tab == NULL) return 0;
+    size_t k = closure_hash(p) & (nabu_closure_cap - 1);
+    while (nabu_closure_tab[k] != NULL) { if (nabu_closure_tab[k] == p) return 1; k = (k + 1) & (nabu_closure_cap - 1); }
     return 0;
 }
 
@@ -171,10 +181,40 @@ void nabu_interp_init(void) {
     nabu_jit_init();
 }
 
+/* An index of the methods by class, name and descriptor (find_method asked for them by scanning every method that was loaded). A bucket
+ * holds the latest registered first, as the list does. A method with a missing name is no part of it: then a scan decides. */
+static nabu_interp_method_t **method_index = NULL;
+static size_t method_index_cap = 0, method_index_n = 0;
+static int method_index_wild = 0;
+static size_t method_key_hash(const char *c, const char *n, const char *d) {
+    size_t h = 1469598103934665603ull;
+    for (const char *p = c; *p; p++) h = (h ^ (unsigned char)*p) * 1099511628211ull;
+    h = (h ^ '.') * 1099511628211ull;
+    for (const char *p = n; *p; p++) h = (h ^ (unsigned char)*p) * 1099511628211ull;
+    h = (h ^ '(') * 1099511628211ull;
+    for (const char *p = d; *p; p++) h = (h ^ (unsigned char)*p) * 1099511628211ull;
+    return h;
+}
+static void method_index_put(nabu_interp_method_t *m, nabu_interp_method_t **tab, size_t cap) {
+    size_t k = method_key_hash(m->class_name, m->name, m->desc) & (cap - 1);
+    while (tab[k] != NULL) k = (k + 1) & (cap - 1);
+    tab[k] = m;
+}
+static void method_index_add(nabu_interp_method_t *m) {
+    if (m->class_name == NULL || m->name == NULL || m->desc == NULL) { method_index_wild++; return; }
+    if (method_index_n * 2 >= method_index_cap) {
+        size_t nc = method_index_cap ? method_index_cap * 2 : 8192; nabu_interp_method_t **nt = (nabu_interp_method_t **)calloc(nc, sizeof *nt);
+        /* re-insert oldest first: later duplicates then come after, and lookups scan forward for the latest */
+        for (size_t i = 0; i < method_index_cap; i++) if (method_index[i] != NULL) method_index_put(method_index[i], nt, nc);
+        free(method_index); method_index = nt; method_index_cap = nc;
+    }
+    method_index_put(m, method_index, method_index_cap); method_index_n++;
+}
 int nabu_interp_register_method(nabu_interp_method_t *m) {
     if (m == NULL) return -1;
     m->next = method_head;
     method_head = m;
+    method_index_add(m);
     if (method_count_val >= method_cap) {
         int newcap = method_cap == 0 ? 16 : method_cap * 2;
         nabu_interp_method_t **arr = (nabu_interp_method_t **)realloc(
@@ -201,6 +241,18 @@ int nabu_interp_method_count(void) { return method_count_val; }
 nabu_interp_method_t *nabu_interp_find_method(const char *class_name,
                                               const char *name,
                                               const char *desc) {
+    if (class_name != NULL && name != NULL && desc != NULL && method_index_wild == 0) {
+        /* the latest registered of those with this key (the list is newest first) */
+        nabu_interp_method_t *best = NULL;
+        size_t k = method_key_hash(class_name, name, desc) & (method_index_cap ? method_index_cap - 1 : 0);
+        if (method_index_cap == 0) return NULL;
+        while (method_index[k] != NULL) {
+            nabu_interp_method_t *c = method_index[k];
+            if (strcmp(c->name, name) == 0 && strcmp(c->class_name, class_name) == 0 && strcmp(c->desc, desc) == 0 && (best == NULL || c->id > best->id)) best = c;
+            k = (k + 1) & (method_index_cap - 1);
+        }
+        return best;
+    }
     for (nabu_interp_method_t *m = method_head; m != NULL; m = m->next) {
         if (class_name != NULL && m->class_name != NULL &&
             strcmp(m->class_name, class_name) != 0) continue;
@@ -546,8 +598,6 @@ static inline int strict_nulls(nabu_interp_method_t *m) {
     return m->null_mode == 2;
 }
 
-static char **inited_classes = NULL;
-static int inited_count = 0, inited_cap = 0;
 
 /* JDK classes whose static initializer runs: the prefixes (separated by a colon, "-prefix" excludes) in NABU_JDK_CLINIT, by
  * default the packages that were found to work. The rest of the JDK runs without <clinit>: its statics read as null. */
@@ -590,16 +640,32 @@ static void interp_safepoint(void) {
     if (nabu_gil_contended()) nabu_gil_yield();
 }
 
-static void ensure_clinit(const char *cls) {
-    if (cls == NULL || (is_jdk_class(cls) && !jdk_clinit_allowed(cls))) return;
-    for (int i = 0; i < inited_count; i++) if (strcmp(inited_classes[i], cls) == 0) return;
-    if (inited_count >= inited_cap) {
-        int nc = inited_cap == 0 ? 32 : inited_cap * 2;
-        char **a = (char **)realloc(inited_classes, sizeof(char *) * nc);
-        if (a == NULL) return;
-        inited_classes = a; inited_cap = nc;
+/* a set of class names: asked for at every call and every static access, so it is a hash and not a scan */
+typedef struct { char **tab; size_t cap, n; } nabu_strset_t;
+static size_t strset_hash(const char *s) { size_t h = 1469598103934665603ull; for (; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211ull; return h; }
+static int strset_has(nabu_strset_t *t, const char *s) {
+    if (t->cap == 0) return 0;
+    size_t k = strset_hash(s) & (t->cap - 1);
+    while (t->tab[k] != NULL) { if (strcmp(t->tab[k], s) == 0) return 1; k = (k + 1) & (t->cap - 1); }
+    return 0;
+}
+static void strset_add(nabu_strset_t *t, const char *s) {
+    if (t->n * 2 >= t->cap) {
+        size_t nc = t->cap ? t->cap * 2 : 1024; char **nt = (char **)calloc(nc, sizeof(char *));
+        for (size_t i = 0; i < t->cap; i++) if (t->tab[i] != NULL) { size_t k = strset_hash(t->tab[i]) & (nc - 1); while (nt[k] != NULL) k = (k + 1) & (nc - 1); nt[k] = t->tab[i]; }
+        free(t->tab); t->tab = nt; t->cap = nc;
     }
-    inited_classes[inited_count++] = strdup(cls);   /* marked first: a clinit that reads its own statics must not loop */
+    size_t k = strset_hash(s) & (t->cap - 1);
+    while (t->tab[k] != NULL) { if (strcmp(t->tab[k], s) == 0) return; k = (k + 1) & (t->cap - 1); }
+    t->tab[k] = strdup(s); t->n++;
+}
+static nabu_strset_t clinit_done_set, clinit_never_set;
+static void ensure_clinit(const char *cls) {
+    if (cls == NULL) return;
+    if (strset_has(&clinit_done_set, cls) || strset_has(&clinit_never_set, cls)) return;
+    if (is_jdk_class(cls) && !jdk_clinit_allowed(cls)) { strset_add(&clinit_never_set, cls); return; }
+    strset_add(&clinit_done_set, cls);
+    /* marked first (above): a clinit that reads its own statics must not loop */
     nabu_classfile_load_class(cls);   /* a getstatic can come before any method of the class ran */
     nabu_interp_method_t *ci = nabu_interp_find_method(cls, "<clinit>", "()V");
     if (ci != NULL) { interp_clinit_depth++; nabu_interp_invoke(ci, NULL, 0); interp_clinit_depth--; }
@@ -1936,8 +2002,7 @@ void *nabu_interp_mh_closure(void *mh) {
     cl->impl_class = strdup("$MH"); cl->impl_name = strdup("run"); cl->impl_desc = strdup("()V");
     cl->captured_count = 1; cl->captured = (void **)malloc(sizeof(void *)); cl->captured[0] = mh;
     cl->sam_name = strdup("apply");
-    if (nabu_closures == NULL) nabu_closures = (nabu_closure_t **)calloc(NABU_MAX_CLOSURES, sizeof(nabu_closure_t *));
-    if (nabu_closure_count < NABU_MAX_CLOSURES) nabu_closures[nabu_closure_count++] = cl;
+    nabu_closure_register(cl);
     return cl;
 }
 
@@ -4075,10 +4140,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                                 cl->captured = captured;
                                 cl->sam_name = strdup(mname != NULL ? mname : "apply");
                                 /* register */
-                                if (nabu_closure_count < NABU_MAX_CLOSURES) {
-                                    if (nabu_closures == NULL) nabu_closures = (nabu_closure_t **)calloc(NABU_MAX_CLOSURES, sizeof(nabu_closure_t *));
-                                    nabu_closures[nabu_closure_count++] = cl;
-                                }
+                                nabu_closure_register(cl);
                                 push(f, (void *)cl);
                             } else {
                                 /* Unknown invokedynamic: pop args, push null. */

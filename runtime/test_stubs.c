@@ -15,3 +15,4 @@ __attribute__((weak)) int nabu_class_is_annotation(const char *internal) { (void
 /* the hooks that jcl_lite.c defines in a real program */
 int (*nabu_interp_load_hook)(const char *) = 0;
 int (*nabu_interp_call_int_hook)(const char *, const char *, int32_t, int32_t, int32_t *) = 0;
+int (*nabu_interp_call_hook)(int, const char *, const char *, const char *, void *, const nabu_bridge_val *, int, nabu_bridge_val *, char *, int) = 0;

@@ -3136,6 +3136,8 @@ static s_field *jcl_field_of(void *self) { return (s_field *)jcl_state_kind(self
  * (-Dnabu.interpreter=true), a constructor in nabu_classfile.c installs these hooks. Without it they stay NULL. */
 int (*nabu_interp_load_hook)(const char *internal_name) = NULL;
 int (*nabu_interp_call_int_hook)(const char *internal_name, const char *method, int32_t a, int32_t b, int32_t *out) = NULL;
+int (*nabu_interp_call_hook)(int kind, const char *cls, const char *method, const char *desc, void *target,
+                             const nabu_bridge_val *args, int nargs, nabu_bridge_val *result, char *err, int errcap) = NULL;
 
 /* Class.forName kent alleen klassen die het programma heeft: gecompileerd
  * (type-tabel), in de reflectie-registry, of een array. Voor de rest gooit
@@ -3179,6 +3181,120 @@ BIND(int32_t, jcl_nabu_interp_callStaticInt, "Interp_callStaticInt", (void *cls,
     }
     return out;
 }
+/* org.nabu.interp.Interp.callStatic / newObject / invoke: calls into a class that is not part of the program (found on NABU_CLASSPATH) with
+ * the arguments given as an Object[]: a primitive parameter takes the box (Integer, Long, Double ...), a String parameter a String, an
+ * Object parameter a box or a String or a handle (an object that an earlier call returned), an array parameter an array (a String[] is
+ * copied). The result of a primitive return type is boxed, a String return type is a String, an Object return type is a box, a String or
+ * a handle. A handle is an object of the interpreter: the compiled program can only pass it back to Interp.invoke. */
+static int bridge_desc_next(const char **d) {   /* the first character of the next parameter type of a descriptor; moves past it. 0 at the end */
+    const char *p = *d;
+    if (*p == '(') p++;
+    if (*p == ')' || *p == 0) { *d = p; return 0; }
+    int c = *p;
+    while (*p == '[') p++;
+    if (*p == 'L') { while (*p != ';' && *p != 0) p++; }
+    if (*p != 0) p++;
+    *d = p;
+    return c;
+}
+static void bridge_box_val(const void *a, nabu_bridge_val *v) {   /* an object: a box, a String, or something else (a handle) */
+    memset(v, 0, sizeof *v);
+    if (a == NULL) { v->kind = 'N'; return; }
+    const char *t = nabu_compiled_type_name(a);
+    int64_t l; double d;
+    if (t != NULL && strncmp(t, "java/lang/", 10) == 0 && compiled_box_value(a, &l, &d)) {
+        const char *n = t + 10;
+        v->boxed = 1; v->i = l; v->d = d;
+        v->kind = !strcmp(n, "Integer") ? 'I' : !strcmp(n, "Long") ? 'J' : !strcmp(n, "Short") ? 'S' : !strcmp(n, "Byte") ? 'B' : !strcmp(n, "Character") ? 'C'
+                : !strcmp(n, "Boolean") ? 'Z' : !strcmp(n, "Double") ? 'D' : 'F';
+        return;
+    }
+    s_box *b = (s_box *)jcl_state_kind(a, K_BOX);
+    if (b != NULL) {
+        v->boxed = 1; v->i = box_as_i64(a); v->d = box_as_f64(a);
+        v->kind = b->t == B_I64 ? 'J' : b->t == B_BOOL ? 'Z' : b->t == B_F64 ? 'D' : b->t == B_F32 ? 'F' : b->t == B_I16 ? 'S' : b->t == B_I8 ? 'B' : b->t == B_CHAR ? 'C' : 'I';
+        return;
+    }
+    if (nabu_is_jstring(a) || jcl_state_kind(a, K_STR) != NULL) { v->kind = 'T'; v->s = jcl_str(a); return; }
+    v->kind = 'P'; v->p = (void *)a;
+}
+static void *bridge_unbox_val(const nabu_bridge_val *v) {   /* a result as a compiled object */
+    switch (v->kind) {
+        case 'V': case 'N': return NULL;
+        case 'T': return v->s != NULL ? nabu_jstring_new(v->s) : NULL;
+        case 'P': return v->p;
+        case 'Z': return box_bool((int)v->i);
+        case 'B': return jcl_box(B_I8, v->i, 0);
+        case 'S': return jcl_box(B_I16, v->i, 0);
+        case 'C': return jcl_box(B_CHAR, v->i, 0);
+        case 'I': return box_i32((int32_t)v->i);
+        case 'J': return box_i64(v->i);
+        case 'F': return jcl_box(B_F32, 0, v->d);
+        case 'D': return box_f64(v->d);
+    }
+    return NULL;
+}
+static void *bridge_call(int kind, void *clsObj, void *methodObj, void *descObj, void *target, void *argsArr) {
+    const char *cn = jcl_str(clsObj), *desc = jcl_str(descObj), *method = kind == 1 ? "<init>" : jcl_str(methodObj);
+    char internal[512];
+    size_t len = strlen(cn);
+    if (kind != 2) {
+        if (len == 0 || len >= sizeof internal) { nabu_throw(jcl_throw("java/lang/ClassNotFoundException", "java/lang/ReflectiveOperationException", cn)); return NULL; }
+        for (size_t i = 0; i <= len; i++) internal[i] = cn[i] == '.' ? '/' : cn[i];
+        if (nabu_interp_load_hook == NULL || nabu_interp_call_hook == NULL || nabu_interp_load_hook(internal) != 0) {
+            nabu_throw(jcl_throw("java/lang/ClassNotFoundException", "java/lang/ReflectiveOperationException", cn)); return NULL;
+        }
+    } else {
+        internal[0] = 0;
+        if (target == NULL) { nabu_throw(jcl_throw("java/lang/NullPointerException", "java/lang/RuntimeException", "target")); return NULL; }
+        if (nabu_interp_call_hook == NULL) { nabu_throw(jcl_throw("java/lang/IllegalStateException", "java/lang/RuntimeException", "the interpreter is not linked")); return NULL; }
+    }
+    int nargs = argsArr != NULL ? *(int *)argsArr : 0;
+    void **elems = argsArr != NULL ? (void **)((char *)argsArr + 8) : NULL;
+    nabu_bridge_val *vals = (nabu_bridge_val *)jcl_alloc(sizeof(nabu_bridge_val) * (size_t)(nargs > 0 ? nargs : 1));
+    const char *d = desc;
+    int n = 0;
+    for (int c; (c = bridge_desc_next(&d)) != 0; n++) {
+        if (n >= nargs) { nabu_throw(jcl_throw("java/lang/IllegalArgumentException", "java/lang/RuntimeException", "too few arguments for the descriptor")); return NULL; }
+        void *a = elems[n];
+        nabu_bridge_val *v = &vals[n];
+        if (c == 'L') bridge_box_val(a, v);
+        else if (c == '[') {
+            memset(v, 0, sizeof *v);
+            if (a == NULL) v->kind = 'N';
+            else {
+                v->kind = 'P'; v->p = a;
+                const char *at = nabu_array_type_name((int32_t)((uint32_t)((int32_t *)a)[1] >> 8));
+                if (at != NULL && strcmp(at, "[Ljava/lang/String;") == 0) {   /* the elements as plain texts */
+                    int cnt = *(int *)a;
+                    void **copy = (void **)jcl_alloc(8 + sizeof(void *) * (size_t)(cnt > 0 ? cnt : 1));
+                    ((int *)copy)[0] = cnt; ((int *)copy)[1] = (int)sizeof(void *);
+                    for (int k = 0; k < cnt; k++) { void *e = ((void **)((char *)a + 8))[k]; ((void **)((char *)copy + 8))[k] = e != NULL ? (void *)jcl_dup(jcl_str(e)) : NULL; }
+                    nabu_array_tag(copy, "[Ljava/lang/String;");
+                    v->p = copy;
+                }
+            }
+        } else {   /* a primitive: from its box */
+            memset(v, 0, sizeof *v);
+            v->kind = (char)c;
+            if (a == NULL) { nabu_throw(jcl_throw("java/lang/IllegalArgumentException", "java/lang/RuntimeException", "null for a primitive parameter")); return NULL; }
+            if (c == 'F' || c == 'D') v->d = box_as_f64(a); else v->i = box_as_i64(a);
+        }
+    }
+    if (n != nargs) { nabu_throw(jcl_throw("java/lang/IllegalArgumentException", "java/lang/RuntimeException", "too many arguments for the descriptor")); return NULL; }
+    nabu_bridge_val res; memset(&res, 0, sizeof res);
+    char err[512]; err[0] = 0;
+    const char *rt = strchr(desc, ')');
+    res.kind = rt != NULL ? rt[1] : 'V';   /* what the caller wants back: the interpreter fills the rest */
+    res.boxed = (rt != NULL && rt[1] == 'L' && strncmp(rt + 1, "Ljava/lang/String;", 18) != 0) ? 1 : 0;   /* an Object-like return: classify the value */
+    int rc = nabu_interp_call_hook(kind, internal, method, desc, target, vals, nargs, &res, err, (int)sizeof err);
+    if (rc == -1) { nabu_throw(jcl_throw("java/lang/NoSuchMethodException", "java/lang/ReflectiveOperationException", method)); return NULL; }
+    if (rc != 0) { nabu_throw(jcl_throw("java/lang/RuntimeException", "java/lang/Exception", err)); return NULL; }
+    return bridge_unbox_val(&res);
+}
+BIND(void *, jcl_nabu_interp_callStatic, "Interp_callStatic", (void *cls, void *method, void *desc, void *args)) { return bridge_call(0, cls, method, desc, NULL, args); }
+BIND(void *, jcl_nabu_interp_newObject, "Interp_newObject", (void *cls, void *desc, void *args)) { return bridge_call(1, cls, NULL, desc, NULL, args); }
+BIND(void *, jcl_nabu_interp_invoke, "Interp_invoke", (void *target, void *method, void *desc, void *args)) { return bridge_call(2, NULL, method, desc, target, args); }
 BIND(void *, jcl_java_lang_Class_forName_s, "java.lang.Class_forName$P523beb0a", (void *name)) { return jcl_java_lang_Class_forName(name); }
 /* Class.forName(String, boolean, ClassLoader): there is one class loader; initialization is lazy anyway. */
 BIND(void *, jcl_java_lang_Class_forName_3, "java.lang.Class_forName$P523beb0aZP2f7ad930", (void *name, uint8_t init, void *loader)) {

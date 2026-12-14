@@ -44,10 +44,32 @@ class OpenWorldInterpreterE2eIT {
                     }
                 }
                 """);
+        Files.writeString(pluginSrc.resolve("Greeter.java"), """
+                package plugin;
+                public class Greeter {
+                    private final String prefix;
+                    private int count;
+                    public Greeter(String prefix) { this.prefix = prefix; }
+                    public String greet(String name) { count++; return prefix + ", " + name + "!"; }
+                    public int count() { return count; }
+                    public static String shout(String s, int times) {
+                        StringBuilder b = new StringBuilder();
+                        for (int i = 0; i < times; i++) b.append(s.toUpperCase());
+                        return b.toString();
+                    }
+                    public static long mix(long a, double b, boolean c, char d) { return a + (long) b + (c ? 1 : 0) + d; }
+                    public static double half(double x) { return x / 2; }
+                    public static int[] squares(int n) { int[] r = new int[n]; for (int i = 0; i < n; i++) r[i] = i * i; return r; }
+                    public static int sum(int[] a) { int s = 0; for (int x : a) s += x; return s; }
+                    public static String join(String[] parts) { return String.join("-", parts); }
+                    public static Object next(Object o) { return o instanceof Integer i ? (Object) (i + 1) : o instanceof String t ? (Object) (t + "!") : o; }
+                    public static void fail() { int[] a = new int[1]; a[2] = 1; }
+                }
+                """);
         final Path pluginClasses = tempDir.resolve("pluginclasses");
         Files.createDirectories(pluginClasses);
         final int javac = ToolProvider.getSystemJavaCompiler().run(null, null, null, "--release", "17",
-                "-d", pluginClasses.toString(), pluginSrc.resolve("Adder.java").toString());
+                "-d", pluginClasses.toString(), pluginSrc.resolve("Adder.java").toString(), pluginSrc.resolve("Greeter.java").toString());
         assertEquals(0, javac);
         final Path libClasses = tempDir.resolve("libclasses"); // empty: nothing from the plugin is known to the build
         Files.createDirectories(libClasses);
@@ -59,6 +81,9 @@ class OpenWorldInterpreterE2eIT {
                 package org.nabu.interp;
                 public class Interp {
                     public static native int callStaticInt(String className, String method, int a, int b);
+                    public static native Object callStatic(String className, String method, String descriptor, Object... args);
+                    public static native Object newObject(String className, String descriptor, Object... args);
+                    public static native Object invoke(Object target, String method, String descriptor, Object... args);
                 }
                 """, StandardCharsets.UTF_8);
         Files.writeString(srcDir.resolve("app/Main.java"), """
@@ -74,6 +99,25 @@ class OpenWorldInterpreterE2eIT {
                             System.out.println("missing");
                         }
                         System.out.println(Class.forName("plugin.Adder").getName());
+                        // objects, strings, arrays and every primitive type over the bridge
+                        Object g = org.nabu.interp.Interp.newObject("plugin.Greeter", "(Ljava/lang/String;)V", "Hello");
+                        System.out.println(org.nabu.interp.Interp.invoke(g, "greet", "(Ljava/lang/String;)Ljava/lang/String;", "World"));
+                        System.out.println(org.nabu.interp.Interp.invoke(g, "greet", "(Ljava/lang/String;)Ljava/lang/String;", "Nabu"));
+                        System.out.println(org.nabu.interp.Interp.invoke(g, "count", "()I"));
+                        System.out.println(org.nabu.interp.Interp.callStatic("plugin.Greeter", "shout", "(Ljava/lang/String;I)Ljava/lang/String;", "ab", 3));
+                        System.out.println(org.nabu.interp.Interp.callStatic("plugin.Greeter", "mix", "(JDZC)J", 10L, 2.5, true, 'A'));
+                        System.out.println(org.nabu.interp.Interp.callStatic("plugin.Greeter", "half", "(D)D", 5.0));
+                        int[] sq = (int[]) org.nabu.interp.Interp.callStatic("plugin.Greeter", "squares", "(I)[I", 5);
+                        System.out.println(sq.length + " " + sq[4]);
+                        System.out.println(org.nabu.interp.Interp.callStatic("plugin.Greeter", "sum", "([I)I", (Object) new int[] {1, 2, 3}));
+                        System.out.println(org.nabu.interp.Interp.callStatic("plugin.Greeter", "join", "([Ljava/lang/String;)Ljava/lang/String;", (Object) new String[] {"a", "b", "c"}));
+                        System.out.println(org.nabu.interp.Interp.callStatic("plugin.Greeter", "next", "(Ljava/lang/Object;)Ljava/lang/Object;", 41));
+                        System.out.println(org.nabu.interp.Interp.callStatic("plugin.Greeter", "next", "(Ljava/lang/Object;)Ljava/lang/Object;", "hey"));
+                        try {
+                            org.nabu.interp.Interp.callStatic("plugin.Greeter", "fail", "()V");
+                        } catch (RuntimeException e) {
+                            System.out.println("threw " + (e instanceof RuntimeException));
+                        }
                     }
                 }
                 """, StandardCharsets.UTF_8);
@@ -135,7 +179,8 @@ class OpenWorldInterpreterE2eIT {
         }
         final String output = new String(Files.readAllBytes(log), StandardCharsets.UTF_8).replace("\r\n", "\n");
         final int exit = proc.exitValue();
-        assertEquals("46\nmissing\nplugin.Adder\n", output, "exit=" + exit);
+        assertEquals("46\nmissing\nplugin.Adder\n"
+                + "Hello, World!\nHello, Nabu!\n2\nABABAB\n78\n2.5\n5 16\n6\na-b-c\n42\nhey!\nthrew true\n", output, "exit=" + exit);
         assertEquals(0, exit, output);
     }
 }

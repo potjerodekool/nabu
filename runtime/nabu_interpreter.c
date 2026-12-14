@@ -1417,6 +1417,12 @@ static int interp_instanceof(void *obj, const char *cname) {
     if (nabu_as_closure(obj) != NULL) return 1;   /* a lambda is an instance of its functional interface */
     const char *rt = interp_type_name(obj);
     if (rt != NULL) return class_is_a(rt, cname, 0);
+    {   /* a raw boxed number (an Integer, or a Short or Byte: those cannot be told apart): counts as an Integer */
+        uintptr_t u = (uintptr_t)obj;
+        if (u < 0x100000000ull || u >= 0xffffffff80000000ull)
+            return strcmp(cname, "java/lang/Integer") == 0 || strcmp(cname, "java/lang/Number") == 0
+                    || strcmp(cname, "java/lang/Comparable") == 0 || strcmp(cname, "java/io/Serializable") == 0;
+    }
     if (nabu_is_known_string(obj) || (uintptr_t)obj > 0x10000) {
         /* a String of the interpreter is a plain char *: only its own types */
         return strcmp(cname, "java/lang/String") == 0 || strcmp(cname, "java/lang/CharSequence") == 0 || strcmp(cname, "java/lang/Comparable") == 0;
@@ -2307,6 +2313,20 @@ static void *interp_new_object(const char *cname) {
 
 /* A method of a class, its superclasses or (default methods) its interfaces: the first one that has code or is native. */
 /* The class of an exception that nobody caught (NULL when there is none); the exception stays pending. */
+/* An exception that nobody caught, as "java.lang.IllegalStateException: message" in buf; the exception is cleared. Returns 0 when there is none. */
+int nabu_interp_take_exception(char *buf, int cap) {
+    void *exc = interp_pending_exception;
+    if (exc == NULL) return 0;
+    interp_pending_exception = NULL;
+    const char *tn = interp_type_name(exc);
+    char name[256]; snprintf(name, sizeof name, "%s", tn != NULL ? tn : "java/lang/Throwable");
+    for (char *q = name; *q; q++) if (*q == '/') *q = '.';
+    int fi = nabu_interp_field_index("java/lang/Throwable", "detailMessage");
+    const char *msg = fi >= 0 ? (const char *)((void **)((char *)exc + sizeof(nabu_object)))[fi] : NULL;
+    if ((uintptr_t)msg < 0x100000000ull || (uintptr_t)msg >= 0x800000000000ull) msg = NULL;
+    if (msg != NULL) snprintf(buf, (size_t)cap, "%s: %s", name, msg); else snprintf(buf, (size_t)cap, "%s", name);
+    return 1;
+}
 const char *nabu_interp_uncaught_exception(void) {
     return interp_pending_exception != NULL ? interp_type_name(interp_pending_exception) : NULL;
 }

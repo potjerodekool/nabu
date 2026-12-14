@@ -8,7 +8,7 @@ A native executable made by the [LLVM backend]({{ site.baseurl }}/backends/llvm/
 The **open world** mode closes that gap in a small way. The runtime then also contains a **bytecode interpreter**. A class that was not part of the build, but that exists as a `.class` file or in a jar on a search path, is loaded at run time and executed by the interpreter.
 
 <div class="callout callout-warning" markdown="1">
-**Experimental, and narrow.** The bridge between the compiled program and the interpreter only passes `int` values: a compiled program can call a static `int method(int, int)` of a class it never saw. The interpreter has its own representation of strings and objects, not the object model of the compiled program, so objects do not cross the border. What the interpreter itself can run is described in [Bytecode interpreter and JIT]({{ site.baseurl }}/backends/llvm/interpreter/).
+**Experimental.** The bridge between the compiled program and the interpreter passes primitives, strings, arrays and objects (as handles, see below). The interpreter has its own representation of strings and objects, not the object model of the compiled program, so the bridge converts at the border. What the interpreter itself can run is described in [Bytecode interpreter and JIT]({{ site.baseurl }}/backends/llvm/interpreter/).
 </div>
 
 ## Building a program with the interpreter
@@ -31,6 +31,12 @@ package org.nabu.interp;
 public class Interp {
     /** Calls the static method "int method(int, int)" of a class found on NABU_CLASSPATH. */
     public static native int callStaticInt(String className, String method, int a, int b);
+    /** Calls any static method; the arguments and the result are boxed. */
+    public static native Object callStatic(String className, String method, String descriptor, Object... args);
+    /** Creates an object of the class (the result is a handle). */
+    public static native Object newObject(String className, String descriptor, Object... args);
+    /** Calls an instance method of a handle. */
+    public static native Object invoke(Object target, String method, String descriptor, Object... args);
 }
 ```
 
@@ -69,9 +75,28 @@ What happens:
 
 The example is `OpenWorldInterpreterE2eIT` in the `native-backend` module: it prints `46`, `missing` and `plugin.Adder`.
 
+## Strings, arrays and objects
+
+`callStatic`, `newObject` and `invoke` take the JVM descriptor of the method (`(Ljava/lang/String;I)Ljava/lang/String;`) and the arguments as an `Object[]`:
+
+| Parameter or result | In the compiled program |
+|---|---|
+| primitive (`I`, `J`, `D`, `Z`, `C`, ...) | the box (`Integer`, `Long`, `Double`, ...); a primitive result is boxed |
+| `String` | a `String` |
+| `Object` | a box, a `String`, `null`, or a handle |
+| array of a primitive, `String[]` | the array (a `String[]` argument is copied; an array result is passed on as it is) |
+| any other object | a handle: the object the interpreter made. The program cannot look inside it, it can only pass it back to `invoke` or `callStatic` |
+
+An exception in the interpreted code reaches the program as a `RuntimeException` with the class and message as text. Example:
+
+```java
+Object greeter = Interp.newObject("plugin.Greeter", "(Ljava/lang/String;)V", "Hello");
+String text = (String) Interp.invoke(greeter, "greet", "(Ljava/lang/String;)Ljava/lang/String;", "World");
+```
+
 ## Limitations
 
-- Only **static `(int, int) → int`** methods can be called from the compiled program. Strings, arrays and objects cannot be passed in or out.
+- Objects of the interpreter stay **handles**: the compiled program cannot read their fields or call them except through `invoke`. A `String[]` that the interpreter returns holds the interpreter's own strings; read it back through the interpreter. Exceptions of JDK classes that are not part of the program need the JDK classes that the interpreter does not have in an executable; a plugin that throws a plugin-defined or runtime exception works.
 - The interpreter runs the **program of the plugin**, not the JDK: for the JDK it has its own natives (`String`, `StringBuilder`, `Math`, `Integer`, collections and so on, see [the interpreter page]({{ site.baseurl }}/backends/llvm/interpreter/#the-jdk-in-the-interpreter)). Code that needs more of the JDK than that fails with `interp: unknown method …` on standard error.
 - The [JIT]({{ site.baseurl }}/backends/llvm/interpreter/#the-jit) only exists on Linux and macOS, and only when `libnabu_jit` is found at run time.
 - Interpreted code is much slower than compiled code (the JIT narrows that for numeric loops).

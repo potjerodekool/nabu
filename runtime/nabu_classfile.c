@@ -6616,8 +6616,91 @@ static int bridge_call_int(const char *internal_name, const char *method, int32_
     return 0;
 }
 
+/* A value of the compiled program as the interpreter has it: ints are raw, a float or double is its bits, a String a C string, a box of
+ * Integer/Short/Byte raw, a Boolean or Character tagged, the others heap objects. */
+static void *bridge_to_interp(const nabu_bridge_val *v) {
+    switch (v->kind) {
+        case 'N': case 'V': return NULL;
+        case 'T': return v->s != NULL ? (void *)strdup(v->s) : NULL;
+        case 'P': return v->p;
+    }
+    if (!v->boxed) {
+        switch (v->kind) {
+            case 'J': return (void *)(intptr_t)v->i;
+            case 'F': { float f = (float)v->d; int b; memcpy(&b, &f, sizeof b); return (void *)(intptr_t)b; }
+            case 'D': { int64_t b; memcpy(&b, &v->d, sizeof b); return (void *)(intptr_t)b; }
+            default: return (void *)(intptr_t)(int32_t)v->i;
+        }
+    }
+    switch (v->kind) {
+        case 'Z': return nabu_box_bool((int)v->i);
+        case 'C': return nabu_box_char((int)v->i);
+        case 'J': return nabu_interp_box_long(v->i);
+        case 'F': return nabu_interp_box_float((float)v->d);
+        case 'D': return nabu_interp_box_double(v->d);
+        default: return v->i == 0 ? nabu_box_zero(0) : (void *)(intptr_t)(int32_t)v->i;
+    }
+}
+/* The result of a call. res->kind says what the descriptor returns; for an Object-like return (res->boxed) the value is classified. */
+static void bridge_from_interp(void *r, nabu_bridge_val *res) {
+    char want = res->kind; int objlike = res->boxed;
+    memset(res, 0, sizeof *res);
+    switch (want) {
+        case 'V': res->kind = 'V'; return;
+        case 'Z': res->kind = 'Z'; res->i = ((int)(intptr_t)r) != 0; return;
+        case 'B': case 'S': case 'I': res->kind = want; res->i = (int32_t)(intptr_t)r; return;
+        case 'C': res->kind = 'C'; res->i = (uint16_t)(intptr_t)r; return;
+        case 'J': res->kind = 'J'; res->i = (int64_t)(intptr_t)r; return;
+        case 'F': { int b = (int)(intptr_t)r; float f; memcpy(&f, &b, sizeof f); res->kind = 'F'; res->d = f; return; }
+        case 'D': { int64_t b = (int64_t)(intptr_t)r; res->kind = 'D'; memcpy(&res->d, &b, sizeof b); return; }
+        case '[': res->kind = r == NULL ? 'N' : 'P'; res->p = r; return;
+    }
+    if (r == NULL) { res->kind = 'N'; return; }
+    if (!objlike) { res->kind = 'T'; res->s = (const char *)r; return; }   /* a String return type */
+    int bk = nabu_box_kind(r);
+    if (bk == 1) { res->kind = 'Z'; res->boxed = 1; res->i = ((uintptr_t)r & 1) != 0; return; }
+    if (bk == 2) { res->kind = 'C'; res->boxed = 1; res->i = (uintptr_t)r & 0xffff; return; }
+    if (bk == 3) { res->boxed = 1; res->kind = ((uintptr_t)r & 3) == 1 ? 'D' : ((uintptr_t)r & 3) == 2 ? 'F' : 'I'; return; }
+    if ((uintptr_t)r < 0x100000000ull) { res->kind = 'I'; res->boxed = 1; res->i = (int32_t)(intptr_t)r; return; }
+    if ((uintptr_t)r >= 0x800000000000ull) { res->kind = 'P'; res->p = r; return; }
+    char k; int64_t bits;
+    if (nabu_interp_heap_box(r, &k, &bits)) {
+        res->boxed = 1; res->kind = k;
+        if (k == 'J') res->i = bits;
+        else if (k == 'D') memcpy(&res->d, &bits, sizeof bits);
+        else { int b = (int)bits; float f; memcpy(&f, &b, sizeof f); res->d = f; }
+        return;
+    }
+    if (nabu_interp_array_desc(r) != NULL || nabu_compiled_type_name(r) != NULL) { res->kind = 'P'; res->p = r; return; }
+    res->kind = 'T'; res->s = (const char *)r;   /* a plain C string */
+}
+static int bridge_call_any(int kind, const char *cls, const char *method, const char *desc, void *target,
+                           const nabu_bridge_val *args, int nargs, nabu_bridge_val *res, char *err, int errcap) {
+    bridge_init_once();
+    const char *tn = cls;
+    if (kind == 2) tn = nabu_interp_array_desc(target) != NULL ? "java/lang/Object" : nabu_compiled_type_name(target);
+    if (tn == NULL) return -1;
+    nabu_interp_method_t *m = nabu_interp_resolve_in_hierarchy(tn, method, desc, 0);
+    if (m == NULL) m = nabu_interp_find_method(tn, method, desc);
+    if (m == NULL) return -1;
+    int total = nargs + (kind == 0 ? 0 : 1);
+    void **a = (void **)calloc((size_t)(total > 0 ? total : 1), sizeof(void *));
+    void *obj = NULL;
+    int w = 0;
+    if (kind == 1) { obj = nabu_interp_new_object(cls); a[w++] = obj; }
+    else if (kind == 2) a[w++] = target;
+    for (int i = 0; i < nargs; i++) a[w++] = bridge_to_interp(&args[i]);
+    void *r = nabu_interp_invoke(m, a, total);
+    free(a);
+    if (nabu_interp_take_exception(err, errcap)) return -2;
+    if (kind == 1) { res->kind = 'P'; res->p = obj; res->boxed = 0; return 0; }
+    bridge_from_interp(r, res);
+    return 0;
+}
+
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((constructor)) static void nabu_interp_install_hooks(void) {
+    nabu_interp_call_hook = bridge_call_any;
     nabu_interp_load_hook = bridge_load;
     nabu_interp_call_int_hook = bridge_call_int;
 }

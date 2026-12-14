@@ -652,6 +652,22 @@ void nabu_array_tag(void *arr, const char *name);
 /** The JVM name of an array type id (the upper 24 bits of an array's element-size word), or NULL. */
 const char *nabu_array_type_name(int32_t id);
 
+/* Open world (jcl_lite.c <-> nabu_classfile.c): a value that crosses between the compiled program and the interpreter, which have
+ * their own representation of strings, boxes and objects. */
+typedef struct {
+    char kind;          /* 'V' nothing (void), 'N' null, 'Z' 'B' 'S' 'C' 'I' 'J' 'F' 'D' a primitive or a box of it, 'T' a String, 'P' a pointer (an
+                         * object of the interpreter, kept as a handle, or an array) */
+    char boxed;         /* 1: the value is an object (Integer, Double ...) */
+    int64_t i;          /* an integer value; Z is 0 or 1 */
+    double d;           /* F and D */
+    const char *s;      /* T: UTF-8 text */
+    void *p;            /* P */
+} nabu_bridge_val;
+/* Calls into the interpreter: kind 0 a static method, 1 a constructor (the result is the new object), 2 an instance method of `target`.
+ * Returns 0, -1 when the class or method is not found, -2 when it threw (err has the text). */
+extern int (*nabu_interp_call_hook)(int kind, const char *cls, const char *method, const char *desc, void *target,
+                                    const nabu_bridge_val *args, int nargs, nabu_bridge_val *result, char *err, int errcap);
+
 /** The id of an array type by its JVM name; registers names the program does not allocate. */
 int32_t nabu_array_type_id(const char *name);
 

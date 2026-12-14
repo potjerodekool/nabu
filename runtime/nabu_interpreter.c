@@ -971,6 +971,18 @@ static int jit_load(void) {
 void *nabu_jit_try_compile(nabu_interp_method_t *m) {
     if (m == NULL || m->code == NULL || m->code_len == 0 || m->is_native) return NULL;
     if (memchr(m->code, 0xc2, (size_t)m->code_len) != NULL) return NULL;   /* a synchronized block: the monitors are the interpreter's */
+    /* new String(...): the interpreter swaps the placeholder object for the string that the constructor made, on its stack and in its
+     * locals; compiled code cannot. A byte 0xbb that is an operand only costs the compilation of a method that could have been compiled. */
+    if (m->const_pool != NULL) {
+        for (int pc = 0; pc + 2 < m->code_len; pc++) {
+            if (m->code[pc] != 0xbb) continue;
+            int ci = (m->code[pc + 1] << 8) | m->code[pc + 2];
+            if (ci > 0 && ci < m->const_pool->count && m->const_pool->entries[ci].tag == 7) {
+                const char *cn = nabu_cp_class_name(m->const_pool, ci);
+                if (cn != NULL && strcmp(cn, "java/lang/String") == 0) return NULL;
+            }
+        }
+    }
 #ifndef _WIN32
     if (!jit_load() || m->desc == NULL || m->class_name == NULL || is_jdk_class(m->class_name)) return NULL;   /* the JDK relies on the interpreter's lenient null arrays */
     void *code = jit_compile_fn(m->code, (size_t)m->code_len, m->desc, (m->access & 0x0008) != 0, m->max_locals, m->const_pool, m,

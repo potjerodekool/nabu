@@ -3222,7 +3222,17 @@ static void *bridge_unbox_val(const nabu_bridge_val *v) {   /* a result as a com
     switch (v->kind) {
         case 'V': case 'N': return NULL;
         case 'T': return v->s != NULL ? nabu_jstring_new(v->s) : NULL;
-        case 'P': return v->p;
+        case 'P': {   /* a String[] of the interpreter holds plain texts: a copy with String objects */
+            const char *at = v->p != NULL && nabu_array_type_name((int32_t)((uint32_t)((int32_t *)v->p)[1] >> 8)) != NULL
+                    ? nabu_array_type_name((int32_t)((uint32_t)((int32_t *)v->p)[1] >> 8)) : NULL;
+            if (at != NULL && strcmp(at, "[Ljava/lang/String;") == 0) {
+                int cnt = *(int *)v->p;
+                void *copy = jcl_arr_typed(cnt, "[Ljava/lang/String;");   /* an array the collector scans */
+                for (int k = 0; k < cnt; k++) { void *e = ((void **)((char *)v->p + 8))[k]; ((void **)((char *)copy + 8))[k] = e != NULL ? nabu_jstring_new(jcl_str(e)) : NULL; }
+                return copy;
+            }
+            return v->p;
+        }
         case 'Z': return box_bool((int)v->i);
         case 'B': return jcl_box(B_I8, v->i, 0);
         case 'S': return jcl_box(B_I16, v->i, 0);
@@ -3302,6 +3312,10 @@ static void *bridge_call(int kind, void *clsObj, void *methodObj, void *descObj,
         }
         nabu_throw(real);
         return NULL;
+    }
+    if (res.kind == 'P' && res.p != NULL && rt != NULL && rt[1] == '[') {   /* an array the interpreter made without a class: the descriptor says which */
+        const char *cur = nabu_array_type_name((int32_t)((uint32_t)((int32_t *)res.p)[1] >> 8));
+        if (cur == NULL) nabu_array_tag(res.p, rt + 1);
     }
     return bridge_unbox_val(&res);
 }

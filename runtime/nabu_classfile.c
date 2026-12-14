@@ -2628,6 +2628,18 @@ static void native_string_format_l(nabu_interp_frame_t *frame, void **args, int 
     frame->result = format_core(fmt, nargs > 2 ? args[2] : NULL); frame->has_result = 1;
 }
 
+/* Double/Float bit conversions: a double is carried as its raw bits and a float as its raw int bits, so most are the identity. */
+static void native_bits_identity(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = nargs > 0 ? args[0] : NULL; frame->has_result = 1; }
+static void native_double_toLongBits(nabu_interp_frame_t *frame, void **args, int nargs) {
+    int64_t b = nargs > 0 ? (int64_t)(intptr_t)args[0] : 0; double d; memcpy(&d, &b, sizeof d);
+    if (d != d) b = 0x7ff8000000000000LL;
+    frame->result = (void *)(intptr_t)b; frame->has_result = 1;
+}
+static void native_float_toIntBits(nabu_interp_frame_t *frame, void **args, int nargs) {
+    int b = nargs > 0 ? (int)(intptr_t)args[0] : 0; float f; memcpy(&f, &b, sizeof f);
+    if (f != f) b = 0x7fc00000;
+    frame->result = (void *)(intptr_t)b; frame->has_result = 1;
+}
 static void native_math_sqrt(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     int64_t bits = (args != NULL) ? (int64_t)(intptr_t)args[0] : 0;
@@ -4649,6 +4661,25 @@ static void native_sb_append_codepoint(nabu_interp_frame_t *frame, void **args, 
     char tmp[8]; int w = u8_put(nargs > 1 ? (int)(intptr_t)args[1] : 0, tmp); tmp[w] = 0;
     sb_append_text(frame, args[0], strdup(tmp));
 }
+/* StringBuilder.repeat(int codePoint, int count) and repeat(CharSequence, int count) (Java 21) */
+static void sb_repeat_text(nabu_interp_frame_t *frame, void *sb, const char *t, int count) {
+    size_t n = strlen(t);
+    if (count < 0) { nabu_interp_throw("java/lang/IllegalArgumentException", "java/lang/RuntimeException"); frame->has_result = 0; return; }
+    char *r = (char *)malloc(n * (size_t)count + 1);
+    for (int k = 0; k < count; k++) memcpy(r + n * (size_t)k, t, n);
+    r[n * (size_t)count] = 0;
+    sb_append_text(frame, sb, r);
+    frame->result = sb; frame->has_result = 1;
+}
+static void native_sb_repeat_cp(nabu_interp_frame_t *frame, void **args, int nargs) {
+    char tmp[8]; int w = u8_put(nargs > 1 ? (int)(intptr_t)args[1] : 0, tmp); tmp[w] = 0;
+    sb_repeat_text(frame, args[0], tmp, nargs > 2 ? (int)(intptr_t)args[2] : 0);
+}
+static void native_sb_repeat_seq(nabu_interp_frame_t *frame, void **args, int nargs) {
+    char *t = nabu_interp_object_to_string(nargs > 1 ? args[1] : NULL);
+    sb_repeat_text(frame, args[0], t != NULL ? t : "null", nargs > 2 ? (int)(intptr_t)args[2] : 0);
+    free(t);
+}
 static void native_sb_setCharAt(nabu_interp_frame_t *frame, void **args, int nargs) {
     char *cur = sb_get(args[0]); int idx = nargs > 1 ? (int)(intptr_t)args[1] : 0; unsigned c = nargs > 2 ? (unsigned)(intptr_t)args[2] & 0xffff : 0;
     int ulen = cur != NULL ? (u8_ascii(cur) ? (int)strlen(cur) : u16_count(cur)) : 0;
@@ -4752,6 +4783,8 @@ static void register_sb_natives(const char *cls) {
     SBREG("append", "([C)%s", native_sb_append_chars);
     SBREG("append", "([CII)%s", native_sb_append_chars);
     SBREG("appendCodePoint", "(I)%s", native_sb_append_codepoint);
+    SBREG("repeat", "(II)%s", native_sb_repeat_cp);
+    SBREG("repeat", "(Ljava/lang/CharSequence;I)%s", native_sb_repeat_seq);
     register_native(cls, "setCharAt", "(IC)V", native_sb_setCharAt);
     SBREG("replace", "(IILjava/lang/String;)%s", native_sb_replace);
     register_native(cls, "substring", "(I)Ljava/lang/String;", native_sb_substring);
@@ -5917,6 +5950,12 @@ static void register_builtins(void) {
     register_native("java/lang/ClassLoader", "registerAsParallelCapable", "()Z", native_true);
     register_native("java/lang/Object", "clone", "()Ljava/lang/Object;", native_object_clone);
     register_native("java/lang/String", "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;", native_string_format_l);
+    register_native("java/lang/Double", "doubleToRawLongBits", "(D)J", native_bits_identity);
+    register_native("java/lang/Double", "longBitsToDouble", "(J)D", native_bits_identity);
+    register_native("java/lang/Double", "doubleToLongBits", "(D)J", native_double_toLongBits);
+    register_native("java/lang/Float", "floatToRawIntBits", "(F)I", native_bits_identity);
+    register_native("java/lang/Float", "intBitsToFloat", "(I)F", native_bits_identity);
+    register_native("java/lang/Float", "floatToIntBits", "(F)I", native_float_toIntBits);
     register_native("java/lang/String", "formatted", "([Ljava/lang/Object;)Ljava/lang/String;", native_string_formatted);
     register_native("java/util/Formatter", "format", "(Ljava/lang/String;[Ljava/lang/Object;)Ljava/util/Formatter;", native_formatter_format);
     register_native("java/util/Formatter", "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/util/Formatter;", native_formatter_format_l);

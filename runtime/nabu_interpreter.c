@@ -3850,6 +3850,23 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                         }
                     }
                 }
+                if (m->const_pool != NULL && idx > 0 && idx < m->const_pool->count && iface_name != NULL && strcmp(iface_name, "java/nio/file/Path") == 0) {
+                    /* a receiver without a class is a String: a java.nio.file.Path is one (the methods of Path are natives of String) */
+                    nabu_cp_entry *se = &m->const_pool->entries[idx];
+                    if (se->ref_nat > 0) {
+                        char *sn = nabu_cp_utf8(m->const_pool, m->const_pool->entries[se->ref_nat].nat_name);
+                        char *sd = nabu_cp_utf8(m->const_pool, m->const_pool->entries[se->ref_nat].nat_desc);
+                        int sp = sd ? count_params(sd) : 0;
+                        void *srv = (sd != NULL && f->stack_top > sp) ? f->stack[f->stack_top - sp - 1] : NULL;
+                        void *snf = (sn && sd && srv != NULL && interp_type_name(srv) == NULL && (uintptr_t)srv >= 0x100000000ull) ? nabu_find_native("java/lang/String", sn, sd) : NULL;
+                        if (snf != NULL) {
+                            nabu_interp_method_t *nm = (nabu_interp_method_t *)calloc(1, sizeof(nabu_interp_method_t));
+                            nm->class_name = strdup("java/lang/String"); nm->name = strdup(sn); nm->desc = strdup(sd);
+                            nm->is_native = 1; nm->native_fn = snf; nm->max_locals = 8; nm->max_stack = 8;
+                            target = nm;   /* (the interface's own method is abstract) */
+                        }
+                    }
+                }
                 if (target == NULL) {
                     fprintf(stderr, "interp: unknown interface method idx %d\n", idx);
                     break;

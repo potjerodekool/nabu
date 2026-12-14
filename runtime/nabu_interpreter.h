@@ -29,6 +29,13 @@ typedef struct {
     int int_val;
     int64_t long_val;   /* for CP long (tag 5) and double bits (tag 6) */
     int str_index;
+    /* A cache of the interpreter for an invoke through this entry (all zero at first). */
+    int site_nparams;           /* the number of parameters + 1 (0: not known yet) */
+    signed char site_void;      /* 1 the method returns void, 2 it does not (0: not known yet) */
+    signed char site_flags;     /* 1 the names are looked at, 2 the class is a JDK class, 4 it is a final type that is no object of the interpreter */
+    void *site_target;          /* the method that the names give (natives made into a method once) */
+    const void *site_rt;        /* the class of the receiver that site_rt_target was found for */
+    void *site_rt_target;
 } nabu_cp_entry;
 
 typedef struct {
@@ -75,6 +82,8 @@ typedef struct nabu_interp_method {
     /* Registratie in de globale tabel. */
     int id;
     struct nabu_interp_method *next;
+    int nparams_p1;     /* the number of parameters + 1 (0: not known yet) */
+    signed char void_ret;   /* 1 returns void, 2 not (0: not known yet) */
     int reentrant;      /* a native: 0 unknown, 1 calls back into Java and keeps nothing in C but its own stack (a thread may give up its turn inside), 2 not */
 } nabu_interp_method_t;
 

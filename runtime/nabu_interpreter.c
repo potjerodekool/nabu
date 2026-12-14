@@ -418,6 +418,15 @@ static int count_params(const char *desc) {
     return n;
 }
 
+static inline int method_nparams(nabu_interp_method_t *t) {
+    if (t->nparams_p1 == 0) t->nparams_p1 = count_params(t->desc) + 1;
+    return t->nparams_p1 - 1;
+}
+static int is_void_return(const char *desc);
+static inline int method_is_void(nabu_interp_method_t *t) {
+    if (t->void_ret == 0) t->void_ret = is_void_return(t->desc) ? 1 : 2;
+    return t->void_ret == 1;
+}
 static int is_void_return(const char *desc) {
     if (desc == NULL) return 1;
     const char *p = strchr(desc, ')');
@@ -1786,16 +1795,23 @@ static unsigned char *wide_masks_of(nabu_interp_method_t *m) {
 static int invoke_param_count(nabu_interp_method_t *m, int idx) {
     if (m->const_pool == NULL || idx <= 0 || idx >= m->const_pool->count) return -1;
     nabu_cp_entry *e = &m->const_pool->entries[idx];
+    if (e->site_nparams > 0) return e->site_nparams - 1;
     if (e->ref_nat <= 0) return -1;
     const char *d = nabu_cp_utf8(m->const_pool, m->const_pool->entries[e->ref_nat].nat_desc);
-    return d != NULL ? count_params(d) : -1;
+    if (d == NULL) return -1;
+    int n = count_params(d);
+    e->site_nparams = n + 1;
+    return n;
 }
 static int invoke_returns_void(nabu_interp_method_t *m, int idx) {
     if (m->const_pool == NULL || idx <= 0 || idx >= m->const_pool->count) return 0;
     nabu_cp_entry *e = &m->const_pool->entries[idx];
+    if (e->site_void) return e->site_void == 1;
     if (e->ref_nat <= 0) return 0;
     const char *d = nabu_cp_utf8(m->const_pool, m->const_pool->entries[e->ref_nat].nat_desc);
-    return d != NULL && is_void_return(d);
+    if (d == NULL) return 0;
+    e->site_void = is_void_return(d) ? 1 : 2;
+    return e->site_void == 1;
 }
 /* ---- VarHandle ----
  * A VarHandle is an object of java/lang/invoke/VarHandle with an entry in a table: an instance field (a slot of the object), a
@@ -3470,6 +3486,9 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 }
                 /* String-concat invokedynamic is handled in 0xba; here normal invoke. */
                 nabu_interp_method_t *target = nabu_interp_method_by_id(idx);
+                nabu_cp_entry *site_e = (m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) ? &m->const_pool->entries[idx] : NULL;
+                if (target == NULL && site_e != NULL) target = (nabu_interp_method_t *)site_e->site_target;   /* what the names gave the last time */
+                int site_cached = target != NULL;
 
                 if (target == NULL && m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) {
                     nabu_cp_entry *e = &m->const_pool->entries[idx];
@@ -3527,6 +3546,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                         }
                     }
                 }
+                if (!site_cached && site_e != NULL && target != NULL && (site_e->tag == 10 || site_e->tag == 11)) site_e->site_target = target;
                 if ((op == 0xb6 || op == 0xb7) && m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) {
                     target = resolve_invoke_target(f, m->const_pool, idx, op, target);
                 }
@@ -3592,16 +3612,17 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                     if (!is_static2 && f->stack_top > 0) pop(f);
                     break;
                 }
-                int pcnt = count_params(target->desc);
+                int pcnt = method_nparams(target);
                 int is_static = (op == 0xb8);
                 int nargs = pcnt + (is_static ? 0 : 1);
-                void **args = (void **)malloc(sizeof(void *) * (nargs > 0 ? nargs : 1));
+                void *argbuf[24];
+                void **args = nargs <= 24 ? argbuf : (void **)malloc(sizeof(void *) * (nargs > 0 ? nargs : 1));
                 for (int i = pcnt - 1; i >= 0; i--) {
                     args[is_static ? i : i + 1] = pop(f);
                 }
                 if (!is_static) args[0] = pop(f);
                 if (!is_static && args[0] == NULL && strict_nulls(m) && strcmp(target->name, "<init>") != 0) {
-                    free(args);
+                    if (args != argbuf) free(args);
                     if (getenv("NABU_TRACE_EXC")) fprintf(stderr, "null receiver of %s.%s%s in %s.%s pc=%d\n", target->class_name, target->name, target->desc, m->class_name, m->name, f->pc);
                     interp_throw_array(1);
                     if (interp_jmp_active) longjmp(interp_jmp_buf, 1);
@@ -3616,11 +3637,11 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                     nabu_register_string(r);
                     r = NULL;
                 }
-                free(args);
+                if (args != argbuf) free(args);
                 if (interp_pending_exception != NULL) {
                     if (interp_jmp_active) longjmp(interp_jmp_buf, 1);
                 }
-                if (!is_void_return(target->desc)) {
+                if (!method_is_void(target)) {
                     push(f, r);
                 }
                 break;

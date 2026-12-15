@@ -2894,6 +2894,11 @@ static void native_loader_getSystemResourceAsStream(nabu_interp_frame_t *frame, 
     const char *nm = nargs > 0 && args[0] != NULL ? (const char *)args[0] : NULL;
     frame->has_result = 1; frame->result = nm != NULL ? resource_stream(nm[0] == '/' ? nm + 1 : nm) : NULL;
 }
+/* ---- java.lang.management: the platform MXBeans that a program asks for without needing the real VM numbers ---- */
+static void native_noop_void(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = NULL; frame->has_result = 0; }
+static void native_mgmt_version(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)nabu_interp_intern("4.0"); frame->has_result = 1; }
+static void native_mgmt_zero(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = NULL; frame->has_result = 1; }
+static void native_mgmt_no_args(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = str_new_array(0, 8); nabu_interp_tag_array(frame->result, "[Ljava/lang/String;"); frame->has_result = 1; }
 /* ---- Class.getPackage ----
  * A Package per package name, made once with no module (the JDK way needs the class loader and the module system). */
 typedef struct { char *name; void *pkg; } package_cache_t;
@@ -4739,7 +4744,7 @@ static void *system_properties(void) {
         {"line.separator", lsep}, {"file.separator", fsep}, {"path.separator", psep},
         {"java.version", "25"}, {"java.specification.version", "25"}, {"java.vendor", "Nabu"}, {"java.vm.name", "Nabu interpreter"},
         {"java.home", getenv("NABU_JAVA_HOME") != NULL ? getenv("NABU_JAVA_HOME") : home != NULL ? home : cwd}, {"java.io.tmpdir", tmp}, {"java.library.path", ""}, {"sun.boot.library.path", ""},
-        {"os.name", osn}, {"os.version", "1.0"}, {"java.class.path", ""}, {"java.class.version", "69.0"}, {"java.vm.version", "25"}, {"java.vm.vendor", "Nabu"}, {"java.runtime.version", "25"},
+        {"os.name", osn}, {"os.version", "1.0"}, {"java.class.path", getenv("NABU_CLASSPATH") != NULL ? getenv("NABU_CLASSPATH") : ""}, {"java.class.version", "69.0"}, {"java.vm.version", "25"}, {"java.vm.vendor", "Nabu"}, {"java.runtime.version", "25"},
 #if defined(__aarch64__) || defined(_M_ARM64)
         {"os.arch", "aarch64"},
 #else
@@ -6869,6 +6874,12 @@ static void register_builtins(void) {
     register_native("java/lang/ClassLoader", "getName", "()Ljava/lang/String;", native_null_return);
     register_native("java/lang/Class", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", native_class_getResourceAsStream);
     register_native("java/lang/Class", "getPackage", "()Ljava/lang/Package;", native_class_getPackage);
+    register_native("java/lang/management/ManagementFactory", "loadNativeLib", "()V", native_noop_void);
+    register_native("sun/management/VMManagementImpl", "getVersion0", "()Ljava/lang/String;", native_mgmt_version);
+    register_native("sun/management/VMManagementImpl", "initOptionalSupportFields", "()V", native_noop_void);
+    register_native("sun/management/VMManagementImpl", "getStartupTime", "()J", native_mgmt_zero);
+    register_native("sun/management/VMManagementImpl", "getUptime0", "()J", native_mgmt_zero);
+    register_native("sun/management/VMManagementImpl", "getVmArguments0", "()[Ljava/lang/String;", native_mgmt_no_args);
     register_native("java/util/ResourceBundle", "getBundle", "(Ljava/lang/String;)Ljava/util/ResourceBundle;", native_resourcebundle_getBundle);
     register_native("java/util/ResourceBundle", "getBundle", "(Ljava/lang/String;Ljava/util/Locale;)Ljava/util/ResourceBundle;", native_resourcebundle_getBundle);
     register_native("java/util/ResourceBundle", "getBundle", "(Ljava/lang/String;Ljava/util/Locale;Ljava/lang/ClassLoader;)Ljava/util/ResourceBundle;", native_resourcebundle_getBundle);

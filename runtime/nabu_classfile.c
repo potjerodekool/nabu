@@ -1132,8 +1132,17 @@ static void reflect_lookup(nabu_interp_frame_t *frame, void **args, int nargs, i
         frame->has_result = 1;
         return;
     }
-    if (kind == 2) nabu_interp_throw("java/lang/NoSuchFieldException", "java/lang/ReflectiveOperationException");
-    else nabu_interp_throw("java/lang/NoSuchMethodException", "java/lang/ReflectiveOperationException");
+    {   /* the message of the JVM: the field name, or Class.name(parameter types) */
+        char msg[600]; const char *cn = class_handle_name(clsObj);
+        if (kind == 2) snprintf(msg, sizeof msg, "%s", name != NULL ? name : "");
+        else {
+            int n = types != NULL ? *(int *)types : 0; size_t o = (size_t)snprintf(msg, sizeof msg, "%s.%s(", cn != NULL ? cn : "?", kind == 1 ? "<init>" : (name != NULL ? name : "?"));
+            void **el = types != NULL ? (void **)((char *)types + 8) : NULL;
+            for (int i = 0; i < n && o < sizeof msg - 80; i++) { const char *pn = class_handle_name(el[i]); o += (size_t)snprintf(msg + o, sizeof msg - o, "%s%s", i ? ", " : "", pn != NULL ? pn : "?"); }
+            snprintf(msg + o, sizeof msg - o, ")");
+        }
+        nabu_interp_throw_msg(kind == 2 ? "java/lang/NoSuchFieldException" : "java/lang/NoSuchMethodException", "java/lang/ReflectiveOperationException", msg);
+    }
     frame->result = NULL;
     frame->has_result = 1;
 }

@@ -837,6 +837,31 @@ static void set_member_signature(void **flds, const char *rcls, const char *cls,
     if (sg != NULL) flds[fi] = (void *)strdup(sg);
 }
 
+/* Class.getDeclaringClass0 and getEnclosingMethod0 (InnerClasses / EnclosingMethod attributes): Class.getEnclosingClass, and with it
+ * the type variables an inner class takes from its outer class (ClassScope.computeEnclosingScope). */
+static const char *internal_class_arg(void **args, int nargs, char *buf, size_t n) {
+    const char *cn = nargs > 0 ? class_handle_name(args[0]) : NULL;
+    if (cn == NULL) return NULL;
+    snprintf(buf, n, "%s", cn); for (char *q = buf; *q; q++) if (*q == '.') *q = '/';
+    return buf;
+}
+static void native_class_getDeclaringClass0(nabu_interp_frame_t *frame, void **args, int nargs) {
+    char b[300]; const char *c = internal_class_arg(args, nargs, b, sizeof b);
+    if (c != NULL && member_sig_get(c, "$decl", "") == NULL) nabu_classfile_load_class(c);
+    const char *d = c != NULL ? member_sig_get(c, "$decl", "") : NULL;
+    frame->result = d != NULL ? make_class_object(d) : NULL; frame->has_result = 1;
+}
+static void native_class_getEnclosingMethod0(nabu_interp_frame_t *frame, void **args, int nargs) {
+    char b[300]; const char *c = internal_class_arg(args, nargs, b, sizeof b);
+    if (c != NULL && member_sig_get(c, "$enclcls", "") == NULL) nabu_classfile_load_class(c);
+    const char *ec = c != NULL ? member_sig_get(c, "$enclcls", "") : NULL;
+    if (ec == NULL) { frame->result = NULL; frame->has_result = 1; return; }
+    const char *en = member_sig_get(c, "$enclname", ""), *ed = member_sig_get(c, "$encldesc", "");
+    void *arr = new_object_array(3); void **el = (void **)((char *)arr + 8);
+    el[0] = make_class_object(ec); el[1] = en != NULL ? (void *)strdup(en) : NULL; el[2] = ed != NULL ? (void *)strdup(ed) : NULL;
+    frame->result = arr; frame->has_result = 1;
+}
+
 static void fill_executable(void **flds, const char *cls, const char *desc, int access, int is_method) {
     int fi_params = nabu_interp_field_index(cls, "parameterTypes");
     int fi_exc = nabu_interp_field_index(cls, "exceptionTypes");
@@ -932,6 +957,31 @@ static int param_types_match(void *exe, const char *exe_cls, void *wantArr) {
     }
     return 1;
 }
+
+/* Class.getEnclosingMethod / getEnclosingConstructor: the Method or Constructor of the enclosing class with the name and descriptor of the
+ * EnclosingMethod attribute, matched by those and not by the parameter Class objects (null when there is none). */
+static void enclosing_member(nabu_interp_frame_t *frame, void **args, int nargs, int ctor) {
+    frame->result = NULL; frame->has_result = 1;
+    char b[300]; const char *c = internal_class_arg(args, nargs, b, sizeof b);
+    if (c == NULL) return;
+    if (member_sig_get(c, "$enclcls", "") == NULL) nabu_classfile_load_class(c);
+    const char *ec = member_sig_get(c, "$enclcls", ""), *en = member_sig_get(c, "$enclname", ""), *ed = member_sig_get(c, "$encldesc", "");
+    if (ec == NULL || en == NULL || ed == NULL || (strcmp(en, "<init>") == 0) != ctor || strcmp(en, "<clinit>") == 0) return;
+    nabu_interp_frame_t tmp; memset(&tmp, 0, sizeof tmp);
+    void *targs[1] = { make_class_object(ec) };
+    if (ctor) native_class_getDeclaredConstructors(&tmp, targs, 1); else native_class_getDeclaredMethods(&tmp, targs, 1);
+    void *arr = tmp.result;
+    int n = arr != NULL ? *(int *)arr : 0;
+    void **el = arr != NULL ? (void **)((char *)arr + 8) : NULL;
+    for (int i = 0; i < n; i++) {
+        const char *name = ctor ? "<init>" : NULL, *desc = NULL;
+        if (ctor) { nabu_constructor_info_t *ci = nabu_lookup_ctor_info(el[i]); if (ci) desc = ci->desc; }
+        else { nabu_method_info_t *mi = nabu_lookup_method_info(el[i]); if (mi) { name = mi->name; desc = mi->desc; } }
+        if (name != NULL && desc != NULL && strcmp(name, en) == 0 && strcmp(desc, ed) == 0) { frame->result = el[i]; return; }
+    }
+}
+static void native_class_getEnclosingMethod(nabu_interp_frame_t *frame, void **args, int nargs) { enclosing_member(frame, args, nargs, 0); }
+static void native_class_getEnclosingConstructor(nabu_interp_frame_t *frame, void **args, int nargs) { enclosing_member(frame, args, nargs, 1); }
 
 /* The Method, Constructor or Field of a class by name and parameter types, or NULL. kind: 0 method, 1 constructor,
  * 2 field. public_only: the getMethod/getConstructor/getField variants. */
@@ -6641,6 +6691,10 @@ static void register_builtins(void) {
     register_native("java/lang/Class", "getDeclaredConstructors", "()[Ljava/lang/reflect/Constructor;", native_class_getDeclaredConstructors);
     register_native("java/lang/Class", "getDeclaredFields", "()[Ljava/lang/reflect/Field;", native_class_getDeclaredFields);
     /* the private natives under them: the JDK bytecode of getDeclaredConstructors() & co. (a receiver that is dispatched by its class) ends here */
+    register_native("java/lang/Class", "getEnclosingMethod", "()Ljava/lang/reflect/Method;", native_class_getEnclosingMethod);
+    register_native("java/lang/Class", "getEnclosingConstructor", "()Ljava/lang/reflect/Constructor;", native_class_getEnclosingConstructor);
+    register_native("java/lang/Class", "getDeclaringClass0", "()Ljava/lang/Class;", native_class_getDeclaringClass0);
+    register_native("java/lang/Class", "getEnclosingMethod0", "()[Ljava/lang/Object;", native_class_getEnclosingMethod0);
     register_native("java/lang/Class", "getGenericSignature0", "()Ljava/lang/String;", native_class_getGenericSignature0);
     register_native("java/lang/Class", "getInterfaces", "()[Ljava/lang/Class;", native_class_getInterfaces);
     register_native("java/lang/Class", "copyConstructors", "([Ljava/lang/reflect/Constructor;)[Ljava/lang/reflect/Constructor;", native_class_copyMembers);
@@ -7768,13 +7822,30 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
                 const char *sg = nabu_cp_utf8(cp, rd_u2(p));   /* the generic signature of the class (Class.getGenericSignature0) */
                 if (sg != NULL) class_signature_put(this_class_name, sg);
                 p += alen;
+            } else if (attr_name != NULL && strcmp(attr_name, "EnclosingMethod") == 0 && alen >= 4) {
+                int eci = rd_u2(p), emi = rd_u2(p + 2);   /* a local or anonymous class: the class and the method it is declared in */
+                char *ecn = eci > 0 ? nabu_cp_class_name(cp, eci) : NULL;
+                if (ecn != NULL) {
+                    member_sig_add(this_class_name, "$enclcls", "", ecn);
+                    if (emi > 0 && emi < cp->count) {
+                        char *en = nabu_cp_utf8(cp, cp->entries[emi].nat_name), *ed = nabu_cp_utf8(cp, cp->entries[emi].nat_desc);
+                        if (en != NULL) member_sig_add(this_class_name, "$enclname", "", en);
+                        if (ed != NULL) member_sig_add(this_class_name, "$encldesc", "", ed);
+                    }
+                }
+                p += alen;
             } else if (attr_name != NULL && strcmp(attr_name, "InnerClasses") == 0) {
                 /* a nested class has its own flags (public static ...): those are what Class.getModifiers gives */
                 int ic = rd_u2(p);
                 for (int k = 0; k < ic; k++) {
                     int inner = rd_u2(p + 2 + k * 8), iflags = rd_u2(p + 2 + k * 8 + 6);
                     char *in = inner > 0 ? nabu_cp_class_name(cp, inner) : NULL;
-                    if (in != NULL && strcmp(in, this_class_name) == 0) class_access = iflags;
+                    if (in != NULL && strcmp(in, this_class_name) == 0) {
+                        class_access = iflags;
+                        int outer = rd_u2(p + 2 + k * 8 + 2);
+                        char *on = outer > 0 ? nabu_cp_class_name(cp, outer) : NULL;
+                        if (on != NULL) member_sig_add(this_class_name, "$decl", "", on);   /* a member class: its declaring class */
+                    }
                 }
                 p += alen;
             } else {

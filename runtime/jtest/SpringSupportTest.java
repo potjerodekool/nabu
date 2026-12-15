@@ -68,6 +68,14 @@ public class SpringSupportTest {
             System.out.println(ft.getTypeName() + " " + (ft instanceof java.lang.reflect.ParameterizedType pt ? pt.getActualTypeArguments()[0].getTypeName() : "-"));
             System.out.println(GenericHolder.class.getDeclaredConstructors()[0].getGenericParameterTypes()[0].getTypeName());
         }
+        {
+            Outer<String> o = new Outer<>();
+            Outer<String>.Inner in = o.new Inner();
+            System.out.println(Outer.Inner.class.getDeclaringClass().getSimpleName() + " " + Outer.Inner.class.getEnclosingClass().getSimpleName() + " " + in.getClass().getEnclosingClass().getSimpleName());
+            System.out.println(Outer.Inner.class.getDeclaredField("val").getGenericType().getTypeName() + " " + Outer.Inner.class.getDeclaredMethod("get").getGenericReturnType().getTypeName());
+            Runnable r = new Runnable() { public void run() {} };
+            System.out.println(r.getClass().getEnclosingClass().getSimpleName() + " " + r.getClass().getEnclosingMethod().getName() + " " + (Outer.class.getDeclaringClass() == null));
+        }
         System.err.println("to stderr");
     }
 
@@ -85,5 +93,8 @@ public class SpringSupportTest {
         public java.util.List<String> items;
         public GenericHolder(java.util.function.Supplier<java.util.Map<String, Integer>> sup) {}
         public java.util.Optional<String> m(java.util.Map<String, Integer> a, java.util.List<? extends Number> b, String c) { return null; }
+    }
+    public static class Outer<V> {
+        public class Inner { public V val; public V get() { return val; } }
     }
 }

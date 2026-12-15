@@ -2894,6 +2894,31 @@ static void native_loader_getSystemResourceAsStream(nabu_interp_frame_t *frame, 
     const char *nm = nargs > 0 && args[0] != NULL ? (const char *)args[0] : NULL;
     frame->has_result = 1; frame->result = nm != NULL ? resource_stream(nm[0] == '/' ? nm + 1 : nm) : NULL;
 }
+/* ---- Class.getPackage ----
+ * A Package per package name, made once with no module (the JDK way needs the class loader and the module system). */
+typedef struct { char *name; void *pkg; } package_cache_t;
+static package_cache_t *package_cache = NULL; static size_t package_cache_n = 0, package_cache_cap = 0;
+static void native_class_getPackage(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *cn = nargs > 0 ? class_handle_name(args[0]) : NULL;
+    frame->has_result = 1; frame->result = NULL;
+    if (cn == NULL || cn[0] == '[' ) return;
+    char pkg[300]; snprintf(pkg, sizeof pkg, "%s", cn);
+    char *sl = strrchr(pkg, '/'); if (sl == NULL) { char *dt = strrchr(pkg, '.'); if (dt != NULL) sl = dt; }
+    if (sl == NULL) { pkg[0] = 0; } else *sl = 0;
+    for (char *q = pkg; *q; q++) if (*q == '/') *q = '.';
+    if (pkg[0] == 0 && (strcmp(cn, "int") == 0 || strcmp(cn, "long") == 0 || strcmp(cn, "boolean") == 0 || strcmp(cn, "double") == 0 || strcmp(cn, "float") == 0
+            || strcmp(cn, "short") == 0 || strcmp(cn, "byte") == 0 || strcmp(cn, "char") == 0 || strcmp(cn, "void") == 0)) return;   /* a primitive has none */
+    for (size_t i = 0; i < package_cache_n; i++) if (strcmp(package_cache[i].name, pkg) == 0) { frame->result = package_cache[i].pkg; return; }
+    if (nabu_classfile_load_class("java/lang/Package") != 0) return;
+    nabu_interp_method_t *init = nabu_interp_resolve_in_hierarchy("java/lang/Package", "<init>", "(Ljava/lang/String;Ljava/lang/Module;)V", 0);
+    void *o = nabu_interp_new_object("java/lang/Package");
+    if (init == NULL || o == NULL) return;
+    void *ia[3] = { o, (void *)nabu_interp_intern(pkg), NULL };
+    nabu_interp_invoke(init, ia, 3);
+    if (package_cache_n >= package_cache_cap) { package_cache_cap = package_cache_cap ? package_cache_cap * 2 : 64; package_cache = (package_cache_t *)realloc(package_cache, package_cache_cap * sizeof *package_cache); }
+    package_cache[package_cache_n].name = strdup(pkg); package_cache[package_cache_n].pkg = o; package_cache_n++;
+    frame->result = o;
+}
 /* ---- ResourceBundle.getBundle ----
  * The JDK implementation wants the module of the caller (weak references, ServiceLoader); here a bundle is the class of that name
  * (a ListResourceBundle) or the file <name>.properties on the class path (a PropertyResourceBundle), found once. The locale is not
@@ -6838,6 +6863,7 @@ static void register_builtins(void) {
     register_native("java/lang/ClassLoader", "getParent", "()Ljava/lang/ClassLoader;", native_null_return);
     register_native("java/lang/ClassLoader", "getName", "()Ljava/lang/String;", native_null_return);
     register_native("java/lang/Class", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", native_class_getResourceAsStream);
+    register_native("java/lang/Class", "getPackage", "()Ljava/lang/Package;", native_class_getPackage);
     register_native("java/util/ResourceBundle", "getBundle", "(Ljava/lang/String;)Ljava/util/ResourceBundle;", native_resourcebundle_getBundle);
     register_native("java/util/ResourceBundle", "getBundle", "(Ljava/lang/String;Ljava/util/Locale;)Ljava/util/ResourceBundle;", native_resourcebundle_getBundle);
     register_native("java/util/ResourceBundle", "getBundle", "(Ljava/lang/String;Ljava/util/Locale;Ljava/lang/ClassLoader;)Ljava/util/ResourceBundle;", native_resourcebundle_getBundle);

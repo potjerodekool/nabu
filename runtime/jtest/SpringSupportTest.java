@@ -52,6 +52,9 @@ public class SpringSupportTest {
         java.util.ResourceBundle rb = java.util.ResourceBundle.getBundle("springsupport.Texts");
         System.out.println(rb.getString("hello") + " " + rb.getString("two") + " " + rb.containsKey("none") + " " + (rb == java.util.ResourceBundle.getBundle("springsupport.Texts", java.util.Locale.ROOT)));
         try { java.util.ResourceBundle.getBundle("springsupport.Missing"); } catch (java.util.MissingResourceException e) { System.out.println("missing"); }
+        Package pk = SpringSupportTest.class.getPackage();
+        Package pk2 = java.util.List.class.getPackage();
+        System.out.println((pk == null ? "nopkg" : "[" + pk.getName() + "]") + " " + pk2.getName() + " " + pk2.getImplementationVersion() + " " + (pk2 == java.util.Map.class.getPackage()) + " " + int.class.getPackage());
         System.err.println("to stderr");
     }
 

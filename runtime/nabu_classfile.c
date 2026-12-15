@@ -4,6 +4,7 @@
 #include <alloca.h>
 #endif
 #include "nabu_unicode.h"
+#include "nabu_inflater.h"
 #include "nabu_interpreter.h"
 #include "nabu_runtime.h"
 
@@ -835,6 +836,68 @@ static void set_member_signature(void **flds, const char *rcls, const char *cls,
     int fi = nabu_interp_field_index(rcls, "signature");
     const char *sg = fi >= 0 ? member_sig_get(cls, name, desc) : NULL;
     if (sg != NULL) flds[fi] = (void *)strdup(sg);
+}
+
+/* ---- java.util.zip.CRC32 and Adler32 (static natives of the JDK, zlib's checksums) ---- */
+static uint32_t crc32_table[256]; static int crc32_ready = 0;
+static uint32_t crc32_run(uint32_t crc, const unsigned char *p, size_t n) {
+    if (!crc32_ready) { for (uint32_t i = 0; i < 256; i++) { uint32_t c = i; for (int k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1; crc32_table[i] = c; } crc32_ready = 1; }
+    crc = ~crc;
+    for (size_t i = 0; i < n; i++) crc = crc32_table[(crc ^ p[i]) & 0xff] ^ (crc >> 8);
+    return ~crc;
+}
+static void native_crc32_update(nabu_interp_frame_t *frame, void **args, int nargs) {   /* static (II)I: crc, byte */
+    unsigned char b = nargs > 1 ? (unsigned char)(intptr_t)args[1] : 0;
+    frame->result = (void *)(intptr_t)(int32_t)crc32_run(nargs > 0 ? (uint32_t)(intptr_t)args[0] : 0, &b, 1); frame->has_result = 1;
+}
+static void native_crc32_updateBytes0(nabu_interp_frame_t *frame, void **args, int nargs) {   /* static (I[BII)I: crc, bytes, off, len */
+    frame->has_result = 1; frame->result = nargs > 0 ? args[0] : 0;
+    if (nargs < 4 || args[1] == NULL) return;
+    frame->result = (void *)(intptr_t)(int32_t)crc32_run((uint32_t)(intptr_t)args[0], (const unsigned char *)args[1] + 8 + (int32_t)(intptr_t)args[2], (size_t)(int32_t)(intptr_t)args[3]);
+}
+static void native_crc32_updateByteBuffer0(nabu_interp_frame_t *frame, void **args, int nargs) {   /* static (IJII)I: crc, address, off, len */
+    frame->has_result = 1; frame->result = nargs > 0 ? args[0] : 0;
+    if (nargs < 4) return;
+    frame->result = (void *)(intptr_t)(int32_t)crc32_run((uint32_t)(intptr_t)args[0], (const unsigned char *)args[1] + (int32_t)(intptr_t)args[2], (size_t)(int32_t)(intptr_t)args[3]);
+}
+static uint32_t adler32_run(uint32_t adler, const unsigned char *p, size_t n) {
+    uint32_t a = adler & 0xffff, b = (adler >> 16) & 0xffff;
+    for (size_t i = 0; i < n; i++) { a = (a + p[i]) % 65521u; b = (b + a) % 65521u; }
+    return (b << 16) | a;
+}
+static void native_adler32_update(nabu_interp_frame_t *frame, void **args, int nargs) {
+    unsigned char b = nargs > 1 ? (unsigned char)(intptr_t)args[1] : 0;
+    frame->result = (void *)(intptr_t)(int32_t)adler32_run(nargs > 0 ? (uint32_t)(intptr_t)args[0] : 1, &b, 1); frame->has_result = 1;
+}
+static void native_adler32_updateBytes(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->has_result = 1; frame->result = nargs > 0 ? args[0] : (void *)1;
+    if (nargs < 4 || args[1] == NULL) return;
+    frame->result = (void *)(intptr_t)(int32_t)adler32_run((uint32_t)(intptr_t)args[0], (const unsigned char *)args[1] + 8 + (int32_t)(intptr_t)args[2], (size_t)(int32_t)(intptr_t)args[3]);
+}
+static void native_adler32_updateByteBuffer(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->has_result = 1; frame->result = nargs > 0 ? args[0] : (void *)1;
+    if (nargs < 4) return;
+    frame->result = (void *)(intptr_t)(int32_t)adler32_run((uint32_t)(intptr_t)args[0], (const unsigned char *)args[1] + (int32_t)(intptr_t)args[2], (size_t)(int32_t)(intptr_t)args[3]);
+}
+
+/* ---- java.util.zip.Inflater (the JDK uses zlib; the state machine is nabu_inflater.h, the one of the compiled runtime) ---- */
+static void native_inflater_init(nabu_interp_frame_t *frame, void **args, int nargs) {   /* static (Z)J */
+    frame->result = (void *)(intptr_t)jcl_inf_init(nargs > 0 ? (int32_t)(intptr_t)args[0] : 0); frame->has_result = 1;
+}
+static void native_inflater_reset(nabu_interp_frame_t *frame, void **args, int nargs) { if (nargs > 0 && args[0] != NULL) jcl_inf_reset((int64_t)(intptr_t)args[0]); frame->has_result = 0; }
+static void native_inflater_end(nabu_interp_frame_t *frame, void **args, int nargs) { if (nargs > 0) jcl_inf_end((int64_t)(intptr_t)args[0]); frame->has_result = 0; }
+static void native_inflater_getAdler(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->result = (void *)(intptr_t)(nargs > 0 && args[0] != NULL ? (int32_t)((jcl_inflater *)args[0])->adler : 1); frame->has_result = 1;
+}
+/* inflateBytesBytes(long addr, byte[] in, int inOff, int inLen, byte[] out, int outOff, int outLen): this is args[0] */
+static void native_inflater_bytesBytes(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->has_result = 1; frame->result = 0;
+    if (nargs < 8 || args[1] == NULL || args[2] == NULL || args[5] == NULL) return;
+    const char *err = NULL;
+    int64_t r = jcl_inf_call((int64_t)(intptr_t)args[1], (const unsigned char *)args[2] + 8 + (int32_t)(intptr_t)args[3], (int32_t)(intptr_t)args[4],
+                             (unsigned char *)args[5] + 8 + (int32_t)(intptr_t)args[6], (int32_t)(intptr_t)args[7], &err);
+    if (err != NULL) { nabu_interp_throw_msg("java/util/zip/DataFormatException", "java/lang/Exception", err); return; }
+    frame->result = (void *)(intptr_t)r;
 }
 
 /* Class.getDeclaringClass0 and getEnclosingMethod0 (InnerClasses / EnclosingMethod attributes): Class.getEnclosingClass, and with it
@@ -6691,6 +6754,17 @@ static void register_builtins(void) {
     register_native("java/lang/Class", "getDeclaredConstructors", "()[Ljava/lang/reflect/Constructor;", native_class_getDeclaredConstructors);
     register_native("java/lang/Class", "getDeclaredFields", "()[Ljava/lang/reflect/Field;", native_class_getDeclaredFields);
     /* the private natives under them: the JDK bytecode of getDeclaredConstructors() & co. (a receiver that is dispatched by its class) ends here */
+    register_native("java/util/zip/CRC32", "update", "(II)I", native_crc32_update);
+    register_native("java/util/zip/CRC32", "updateBytes0", "(I[BII)I", native_crc32_updateBytes0);
+    register_native("java/util/zip/CRC32", "updateByteBuffer0", "(IJII)I", native_crc32_updateByteBuffer0);
+    register_native("java/util/zip/Adler32", "update", "(II)I", native_adler32_update);
+    register_native("java/util/zip/Adler32", "updateBytes", "(I[BII)I", native_adler32_updateBytes);
+    register_native("java/util/zip/Adler32", "updateByteBuffer", "(IJII)I", native_adler32_updateByteBuffer);
+    register_native("java/util/zip/Inflater", "init", "(Z)J", native_inflater_init);
+    register_native("java/util/zip/Inflater", "reset", "(J)V", native_inflater_reset);
+    register_native("java/util/zip/Inflater", "end", "(J)V", native_inflater_end);
+    register_native("java/util/zip/Inflater", "getAdler", "(J)I", native_inflater_getAdler);
+    register_native("java/util/zip/Inflater", "inflateBytesBytes", "(J[BII[BII)J", native_inflater_bytesBytes);
     register_native("java/lang/Class", "getEnclosingMethod", "()Ljava/lang/reflect/Method;", native_class_getEnclosingMethod);
     register_native("java/lang/Class", "getEnclosingConstructor", "()Ljava/lang/reflect/Constructor;", native_class_getEnclosingConstructor);
     register_native("java/lang/Class", "getDeclaringClass0", "()Ljava/lang/Class;", native_class_getDeclaringClass0);

@@ -130,6 +130,7 @@
                     <include>nabu_unicode.h</include>
                     <include>nabu_fileio.h</include>
                     <include>nabu_nio.h</include>
+                    <include>nabu_inflater.h</include>
                 </includes>
             </resource>
         </resources>

@@ -76,6 +76,17 @@ public class SpringSupportTest {
             Runnable r = new Runnable() { public void run() {} };
             System.out.println(r.getClass().getEnclosingClass().getSimpleName() + " " + r.getClass().getEnclosingMethod().getName() + " " + (Outer.class.getDeclaringClass() == null));
         }
+        {
+            byte[] gz = { 31,-117,8,0,0,0,0,0,2,-1,75,76,74,78,-124,33,-123,-100,-52,-68,84,-123,-4,52,-123,-110,-44,-118,18,29,-123,-94,-44,-126,-44,-60,-110,-44,20,56,-125,43,113,84,-15,-88,-30,81,-59,-44,86,12,0,111,-77,-16,62,-124,3,0,0 };
+            try (java.util.zip.GZIPInputStream gi = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(gz))) {
+                byte[] un = gi.readAllBytes();
+                System.out.println(gz.length + " " + un.length + " " + new String(un, 0, 12));
+            }
+            byte[] zl = { 120,-100,75,76,74,78,-124,33,-123,-100,-52,-68,84,-123,-4,52,-123,-110,-44,-118,18,29,-123,-94,-44,-126,-44,-60,-110,-44,20,56,-125,43,113,84,-15,-88,-30,81,-59,-44,86,12,0,-24,16,69,96 };
+            java.util.zip.Inflater inf = new java.util.zip.Inflater(); inf.setInput(zl); byte[] ib = new byte[2000]; int n = inf.inflate(ib);
+            System.out.println(n + " " + new String(ib, 0, 6) + " " + inf.finished() + " " + inf.getTotalIn()); inf.end();
+            try { java.util.zip.Inflater bad = new java.util.zip.Inflater(); bad.setInput(new byte[]{1, 2, 3, 4, 5}); bad.inflate(new byte[10]); } catch (java.util.zip.DataFormatException e) { System.out.println("DFE " + e.getMessage()); }
+        }
         System.err.println("to stderr");
     }
 

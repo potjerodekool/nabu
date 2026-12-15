@@ -55,6 +55,7 @@ public class SpringSupportTest {
         Package pk = SpringSupportTest.class.getPackage();
         Package pk2 = java.util.List.class.getPackage();
         System.out.println((pk == null ? "nopkg" : "[" + pk.getName() + "]") + " " + pk2.getName() + " " + pk2.getImplementationVersion() + " " + (pk2 == java.util.Map.class.getPackage()) + " " + int.class.getPackage());
+        System.out.println((ModuleLayer.boot() != null) + " " + ModuleLayer.boot().findModule("no.such.module").isPresent());
         System.err.println("to stderr");
     }
 

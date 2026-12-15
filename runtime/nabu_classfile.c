@@ -2899,6 +2899,11 @@ static void native_noop_void(nabu_interp_frame_t *frame, void **args, int nargs)
 static void native_mgmt_version(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)nabu_interp_intern("4.0"); frame->has_result = 1; }
 static void native_mgmt_zero(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = NULL; frame->has_result = 1; }
 static void native_mgmt_no_args(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = str_new_array(0, 8); nabu_interp_tag_array(frame->result, "[Ljava/lang/String;"); frame->has_result = 1; }
+/* ModuleLayer.boot(): the JDK has the layer of the boot modules in System.bootLayer; the interpreter has no module system, so it is the empty layer. */
+static void native_modulelayer_boot(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+    frame->result = nabu_interp_get_static("java/lang/ModuleLayer", "EMPTY_LAYER"); frame->has_result = 1;
+}
 /* ---- Class.getPackage ----
  * A Package per package name, made once with no module (the JDK way needs the class loader and the module system). */
 typedef struct { char *name; void *pkg; } package_cache_t;
@@ -6874,6 +6879,7 @@ static void register_builtins(void) {
     register_native("java/lang/ClassLoader", "getName", "()Ljava/lang/String;", native_null_return);
     register_native("java/lang/Class", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", native_class_getResourceAsStream);
     register_native("java/lang/Class", "getPackage", "()Ljava/lang/Package;", native_class_getPackage);
+    register_native("java/lang/ModuleLayer", "boot", "()Ljava/lang/ModuleLayer;", native_modulelayer_boot);
     register_native("java/lang/management/ManagementFactory", "loadNativeLib", "()V", native_noop_void);
     register_native("sun/management/VMManagementImpl", "getVersion0", "()Ljava/lang/String;", native_mgmt_version);
     register_native("sun/management/VMManagementImpl", "initOptionalSupportFields", "()V", native_noop_void);

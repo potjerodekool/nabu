@@ -98,6 +98,7 @@ public class SpringSupportTest {
             try { lk.findClass("no.such.Type"); } catch (ClassNotFoundException e) { System.out.println("CNFE"); }
         }
         { java.util.ServiceLoader<Svc> sl = java.util.ServiceLoader.load(Svc.class); System.out.println(sl.stream().count() + " " + sl.findFirst().isPresent() + " " + sl.iterator().hasNext()); }
+        System.out.println(Mode.class.isEnum() + " " + Cfg.class.isAnnotation() + " " + Cfg.class.isInterface() + " " + Mode.class.isAnnotation() + " " + (Mode.class.getModifiers() & 0x4000) + " " + String.class.isEnum());
         System.err.println("to stderr");
     }
 

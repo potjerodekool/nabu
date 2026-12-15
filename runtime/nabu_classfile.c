@@ -6284,7 +6284,7 @@ static void native_class_getModifiers(nabu_interp_frame_t *frame, void **args, i
     if (cn != NULL) { snprintf(internal, sizeof internal, "%s", cn); for (char *q = internal; *q; q++) if (*q == '.') *q = '/'; }
     nabu_hier_t *h = internal[0] ? hier_find(internal) : NULL;
     if (h == NULL && internal[0] && internal[0] != '[') { nabu_classfile_load_class(internal); h = hier_find(internal); }
-    NATIVE_RET_INT(frame, h != NULL ? (h->access & 0x061F) : 0);   /* public private protected static final interface abstract */
+    NATIVE_RET_INT(frame, h != NULL ? (h->access & 0x761F) : 0);   /* public private protected static final interface abstract, and synthetic annotation enum (Class.isEnum, isAnnotation) */
 }
 /* The descriptor of the array class with this component ("int" gives "[I", "java.lang.String" gives "[Ljava/lang/String;"). */
 static const char *array_desc_of_component(const char *comp) {

@@ -58,6 +58,7 @@ public class SpringSupportTest {
         System.out.println((ModuleLayer.boot() != null) + " " + ModuleLayer.boot().findModule("no.such.module").isPresent());
         { java.nio.file.Path tp = java.nio.file.Paths.get("."); System.out.println(java.nio.file.Files.isDirectory(tp) + " " + java.nio.file.Files.exists(tp.resolve("no-such-file-xyz"))); }
         System.out.println(TagImpl.TAG + " " + TagImpl.TAG.length() + " " + new TagImpl().tag());
+        { Object zero = 0; System.out.println(Integer.class.cast(zero) + " " + Integer.class.isInstance(zero) + " " + Number.class.isInstance(zero) + " " + String.class.isInstance(zero)); }
         System.err.println("to stderr");
     }
 

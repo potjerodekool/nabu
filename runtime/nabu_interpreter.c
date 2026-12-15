@@ -1620,6 +1620,7 @@ int interp_instanceof(void *obj, const char *cname) {
     {   /* a tagged Boolean, Character, Byte or Short */
         int bk = nabu_box_kind(obj);
         const char *bt = bk == 1 ? "java/lang/Boolean" : bk == 2 ? "java/lang/Character" : bk == 3 ? "java/lang/Integer" : bk == 4 ? "java/lang/Byte" : bk == 5 ? "java/lang/Short" : NULL;   /* kind 3: the tagged zero, an Integer */
+        if (bk == 3) return strcmp(cname, "java/lang/Long") == 0 || class_is_a("java/lang/Integer", cname, 0);   /* the zero of an Integer or a Long */
         if (bt != NULL) return class_is_a(bt, cname, 0);
     }
     {   /* a raw boxed number (an Integer, or a Short or Byte that was not boxed by valueOf): counts as an Integer */

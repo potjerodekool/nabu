@@ -666,6 +666,19 @@ void *nabu_interp_get_static(const char *cls, const char *name) {
     return sl != NULL ? sl->value : NULL;
 }
 
+/* A static field named through a class but declared in a superclass or (a superinterface of) an interface: the slot of the declaring class. */
+static nabu_static_t *static_slot_inherited(const char *cls, const char *fname, int depth) {
+    if (cls == NULL || depth > 40) return NULL;
+    ensure_clinit(cls);
+    nabu_static_t *sl = static_slot(cls, fname, 0);
+    if (sl != NULL) return sl;
+    int ic = nabu_get_interface_count(cls);
+    char **ifs = ic > 0 ? nabu_get_interfaces(cls) : NULL;
+    for (int i = 0; ifs != NULL && i < ic && sl == NULL; i++) sl = static_slot_inherited(ifs[i], fname, depth + 1);
+    if (sl == NULL) sl = static_slot_inherited(nabu_class_super_name(cls), fname, depth + 1);
+    return sl;
+}
+
 /* The value of a static final field from its ConstantValue attribute (read when the class is loaded). */
 void nabu_interp_set_static(const char *cls, const char *name, void *value) {
     nabu_static_t *sl = static_slot(cls, name, 1);
@@ -3454,10 +3467,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                             ensure_clinit(cname);
                             nabu_static_t *sl = static_slot(cname, fname, 0);
                             /* a static field of a superclass or interface, named through a subclass (SHA2.padding is DigestBase's) */
-                            for (const char *sup = sl == NULL ? nabu_class_super_name(cname) : NULL; sup != NULL && sl == NULL; sup = nabu_class_super_name(sup)) {
-                                ensure_clinit(sup);
-                                sl = static_slot(sup, fname, 0);
-                            }
+                            if (sl == NULL) sl = static_slot_inherited(cname, fname, 0);
                             val = sl != NULL ? sl->value : NULL; resolved = 1;
                         }
                     }

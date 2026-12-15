@@ -57,6 +57,7 @@ public class SpringSupportTest {
         System.out.println((pk == null ? "nopkg" : "[" + pk.getName() + "]") + " " + pk2.getName() + " " + pk2.getImplementationVersion() + " " + (pk2 == java.util.Map.class.getPackage()) + " " + int.class.getPackage());
         System.out.println((ModuleLayer.boot() != null) + " " + ModuleLayer.boot().findModule("no.such.module").isPresent());
         { java.nio.file.Path tp = java.nio.file.Paths.get("."); System.out.println(java.nio.file.Files.isDirectory(tp) + " " + java.nio.file.Files.exists(tp.resolve("no-such-file-xyz"))); }
+        System.out.println(TagImpl.TAG + " " + TagImpl.TAG.length() + " " + new TagImpl().tag());
         System.err.println("to stderr");
     }
 
@@ -68,4 +69,6 @@ public class SpringSupportTest {
     static class Introspect {
         static String decap(String n) { return n.length() > 1 && Character.isUpperCase(n.charAt(0)) && Character.isUpperCase(n.charAt(1)) ? n : Character.toLowerCase(n.charAt(0)) + n.substring(1); }
     }
+    interface HasTag { String TAG = String.valueOf(System.getProperty("no.such.prop", "tag") + "!"); }
+    static class TagImpl implements HasTag { String tag() { return TAG; } }
 }

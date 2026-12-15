@@ -4174,6 +4174,11 @@ static void native_unsafe_copyMemory(nabu_interp_frame_t *frame, void **args, in
     if (nargs < 6) return;
     memmove((char *)args[3] + (int64_t)(intptr_t)args[4], (char *)args[1] + (int64_t)(intptr_t)args[2], (size_t)(intptr_t)args[5]);
 }
+/* UnsafeConstants.ADDRESS_SIZE0 is injected by the VM and is 0 in the interpreter, so alignToHeapWordSize (and allocateMemory) saw size 0. */
+static void native_unsafe_alignToHeapWordSize(nabu_interp_frame_t *frame, void **args, int nargs) {
+    int64_t b = nargs > 1 ? (int64_t)(intptr_t)args[1] : 0;
+    frame->result = (void *)(intptr_t)(b >= 0 ? ((b + 7) & ~(int64_t)7) : b); frame->has_result = 1;
+}
 static void native_unsafe_allocateMemory0(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (this, bytes) */
     size_t n = nargs > 1 ? (size_t)(intptr_t)args[1] : 0;
     frame->result = calloc(1, n ? n : 1); frame->has_result = 1;
@@ -6287,6 +6292,7 @@ static void register_builtins(void) {
     register_native("jdk/internal/misc/Unsafe", "staticFieldBase", "(Ljava/lang/reflect/Field;)Ljava/lang/Object;", native_unsafe_staticFieldBase);
     register_native("jdk/internal/misc/Unsafe", "objectFieldOffset", "(Ljava/lang/reflect/Field;)J", native_unsafe_objectFieldOffsetField);
     register_native("jdk/internal/misc/Unsafe", "copyMemory", "(Ljava/lang/Object;JLjava/lang/Object;JJ)V", native_unsafe_copyMemory);
+    register_native("jdk/internal/misc/Unsafe", "alignToHeapWordSize", "(J)J", native_unsafe_alignToHeapWordSize);
     register_native("jdk/internal/misc/Unsafe", "allocateMemory0", "(J)J", native_unsafe_allocateMemory0);
     register_native("jdk/internal/misc/Unsafe", "reallocateMemory0", "(JJ)J", native_unsafe_reallocateMemory0);
     register_native("jdk/internal/misc/Unsafe", "freeMemory0", "(J)V", native_unsafe_freeMemory0);

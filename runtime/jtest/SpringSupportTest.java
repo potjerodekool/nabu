@@ -22,6 +22,8 @@ public class SpringSupportTest {
         System.out.println(last + " " + all.get(0) + " " + all.get(1999) + " " + all.size());
         System.out.println((ProcessHandle.current().pid() > 0) + " " + Introspect.decap("FooBar") + " " + Introspect.decap("URL"));
         System.out.println(Class.forName("SpringSupportTest$Impl") == Impl.class);
+        Object lam2 = (Runnable) () -> { };
+        System.out.println((lam2 instanceof Runnable) + " " + (lam2 instanceof java.util.Optional) + " " + (lam2 instanceof String) + " " + (lam2 instanceof Object));
         System.err.println("to stderr");
     }
 

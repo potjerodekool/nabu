@@ -2952,6 +2952,11 @@ static void native_resourcebundle_getBundle(nabu_interp_frame_t *frame, void **a
         nabu_interp_throw_msg("java/util/MissingResourceException", "java/lang/RuntimeException", msg);
         return;
     }
+    {   /* what ResourceBundle.getBundle sets: the name and the locale (the base bundle is Locale.ROOT) */
+        int fl = nabu_interp_field_index("java/util/ResourceBundle", "locale"), fn = nabu_interp_field_index("java/util/ResourceBundle", "name");
+        if (fl >= 0) ((void **)((char *)bundle + sizeof(nabu_object)))[fl] = nabu_interp_get_static("java/util/Locale", "ROOT");
+        if (fn >= 0) ((void **)((char *)bundle + sizeof(nabu_object)))[fn] = (void *)nabu_interp_intern(nm);
+    }
     if (bundle_cache_n >= bundle_cache_cap) { bundle_cache_cap = bundle_cache_cap ? bundle_cache_cap * 2 : 64; bundle_cache = (bundle_cache_t *)realloc(bundle_cache, bundle_cache_cap * sizeof *bundle_cache); }
     bundle_cache[bundle_cache_n].name = strdup(nm); bundle_cache[bundle_cache_n].bundle = bundle; bundle_cache_n++;
     frame->result = bundle;

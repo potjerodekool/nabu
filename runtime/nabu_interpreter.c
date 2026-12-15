@@ -1625,7 +1625,7 @@ int interp_instanceof(void *obj, const char *cname) {
     {   /* a raw boxed number (an Integer, or a Short or Byte that was not boxed by valueOf): counts as an Integer */
         uintptr_t u = (uintptr_t)obj;
         if (u < 0x100000000ull || u >= 0xffffffff80000000ull)
-            return strcmp(cname, "java/lang/Integer") == 0 || strcmp(cname, "java/lang/Number") == 0
+            return strcmp(cname, "java/lang/Integer") == 0 || strcmp(cname, "java/lang/Long") == 0 || strcmp(cname, "java/lang/Number") == 0
                     || strcmp(cname, "java/lang/Comparable") == 0 || strcmp(cname, "java/io/Serializable") == 0;
     }
     if (nabu_is_known_string(obj) || (uintptr_t)obj > 0x10000) {

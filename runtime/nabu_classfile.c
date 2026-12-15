@@ -900,6 +900,7 @@ static void native_inflater_bytesBytes(nabu_interp_frame_t *frame, void **args, 
     frame->result = (void *)(intptr_t)r;
 }
 
+static void native_lookup_class_accessible(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)1; frame->has_result = 1; }
 /* Class.getDeclaringClass0 and getEnclosingMethod0 (InnerClasses / EnclosingMethod attributes): Class.getEnclosingClass, and with it
  * the type variables an inner class takes from its outer class (ClassScope.computeEnclosingScope). */
 static const char *internal_class_arg(void **args, int nargs, char *buf, size_t n) {
@@ -6813,6 +6814,8 @@ static void register_builtins(void) {
     register_native("java/util/zip/Inflater", "end", "(J)V", native_inflater_end);
     register_native("java/util/zip/Inflater", "getAdler", "(J)I", native_inflater_getAdler);
     register_native("java/util/zip/Inflater", "inflateBytesBytes", "(J[BII[BII)J", native_inflater_bytesBytes);
+    /* the interpreter has no module system: every class is accessible to a Lookup (findClass, accessClass) */
+    register_native("java/lang/invoke/MethodHandles$Lookup", "isClassAccessible", "(Ljava/lang/Class;)Z", native_lookup_class_accessible);
     register_native("java/lang/Class", "getEnclosingMethod", "()Ljava/lang/reflect/Method;", native_class_getEnclosingMethod);
     register_native("java/lang/Class", "getEnclosingConstructor", "()Ljava/lang/reflect/Constructor;", native_class_getEnclosingConstructor);
     register_native("java/lang/Class", "getDeclaringClass0", "()Ljava/lang/Class;", native_class_getDeclaringClass0);

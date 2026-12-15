@@ -92,6 +92,11 @@ public class SpringSupportTest {
                 mt.getName() + " " + mt.getParameterTypes().length + " " + mt.getParameterTypes()[0].getSimpleName() + " " + mt.getReturnType().getSimpleName() + " " + mt.getDeclaringClass().getSimpleName() + " " + ar[0] + " " + ar[1]);
             System.out.println(sv.call("p", 7));
         }
+        {
+            java.lang.invoke.MethodHandles.Lookup lk = java.lang.invoke.MethodHandles.lookup();
+            System.out.println(lk.findClass("java.util.ArrayList").getSimpleName() + " " + lk.findClass("SpringSupportTest$Svc").getSimpleName());
+            try { lk.findClass("no.such.Type"); } catch (ClassNotFoundException e) { System.out.println("CNFE"); }
+        }
         System.err.println("to stderr");
     }
 

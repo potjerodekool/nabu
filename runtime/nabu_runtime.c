@@ -671,18 +671,55 @@ static nabu_type_info **nabu_interpreted_types = NULL;
 static int32_t nabu_interpreted_type_count_val = 0;
 static int32_t nabu_interpreted_type_cap = 0;
 
+/* Two indexes over the interpreted types (open addressing, grown by building a new generation; old generations are never freed so
+ * that a reader without the lock keeps a valid table): by name, and by address (what is the class of this object). */
+typedef struct { size_t cap; nabu_type_info *slot[1]; } itype_idx_t;
+static itype_idx_t *itype_by_name = NULL, *itype_by_ptr = NULL;
+static size_t itype_name_hash(const char *s) { size_t h = 1469598103934665603ull; for (; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211ull; return h ^ (h >> 29); }
+static size_t itype_ptr_hash(const void *p) { return (((uintptr_t)p >> 4) * 0x9E3779B97F4A7C15ull) >> 20; }
+static itype_idx_t *itype_idx_new(size_t cap) { itype_idx_t *x = (itype_idx_t *)calloc(1, sizeof(itype_idx_t) + cap * sizeof(nabu_type_info *)); x->cap = cap; return x; }
+static void itype_idx_put(itype_idx_t *x, nabu_type_info *ti, size_t h) { size_t j = h & (x->cap - 1); while (x->slot[j] != NULL) j = (j + 1) & (x->cap - 1); x->slot[j] = ti; }
+/* Called with the lock held, after the type is in the array. */
+static void itype_index_add(nabu_type_info *ti) {
+    size_t n = (size_t)nabu_interpreted_type_count_val + 1;
+    if (itype_by_name == NULL || n * 2 > itype_by_name->cap) {
+        size_t nc = itype_by_name ? itype_by_name->cap * 2 : 4096;
+        itype_idx_t *a = itype_idx_new(nc), *b = itype_idx_new(nc);
+        for (int32_t i = 0; i < nabu_interpreted_type_count_val; i++) {
+            nabu_type_info *t = nabu_interpreted_types[i];
+            if (t == NULL) continue;
+            if (t->name != NULL) itype_idx_put(a, t, itype_name_hash(t->name));
+            itype_idx_put(b, t, itype_ptr_hash(t));
+        }
+        itype_idx_put(a, ti, itype_name_hash(ti->name)); itype_idx_put(b, ti, itype_ptr_hash(ti));
+        itype_by_ptr = b; itype_by_name = a;
+    } else {
+        itype_idx_put(itype_by_name, ti, itype_name_hash(ti->name)); itype_idx_put(itype_by_ptr, ti, itype_ptr_hash(ti));
+    }
+}
+static nabu_type_info *itype_find_name(const char *name) {
+    itype_idx_t *x = itype_by_name;
+    if (x == NULL) return NULL;
+    for (size_t j = itype_name_hash(name) & (x->cap - 1);; j = (j + 1) & (x->cap - 1)) {
+        if (x->slot[j] == NULL) return NULL;
+        if (strcmp(x->slot[j]->name, name) == 0) return x->slot[j];
+    }
+}
+static nabu_type_info *itype_find_ptr(const void *p) {
+    itype_idx_t *x = itype_by_ptr;
+    if (x == NULL || p == NULL) return NULL;
+    for (size_t j = itype_ptr_hash(p) & (x->cap - 1);; j = (j + 1) & (x->cap - 1)) {
+        if (x->slot[j] == NULL) return NULL;
+        if (x->slot[j] == p) return x->slot[j];
+    }
+}
+
 const nabu_type_info *nabu_interpreted_type_for(const char *internal_name) {
     if (internal_name == NULL) return NULL;
     nabu_rt_lock();
-    for (int32_t i = 0; i < nabu_interpreted_type_count_val; i++) {
-        const nabu_type_info *ti = nabu_interpreted_types[i];
-        if (ti != NULL && ti->name != NULL && strcmp(ti->name, internal_name) == 0) {
-            nabu_rt_unlock();
-            return ti;
-        }
-    }
+    const nabu_type_info *found = itype_find_name(internal_name);
     nabu_rt_unlock();
-    return NULL;
+    return found;
 }
 
 int32_t nabu_interpreted_type_count(void) {
@@ -696,36 +733,15 @@ nabu_type_info *nabu_register_interpreted_type(const char *name,
                                                 void **itable) {
     if (name == NULL) return NULL;
     nabu_rt_lock();
-    /* search existing */
-    for (int32_t i = 0; i < nabu_interpreted_type_count_val; i++) {
-        nabu_type_info *ti = nabu_interpreted_types[i];
-        if (ti != NULL && ti->name != NULL && strcmp(ti->name, name) == 0) {
-
-            nabu_rt_unlock();
-            return ti;
-        }
-    }
-
-    /* Bestaande registratie? Return de bestaande (idempotent). */
-    for (int32_t i = 0; i < nabu_interpreted_type_count_val; i++) {
-        nabu_type_info *ti = nabu_interpreted_types[i];
-        if (ti != NULL && ti->name != NULL && strcmp(ti->name, name) == 0) {
-            /* Update vtable/itable/super indien aangeleverd. */
-            if (vtable != NULL) ti->vtable = vtable;
-            if (itable != NULL) ti->itable = itable;
-            if (size != 0) ti->size = size;
-            if (super_name != NULL) {
-                const nabu_type_info *st = nabu_compiled_type_for(super_name);
-                if (st == NULL) st = nabu_interpreted_type_for(super_name);
-                ti->super_type = (nabu_type_info *)st;
-            }
+    {   /* an existing registration: idempotent */
+        nabu_type_info *ti = itype_find_name(name);
+        if (ti != NULL) {
             nabu_rt_unlock();
             return ti;
         }
     }
     if (nabu_interpreted_type_count_val >= nabu_interpreted_type_cap) {
         int32_t newcap = nabu_interpreted_type_cap == 0 ? 64 : nabu_interpreted_type_cap * 2;
-        if (newcap > NABU_MAX_INTERPRETED_TYPES) newcap = NABU_MAX_INTERPRETED_TYPES;
         nabu_type_info **arr = (nabu_type_info **)realloc(nabu_interpreted_types,
                                                            sizeof(nabu_type_info *) * newcap);
         if (arr == NULL) {
@@ -768,7 +784,9 @@ nabu_type_info *nabu_register_interpreted_type(const char *name,
         const nabu_type_info *obj = nabu_compiled_type_for("java/lang/Object");
         if (obj != NULL) ti->itable = obj->itable;
     }
-    nabu_interpreted_types[nabu_interpreted_type_count_val++] = ti;
+    nabu_interpreted_types[nabu_interpreted_type_count_val] = ti;
+    itype_index_add(ti);
+    nabu_interpreted_type_count_val++;
     nabu_rt_unlock();
     return ti;
 }
@@ -903,10 +921,7 @@ int nabu_jcl_is_object(const void *p) {
         return 1;
     }
     /* Interpreted types (runtime-registered). */
-    for (int32_t i = 0; i < nabu_interpreted_type_count_val; i++) {
-        if (t == (const void *)nabu_interpreted_types[i]) return 1;
-    }
-    return 0;
+    return itype_find_ptr(t) != NULL;
 }
 
 /* ---------------------------------------------------------------
@@ -2503,11 +2518,7 @@ const char *nabu_compiled_type_name(const void *p) {
     if (((uintptr_t)p >> 48) == 0x5A5A || ((uintptr_t)p >> 48) == 0x5A5B) return NULL;
     const void *interp_t = ((const void *const *)p)[0];
     /* Interpreted type? */
-    for (int32_t i = 0; i < nabu_interpreted_type_count_val; i++) {
-        if (interp_t == (const void *)nabu_interpreted_types[i]) {
-            return nabu_interpreted_types[i]->name;
-        }
-    }
+    { const nabu_type_info *it = itype_find_ptr(interp_t); if (it != NULL) return it->name; }
 #ifdef _WIN32
     static const char *image_lo = NULL, *image_hi = NULL;
     if (p == NULL) return NULL;

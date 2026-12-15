@@ -22,8 +22,47 @@ public class SpringSupportTest {
         System.out.println(last + " " + all.get(0) + " " + all.get(1999) + " " + all.size());
         System.out.println((ProcessHandle.current().pid() > 0) + " " + Introspect.decap("FooBar") + " " + Introspect.decap("URL"));
         System.out.println(Class.forName("SpringSupportTest$Impl") == Impl.class);
+        Object lam2 = (Runnable) () -> { };
+        System.out.println((lam2 instanceof Runnable) + " " + (lam2 instanceof java.util.Optional) + " " + (lam2 instanceof String) + " " + (lam2 instanceof Object));
+        java.lang.reflect.InvocationHandler ih = (px, m, ar) -> m.getName();
+        Object px = java.lang.reflect.Proxy.newProxyInstance(SpringSupportTest.class.getClassLoader(), new Class<?>[] { Runnable.class, java.util.function.Supplier.class }, ih);
+        System.out.println((px instanceof Runnable) + " " + (px instanceof java.util.function.Supplier) + " " + (px instanceof String) + " " + java.util.function.Supplier.class.isInstance(px) + " " + ((java.util.function.Supplier<?>) px).get());
+        int distinct = 0;
+        for (int i = 0; i < 600; i++) { Object o = java.lang.reflect.Proxy.newProxyInstance(SpringSupportTest.class.getClassLoader(), new Class<?>[] { Runnable.class }, ih); if (java.lang.reflect.Proxy.isProxyClass(o.getClass()) && o instanceof Runnable) distinct++; }
+        System.out.println(distinct);
+        Class<?> pb = boolean.class;
+        java.lang.reflect.Method pm = Prim.class.getMethod("setFlag", boolean.class);
+        Object tv = Boolean.TRUE;
+        System.out.println(pb.isPrimitive() + " " + int.class.isPrimitive() + " " + String.class.isPrimitive() + " " + int[].class.isPrimitive() + " " + (pb == pm.getParameterTypes()[0]) + " " + (pb == Boolean.TYPE)
+                + " " + pb.isInstance(tv) + " " + pb.isAssignableFrom(Boolean.class) + " " + (tv.getClass() == Boolean.class));
+        StringBuilder boxes = new StringBuilder();
+        for (Class<?> pc : new Class<?>[] { boolean.class, byte.class, char.class, short.class, int.class, float.class, double.class }) {
+            Object pv = java.lang.reflect.Array.get(java.lang.reflect.Array.newInstance(pc, 1), 0);
+            boxes.append(pv == null ? "null" : pv.getClass().getSimpleName()).append(' ');
+        }
+        System.out.println(boxes.toString().trim());
+        StringBuilder defs = new StringBuilder();
+        java.lang.reflect.Method[] dm = Cfg.class.getDeclaredMethods();
+        java.util.Arrays.sort(dm, java.util.Comparator.comparing(java.lang.reflect.Method::getName));
+        for (java.lang.reflect.Method m : dm) {
+            Object dv = m.getDefaultValue();
+            defs.append(m.getName()).append('=').append(dv instanceof Object[] oa ? java.util.Arrays.toString(oa) : String.valueOf(dv)).append(dv == null ? "" : ":" + (dv instanceof Object[] ? "arr" : dv.getClass().getSimpleName())).append(' ');
+        }
+        System.out.println(defs.toString().trim());
+        java.util.ResourceBundle rb = java.util.ResourceBundle.getBundle("springsupport.Texts");
+        System.out.println(rb.getString("hello") + " " + rb.getString("two") + " " + rb.containsKey("none") + " " + (rb == java.util.ResourceBundle.getBundle("springsupport.Texts", java.util.Locale.ROOT)) + " [" + rb.getLocale() + "] " + rb.getBaseBundleName());
+        try { java.util.ResourceBundle.getBundle("springsupport.Missing"); } catch (java.util.MissingResourceException e) { System.out.println("missing"); }
+        Package pk = SpringSupportTest.class.getPackage();
+        Package pk2 = java.util.List.class.getPackage();
+        System.out.println((pk == null ? "nopkg" : "[" + pk.getName() + "]") + " " + pk2.getName() + " " + pk2.getImplementationVersion() + " " + (pk2 == java.util.Map.class.getPackage()) + " " + int.class.getPackage());
+        System.out.println((ModuleLayer.boot() != null) + " " + ModuleLayer.boot().findModule("no.such.module").isPresent());
         System.err.println("to stderr");
     }
+
+    public enum Mode { PROXY, ASPECTJ }
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+    public @interface Cfg { int order() default 7; String name() default "x"; boolean flag() default true; Class<?> type() default String.class; String[] tags() default {"a", "b"}; Mode mode() default Mode.ASPECTJ; double ratio() default 0.5; char ch() default 'q'; int none(); }
+    public static class Prim { public boolean flag; public void setFlag(boolean b) { flag = b; } }
 
     static class Introspect {
         static String decap(String n) { return n.length() > 1 && Character.isUpperCase(n.charAt(0)) && Character.isUpperCase(n.charAt(1)) ? n : Character.toLowerCase(n.charAt(0)) + n.substring(1); }

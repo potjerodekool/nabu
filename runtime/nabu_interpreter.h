@@ -154,6 +154,7 @@ void nabu_interp_thread_interrupted(nabu_interp_frame_t *frame, void **args, int
 extern const char *interp_lookup_caller;
 void nabu_interp_managed_block(nabu_interp_frame_t *frame, void **args, int nargs);
 void *nabu_interp_static_address(const char *cls, const char *name);
+void *nabu_interp_get_static(const char *cls, const char *name);
 int nabu_interp_monitor_enter(void *obj);
 void nabu_interp_monitor_exit(void *obj);
 void nabu_interp_object_notifyAll(nabu_interp_frame_t *frame, void **args, int nargs);
@@ -271,6 +272,7 @@ void *nabu_find_native(const char *cls, const char *name, const char *desc);
 
 /* Proxy helpers (defined in nabu_classfile.c). */
 int nabu_is_proxy(void *p);
+int nabu_proxy_instanceof(void *p, const char *cname);
 void *nabu_proxy_handler(void *p);
 
 int nabu_interp_methods_for_class(const char *class_name,

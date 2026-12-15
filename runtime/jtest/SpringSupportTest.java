@@ -56,6 +56,7 @@ public class SpringSupportTest {
         Package pk2 = java.util.List.class.getPackage();
         System.out.println((pk == null ? "nopkg" : "[" + pk.getName() + "]") + " " + pk2.getName() + " " + pk2.getImplementationVersion() + " " + (pk2 == java.util.Map.class.getPackage()) + " " + int.class.getPackage());
         System.out.println((ModuleLayer.boot() != null) + " " + ModuleLayer.boot().findModule("no.such.module").isPresent());
+        { java.nio.file.Path tp = java.nio.file.Paths.get("."); System.out.println(java.nio.file.Files.isDirectory(tp) + " " + java.nio.file.Files.exists(tp.resolve("no-such-file-xyz"))); }
         System.err.println("to stderr");
     }
 

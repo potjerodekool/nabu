@@ -4174,6 +4174,14 @@ static void native_unsafe_copyMemory(nabu_interp_frame_t *frame, void **args, in
     if (nargs < 6) return;
     memmove((char *)args[3] + (int64_t)(intptr_t)args[4], (char *)args[1] + (int64_t)(intptr_t)args[2], (size_t)(intptr_t)args[5]);
 }
+static void native_unsafe_allocateMemory0(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (this, bytes) */
+    size_t n = nargs > 1 ? (size_t)(intptr_t)args[1] : 0;
+    frame->result = calloc(1, n ? n : 1); frame->has_result = 1;
+}
+static void native_unsafe_reallocateMemory0(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (this, address, bytes) */
+    frame->result = nargs > 2 ? realloc(args[1], (size_t)(intptr_t)args[2] ? (size_t)(intptr_t)args[2] : 1) : NULL; frame->has_result = 1;
+}
+static void native_unsafe_freeMemory0(nabu_interp_frame_t *frame, void **args, int nargs) { if (nargs > 1) free(args[1]); frame->has_result = 0; }
 static void native_unsafe_copyMemoryChecks(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->has_result = 0; }
 static void native_unsafe_setMemory(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (this, obj, off, bytes, value) */
     frame->has_result = 0;
@@ -6279,6 +6287,9 @@ static void register_builtins(void) {
     register_native("jdk/internal/misc/Unsafe", "staticFieldBase", "(Ljava/lang/reflect/Field;)Ljava/lang/Object;", native_unsafe_staticFieldBase);
     register_native("jdk/internal/misc/Unsafe", "objectFieldOffset", "(Ljava/lang/reflect/Field;)J", native_unsafe_objectFieldOffsetField);
     register_native("jdk/internal/misc/Unsafe", "copyMemory", "(Ljava/lang/Object;JLjava/lang/Object;JJ)V", native_unsafe_copyMemory);
+    register_native("jdk/internal/misc/Unsafe", "allocateMemory0", "(J)J", native_unsafe_allocateMemory0);
+    register_native("jdk/internal/misc/Unsafe", "reallocateMemory0", "(JJ)J", native_unsafe_reallocateMemory0);
+    register_native("jdk/internal/misc/Unsafe", "freeMemory0", "(J)V", native_unsafe_freeMemory0);
     register_native("jdk/internal/misc/Unsafe", "copyMemoryChecks", "(Ljava/lang/Object;JLjava/lang/Object;JJ)V", native_unsafe_copyMemoryChecks);
     register_native("jdk/internal/misc/Unsafe", "setMemory", "(Ljava/lang/Object;JJB)V", native_unsafe_setMemory);
     register_native("jdk/internal/misc/Unsafe", "arrayBaseOffset", "(Ljava/lang/Class;)I", native_unsafe_arrayBaseOffset);

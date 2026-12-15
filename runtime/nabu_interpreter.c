@@ -2860,8 +2860,10 @@ void *nabu_interp_invoke(nabu_interp_method_t *m, void **args, int nargs) {
 static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
     if (m == NULL) return NULL;
     { static int trace_calls = -1; if (trace_calls < 0) trace_calls = getenv("NABU_TRACE_CALLS") != NULL;
-      if (trace_calls) { fprintf(stderr, "call %s.%s%s", m->class_name ? m->class_name : "?", m->name ? m->name : "?", m->desc ? m->desc : "");
-          if (trace_calls == 1 && getenv("NABU_TRACE_ARGS") != NULL) { fprintf(stderr, " ["); for (int ai = 0; ai < nargs && ai < 4; ai++) fprintf(stderr, "%s%p", ai ? "," : "", args[ai]); fprintf(stderr, "]"); }
+      static const char *trace_only = (const char *)1;   /* NABU_TRACE_ONLY=prefix: only the calls of the classes that start with it */
+      if (trace_only == (const char *)1) trace_only = getenv("NABU_TRACE_ONLY");
+      if (trace_calls && (trace_only == NULL || (m->class_name != NULL && strncmp(m->class_name, trace_only, strlen(trace_only)) == 0))) { fprintf(stderr, "call %s.%s%s", m->class_name ? m->class_name : "?", m->name ? m->name : "?", m->desc ? m->desc : "");
+          if (trace_calls == 1 && getenv("NABU_TRACE_ARGS") != NULL) { fprintf(stderr, " ["); for (int ai = 0; ai < nargs && ai < 4; ai++) { const char *tn = args[ai] != NULL && (uintptr_t)args[ai] > 0x100000000ull && (uintptr_t)args[ai] < 0x800000000000ull ? interp_type_name(args[ai]) : NULL; fprintf(stderr, "%s%p%s%s", ai ? "," : "", args[ai], tn ? ":" : "", tn ? tn : ""); } fprintf(stderr, "]"); }
           fprintf(stderr, "\n"); } }
     if (m->class_name != NULL && m->name != NULL && strcmp(m->name, "<clinit>") != 0) ensure_clinit(m->class_name);
     /* If JIT-compiled and not deoptimized, call the compiled function directly. */
@@ -4385,7 +4387,12 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 int idx = (m->code[f->pc] << 8) | m->code[f->pc+1]; f->pc += 2;
                 void *obj = pop(f);
                 const char *cname = (m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) ? nabu_cp_class_name(m->const_pool, idx) : NULL;
-                push(f, (void *)(intptr_t)interp_instanceof(obj, cname));
+                int io = interp_instanceof(obj, cname);
+                { static const char *dbg = (const char *)1; if (dbg == (const char *)1) dbg = getenv("NABU_TRACE_INSTANCEOF");
+                  if (dbg != NULL && !io && obj != NULL && cname != NULL && strstr(cname, dbg) != NULL) {
+                      const char *tn = interp_type_name(obj);
+                      fprintf(stderr, "instanceof false: %p type=%s of %s in %s.%s; is_a=%d\n", obj, tn ? tn : "?", cname, m->class_name, m->name, tn ? class_is_a(tn, cname, 0) : -1); } }
+                push(f, (void *)(intptr_t)io);
                 break;
             }
             case 0xc5: { /* multianewarray */

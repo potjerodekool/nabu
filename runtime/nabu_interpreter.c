@@ -629,6 +629,14 @@ void *nabu_interp_static_address(const char *cls, const char *name) {
     return sl != NULL ? (void *)&sl->value : NULL;
 }
 
+static void ensure_clinit(const char *cls);
+/* The value of a static field after the initialization of its class (an enum constant of an annotation default). */
+void *nabu_interp_get_static(const char *cls, const char *name) {
+    ensure_clinit(cls);
+    nabu_static_t *sl = static_slot(cls, name, 0);
+    return sl != NULL ? sl->value : NULL;
+}
+
 /* The value of a static final field from its ConstantValue attribute (read when the class is loaded). */
 void nabu_interp_set_static(const char *cls, const char *name, void *value) {
     nabu_static_t *sl = static_slot(cls, name, 1);

@@ -6041,6 +6041,100 @@ static void native_array_set(nabu_interp_frame_t *frame, void **args, int nargs)
     if ((((int *)arr)[1] & 0xff) == 8) ((void **)((char *)arr + 8))[i] = v; else array_write(arr, i, (int)(intptr_t)nabu_unbox(v));
 }
 
+/* ---- Annotation defaults (Method.getDefaultValue) ----
+ * The AnnotationDefault attribute of an annotation method, kept as its bytes when the class is loaded, and decoded on the ask. */
+typedef struct { char *cls; char *name; char *desc; nabu_cp *cp; unsigned char *bytes; unsigned len; } annot_default_t;
+static annot_default_t **annot_defaults = NULL; static size_t annot_defaults_n = 0, annot_defaults_cap = 0;
+static void annot_default_add(const char *cls, const char *name, const char *desc, nabu_cp *cp, const unsigned char *bytes, unsigned len) {
+    if (annot_defaults_n >= annot_defaults_cap) { annot_defaults_cap = annot_defaults_cap ? annot_defaults_cap * 2 : 256; annot_defaults = (annot_default_t **)realloc(annot_defaults, annot_defaults_cap * sizeof *annot_defaults); }
+    annot_default_t *e = (annot_default_t *)calloc(1, sizeof *e);
+    e->cls = strdup(cls); e->name = strdup(name); e->desc = strdup(desc); e->cp = cp; e->bytes = (unsigned char *)malloc(len); memcpy(e->bytes, bytes, len); e->len = len;
+    annot_defaults[annot_defaults_n++] = e;
+}
+static const unsigned char *annot_skip_value(const unsigned char *p);
+static const unsigned char *annot_skip_annotation(const unsigned char *p) {
+    int n = (int)rd_u2(p + 2); p += 4;
+    for (int i = 0; i < n; i++) p = annot_skip_value(p + 2);
+    return p;
+}
+static const unsigned char *annot_skip_value(const unsigned char *p) {
+    switch (*p) {
+        case 'e': return p + 5;
+        case '@': return annot_skip_annotation(p + 1);
+        case '[': { int n = (int)rd_u2(p + 1); p += 3; for (int i = 0; i < n; i++) p = annot_skip_value(p); return p; }
+        default: return p + 3;
+    }
+}
+/* The Java value of an element_value; ret is the descriptor of what it is (the return type of the annotation method), for arrays. */
+static void *annot_decode_value(nabu_cp *cp, const unsigned char **pp, const char *ret) {
+    const unsigned char *p = *pp;
+    int tag = *p; void *v = NULL;
+    switch (tag) {
+        case 'B': case 'C': case 'S': case 'Z': case 'I': case 'J': case 'F': case 'D': {
+            int ci = (int)rd_u2(p + 1); *pp = p + 3;
+            if (ci <= 0 || ci >= cp->count) return NULL;
+            nabu_cp_entry *ce = &cp->entries[ci];
+            switch (tag) {
+                case 'B': return nabu_box_byte(ce->int_val);
+                case 'C': return nabu_box_char(ce->int_val);
+                case 'S': return nabu_box_short(ce->int_val);
+                case 'Z': return nabu_box_bool(ce->int_val);
+                case 'I': return ce->int_val == 0 ? nabu_box_zero(0) : (void *)(intptr_t)ce->int_val;
+                case 'J': return nabu_interp_box_long(ce->long_val);
+                case 'F': { float f; uint32_t b = (uint32_t)ce->int_val; memcpy(&f, &b, 4); return nabu_interp_box_float(f); }
+                default: { double d; int64_t b = ce->long_val; memcpy(&d, &b, 8); return nabu_interp_box_double(d); }
+            }
+        }
+        case 's': { char *u = nabu_cp_utf8(cp, (int)rd_u2(p + 1)); *pp = p + 3; return u != NULL ? (void *)nabu_interp_intern(u) : NULL; }
+        case 'e': {
+            char *td = nabu_cp_utf8(cp, (int)rd_u2(p + 1)), *cn = nabu_cp_utf8(cp, (int)rd_u2(p + 3));
+            *pp = p + 5;
+            if (td == NULL || cn == NULL || td[0] != 'L') return NULL;
+            char cls[300]; snprintf(cls, sizeof cls, "%s", td + 1); char *sc = strchr(cls, ';'); if (sc) *sc = 0;
+            return nabu_interp_get_static(cls, cn);
+        }
+        case 'c': { char *d = nabu_cp_utf8(cp, (int)rd_u2(p + 1)); *pp = p + 3; if (d == NULL) return NULL; const char *q = d; return desc_to_class(&q); }
+        case '@': *pp = annot_skip_annotation(p + 1); return NULL;   /* a nested annotation: not supported */
+        case '[': {
+            int n = (int)rd_u2(p + 1); p += 3;
+            const char *comp = ret != NULL && ret[0] == '[' ? ret + 1 : "Ljava/lang/Object;";
+            char cname[300];
+            switch (comp[0]) {
+                case 'I': snprintf(cname, sizeof cname, "int"); break; case 'J': snprintf(cname, sizeof cname, "long"); break;
+                case 'Z': snprintf(cname, sizeof cname, "boolean"); break; case 'B': snprintf(cname, sizeof cname, "byte"); break;
+                case 'S': snprintf(cname, sizeof cname, "short"); break; case 'C': snprintf(cname, sizeof cname, "char"); break;
+                case 'F': snprintf(cname, sizeof cname, "float"); break; case 'D': snprintf(cname, sizeof cname, "double"); break;
+                case 'L': { snprintf(cname, sizeof cname, "%s", comp + 1); char *sc = strchr(cname, ';'); if (sc) *sc = 0; break; }
+                default: snprintf(cname, sizeof cname, "%s", comp);
+            }
+            int esize = array_esize_for(cname);
+            void *arr = calloc(1, 8 + (size_t)(n > 0 ? n : 0) * (size_t)esize + 1);
+            *(int *)arr = n; ((int *)arr)[1] = esize;
+            nabu_interp_tag_array(arr, array_desc_of_component(cname));
+            for (int i = 0; i < n; i++) {
+                void *ev = annot_decode_value(cp, &p, comp);
+                if (esize == 8) ((void **)((char *)arr + 8))[i] = ev; else array_write(arr, i, (int)(intptr_t)nabu_unbox(ev));
+            }
+            *pp = p; return arr;
+        }
+    }
+    (void)v;
+    return NULL;
+}
+static void native_method_getDefaultValue(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->result = NULL; frame->has_result = 1;
+    nabu_method_info_t *mi = nargs > 0 ? nabu_lookup_method_info(args[0]) : NULL;
+    if (mi == NULL) return;
+    for (size_t i = 0; i < annot_defaults_n; i++) {
+        annot_default_t *e = annot_defaults[i];
+        if (strcmp(e->cls, mi->cls) == 0 && strcmp(e->name, mi->name) == 0 && strcmp(e->desc, mi->desc) == 0) {
+            const unsigned char *p = e->bytes; const char *rd = strchr(e->desc, ')');
+            frame->result = annot_decode_value(e->cp, &p, rd != NULL ? rd + 1 : NULL);
+            return;
+        }
+    }
+}
+
 #include "nabu_fileio.h"
 #include "nabu_nio.h"
 static void register_builtins(void) {
@@ -6579,6 +6673,7 @@ static void register_builtins(void) {
     register_native("java/lang/ProcessHandleImpl", "getCurrentPid0", "()J", native_current_pid);
     register_native("java/lang/ProcessHandleImpl", "initNative", "()V", native_noop);
     register_native("java/beans/Introspector", "decapitalize", "(Ljava/lang/String;)Ljava/lang/String;", native_decapitalize);
+    register_native("java/lang/reflect/Method", "getDefaultValue", "()Ljava/lang/Object;", native_method_getDefaultValue);
     register_native("java/lang/reflect/Array", "newInstance", "(Ljava/lang/Class;I)Ljava/lang/Object;", native_array_newInstance);
     register_native("java/lang/reflect/Array", "getLength", "(Ljava/lang/Object;)I", native_array_getLength);
     register_native("java/lang/reflect/Array", "getInt", "(Ljava/lang/Object;I)I", native_array_getInt);
@@ -7276,6 +7371,9 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
                     unsigned int calen = rd_u4(p); p += 4;
                     p += calen;
                 }
+            } else if (attr_name != NULL && strcmp(attr_name, "AnnotationDefault") == 0 && mname != NULL && mdesc != NULL) {
+                annot_default_add(this_class_name, mname, mdesc, cp, p, alen);
+                p += alen;
             } else {
                 p += alen;
             }

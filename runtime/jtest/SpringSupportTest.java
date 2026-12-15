@@ -41,9 +41,20 @@ public class SpringSupportTest {
             boxes.append(pv == null ? "null" : pv.getClass().getSimpleName()).append(' ');
         }
         System.out.println(boxes.toString().trim());
+        StringBuilder defs = new StringBuilder();
+        java.lang.reflect.Method[] dm = Cfg.class.getDeclaredMethods();
+        java.util.Arrays.sort(dm, java.util.Comparator.comparing(java.lang.reflect.Method::getName));
+        for (java.lang.reflect.Method m : dm) {
+            Object dv = m.getDefaultValue();
+            defs.append(m.getName()).append('=').append(dv instanceof Object[] oa ? java.util.Arrays.toString(oa) : String.valueOf(dv)).append(dv == null ? "" : ":" + (dv instanceof Object[] ? "arr" : dv.getClass().getSimpleName())).append(' ');
+        }
+        System.out.println(defs.toString().trim());
         System.err.println("to stderr");
     }
 
+    public enum Mode { PROXY, ASPECTJ }
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME)
+    public @interface Cfg { int order() default 7; String name() default "x"; boolean flag() default true; Class<?> type() default String.class; String[] tags() default {"a", "b"}; Mode mode() default Mode.ASPECTJ; double ratio() default 0.5; char ch() default 'q'; int none(); }
     public static class Prim { public boolean flag; public void setFlag(boolean b) { flag = b; } }
 
     static class Introspect {

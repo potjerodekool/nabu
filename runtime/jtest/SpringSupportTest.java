@@ -35,6 +35,12 @@ public class SpringSupportTest {
         Object tv = Boolean.TRUE;
         System.out.println(pb.isPrimitive() + " " + int.class.isPrimitive() + " " + String.class.isPrimitive() + " " + int[].class.isPrimitive() + " " + (pb == pm.getParameterTypes()[0]) + " " + (pb == Boolean.TYPE)
                 + " " + pb.isInstance(tv) + " " + pb.isAssignableFrom(Boolean.class) + " " + (tv.getClass() == Boolean.class));
+        StringBuilder boxes = new StringBuilder();
+        for (Class<?> pc : new Class<?>[] { boolean.class, byte.class, char.class, short.class, int.class, float.class, double.class }) {
+            Object pv = java.lang.reflect.Array.get(java.lang.reflect.Array.newInstance(pc, 1), 0);
+            boxes.append(pv == null ? "null" : pv.getClass().getSimpleName()).append(' ');
+        }
+        System.out.println(boxes.toString().trim());
         System.err.println("to stderr");
     }
 

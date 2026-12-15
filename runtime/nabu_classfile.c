@@ -6016,7 +6016,20 @@ static void native_array_get(nabu_interp_frame_t *frame, void **args, int nargs)
     void *arr = nargs > 0 ? args[0] : NULL; int i = nargs > 1 ? (int)(intptr_t)args[1] : 0;
     if (arr == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); return; }
     if (i < 0 || i >= *(int *)arr) { nabu_interp_throw("java/lang/ArrayIndexOutOfBoundsException", "java/lang/RuntimeException"); return; }
-    frame->result = (((int *)arr)[1] & 0xff) == 8 ? ((void **)((char *)arr + 8))[i] : (void *)(intptr_t)array_read(arr, i);
+    const char *ad = nabu_interp_array_desc(arr);
+    char ek = ad != NULL && ad[0] == '[' ? ad[1] : 0;
+    char *el = (char *)arr + 8;
+    switch (ek) {   /* a primitive element comes back boxed: Array.get(new boolean[1], 0) is a Boolean, whose getClass() Spring asks */
+        case 'Z': frame->result = nabu_box_bool(((signed char *)el)[i] != 0); break;
+        case 'B': frame->result = nabu_box_byte(((signed char *)el)[i]); break;
+        case 'C': frame->result = nabu_box_char(((unsigned short *)el)[i]); break;
+        case 'S': frame->result = nabu_box_short(((short *)el)[i]); break;
+        case 'I': { int v = ((int *)el)[i]; frame->result = v == 0 ? nabu_box_zero(0) : (void *)(intptr_t)v; break; }
+        case 'J': frame->result = nabu_interp_box_long(((int64_t *)el)[i]); break;
+        case 'F': frame->result = nabu_interp_box_float(((float *)el)[i]); break;
+        case 'D': frame->result = nabu_interp_box_double(((double *)el)[i]); break;
+        default: frame->result = (((int *)arr)[1] & 0xff) == 8 ? ((void **)el)[i] : (void *)(intptr_t)array_read(arr, i);
+    }
     frame->has_result = 1;
 }
 static void native_array_set(nabu_interp_frame_t *frame, void **args, int nargs) {

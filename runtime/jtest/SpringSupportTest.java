@@ -59,6 +59,15 @@ public class SpringSupportTest {
         { java.nio.file.Path tp = java.nio.file.Paths.get("."); System.out.println(java.nio.file.Files.isDirectory(tp) + " " + java.nio.file.Files.exists(tp.resolve("no-such-file-xyz"))); }
         System.out.println(TagImpl.TAG + " " + TagImpl.TAG.length() + " " + new TagImpl().tag());
         { Object zero = 0; System.out.println(Integer.class.cast(zero) + " " + Integer.class.isInstance(zero) + " " + Number.class.isInstance(zero) + " " + String.class.isInstance(zero)); }
+        {
+            java.lang.reflect.Method gm = null;
+            for (java.lang.reflect.Method x : GenericHolder.class.getDeclaredMethods()) if (x.getName().equals("m")) gm = x;
+            for (java.lang.reflect.Type t : gm.getGenericParameterTypes()) System.out.println(t.getTypeName());
+            System.out.println(gm.getGenericReturnType().getTypeName());
+            java.lang.reflect.Type ft = GenericHolder.class.getField("items").getGenericType();
+            System.out.println(ft.getTypeName() + " " + (ft instanceof java.lang.reflect.ParameterizedType pt ? pt.getActualTypeArguments()[0].getTypeName() : "-"));
+            System.out.println(GenericHolder.class.getDeclaredConstructors()[0].getGenericParameterTypes()[0].getTypeName());
+        }
         System.err.println("to stderr");
     }
 
@@ -72,4 +81,9 @@ public class SpringSupportTest {
     }
     interface HasTag { String TAG = String.valueOf(System.getProperty("no.such.prop", "tag") + "!"); }
     static class TagImpl implements HasTag { String tag() { return TAG; } }
+    public static class GenericHolder {
+        public java.util.List<String> items;
+        public GenericHolder(java.util.function.Supplier<java.util.Map<String, Integer>> sup) {}
+        public java.util.Optional<String> m(java.util.Map<String, Integer> a, java.util.List<? extends Number> b, String c) { return null; }
+    }
 }

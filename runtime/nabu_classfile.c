@@ -801,6 +801,42 @@ static void *desc_return_class(const char *desc) {
 }
 
 /* Fill the type fields of a Method or Constructor object that the JDK classes read (getParameterTypes, ...). */
+/* ---- Generic signatures of methods, constructors and fields (the Signature attribute) ----
+ * Method.getGenericParameterTypes, Field.getGenericType and so on parse it with the JDK's own sun.reflect.generics code; Spring resolves
+ * ObjectProvider<JdbcConnectionDetails> and the like from it. Keyed by class, name and descriptor. */
+typedef struct { char *key; char *sig; } member_sig_t;
+static member_sig_t *member_sigs = NULL; static size_t member_sigs_cap = 0, member_sigs_n = 0;
+static size_t member_sig_hash(const char *k) { size_t h = 1469598103934665603ull; for (; *k; k++) h = (h ^ (unsigned char)*k) * 1099511628211ull; return h; }
+static char *member_sig_key(const char *cls, const char *name, const char *desc) {
+    size_t n = strlen(cls) + strlen(name) + strlen(desc) + 3; char *k = (char *)malloc(n);
+    snprintf(k, n, "%s.%s.%s", cls, name, desc); return k;
+}
+static void member_sig_add(const char *cls, const char *name, const char *desc, const char *sig) {
+    if (cls == NULL || name == NULL || desc == NULL || sig == NULL) return;
+    if ((member_sigs_n + 1) * 2 > member_sigs_cap) {
+        size_t nc = member_sigs_cap ? member_sigs_cap * 2 : 4096; member_sig_t *nt = (member_sig_t *)calloc(nc, sizeof *nt);
+        for (size_t i = 0; i < member_sigs_cap; i++) if (member_sigs[i].key) { size_t k = member_sig_hash(member_sigs[i].key) & (nc - 1); while (nt[k].key) k = (k + 1) & (nc - 1); nt[k] = member_sigs[i]; }
+        free(member_sigs); member_sigs = nt; member_sigs_cap = nc;
+    }
+    char *key = member_sig_key(cls, name, desc);
+    size_t k = member_sig_hash(key) & (member_sigs_cap - 1);
+    while (member_sigs[k].key) { if (strcmp(member_sigs[k].key, key) == 0) { free(key); return; } k = (k + 1) & (member_sigs_cap - 1); }
+    member_sigs[k].key = key; member_sigs[k].sig = strdup(sig); member_sigs_n++;
+}
+static const char *member_sig_get(const char *cls, const char *name, const char *desc) {
+    if (member_sigs_cap == 0 || cls == NULL || name == NULL || desc == NULL) return NULL;
+    char *key = member_sig_key(cls, name, desc);
+    size_t k = member_sig_hash(key) & (member_sigs_cap - 1); const char *r = NULL;
+    while (member_sigs[k].key) { if (strcmp(member_sigs[k].key, key) == 0) { r = member_sigs[k].sig; break; } k = (k + 1) & (member_sigs_cap - 1); }
+    free(key); return r;
+}
+/* the "signature" field of a Method, Constructor or Field object */
+static void set_member_signature(void **flds, const char *rcls, const char *cls, const char *name, const char *desc) {
+    int fi = nabu_interp_field_index(rcls, "signature");
+    const char *sg = fi >= 0 ? member_sig_get(cls, name, desc) : NULL;
+    if (sg != NULL) flds[fi] = (void *)strdup(sg);
+}
+
 static void fill_executable(void **flds, const char *cls, const char *desc, int access, int is_method) {
     int fi_params = nabu_interp_field_index(cls, "parameterTypes");
     int fi_exc = nabu_interp_field_index(cls, "exceptionTypes");
@@ -856,6 +892,7 @@ static void native_class_getDeclaredMethods(nabu_interp_frame_t *frame, void **a
         if (fi_name >= 0) fields[fi_name] = (void *)strdup(m->name);
         if (fi_slot >= 0) fields[fi_slot] = (void *)(intptr_t)0;
         fill_executable(fields, "java/lang/reflect/Method", m->desc, m->access, 1);
+        set_member_signature(fields, "java/lang/reflect/Method", m->class_name, m->name, m->desc);
         (void)fi_modifiers;
         nabu_register_method_info(obj, m->class_name, m->name, m->desc);
         elems[i++] = obj;
@@ -1143,6 +1180,7 @@ static void native_class_getDeclaredConstructors(nabu_interp_frame_t *frame, voi
         void **fields = (void **)((char *)obj + sizeof(nabu_object));
         if (fi_clazz >= 0) fields[fi_clazz] = make_class_object(clsname);
         fill_executable(fields, "java/lang/reflect/Constructor", m->desc, m->access, 0);
+        set_member_signature(fields, "java/lang/reflect/Constructor", m->class_name, m->name, m->desc);
         nabu_register_ctor_info(obj, m->class_name, m->desc);
         elems[idx++] = obj;
     }
@@ -1759,10 +1797,11 @@ static void native_class_getDeclaredFields(nabu_interp_frame_t *frame, void **ar
         nabu_type_info *ti = (nabu_type_info *)nabu_register_interpreted_type("java/lang/reflect/Field", "java/lang/Object", 0, NULL, NULL);
         ((nabu_object *)obj)->type = ti;
         void **flds = (void **)((char *)obj + sizeof(nabu_object));
-        if (fi_clazz >= 0) flds[fi_clazz] = (void *)strdup(clsname);
+        if (fi_clazz >= 0) flds[fi_clazz] = make_class_object(clsname);
         if (fi_name >= 0) flds[fi_name] = (void *)strdup(fields[i].name);
         if (fi_modifiers >= 0) flds[fi_modifiers] = (void *)(intptr_t)(fields[i].access & 0xffff);
         if (fi_type >= 0 && fields[i].desc != NULL) { const char *dp = fields[i].desc; flds[fi_type] = desc_to_class(&dp); }
+        if (fields[i].desc != NULL) set_member_signature(flds, "java/lang/reflect/Field", internal, fields[i].name, fields[i].desc);
         nabu_register_field_info(obj, internal, fields[i].name, fields[i].index);
         elems[idx++] = obj;
     }
@@ -7435,6 +7474,8 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
             int fattr = rd_u2(p); p += 2;   /* attr_name_index */
             unsigned int alen = rd_u4(p); p += 4;
             char *fattr_name = nabu_cp_utf8(cp, fattr);
+            if (fattr_name != NULL && strcmp(fattr_name, "Signature") == 0 && alen == 2 && fname != NULL)
+                member_sig_add(this_class_name, fname, nabu_cp_utf8(cp, fdesc_idx), nabu_cp_utf8(cp, rd_u2(p)));
             if ((faccess & 0x0008) && fattr_name != NULL && strcmp(fattr_name, "ConstantValue") == 0 && alen == 2 && fname != NULL) {
                 /* a static final constant that the compiler did not inline: its value is there from the start */
                 int ci = rd_u2(p);
@@ -7496,6 +7537,9 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
                     unsigned int calen = rd_u4(p); p += 4;
                     p += calen;
                 }
+            } else if (attr_name != NULL && strcmp(attr_name, "Signature") == 0 && alen == 2 && mname != NULL && mdesc != NULL) {
+                member_sig_add(this_class_name, mname, mdesc, nabu_cp_utf8(cp, rd_u2(p)));
+                p += alen;
             } else if (attr_name != NULL && strcmp(attr_name, "AnnotationDefault") == 0 && mname != NULL && mdesc != NULL) {
                 annot_default_add(this_class_name, mname, mdesc, cp, p, alen);
                 p += alen;

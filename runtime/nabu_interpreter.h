@@ -271,6 +271,7 @@ void *nabu_find_native(const char *cls, const char *name, const char *desc);
 
 /* Proxy helpers (defined in nabu_classfile.c). */
 int nabu_is_proxy(void *p);
+int nabu_proxy_instanceof(void *p, const char *cname);
 void *nabu_proxy_handler(void *p);
 
 int nabu_interp_methods_for_class(const char *class_name,

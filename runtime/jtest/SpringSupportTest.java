@@ -24,6 +24,12 @@ public class SpringSupportTest {
         System.out.println(Class.forName("SpringSupportTest$Impl") == Impl.class);
         Object lam2 = (Runnable) () -> { };
         System.out.println((lam2 instanceof Runnable) + " " + (lam2 instanceof java.util.Optional) + " " + (lam2 instanceof String) + " " + (lam2 instanceof Object));
+        java.lang.reflect.InvocationHandler ih = (px, m, ar) -> m.getName();
+        Object px = java.lang.reflect.Proxy.newProxyInstance(SpringSupportTest.class.getClassLoader(), new Class<?>[] { Runnable.class, java.util.function.Supplier.class }, ih);
+        System.out.println((px instanceof Runnable) + " " + (px instanceof java.util.function.Supplier) + " " + (px instanceof String) + " " + java.util.function.Supplier.class.isInstance(px) + " " + ((java.util.function.Supplier<?>) px).get());
+        int distinct = 0;
+        for (int i = 0; i < 600; i++) { Object o = java.lang.reflect.Proxy.newProxyInstance(SpringSupportTest.class.getClassLoader(), new Class<?>[] { Runnable.class }, ih); if (java.lang.reflect.Proxy.isProxyClass(o.getClass()) && o instanceof Runnable) distinct++; }
+        System.out.println(distinct);
         System.err.println("to stderr");
     }
 

@@ -1560,6 +1560,7 @@ int interp_instanceof(void *obj, const char *cname) {
         const char *ad = nabu_interp_array_desc(obj);
         if (ad != NULL) return cname[0] == '[' ? array_desc_assignable(ad, cname) : (strcmp(cname, "java/lang/Cloneable") == 0 || strcmp(cname, "java/io/Serializable") == 0);
     }
+    if (nabu_is_proxy(obj)) return nabu_proxy_instanceof(obj, cname);   /* a Proxy: the interfaces it was made for */
     {   /* a lambda is an instance of its functional interface (and of what that extends), not of every other class: ObjectUtils.unwrapOptional asks it for Optional */
         nabu_closure_t *cl = nabu_as_closure(obj);
         if (cl != NULL) return cl->iface == NULL || strcmp(cname, "java/io/Serializable") == 0 || class_is_a(cl->iface, cname, 0);

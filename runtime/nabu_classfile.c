@@ -525,6 +525,7 @@ static void native_class_getSimpleName(nabu_interp_frame_t *frame, void **args, 
 }
 
 int nabu_is_proxy(void *p);
+int nabu_proxy_instanceof(void *p, const char *cname);
 
 static void native_object_getClass(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
@@ -1904,36 +1905,47 @@ static void native_field_set(nabu_interp_frame_t *frame, void **args, int nargs)
     frame->has_result = 0;
 }
 
-/* ---- Proxy side table ---- */
-#define NABU_MAX_PROXY 256
-static void *proxy_objs[NABU_MAX_PROXY];
-static void *proxy_handlers[NABU_MAX_PROXY];
-static char *proxy_ifaces[NABU_MAX_PROXY];
-static int proxy_count = 0;
+/* ---- Proxy side table ----
+ * A proxy is a heap object of the type of its first interface; the side table (open addressing on the object address, grows) keeps
+ * its handler and the names of all its interfaces, which instanceof and Class.isInstance ask. */
+typedef struct { void *obj; void *handler; char **ifaces; int nifaces; } proxy_entry_t;
+static proxy_entry_t *proxy_tab = NULL;
+static size_t proxy_cap = 0, proxy_n = 0;
 
-int nabu_is_proxy(void *p) {
-    for (int i = 0; i < proxy_count; i++) if (proxy_objs[i] == p) return 1;
+static size_t proxy_slot(void *p, size_t cap) { return (((uintptr_t)p >> 4) * 0x9E3779B97F4A7C15ull >> 20) & (cap - 1); }
+static proxy_entry_t *proxy_find(void *p) {
+    if (proxy_cap == 0 || p == NULL) return NULL;
+    for (size_t i = proxy_slot(p, proxy_cap);; i = (i + 1) & (proxy_cap - 1)) {
+        if (proxy_tab[i].obj == p) return &proxy_tab[i];
+        if (proxy_tab[i].obj == NULL) return NULL;
+    }
+}
+static void proxy_register(void *obj, void *handler, char **ifaces, int nifaces) {
+    if ((proxy_n + 1) * 2 > proxy_cap) {
+        size_t ncap = proxy_cap ? proxy_cap * 2 : 256;
+        proxy_entry_t *nt = (proxy_entry_t *)calloc(ncap, sizeof(proxy_entry_t));
+        for (size_t i = 0; i < proxy_cap; i++) if (proxy_tab[i].obj != NULL) {
+            size_t j = proxy_slot(proxy_tab[i].obj, ncap);
+            while (nt[j].obj != NULL) j = (j + 1) & (ncap - 1);
+            nt[j] = proxy_tab[i];
+        }
+        free(proxy_tab); proxy_tab = nt; proxy_cap = ncap;
+    }
+    size_t j = proxy_slot(obj, proxy_cap);
+    while (proxy_tab[j].obj != NULL) j = (j + 1) & (proxy_cap - 1);
+    proxy_tab[j].obj = obj; proxy_tab[j].handler = handler; proxy_tab[j].ifaces = ifaces; proxy_tab[j].nifaces = nifaces;
+    proxy_n++;
+}
+
+int nabu_is_proxy(void *p) { return proxy_find(p) != NULL; }
+void *nabu_proxy_handler(void *p) { proxy_entry_t *e = proxy_find(p); return e != NULL ? e->handler : NULL; }
+/* Is the proxy p an instance of the class cname: one of its interfaces (or what they extend), or java/lang/reflect/Proxy. */
+int nabu_proxy_instanceof(void *p, const char *cname) {
+    proxy_entry_t *e = proxy_find(p);
+    if (e == NULL || cname == NULL) return 0;
+    if (strcmp(cname, "java/lang/reflect/Proxy") == 0) return 1;
+    for (int i = 0; i < e->nifaces; i++) if (strcmp(e->ifaces[i], cname) == 0 || nabu_interp_class_is_a(e->ifaces[i], cname)) return 1;
     return 0;
-}
-
-void *nabu_proxy_handler(void *p) {
-    for (int i = 0; i < proxy_count; i++) if (proxy_objs[i] == p) return proxy_handlers[i];
-    return NULL;
-}
-
-static int is_proxy(void *p) {
-    for (int i = 0; i < proxy_count; i++) if (proxy_objs[i] == p) return 1;
-    return 0;
-}
-
-static void *proxy_handler(void *p) {
-    for (int i = 0; i < proxy_count; i++) if (proxy_objs[i] == p) return proxy_handlers[i];
-    return NULL;
-}
-
-static char *proxy_iface(void *p) {
-    for (int i = 0; i < proxy_count; i++) if (proxy_objs[i] == p) return proxy_ifaces[i];
-    return NULL;
 }
 
 static void native_reflect_newProxy(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -1949,12 +1961,9 @@ static void native_reflect_newProxy(nabu_interp_frame_t *frame, void **args, int
     if (obj != NULL) {
         nabu_type_info *ti = (nabu_type_info *)nabu_register_interpreted_type(internal, "java/lang/Object", 0, NULL, NULL);
         ((nabu_object *)obj)->type = ti;
-        if (proxy_count < NABU_MAX_PROXY) {
-            proxy_objs[proxy_count] = obj;
-            proxy_handlers[proxy_count] = handler;
-            proxy_ifaces[proxy_count] = strdup(internal);
-            proxy_count++;
-        }
+        char **names = (char **)malloc(sizeof(char *));
+        names[0] = strdup(internal);
+        proxy_register(obj, handler, names, 1);
     }
     frame->result = obj;
     frame->has_result = 1;
@@ -3273,12 +3282,17 @@ static void native_proxy_newProxyInstance(nabu_interp_frame_t *frame, void **arg
     if (obj != NULL) {
         nabu_type_info *ti = (nabu_type_info *)nabu_register_interpreted_type(internal, "java/lang/Object", 0, NULL, NULL);
         ((nabu_object *)obj)->type = ti;
-        if (proxy_count < NABU_MAX_PROXY) {
-            proxy_objs[proxy_count] = obj;
-            proxy_handlers[proxy_count] = handler;
-            proxy_ifaces[proxy_count] = strdup(internal);
-            proxy_count++;
+        char **names = (char **)malloc((size_t)(ifcount > 0 ? ifcount : 1) * sizeof(char *));
+        int nn = 0;
+        for (int k = 0; k < ifcount; k++) {
+            const char *n = ifaces[k] != NULL ? class_handle_name(ifaces[k]) : NULL;
+            if (n == NULL) continue;
+            names[nn] = strdup(n);
+            for (char *q = names[nn]; *q; q++) if (*q == '.') *q = '/';
+            nn++;
         }
+        if (nn == 0) names[nn++] = strdup(internal);
+        proxy_register(obj, handler, names, nn);
     }
     frame->result = obj;
     frame->has_result = 1;

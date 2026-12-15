@@ -252,11 +252,39 @@ static void method_index_add(nabu_interp_method_t *m) {
     }
     method_index_put(m, method_index, method_index_cap); method_index_n++;
 }
+/* class name -> the method of it registered last: "is this class loaded" (nabu_classfile_load_class asks for every class a program names,
+ * and most answers are no) without a scan over all methods. */
+static const char **class_first_key = NULL; static nabu_interp_method_t **class_first_val = NULL; static size_t class_first_cap = 0, class_first_n = 0;
+static size_t class_first_hash(const char *s) { size_t h = 1469598103934665603ull; for (; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211ull; return h ^ (h >> 31); }
+static void class_first_put(nabu_interp_method_t *m) {
+    if (m->class_name == NULL) return;
+    if ((class_first_n + 1) * 2 > class_first_cap) {
+        size_t nc = class_first_cap ? class_first_cap * 2 : 2048;
+        const char **nk = (const char **)calloc(nc, sizeof *nk); nabu_interp_method_t **nv = (nabu_interp_method_t **)calloc(nc, sizeof *nv);
+        for (size_t i = 0; i < class_first_cap; i++) if (class_first_key[i] != NULL) {
+            size_t j = class_first_hash(class_first_key[i]) & (nc - 1); while (nk[j] != NULL) j = (j + 1) & (nc - 1);
+            nk[j] = class_first_key[i]; nv[j] = class_first_val[i];
+        }
+        free(class_first_key); free(class_first_val); class_first_key = nk; class_first_val = nv; class_first_cap = nc;
+    }
+    size_t j = class_first_hash(m->class_name) & (class_first_cap - 1);
+    while (class_first_key[j] != NULL && strcmp(class_first_key[j], m->class_name) != 0) j = (j + 1) & (class_first_cap - 1);
+    if (class_first_key[j] == NULL) { class_first_key[j] = m->class_name; class_first_n++; }
+    class_first_val[j] = m;
+}
+static nabu_interp_method_t *class_first_get(const char *cls) {
+    if (class_first_cap == 0) return NULL;
+    for (size_t j = class_first_hash(cls) & (class_first_cap - 1); class_first_key[j] != NULL; j = (j + 1) & (class_first_cap - 1))
+        if (strcmp(class_first_key[j], cls) == 0) return class_first_val[j];
+    return NULL;
+}
+
 int nabu_interp_register_method(nabu_interp_method_t *m) {
     if (m == NULL) return -1;
     m->next = method_head;
     method_head = m;
     method_index_add(m);
+    class_first_put(m);
     if (method_count_val >= method_cap) {
         int newcap = method_cap == 0 ? 16 : method_cap * 2;
         nabu_interp_method_t **arr = (nabu_interp_method_t **)realloc(
@@ -295,6 +323,7 @@ nabu_interp_method_t *nabu_interp_find_method(const char *class_name,
         }
         return best;
     }
+    if (class_name != NULL && name == NULL && desc == NULL) return class_first_get(class_name);   /* is the class loaded */
     for (nabu_interp_method_t *m = method_head; m != NULL; m = m->next) {
         if (class_name != NULL && m->class_name != NULL &&
             strcmp(m->class_name, class_name) != 0) continue;

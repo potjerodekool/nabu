@@ -7185,13 +7185,33 @@ static int synth_exception_class(const char *name) {
     return 0;
 }
 
+/* The names of classes that were looked for and are nowhere (a program asks again and again for the optional classes it knows). */
+static char **missing_tab = NULL; static size_t missing_cap = 0, missing_n = 0;
+static int missing_has(const char *n) {
+    if (missing_cap == 0) return 0;
+    for (size_t j = name_hash(n) & (missing_cap - 1); missing_tab[j] != NULL; j = (j + 1) & (missing_cap - 1)) if (strcmp(missing_tab[j], n) == 0) return 1;
+    return 0;
+}
+static void missing_add(const char *n) {
+    if ((missing_n + 1) * 2 > missing_cap) {
+        size_t nc = missing_cap ? missing_cap * 2 : 256; char **nt = (char **)calloc(nc, sizeof(char *));
+        for (size_t i = 0; i < missing_cap; i++) if (missing_tab[i] != NULL) { size_t j = name_hash(missing_tab[i]) & (nc - 1); while (nt[j] != NULL) j = (j + 1) & (nc - 1); nt[j] = missing_tab[i]; }
+        free(missing_tab); missing_tab = nt; missing_cap = nc;
+    }
+    size_t j = name_hash(n) & (missing_cap - 1);
+    while (missing_tab[j] != NULL) j = (j + 1) & (missing_cap - 1);
+    missing_tab[j] = strdup(n); missing_n++;
+}
+
 int nabu_classfile_load_class(const char *internal_name) {
     /* Skip if already loaded (check if any method registered for this class). */
     if (nabu_interp_find_method(internal_name, NULL, NULL) != NULL) return 0;
+    if (missing_has(internal_name)) return -1;
     char *path = nabu_find_class_file(internal_name);
     if (path == NULL) {
         int rc = nabu_classfile_load_from_jar(internal_name);
         if (rc != 0 && synth_exception_class(internal_name)) return 0;
+        if (rc != 0) missing_add(internal_name);
         return rc;
     }
     int rc = nabu_classfile_load(path);

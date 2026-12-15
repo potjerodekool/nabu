@@ -97,6 +97,7 @@ public class SpringSupportTest {
             System.out.println(lk.findClass("java.util.ArrayList").getSimpleName() + " " + lk.findClass("SpringSupportTest$Svc").getSimpleName());
             try { lk.findClass("no.such.Type"); } catch (ClassNotFoundException e) { System.out.println("CNFE"); }
         }
+        { java.util.ServiceLoader<Svc> sl = java.util.ServiceLoader.load(Svc.class); System.out.println(sl.stream().count() + " " + sl.findFirst().isPresent() + " " + sl.iterator().hasNext()); }
         System.err.println("to stderr");
     }
 

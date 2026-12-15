@@ -3318,28 +3318,23 @@ static void native_math_pow(nabu_interp_frame_t *frame, void **args, int nargs) 
 }
 
 /* ---- ServiceLoader shim side table ---- */
-#define NABU_MAX_SL 64
 typedef struct {
     void *handle;
     int count;
     int idx;
     void **providers;
 } nabu_sl_state_t;
-static nabu_sl_state_t nabu_sl_states[NABU_MAX_SL];
-static int nabu_sl_state_count = 0;
+/* The handle of a loader is the pointer to its state; a state is found by that pointer (a hash set: Hibernate and Spring load hundreds). */
+static pmap_t nabu_sl_map;
 
 static nabu_sl_state_t *sl_find(void *h) {
-    for (int i = 0; i < nabu_sl_state_count; i++) {
-        if (nabu_sl_states[i].handle == h) return &nabu_sl_states[i];
-    }
-    return NULL;
+    return h != NULL ? (nabu_sl_state_t *)pmap_get(&nabu_sl_map, h) : NULL;
 }
 
 static nabu_sl_state_t *sl_create(void) {
-    if (nabu_sl_state_count >= NABU_MAX_SL) return NULL;
-    nabu_sl_state_t *s = &nabu_sl_states[nabu_sl_state_count++];
-    memset(s, 0, sizeof(*s));
+    nabu_sl_state_t *s = (nabu_sl_state_t *)calloc(1, sizeof(*s));
     s->handle = s; /* handle = pointer to state */
+    pmap_put(&nabu_sl_map, s, s);
     return s;
 }
 
@@ -3401,6 +3396,36 @@ static void native_sl_iterator(nabu_interp_frame_t *frame, void **args, int narg
     /* return the same handle (state) */
     frame->result = (args != NULL) ? args[0] : NULL;
     frame->has_result = 1;
+}
+
+/* ServiceLoader.stream(): the Provider objects (type(), get()) of the providers of the loader, as Proxies of ServiceLoader.Provider whose handler
+ * knows the instance. */
+static void native_provider_invoke(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (handler, proxy, Method, Object[]) */
+    frame->has_result = 1; frame->result = NULL;
+    void *inst = nargs > 0 && args[0] != NULL ? ((void **)((char *)args[0] + sizeof(nabu_object)))[0] : NULL;
+    int fi = nargs > 2 && args[2] != NULL ? nabu_interp_field_index("java/lang/reflect/Method", "name") : -1;
+    const char *mn = fi >= 0 ? (const char *)((void **)((char *)args[2] + sizeof(nabu_object)))[fi] : NULL;
+    if (mn == NULL) return;
+    if (strcmp(mn, "get") == 0) frame->result = inst;
+    else if (strcmp(mn, "type") == 0) { const char *tn = inst != NULL ? nabu_compiled_type_name(inst) : NULL; frame->result = tn != NULL ? make_class_object(tn) : NULL; }
+    else if (strcmp(mn, "hashCode") == 0) frame->result = (void *)(intptr_t)(int)(((uintptr_t)inst >> 4) & 0x7fffffff);
+    else if (strcmp(mn, "equals") == 0) frame->result = (void *)(intptr_t)(nargs > 3 && args[3] != NULL && *(int *)args[3] > 0 && ((void **)((char *)args[3] + 8))[0] == args[1]);
+}
+static void native_sl_stream(nabu_interp_frame_t *frame, void **args, int nargs) {
+    nabu_sl_state_t *s = sl_find(nargs > 0 ? args[0] : NULL);
+    int n = s != NULL ? s->count : 0;
+    void *arr = new_object_array(n); void **el = (void **)((char *)arr + 8);
+    nabu_type_info *hti = (nabu_type_info *)nabu_register_interpreted_type("NabuServiceProviderHandler", "java/lang/Object", 0, NULL, NULL);
+    for (int i = 0; i < n; i++) {
+        void *h = calloc(1, sizeof(nabu_object) + sizeof(void *)); ((nabu_object *)h)->type = hti; ((void **)((char *)h + sizeof(nabu_object)))[0] = s->providers[i];
+        void *px = calloc(1, sizeof(nabu_object) + sizeof(void *));
+        ((nabu_object *)px)->type = (nabu_type_info *)nabu_register_interpreted_type("java/util/ServiceLoader$Provider", "java/lang/Object", 0, NULL, NULL);
+        char **names = (char **)malloc(sizeof(char *)); names[0] = strdup("java/util/ServiceLoader$Provider");
+        proxy_register(px, h, names, 1);
+        el[i] = px;
+    }
+    void *a[1] = { arr };
+    frame->result = nabu_interp_invoke_by_name("java/util/Arrays", "stream", "([Ljava/lang/Object;)Ljava/util/stream/Stream;", a, 1); frame->has_result = 1;
 }
 
 /* Iterator.hasNext/next are natives for the iterator of a ServiceLoader; any other iterator runs its own method. */
@@ -7143,6 +7168,8 @@ static void register_builtins(void) {
     register_native("java/util/ServiceLoader", "load", "(Ljava/lang/Class;)Ljava/util/ServiceLoader;", native_sl_load);
     register_native("java/util/ServiceLoader", "load", "(Ljava/lang/Class;Ljava/lang/ClassLoader;)Ljava/util/ServiceLoader;", native_sl_load2);
     register_native("java/util/ServiceLoader", "iterator", "()Ljava/util/Iterator;", native_sl_iterator);
+    register_native("java/util/ServiceLoader", "stream", "()Ljava/util/stream/Stream;", native_sl_stream);
+    register_native("NabuServiceProviderHandler", "invoke", "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;", native_provider_invoke);
     register_native("java/util/Iterator", "hasNext", "()Z", native_sl_hasNext);
     register_native("java/util/Iterator", "next", "()Ljava/lang/Object;", native_sl_next);
     /* BootLoader */

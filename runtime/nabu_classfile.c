@@ -5911,6 +5911,12 @@ static void native_string_valueOf_codepoint(nabu_interp_frame_t *frame, void **a
     char tmp[8]; int cp = nargs > 0 ? (int)(intptr_t)args[0] : 0; int w = u8_put(cp, tmp); tmp[w] = 0;
     frame->result = strdup(tmp); frame->has_result = 1;
 }
+static void native_class_isPrimitive(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *cn = class_handle_name(nargs > 0 ? args[0] : NULL);
+    NATIVE_RET_INT(frame, cn != NULL && strchr(cn, '/') == NULL && strchr(cn, '.') == NULL && cn[0] != '['
+        && (strcmp(cn, "int") == 0 || strcmp(cn, "long") == 0 || strcmp(cn, "boolean") == 0 || strcmp(cn, "double") == 0 || strcmp(cn, "float") == 0
+            || strcmp(cn, "short") == 0 || strcmp(cn, "byte") == 0 || strcmp(cn, "char") == 0 || strcmp(cn, "void") == 0));
+}
 static void native_class_isArray(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *cn = class_handle_name(nargs > 0 ? args[0] : NULL);
     NATIVE_RET_INT(frame, cn != NULL && cn[0] == '[');
@@ -6320,6 +6326,7 @@ static void register_builtins(void) {
     register_native("java/lang/Class", "getName0", "()Ljava/lang/String;", native_class_getName0);
     register_native("java/lang/Class", "getName", "()Ljava/lang/String;", native_class_getName);
     register_native("java/lang/Class", "isArray", "()Z", native_class_isArray);
+    register_native("java/lang/Class", "isPrimitive", "()Z", native_class_isPrimitive);
     register_native("java/lang/Class", "getComponentType", "()Ljava/lang/Class;", native_class_getComponentType);
     register_native("java/lang/Class", "toString", "()Ljava/lang/String;", native_class_toString);
     register_native("java/lang/Class", "getSimpleName", "()Ljava/lang/String;", native_class_getSimpleName);

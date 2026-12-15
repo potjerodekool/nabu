@@ -30,8 +30,15 @@ public class SpringSupportTest {
         int distinct = 0;
         for (int i = 0; i < 600; i++) { Object o = java.lang.reflect.Proxy.newProxyInstance(SpringSupportTest.class.getClassLoader(), new Class<?>[] { Runnable.class }, ih); if (java.lang.reflect.Proxy.isProxyClass(o.getClass()) && o instanceof Runnable) distinct++; }
         System.out.println(distinct);
+        Class<?> pb = boolean.class;
+        java.lang.reflect.Method pm = Prim.class.getMethod("setFlag", boolean.class);
+        Object tv = Boolean.TRUE;
+        System.out.println(pb.isPrimitive() + " " + int.class.isPrimitive() + " " + String.class.isPrimitive() + " " + int[].class.isPrimitive() + " " + (pb == pm.getParameterTypes()[0]) + " " + (pb == Boolean.TYPE)
+                + " " + pb.isInstance(tv) + " " + pb.isAssignableFrom(Boolean.class) + " " + (tv.getClass() == Boolean.class));
         System.err.println("to stderr");
     }
+
+    public static class Prim { public boolean flag; public void setFlag(boolean b) { flag = b; } }
 
     static class Introspect {
         static String decap(String n) { return n.length() > 1 && Character.isUpperCase(n.charAt(0)) && Character.isUpperCase(n.charAt(1)) ? n : Character.toLowerCase(n.charAt(0)) + n.substring(1); }

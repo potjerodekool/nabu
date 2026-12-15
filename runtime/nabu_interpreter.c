@@ -3853,11 +3853,19 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                          char *mn = method_name ? method_name : "invoke";
                          const char *hcls = handler ? interp_type_name(handler) : NULL;
                          if (hcls == NULL) hcls = "java/lang/Object";
+                         /* The Method object of the invoked interface method (its parameter types too), as the JDK's Proxy gives it. */
+                         void *real_method = NULL;
+                         if (m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) {
+                             nabu_cp_entry *pe2 = &m->const_pool->entries[idx];
+                             if ((pe2->tag == 10 || pe2->tag == 11) && pe2->ref_nat > 0 && pe2->ref_class > 0)
+                                 real_method = nabu_reflect_method_object(nabu_cp_class_name(m->const_pool, pe2->ref_class), mn,
+                                                                         nabu_cp_utf8(m->const_pool, m->const_pool->entries[pe2->ref_nat].nat_desc));
+                         }
                          /* Create a Method object for the invoked method. */
                          nabu_classfile_load_class("java/lang/reflect/Method");
                          int mfc = nabu_interp_field_count("java/lang/reflect/Method");
-                         void *methodObj = calloc(1, sizeof(nabu_object) + (size_t)(mfc > 0 ? mfc : 1) * sizeof(void *));
-                         if (methodObj != NULL) {
+                         void *methodObj = real_method != NULL ? real_method : calloc(1, sizeof(nabu_object) + (size_t)(mfc > 0 ? mfc : 1) * sizeof(void *));
+                         if (methodObj != NULL && real_method == NULL) {
                              nabu_type_info *mti = (nabu_type_info *)nabu_register_interpreted_type("java/lang/reflect/Method", "java/lang/Object", 0, NULL, NULL);
                              ((nabu_object *)methodObj)->type = mti;
                              int fi_name = nabu_interp_field_index("java/lang/reflect/Method", "name");

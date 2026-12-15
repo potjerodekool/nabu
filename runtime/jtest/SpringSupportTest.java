@@ -87,6 +87,11 @@ public class SpringSupportTest {
             System.out.println(n + " " + new String(ib, 0, 6) + " " + inf.finished() + " " + inf.getTotalIn()); inf.end();
             try { java.util.zip.Inflater bad = new java.util.zip.Inflater(); bad.setInput(new byte[]{1, 2, 3, 4, 5}); bad.inflate(new byte[10]); } catch (java.util.zip.DataFormatException e) { System.out.println("DFE " + e.getMessage()); }
         }
+        {
+            Svc sv = (Svc) java.lang.reflect.Proxy.newProxyInstance(SpringSupportTest.class.getClassLoader(), new Class<?>[] { Svc.class }, (pxy, mt, ar) ->
+                mt.getName() + " " + mt.getParameterTypes().length + " " + mt.getParameterTypes()[0].getSimpleName() + " " + mt.getReturnType().getSimpleName() + " " + mt.getDeclaringClass().getSimpleName() + " " + ar[0] + " " + ar[1]);
+            System.out.println(sv.call("p", 7));
+        }
         System.err.println("to stderr");
     }
 
@@ -108,4 +113,5 @@ public class SpringSupportTest {
     public static class Outer<V> {
         public class Inner { public V val; public V get() { return val; } }
     }
+    public interface Svc { String call(String a, int b); }
 }

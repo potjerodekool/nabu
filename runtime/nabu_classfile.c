@@ -1046,6 +1046,45 @@ static void enclosing_member(nabu_interp_frame_t *frame, void **args, int nargs,
 static void native_class_getEnclosingMethod(nabu_interp_frame_t *frame, void **args, int nargs) { enclosing_member(frame, args, nargs, 0); }
 static void native_class_getEnclosingConstructor(nabu_interp_frame_t *frame, void **args, int nargs) { enclosing_member(frame, args, nargs, 1); }
 
+/* The Method object (the one getDeclaredMethods gives) of a class, or of a superclass or interface it inherits it from, by name and descriptor: what
+ * a Proxy hands its InvocationHandler. Cached, as every call through a proxy asks. */
+typedef struct { char *key; void *obj; } method_obj_cache_t;
+static method_obj_cache_t *method_obj_cache = NULL; static size_t method_obj_cache_cap = 0, method_obj_cache_n = 0;
+static void *method_object_in(const char *cls, const char *name, const char *desc, int depth) {
+    if (cls == NULL || depth > 40) return NULL;
+    nabu_classfile_load_class(cls);
+    nabu_interp_frame_t tmp; memset(&tmp, 0, sizeof tmp);
+    void *targs[1] = { make_class_object(cls) };
+    native_class_getDeclaredMethods(&tmp, targs, 1);
+    void *arr = tmp.result; int n = arr != NULL ? *(int *)arr : 0; void **el = arr != NULL ? (void **)((char *)arr + 8) : NULL;
+    for (int i = 0; i < n; i++) {
+        nabu_method_info_t *mi = nabu_lookup_method_info(el[i]);
+        if (mi != NULL && strcmp(mi->name, name) == 0 && strcmp(mi->desc, desc) == 0) return el[i];
+    }
+    int ic = nabu_get_interface_count(cls); char **ifs = ic > 0 ? nabu_get_interfaces(cls) : NULL;
+    for (int i = 0; ifs != NULL && i < ic; i++) { void *r = method_object_in(ifs[i], name, desc, depth + 1); if (r != NULL) return r; }
+    return method_object_in(nabu_class_super_name(cls), name, desc, depth + 1);
+}
+void *nabu_reflect_method_object(const char *cls, const char *name, const char *desc) {
+    if (cls == NULL || name == NULL || desc == NULL) return NULL;
+    char *key = member_sig_key(cls, name, desc);
+    if (method_obj_cache_cap != 0) {
+        size_t k = member_sig_hash(key) & (method_obj_cache_cap - 1);
+        while (method_obj_cache[k].key) { if (strcmp(method_obj_cache[k].key, key) == 0) { void *o = method_obj_cache[k].obj; free(key); return o; } k = (k + 1) & (method_obj_cache_cap - 1); }
+    }
+    void *o = method_object_in(cls, name, desc, 0);
+    if (o == NULL) { free(key); return NULL; }
+    if ((method_obj_cache_n + 1) * 2 > method_obj_cache_cap) {
+        size_t nc = method_obj_cache_cap ? method_obj_cache_cap * 2 : 256; method_obj_cache_t *nt = (method_obj_cache_t *)calloc(nc, sizeof *nt);
+        for (size_t i = 0; i < method_obj_cache_cap; i++) if (method_obj_cache[i].key) { size_t k = member_sig_hash(method_obj_cache[i].key) & (nc - 1); while (nt[k].key) k = (k + 1) & (nc - 1); nt[k] = method_obj_cache[i]; }
+        free(method_obj_cache); method_obj_cache = nt; method_obj_cache_cap = nc;
+    }
+    size_t k = member_sig_hash(key) & (method_obj_cache_cap - 1);
+    while (method_obj_cache[k].key) k = (k + 1) & (method_obj_cache_cap - 1);
+    method_obj_cache[k].key = key; method_obj_cache[k].obj = o; method_obj_cache_n++;
+    return o;
+}
+
 /* The Method, Constructor or Field of a class by name and parameter types, or NULL. kind: 0 method, 1 constructor,
  * 2 field. public_only: the getMethod/getConstructor/getField variants. */
 static void *reflect_find(void *clsObj, int kind, const char *name, void *types, int public_only) {

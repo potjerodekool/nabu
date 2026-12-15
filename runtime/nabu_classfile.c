@@ -2894,6 +2894,43 @@ static void native_loader_getSystemResourceAsStream(nabu_interp_frame_t *frame, 
     const char *nm = nargs > 0 && args[0] != NULL ? (const char *)args[0] : NULL;
     frame->has_result = 1; frame->result = nm != NULL ? resource_stream(nm[0] == '/' ? nm + 1 : nm) : NULL;
 }
+/* ---- ResourceBundle.getBundle ----
+ * The JDK implementation wants the module of the caller (weak references, ServiceLoader); here a bundle is the class of that name
+ * (a ListResourceBundle) or the file <name>.properties on the class path (a PropertyResourceBundle), found once. The locale is not
+ * looked at: the base bundle of the name. */
+typedef struct { char *name; void *bundle; } bundle_cache_t;
+static bundle_cache_t *bundle_cache = NULL; static size_t bundle_cache_n = 0, bundle_cache_cap = 0;
+static void native_resourcebundle_getBundle(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *nm = nargs > 0 ? (const char *)args[0] : NULL;
+    frame->has_result = 1; frame->result = NULL;
+    if (nm == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); return; }
+    for (size_t i = 0; i < bundle_cache_n; i++) if (strcmp(bundle_cache[i].name, nm) == 0) { frame->result = bundle_cache[i].bundle; return; }
+    char path[1100]; snprintf(path, sizeof path, "%s", nm);
+    for (char *q = path; *q; q++) if (*q == '.') *q = '/';
+    void *bundle = NULL;
+    if (nabu_classfile_load_class(path) == 0) {
+        nabu_interp_method_t *init = nabu_interp_resolve_in_hierarchy(path, "<init>", "()V", 0);
+        void *o = nabu_interp_new_object(path);
+        if (init != NULL && o != NULL) { void *ia[1] = { o }; nabu_interp_invoke(init, ia, 1); bundle = o; }
+    }
+    if (bundle == NULL) {
+        char file[1120]; snprintf(file, sizeof file, "%s.properties", path);
+        void *is = resource_stream(file);
+        if (is != NULL && nabu_classfile_load_class("java/util/PropertyResourceBundle") == 0) {
+            nabu_interp_method_t *init = nabu_interp_resolve_in_hierarchy("java/util/PropertyResourceBundle", "<init>", "(Ljava/io/InputStream;)V", 0);
+            void *o = nabu_interp_new_object("java/util/PropertyResourceBundle");
+            if (init != NULL && o != NULL) { void *ia[2] = { o, is }; nabu_interp_invoke(init, ia, 2); bundle = o; }
+        }
+    }
+    if (bundle == NULL) {
+        char msg[1200]; snprintf(msg, sizeof msg, "Can't find bundle for base name %s, locale en", nm);
+        nabu_interp_throw_msg("java/util/MissingResourceException", "java/lang/RuntimeException", msg);
+        return;
+    }
+    if (bundle_cache_n >= bundle_cache_cap) { bundle_cache_cap = bundle_cache_cap ? bundle_cache_cap * 2 : 64; bundle_cache = (bundle_cache_t *)realloc(bundle_cache, bundle_cache_cap * sizeof *bundle_cache); }
+    bundle_cache[bundle_cache_n].name = strdup(nm); bundle_cache[bundle_cache_n].bundle = bundle; bundle_cache_n++;
+    frame->result = bundle;
+}
 /* ClassLoader.getResources / getResource: the URLs of the resource in the entries of NABU_CLASSPATH. A resource in a directory is a file: URL; one in a
  * jar is copied once to a directory in the temporary directory and is a file: URL too (the zip support of the JDK is not run by the interpreter). */
 #ifdef _WIN32
@@ -6801,6 +6838,9 @@ static void register_builtins(void) {
     register_native("java/lang/ClassLoader", "getParent", "()Ljava/lang/ClassLoader;", native_null_return);
     register_native("java/lang/ClassLoader", "getName", "()Ljava/lang/String;", native_null_return);
     register_native("java/lang/Class", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", native_class_getResourceAsStream);
+    register_native("java/util/ResourceBundle", "getBundle", "(Ljava/lang/String;)Ljava/util/ResourceBundle;", native_resourcebundle_getBundle);
+    register_native("java/util/ResourceBundle", "getBundle", "(Ljava/lang/String;Ljava/util/Locale;)Ljava/util/ResourceBundle;", native_resourcebundle_getBundle);
+    register_native("java/util/ResourceBundle", "getBundle", "(Ljava/lang/String;Ljava/util/Locale;Ljava/lang/ClassLoader;)Ljava/util/ResourceBundle;", native_resourcebundle_getBundle);
     register_native("java/lang/ClassLoader", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", native_loader_getResourceAsStream);
     register_native("java/lang/ClassLoader", "getSystemResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", native_loader_getSystemResourceAsStream);
     register_native("java/lang/ClassLoader", "getResources", "(Ljava/lang/String;)Ljava/util/Enumeration;", native_loader_getResources);

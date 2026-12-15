@@ -12,6 +12,7 @@ javac --release 21 -d "$O/classes" "$R"/jtest21/*.java || exit 1   # pattern swi
 jdk_major=$(java -version 2>&1 | sed -n '1s/[^0-9]*\([0-9]*\).*/\1/p')
 if [ "${jdk_major:-0}" -ge 24 ]; then java "$R/jtest-gen/GenCondy.java" "$O/classes" || exit 1; fi
 java "$R/jtest-gen/GenJsr.java" "$O/classes" || exit 1   # jsr, ret, goto_w by hand (class file version 49)
+cp -r "$R"/jtest/springsupport "$O/classes/"   # a resource bundle (SpringSupportTest)
 cp -r "$R"/jtest/META-INF "$O/classes/"   # service files, found through NABU_CLASSPATH
 # a jar with a class and a service provider that exist nowhere else: read from the zip by the runtime
 mkdir -p "$O/jarclasses"
@@ -55,7 +56,7 @@ java_out=$(cd "$O" && java -cp classes BoxedValuesTest 2>&1)
 bx_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/BoxedValuesTest.class" BoxedValuesTest 2>&1)
 if [ "$java_out" == "$bx_out" ]; then echo "PASS BoxedValuesTest"; else echo "FAIL BoxedValuesTest"; diff <(echo "$java_out") <(echo "$bx_out"); fail=1; fi
 java_out=$(cd "$O" && java -cp classes SpringSupportTest 2>&1)
-sp_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/SpringSupportTest.class" SpringSupportTest 2>&1)
+sp_out=$(cd "$O" && NABU_JDK_CLINIT='java/io/:java/nio/:java/text/:java/net/:java/security/:jdk/:sun/:java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/:-java/lang/invoke/' timeout 60 ./test_run "$O/classes/SpringSupportTest.class" SpringSupportTest 2>&1)
 if [ "$java_out" == "$sp_out" ]; then echo "PASS SpringSupportTest"; else echo "FAIL SpringSupportTest"; diff <(echo "$java_out") <(echo "$sp_out"); fail=1; fi
 java_out=$(cd "$O" && java -cp classes StreamsTest 2>&1)
 st_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/StreamsTest.class" StreamsTest 2>&1)

@@ -623,47 +623,64 @@ static void native_zero_long(nabu_interp_frame_t *frame, void **args, int nargs)
     frame->has_result = 1;
 }
 
+/* ---- Side tables of the reflection objects (Method, Constructor, Field) ----
+ * object address -> what it stands for; open addressing, grows without a limit (Spring reflects over thousands of members). */
+typedef struct { void **keys; void **vals; size_t cap, n; } pmap_t;
+static void *pmap_get(const pmap_t *m, void *k) {
+    if (m->cap == 0 || k == NULL) return NULL;
+    for (size_t i = (((uintptr_t)k >> 4) * 0x9E3779B97F4A7C15ull >> 20) & (m->cap - 1);; i = (i + 1) & (m->cap - 1)) {
+        if (m->keys[i] == k) return m->vals[i];
+        if (m->keys[i] == NULL) return NULL;
+    }
+}
+static void pmap_put(pmap_t *m, void *k, void *v) {
+    if (k == NULL) return;
+    if ((m->n + 1) * 2 > m->cap) {
+        size_t nc = m->cap ? m->cap * 2 : 1024;
+        void **nk = (void **)calloc(nc, sizeof(void *)), **nv = (void **)calloc(nc, sizeof(void *));
+        for (size_t i = 0; i < m->cap; i++) if (m->keys[i] != NULL) {
+            size_t j = (((uintptr_t)m->keys[i] >> 4) * 0x9E3779B97F4A7C15ull >> 20) & (nc - 1);
+            while (nk[j] != NULL) j = (j + 1) & (nc - 1);
+            nk[j] = m->keys[i]; nv[j] = m->vals[i];
+        }
+        free(m->keys); free(m->vals); m->keys = nk; m->vals = nv; m->cap = nc;
+    }
+    size_t j = (((uintptr_t)k >> 4) * 0x9E3779B97F4A7C15ull >> 20) & (m->cap - 1);
+    while (m->keys[j] != NULL && m->keys[j] != k) j = (j + 1) & (m->cap - 1);
+    if (m->keys[j] == NULL) m->n++;
+    m->keys[j] = k; m->vals[j] = v;
+}
+
 /* ---- Method side table (for Method.invoke) ---- */
 typedef struct { void *obj; char *cls; char *name; char *desc; } nabu_method_info_t;
-#define NABU_MAX_METHODS 4096
-static nabu_method_info_t nabu_method_table[NABU_MAX_METHODS];
-static int nabu_method_table_count = 0;
+static pmap_t nabu_method_map;
 
 void nabu_register_method_info(void *obj, const char *cls, const char *name, const char *desc) {
-    if (nabu_method_table_count < NABU_MAX_METHODS) {
-        nabu_method_table[nabu_method_table_count].obj = obj;
-        nabu_method_table[nabu_method_table_count].cls = strdup(cls);
-        nabu_method_table[nabu_method_table_count].name = strdup(name);
-        nabu_method_table[nabu_method_table_count].desc = strdup(desc);
-        nabu_method_table_count++;
-    }
+    nabu_method_info_t *e = (nabu_method_info_t *)calloc(1, sizeof *e);
+    e->obj = obj; e->cls = strdup(cls); e->name = strdup(name); e->desc = strdup(desc);
+    pmap_put(&nabu_method_map, obj, e);
 }
 
 /* ---- Constructor side table ---- */
 typedef struct { void *obj; char *cls; char *desc; } nabu_constructor_info_t;
-#define NABU_MAX_CTORS 1024
-static nabu_constructor_info_t nabu_ctor_table[NABU_MAX_CTORS];
-static int nabu_ctor_table_count = 0;
+static pmap_t nabu_ctor_map;
 
 static void nabu_register_ctor_info(void *obj, const char *cls, const char *desc) {
-    if (nabu_ctor_table_count < NABU_MAX_CTORS) {
-        nabu_ctor_table[nabu_ctor_table_count].obj = obj;
-        nabu_ctor_table[nabu_ctor_table_count].cls = strdup(cls);
-        nabu_ctor_table[nabu_ctor_table_count].desc = strdup(desc);
-        nabu_ctor_table_count++;
-    }
+    nabu_constructor_info_t *e = (nabu_constructor_info_t *)calloc(1, sizeof *e);
+    e->obj = obj; e->cls = strdup(cls); e->desc = strdup(desc);
+    pmap_put(&nabu_ctor_map, obj, e);
 }
 
 /* ---- Field side table ---- */
 typedef struct { void *obj; char *cls; char *name; int index; } nabu_field_info_t;
-#define NABU_MAX_FIELDS 4096
-static nabu_field_info_t nabu_field_table[NABU_MAX_FIELDS];
-static int nabu_field_table_count = 0;
+static pmap_t nabu_field_map;
 
 /* ---- Class hierarchy (superclass and interfaces), for getMethod/getField ---- */
 typedef struct { char *name; char *super_name; char **ifaces; int iface_count; int access; } nabu_hier_t;
 static nabu_hier_t **hier = NULL;   /* pointers: a registration while a caller holds an entry must not move it */
 static int hier_count = 0, hier_cap = 0;
+static nabu_hier_t **hier_idx = NULL; static size_t hier_idx_cap = 0;
+static size_t name_hash(const char *s) { size_t h = 1469598103934665603ull; for (; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211ull; return h ^ (h >> 29); }
 
 static void hier_register(const char *name, const char *super_name, char **ifaces, int iface_count) {
     if (hier_count >= hier_cap) {
@@ -680,6 +697,14 @@ static void hier_register(const char *name, const char *super_name, char **iface
     e->ifaces = (char **)calloc(iface_count > 0 ? iface_count : 1, sizeof(char *));
     for (int i = 0; i < iface_count; i++) e->ifaces[i] = (ifaces && ifaces[i]) ? strdup(ifaces[i]) : NULL;
     hier[hier_count++] = e;
+    if ((size_t)hier_count * 2 > hier_idx_cap) {   /* the index: open addressing on the name, grows */
+        size_t nc = hier_idx_cap ? hier_idx_cap * 2 : 1024;
+        nabu_hier_t **ni = (nabu_hier_t **)calloc(nc, sizeof(nabu_hier_t *));
+        for (int k = 0; k < hier_count; k++) { size_t j = name_hash(hier[k]->name) & (nc - 1); while (ni[j] != NULL) j = (j + 1) & (nc - 1); ni[j] = hier[k]; }
+        free(hier_idx); hier_idx = ni; hier_idx_cap = nc;
+    } else {
+        size_t j = name_hash(e->name) & (hier_idx_cap - 1); while (hier_idx[j] != NULL) j = (j + 1) & (hier_idx_cap - 1); hier_idx[j] = e;
+    }
 }
 
 static nabu_hier_t *hier_find(const char *name);
@@ -695,40 +720,22 @@ void nabu_register_synthetic_class(const char *name, const char *super_name, con
     nabu_register_interfaces(name, ifs2, 1);
 }
 static nabu_hier_t *hier_find(const char *name) {
-    for (int i = 0; i < hier_count; i++) if (strcmp(hier[i]->name, name) == 0) return hier[i];
-    return NULL;
+    if (hier_idx_cap == 0) return NULL;
+    for (size_t i = name_hash(name) & (hier_idx_cap - 1);; i = (i + 1) & (hier_idx_cap - 1)) {
+        if (hier_idx[i] == NULL) return NULL;
+        if (strcmp(hier_idx[i]->name, name) == 0) return hier_idx[i];
+    }
 }
 
 static void nabu_register_field_info(void *obj, const char *cls, const char *name, int index) {
-    if (nabu_field_table_count < NABU_MAX_FIELDS) {
-        nabu_field_table[nabu_field_table_count].obj = obj;
-        nabu_field_table[nabu_field_table_count].cls = strdup(cls);
-        nabu_field_table[nabu_field_table_count].name = strdup(name);
-        nabu_field_table[nabu_field_table_count].index = index;
-        nabu_field_table_count++;
-    }
+    nabu_field_info_t *e = (nabu_field_info_t *)calloc(1, sizeof *e);
+    e->obj = obj; e->cls = strdup(cls); e->name = strdup(name); e->index = index;
+    pmap_put(&nabu_field_map, obj, e);
 }
 
-static nabu_field_info_t *nabu_lookup_field_info(void *obj) {
-    for (int i = 0; i < nabu_field_table_count; i++) {
-        if (nabu_field_table[i].obj == obj) return &nabu_field_table[i];
-    }
-    return NULL;
-}
-
-static nabu_constructor_info_t *nabu_lookup_ctor_info(void *obj) {
-    for (int i = 0; i < nabu_ctor_table_count; i++) {
-        if (nabu_ctor_table[i].obj == obj) return &nabu_ctor_table[i];
-    }
-    return NULL;
-}
-
-static nabu_method_info_t *nabu_lookup_method_info(void *obj) {
-    for (int i = 0; i < nabu_method_table_count; i++) {
-        if (nabu_method_table[i].obj == obj) return &nabu_method_table[i];
-    }
-    return NULL;
-}
+static nabu_field_info_t *nabu_lookup_field_info(void *obj) { return (nabu_field_info_t *)pmap_get(&nabu_field_map, obj); }
+static nabu_constructor_info_t *nabu_lookup_ctor_info(void *obj) { return (nabu_constructor_info_t *)pmap_get(&nabu_ctor_map, obj); }
+static nabu_method_info_t *nabu_lookup_method_info(void *obj) { return (nabu_method_info_t *)pmap_get(&nabu_method_map, obj); }
 
 /* ---- Reflection: descriptors to Class objects ---- */
 
@@ -6819,28 +6826,41 @@ static char *nabu_find_class_file(const char *internal_name) {
     return NULL;
 }
 
-/* ---- Interface registry ---- */
-#define NABU_MAX_IFACE_ENTRIES 1024
+/* ---- Interface registry ----
+ * class name -> its interface names; a growing array with an index on the name (a program like Spring loads many thousands of classes). */
 typedef struct { char *class_name; char **interfaces; int count; } nabu_iface_entry_t;
-static nabu_iface_entry_t nabu_iface_table[NABU_MAX_IFACE_ENTRIES];
-static int nabu_iface_count = 0;
+static nabu_iface_entry_t *nabu_iface_table = NULL;
+static int nabu_iface_count = 0, nabu_iface_cap = 0;
+static int *nabu_iface_idx = NULL; static size_t nabu_iface_idx_cap = 0;   /* index + 1 into nabu_iface_table; 0 is empty */
+
+static nabu_iface_entry_t *iface_find(const char *class_name) {
+    if (class_name == NULL || nabu_iface_idx_cap == 0) return NULL;
+    for (size_t i = name_hash(class_name) & (nabu_iface_idx_cap - 1);; i = (i + 1) & (nabu_iface_idx_cap - 1)) {
+        if (nabu_iface_idx[i] == 0) return NULL;
+        if (strcmp(nabu_iface_table[nabu_iface_idx[i] - 1].class_name, class_name) == 0) return &nabu_iface_table[nabu_iface_idx[i] - 1];
+    }
+}
 
 void nabu_register_interfaces(const char *class_name, char **ifaces, int count) {
     if (class_name == NULL || count <= 0) return;
-    if (nabu_iface_count >= NABU_MAX_IFACE_ENTRIES) return;
-    /* check duplicate */
-    for (int i = 0; i < nabu_iface_count; i++) {
-        if (strcmp(nabu_iface_table[i].class_name, class_name) == 0) {
-            /* update */
-            nabu_iface_table[i].interfaces = ifaces;
-            nabu_iface_table[i].count = count;
-            return;
-        }
+    nabu_iface_entry_t *e = iface_find(class_name);
+    if (e != NULL) { e->interfaces = ifaces; e->count = count; return; }
+    if (nabu_iface_count >= nabu_iface_cap) {
+        nabu_iface_cap = nabu_iface_cap ? nabu_iface_cap * 2 : 1024;
+        nabu_iface_table = (nabu_iface_entry_t *)realloc(nabu_iface_table, sizeof(nabu_iface_entry_t) * (size_t)nabu_iface_cap);
     }
     nabu_iface_table[nabu_iface_count].class_name = strdup(class_name);
     nabu_iface_table[nabu_iface_count].interfaces = ifaces;
     nabu_iface_table[nabu_iface_count].count = count;
     nabu_iface_count++;
+    if ((size_t)nabu_iface_count * 2 > nabu_iface_idx_cap) {
+        size_t nc = nabu_iface_idx_cap ? nabu_iface_idx_cap * 2 : 2048;
+        int *ni = (int *)calloc(nc, sizeof(int));
+        for (int k = 0; k < nabu_iface_count; k++) { size_t j = name_hash(nabu_iface_table[k].class_name) & (nc - 1); while (ni[j] != 0) j = (j + 1) & (nc - 1); ni[j] = k + 1; }
+        free(nabu_iface_idx); nabu_iface_idx = ni; nabu_iface_idx_cap = nc;
+    } else {
+        size_t j = name_hash(class_name) & (nabu_iface_idx_cap - 1); while (nabu_iface_idx[j] != 0) j = (j + 1) & (nabu_iface_idx_cap - 1); nabu_iface_idx[j] = nabu_iface_count;
+    }
 }
 
 /* The superclass of a loaded class (NULL for Object, interfaces and unknown classes). */
@@ -6850,17 +6870,13 @@ const char *nabu_class_super_name(const char *name) {
 }
 
 int nabu_get_interface_count(const char *class_name) {
-    for (int i = 0; i < nabu_iface_count; i++) {
-        if (strcmp(nabu_iface_table[i].class_name, class_name) == 0) return nabu_iface_table[i].count;
-    }
-    return 0;
+    nabu_iface_entry_t *e = iface_find(class_name);
+    return e != NULL ? e->count : 0;
 }
 
 char **nabu_get_interfaces(const char *class_name) {
-    for (int i = 0; i < nabu_iface_count; i++) {
-        if (strcmp(nabu_iface_table[i].class_name, class_name) == 0) return nabu_iface_table[i].interfaces;
-    }
-    return NULL;
+    nabu_iface_entry_t *e = iface_find(class_name);
+    return e != NULL ? e->interfaces : NULL;
 }
 
 static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char *origin);

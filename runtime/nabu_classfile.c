@@ -953,7 +953,13 @@ static void native_member_equals(nabu_interp_frame_t *frame, void **args, int na
     frame->result = (void *)(intptr_t)eq; frame->has_result = 1;
 }
 /* type annotations (RuntimeVisibleTypeAnnotations) are not kept: the members have none */
-static void native_no_bytes(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = NULL; frame->has_result = 1; }
+static void native_no_bytes(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (getenv("NABU_TRACE_RECV") != NULL && nargs > 0 && args[0] != NULL) {
+        nabu_constructor_info_t *ci = nabu_lookup_ctor_info(args[0]); nabu_method_info_t *mi = nabu_lookup_method_info(args[0]);
+        fprintf(stderr, "type-annotation bytes of %s\n", ci != NULL ? ci->cls : mi != NULL ? mi->cls : "?");
+    }
+    frame->result = NULL; frame->has_result = 1;
+}
 static void native_class_getEnclosingMethod0(nabu_interp_frame_t *frame, void **args, int nargs) {
     char b[300]; const char *c = internal_class_arg(args, nargs, b, sizeof b);
     if (c != NULL && member_sig_get(c, "$enclcls", "") == NULL) nabu_classfile_load_class(c);
@@ -1322,6 +1328,14 @@ static void native_method_invoke(nabu_interp_frame_t *frame, void **args, int na
     while (idx < total) cargs[idx++] = NULL;
     /* find method */
     nabu_interp_method_t *m = nabu_interp_find_method(info->cls, info->name, info->desc);
+    if (isInstance && target != NULL && m != NULL && !nabu_is_proxy(target) && !(m->access & 0x0002) && strcmp(info->name, "<init>") != 0) {
+        /* a virtual call: the class of the target decides (Executable.getAnnotatedReceiverType invoked on a Constructor is the override of Constructor) */
+        const char *rt = (uintptr_t)target >= 0x100000000ull && (uintptr_t)target < 0x800000000000ull ? nabu_compiled_type_name(target) : NULL;
+        if (rt != NULL && strcmp(rt, info->cls) != 0) {
+            nabu_interp_method_t *vm = nabu_interp_resolve_in_hierarchy(rt, info->name, info->desc, 0);
+            if (vm != NULL && (vm->code != NULL || vm->is_native)) m = vm;
+        }
+    }
     void *r = NULL;
     if (target != NULL && isInstance && nabu_is_proxy(target) && (m == NULL || (m->code == NULL && !m->is_native))) {
         /* Method.invoke on a Proxy: its InvocationHandler answers (annotations are Proxies) */

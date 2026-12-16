@@ -113,6 +113,7 @@ public class SpringSupportTest {
             System.out.println(af.getAnnotation(Ann.class).name() + " " + af.isAnnotationPresent(Ann.class) + " " + AnnHolder.class.getDeclaredField("g").getAnnotations().length);
             System.out.println(AnnHolder.class.getDeclaredConstructor().getAnnotation(Ann.class).name());
         }
+        { AnnotatedElement ae = AnnHolder.class; System.out.println(ae.getDeclaredAnnotations().length + " " + ae.getAnnotations().length + " " + (ae.getAnnotation(Ann.class) != null) + " " + ae.isAnnotationPresent(Ann.class)); }
         System.err.println("to stderr");
     }
 

@@ -8322,7 +8322,7 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
                 nabu_interp_method_t *im = imethods[j];
                 if (im == NULL || im->name == NULL) continue;
                 nabu_interp_method_t *concrete = nabu_interp_find_method(this_class_name, im->name, im->desc);
-                if (concrete == NULL) {
+                if (concrete == NULL || (!concrete->is_native && nabu_find_native(this_class_name, im->name, im->desc) != NULL)) {   /* a native wins over the bytecode of the JDK */
                     void *nf = nabu_find_native(this_class_name, im->name, im->desc);
                     if (nf != NULL) {
                         nabu_interp_method_t *nm = (nabu_interp_method_t *)calloc(1, sizeof(nabu_interp_method_t));

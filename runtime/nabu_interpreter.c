@@ -4037,6 +4037,11 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                             for (int d = 0; d < chain_count; d++) if (strcmp(chain[d], cname) == 0) { dup = 1; break; }
                             if (!dup && chain_count < 8) chain[chain_count++] = cname;
                         }
+                        if (getenv("NABU_TRACE_IFACE") != NULL && mname != NULL && strstr(mname, getenv("NABU_TRACE_IFACE")) != NULL) {
+                            fprintf(stderr, "invokeinterface %s.%s%s recv=%s chain:", cname, mname, mdesc, recv_type ? recv_type : "?");
+                            for (int t = 0; t < chain_count; t++) fprintf(stderr, " %s(%s)", chain[t], nabu_find_native(chain[t], mname, mdesc) ? "native" : "-");
+                            fprintf(stderr, "\n");
+                        }
                         /* Try native find across chain. */
                         void *nf = NULL;
                         char *found_cls = NULL;

@@ -1,3 +1,4 @@
+import java.lang.reflect.*;
 import java.util.*;
 import java.util.function.Supplier;
 
@@ -101,6 +102,17 @@ public class SpringSupportTest {
         System.out.println(Mode.class.isEnum() + " " + Cfg.class.isAnnotation() + " " + Cfg.class.isInterface() + " " + Mode.class.isAnnotation() + " " + (Mode.class.getModifiers() & 0x4000) + " " + String.class.isEnum());
         { java.util.TreeMap<String,Integer> tm = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER); tm.put("b", 1); tm.put("A", 2); tm.put("B", 3); System.out.println(tm + " " + String.CASE_INSENSITIVE_ORDER.compare("abc", "ABD")); }
         System.out.println(Svc.class.getSuperclass() + " " + Svc.class.getMethods().length);
+        {
+            Ann an = AnnHolder.class.getAnnotation(Ann.class);
+            System.out.println(an.name() + " " + an.n() + " " + an.mode() + " " + an.type().getSimpleName() + " " + an.tags().length + an.tags()[1] + " " + an.inner().v() + " " + an.annotationType().getSimpleName());
+            System.out.println(AnnSub.class.getAnnotation(Ann.class) != null);
+            System.out.println(AnnSub.class.getDeclaredAnnotations().length + " " + AnnSub.class.getAnnotations().length + " " + AnnHolder.class.isAnnotationPresent(Ann.class) + " " + AnnHolder.class.isAnnotationPresent(Deprecated.class));
+            Method am = AnnHolder.class.getDeclaredMethod("m", String.class, int.class);
+            System.out.println(am.getAnnotation(Ann.class).name() + " " + am.getAnnotation(Ann.class).n() + " " + am.getAnnotations().length + " " + am.getParameterAnnotations()[0].length + " " + am.getParameterAnnotations()[1].length + " " + ((Ann) am.getParameterAnnotations()[0][0]).name());
+            Field af = AnnHolder.class.getDeclaredField("f");
+            System.out.println(af.getAnnotation(Ann.class).name() + " " + af.isAnnotationPresent(Ann.class) + " " + AnnHolder.class.getDeclaredField("g").getAnnotations().length);
+            System.out.println(AnnHolder.class.getDeclaredConstructor().getAnnotation(Ann.class).name());
+        }
         System.err.println("to stderr");
     }
 
@@ -123,4 +135,16 @@ public class SpringSupportTest {
         public class Inner { public V val; public V get() { return val; } }
     }
     public interface Svc { String call(String a, int b); }
+
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @java.lang.annotation.Inherited @interface Ann {
+        String name() default "dflt"; int n() default 7; AMode mode() default AMode.A; Class<?> type() default Object.class; String[] tags() default { "x", "y" }; Inner inner() default @Inner(v = 3);
+    }
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @interface Inner { int v(); }
+    enum AMode { A, B }
+    @Ann(name = "cls", mode = AMode.B, type = String.class, tags = { "p", "q", "r" }) static class AnnHolder {
+        @Ann(name = "field") String f; String g;
+        @Ann(name = "ctor") AnnHolder() { }
+        @Ann(name = "meth", n = 9) void m(@Ann(name = "par") String a, int b) { }
+    }
+    static class AnnSub extends AnnHolder { }
 }

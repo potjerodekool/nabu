@@ -6390,6 +6390,38 @@ static void native_array_set(nabu_interp_frame_t *frame, void **args, int nargs)
     if ((((int *)arr)[1] & 0xff) == 8) ((void **)((char *)arr + 8))[i] = v; else array_write(arr, i, (int)(intptr_t)nabu_unbox(v));
 }
 
+/* ---- Runtime annotations (Class/Method/Field/Constructor.getAnnotation, getAnnotations, getParameterAnnotations) ----
+ * The RuntimeVisibleAnnotations attributes are kept as bytes when a class is loaded and decoded on the ask: an annotation is a Proxy of its
+ * interface whose handler (NabuAnnotationHandler) knows the element values; an element that is not given has the default of the annotation. */
+typedef struct { nabu_cp *cp; unsigned char *bytes; unsigned len; } annot_rec_t;
+typedef struct { char **keys; void **vals; size_t cap, n; } strmap_t;
+static strmap_t annot_recs, annot_cache;
+static void strmap_put(strmap_t *m, const char *key, void *val) {
+    if ((m->n + 1) * 2 > m->cap) {
+        size_t nc = m->cap ? m->cap * 2 : 4096; char **nk = (char **)calloc(nc, sizeof(char *)); void **nv = (void **)calloc(nc, sizeof(void *));
+        for (size_t i = 0; i < m->cap; i++) if (m->keys[i]) { size_t k = name_hash(m->keys[i]) & (nc - 1); while (nk[k]) k = (k + 1) & (nc - 1); nk[k] = m->keys[i]; nv[k] = m->vals[i]; }
+        free(m->keys); free(m->vals); m->keys = nk; m->vals = nv; m->cap = nc;
+    }
+    size_t k = name_hash(key) & (m->cap - 1);
+    while (m->keys[k]) { if (strcmp(m->keys[k], key) == 0) { m->vals[k] = val; return; } k = (k + 1) & (m->cap - 1); }
+    m->keys[k] = strdup(key); m->vals[k] = val; m->n++;
+}
+static void *strmap_get(const strmap_t *m, const char *key) {
+    if (m->cap == 0) return NULL;
+    for (size_t k = name_hash(key) & (m->cap - 1); m->keys[k]; k = (k + 1) & (m->cap - 1)) if (strcmp(m->keys[k], key) == 0) return m->vals[k];
+    return NULL;
+}
+static void annot_store(const char *cls, const char *kind, const char *name, const char *desc, nabu_cp *cp, const unsigned char *bytes, unsigned len) {
+    if (cls == NULL || name == NULL || desc == NULL) return;
+    char key[1200]; snprintf(key, sizeof key, "%s|%s|%s|%s", cls, kind, name, desc);
+    annot_rec_t *r = (annot_rec_t *)calloc(1, sizeof *r); r->cp = cp; r->bytes = (unsigned char *)malloc(len); memcpy(r->bytes, bytes, len); r->len = len;
+    strmap_put(&annot_recs, key, r);
+}
+static annot_rec_t *annot_find(const char *cls, const char *kind, const char *name, const char *desc) {
+    char key[1200]; snprintf(key, sizeof key, "%s|%s|%s|%s", cls, kind, name, desc);
+    return (annot_rec_t *)strmap_get(&annot_recs, key);
+}
+
 /* ---- Annotation defaults (Method.getDefaultValue) ----
  * The AnnotationDefault attribute of an annotation method, kept as its bytes when the class is loaded, and decoded on the ask. */
 typedef struct { char *cls; char *name; char *desc; nabu_cp *cp; unsigned char *bytes; unsigned len; } annot_default_t;
@@ -6400,6 +6432,7 @@ static void annot_default_add(const char *cls, const char *name, const char *des
     e->cls = strdup(cls); e->name = strdup(name); e->desc = strdup(desc); e->cp = cp; e->bytes = (unsigned char *)malloc(len); memcpy(e->bytes, bytes, len); e->len = len;
     annot_defaults[annot_defaults_n++] = e;
 }
+static void *annot_make_instance(nabu_cp *cp, const unsigned char **pp);
 static const unsigned char *annot_skip_value(const unsigned char *p);
 static const unsigned char *annot_skip_annotation(const unsigned char *p) {
     int n = (int)rd_u2(p + 2); p += 4;
@@ -6443,7 +6476,7 @@ static void *annot_decode_value(nabu_cp *cp, const unsigned char **pp, const cha
             return nabu_interp_get_static(cls, cn);
         }
         case 'c': { char *d = nabu_cp_utf8(cp, (int)rd_u2(p + 1)); *pp = p + 3; if (d == NULL) return NULL; const char *q = d; return desc_to_class(&q); }
-        case '@': *pp = annot_skip_annotation(p + 1); return NULL;   /* a nested annotation: not supported */
+        case '@': { const unsigned char *q = p + 1; void *an = annot_make_instance(cp, &q); *pp = q; return an; }
         case '[': {
             int n = (int)rd_u2(p + 1); p += 3;
             const char *comp = ret != NULL && ret[0] == '[' ? ret + 1 : "Ljava/lang/Object;";
@@ -6483,6 +6516,197 @@ static void native_method_getDefaultValue(nabu_interp_frame_t *frame, void **arg
         }
     }
 }
+
+static const char *annot_ret_desc(const char *iface, const char *name) {
+    nabu_classfile_load_class(iface);
+    nabu_interp_method_t *m = nabu_interp_find_method(iface, name, NULL);
+    const char *rd = m != NULL && m->desc != NULL ? strchr(m->desc, ')') : NULL;
+    return rd != NULL ? rd + 1 : NULL;
+}
+/* fields of a NabuAnnotationHandler: 0 interface name, 1 count, 2 names (char **), 3 values (void **) */
+static void *annot_make_instance(nabu_cp *cp, const unsigned char **pp) {
+    const unsigned char *p = *pp;
+    char *td = nabu_cp_utf8(cp, (int)rd_u2(p)); int n = (int)rd_u2(p + 2); p += 4;
+    char iface[300]; iface[0] = 0;
+    if (td != NULL && td[0] == 'L') { snprintf(iface, sizeof iface, "%s", td + 1); char *sc = strchr(iface, ';'); if (sc) *sc = 0; }
+    char **names = (char **)calloc((size_t)(n > 0 ? n : 1), sizeof(char *)); void **vals = (void **)calloc((size_t)(n > 0 ? n : 1), sizeof(void *));
+    for (int i = 0; i < n; i++) {
+        names[i] = nabu_cp_utf8(cp, (int)rd_u2(p)); p += 2;
+        vals[i] = annot_decode_value(cp, &p, names[i] != NULL && iface[0] ? annot_ret_desc(iface, names[i]) : NULL);
+    }
+    *pp = p;
+    if (!iface[0]) return NULL;
+    nabu_type_info *hti = (nabu_type_info *)nabu_register_interpreted_type("NabuAnnotationHandler", "java/lang/Object", 0, NULL, NULL);
+    void *h = calloc(1, sizeof(nabu_object) + 4 * sizeof(void *)); ((nabu_object *)h)->type = hti;
+    void **hf = (void **)((char *)h + sizeof(nabu_object));
+    hf[0] = strdup(iface); hf[1] = (void *)(intptr_t)n; hf[2] = names; hf[3] = vals;
+    void *px = calloc(1, sizeof(nabu_object) + sizeof(void *));
+    ((nabu_object *)px)->type = (nabu_type_info *)nabu_register_interpreted_type(iface, "java/lang/Object", 0, NULL, NULL);
+    char **inames = (char **)malloc(sizeof(char *)); inames[0] = strdup(iface);
+    proxy_register(px, h, inames, 1);
+    return px;
+}
+static void native_annotation_invoke(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (handler, proxy, Method, Object[]) */
+    frame->has_result = 1; frame->result = NULL;
+    void **hf = nargs > 0 && args[0] != NULL ? (void **)((char *)args[0] + sizeof(nabu_object)) : NULL;
+    int fi = nargs > 2 && args[2] != NULL ? nabu_interp_field_index("java/lang/reflect/Method", "name") : -1;
+    const char *mn = fi >= 0 ? (const char *)((void **)((char *)args[2] + sizeof(nabu_object)))[fi] : NULL;
+    if (hf == NULL || mn == NULL) return;
+    const char *iface = (const char *)hf[0]; int n = (int)(intptr_t)hf[1]; char **names = (char **)hf[2]; void **vals = (void **)hf[3];
+    if (strcmp(mn, "annotationType") == 0) { frame->result = make_class_object(iface); return; }
+    if (strcmp(mn, "hashCode") == 0) { frame->result = (void *)(intptr_t)(int)(((uintptr_t)args[1] >> 4) & 0x7fffffff); return; }
+    if (strcmp(mn, "equals") == 0) { frame->result = (void *)(intptr_t)(nargs > 3 && args[3] != NULL && *(int *)args[3] > 0 && ((void **)((char *)args[3] + 8))[0] == args[1]); return; }
+    if (strcmp(mn, "toString") == 0) {
+        char buf[2048]; size_t l = (size_t)snprintf(buf, sizeof buf, "@");
+        for (const char *c = iface; *c && l < sizeof buf - 2; c++) buf[l++] = *c == '/' ? '.' : *c;
+        buf[l++] = '('; buf[l] = 0;
+        for (int i = 0; i < n && l < sizeof buf - 64; i++) {
+            char *t = vals[i] != NULL ? nabu_interp_object_to_string(vals[i]) : NULL;
+            l += (size_t)snprintf(buf + l, sizeof buf - l, "%s%s=%s", i ? ", " : "", names[i], t != NULL ? t : "null");
+        }
+        if (l < sizeof buf - 1) { buf[l++] = ')'; buf[l] = 0; }
+        frame->result = (void *)nabu_interp_intern(buf); return;
+    }
+    for (int i = 0; i < n; i++) if (names[i] != NULL && strcmp(names[i], mn) == 0) { frame->result = vals[i]; return; }
+    for (size_t i = 0; i < annot_defaults_n; i++) {   /* not given: the default of the annotation element */
+        annot_default_t *e = annot_defaults[i];
+        if (strcmp(e->cls, iface) == 0 && strcmp(e->name, mn) == 0) {
+            const unsigned char *q = e->bytes; const char *rd = strchr(e->desc, ')');
+            frame->result = annot_decode_value(e->cp, &q, rd != NULL ? rd + 1 : NULL);
+            return;
+        }
+    }
+}
+/* the annotations of a record, as Annotation[] (kept: the same instances every time) */
+static void *annot_array_of(nabu_cp *cp, const unsigned char *bytes, unsigned len) {
+    (void)len;
+    int n = (int)rd_u2(bytes); const unsigned char *p = bytes + 2;
+    void *arr = new_object_array(n); void **el = (void **)((char *)arr + 8); int k = 0;
+    for (int i = 0; i < n; i++) { void *a = annot_make_instance(cp, &p); if (a != NULL) el[k++] = a; }
+    *(int *)arr = k;
+    nabu_interp_tag_array(arr, "[Ljava/lang/annotation/Annotation;");
+    return arr;
+}
+static void *annot_copy_array(void *arr) {
+    int n = arr != NULL ? *(int *)arr : 0;
+    void *c = new_object_array(n); if (n > 0) memcpy((char *)c + 8, (char *)arr + 8, (size_t)n * sizeof(void *));
+    nabu_interp_tag_array(c, "[Ljava/lang/annotation/Annotation;");
+    return c;
+}
+static void *annot_declared(const char *cls, const char *kind, const char *name, const char *desc) {
+    char key[1200]; snprintf(key, sizeof key, "%s|%s|%s|%s", cls, kind, name, desc);
+    void *hit = strmap_get(&annot_cache, key);
+    if (hit != NULL) return hit;
+    annot_rec_t *r = annot_find(cls, kind, name, desc);
+    void *arr = r != NULL ? annot_array_of(r->cp, r->bytes, r->len) : annot_array_of(NULL, (const unsigned char *)"\0\0", 2);
+    strmap_put(&annot_cache, key, arr);
+    return arr;
+}
+static const char *annot_internal(void *classObj, char *buf, size_t cap) {
+    const char *cn = classObj != NULL ? class_handle_name(classObj) : NULL;
+    if (cn == NULL) return NULL;
+    snprintf(buf, cap, "%s", cn); for (char *q = buf; *q; q++) if (*q == '.') *q = '/';
+    return buf;
+}
+static int annot_is_inherited(const char *atype) {
+    nabu_classfile_load_class(atype);
+    annot_rec_t *r = annot_find(atype, "@", "", "");
+    if (r == NULL) return 0;
+    int n = (int)rd_u2(r->bytes); const unsigned char *p = r->bytes + 2;
+    for (int i = 0; i < n; i++) { char *td = nabu_cp_utf8(r->cp, (int)rd_u2(p)); if (td != NULL && strcmp(td, "Ljava/lang/annotation/Inherited;") == 0) return 1; p = annot_skip_annotation(p); }
+    return 0;
+}
+static const char *annot_type_name(void *anno, char *buf, size_t cap) {   /* the interface of an annotation proxy */
+    void *h = anno != NULL ? nabu_proxy_handler(anno) : NULL;
+    const char *ht = h != NULL ? nabu_compiled_type_name(h) : NULL;
+    if (ht == NULL || strcmp(ht, "NabuAnnotationHandler") != 0) return NULL;
+    void **hf = (void **)((char *)h + sizeof(nabu_object));
+    snprintf(buf, cap, "%s", (const char *)hf[0]); return buf;
+}
+static void native_class_getDeclaredAnnotations(nabu_interp_frame_t *frame, void **args, int nargs) {
+    char cn[300]; const char *c = nargs > 0 ? annot_internal(args[0], cn, sizeof cn) : NULL;
+    if (c != NULL && c[0] != '[') nabu_classfile_load_class(c);
+    frame->result = annot_copy_array(c != NULL && c[0] != '[' ? annot_declared(c, "@", "", "") : NULL); frame->has_result = 1;
+}
+static void native_class_getAnnotations(nabu_interp_frame_t *frame, void **args, int nargs) {
+    char cn[300]; const char *c = nargs > 0 ? annot_internal(args[0], cn, sizeof cn) : NULL;
+    void *out[256]; int k = 0;
+    for (int depth = 0; c != NULL && c[0] != '[' && depth < 64 && k < 256; depth++) {
+        nabu_classfile_load_class(c);
+        void *d = annot_declared(c, "@", "", ""); int dn = *(int *)d;
+        for (int i = 0; i < dn && k < 256; i++) {
+            void *a = ((void **)((char *)d + 8))[i]; char tn[300]; const char *at = annot_type_name(a, tn, sizeof tn);
+            if (at == NULL) continue;
+            if (depth > 0 && !annot_is_inherited(at)) continue;
+            int dup = 0; for (int j = 0; j < k; j++) { char t2[300]; const char *a2 = annot_type_name(out[j], t2, sizeof t2); if (a2 != NULL && strcmp(a2, at) == 0) dup = 1; }
+            if (!dup) out[k++] = a;
+        }
+        const char *sup = nabu_class_super_name(c); if (sup == NULL) break;
+        hier_find(c); static char sbuf[8][300]; snprintf(sbuf[depth & 7], 300, "%s", sup); c = sbuf[depth & 7];
+    }
+    void *arr = new_object_array(k); if (k > 0) memcpy((char *)arr + 8, out, (size_t)k * sizeof(void *));
+    nabu_interp_tag_array(arr, "[Ljava/lang/annotation/Annotation;");
+    frame->result = arr; frame->has_result = 1;
+}
+static void *annot_find_in(void *arr, void *typeClass) {
+    char tn[300]; const char *want = typeClass != NULL ? annot_internal(typeClass, tn, sizeof tn) : NULL;
+    if (want == NULL || arr == NULL) return NULL;
+    for (int i = 0; i < *(int *)arr; i++) { void *a = ((void **)((char *)arr + 8))[i]; char t2[300]; const char *at = annot_type_name(a, t2, sizeof t2); if (at != NULL && strcmp(at, want) == 0) return a; }
+    return NULL;
+}
+static void native_class_getAnnotation(nabu_interp_frame_t *frame, void **args, int nargs) {
+    native_class_getAnnotations(frame, args, nargs);
+    frame->result = annot_find_in(frame->result, nargs > 1 ? args[1] : NULL);
+}
+static void native_class_getDeclaredAnnotation(nabu_interp_frame_t *frame, void **args, int nargs) {
+    native_class_getDeclaredAnnotations(frame, args, nargs);
+    frame->result = annot_find_in(frame->result, nargs > 1 ? args[1] : NULL);
+}
+static void native_class_isAnnotationPresent(nabu_interp_frame_t *frame, void **args, int nargs) {
+    native_class_getAnnotation(frame, args, nargs);
+    frame->result = (void *)(intptr_t)(frame->result != NULL);
+}
+/* members: kind "m" (Method, Constructor: name and descriptor) or "f" (Field) */
+static int annot_member_of(void *obj, int what, char *cls, char *kind, char *name, char *desc) {
+    if (obj == NULL) return 0;
+    if (what == 0) { nabu_method_info_t *mi = nabu_lookup_method_info(obj); if (mi == NULL) return 0; snprintf(cls, 300, "%s", mi->cls); strcpy(kind, "m"); snprintf(name, 300, "%s", mi->name); snprintf(desc, 400, "%s", mi->desc); return 1; }
+    if (what == 1) { nabu_constructor_info_t *ci = nabu_lookup_ctor_info(obj); if (ci == NULL) return 0; snprintf(cls, 300, "%s", ci->cls); strcpy(kind, "m"); strcpy(name, "<init>"); snprintf(desc, 400, "%s", ci->desc); return 1; }
+    nabu_field_info_t *fi = nabu_lookup_field_info(obj); if (fi == NULL) return 0;
+    snprintf(cls, 300, "%s", fi->cls); strcpy(kind, "f"); snprintf(name, 300, "%s", fi->name); desc[0] = 0; return 1;
+}
+#define ANNOT_MEMBER_NATIVES(SUFFIX, WHAT) \
+static void native_##SUFFIX##_getDeclaredAnnotations(nabu_interp_frame_t *frame, void **args, int nargs) { \
+    char cls[300], kind[4], name[300], desc[400]; \
+    frame->result = annot_copy_array(nargs > 0 && annot_member_of(args[0], WHAT, cls, kind, name, desc) ? annot_declared(cls, kind, name, desc) : NULL); frame->has_result = 1; } \
+static void native_##SUFFIX##_getAnnotation(nabu_interp_frame_t *frame, void **args, int nargs) { \
+    native_##SUFFIX##_getDeclaredAnnotations(frame, args, nargs); frame->result = annot_find_in(frame->result, nargs > 1 ? args[1] : NULL); } \
+static void native_##SUFFIX##_isAnnotationPresent(nabu_interp_frame_t *frame, void **args, int nargs) { \
+    native_##SUFFIX##_getAnnotation(frame, args, nargs); frame->result = (void *)(intptr_t)(frame->result != NULL); }
+ANNOT_MEMBER_NATIVES(method, 0)
+ANNOT_MEMBER_NATIVES(ctor, 1)
+ANNOT_MEMBER_NATIVES(field, 2)
+/* Annotation[][] of the parameters of a Method or Constructor */
+static void annot_param_annotations(nabu_interp_frame_t *frame, void **args, int nargs, int what) {
+    char cls[300], kind[4], name[300], desc[400];
+    int np = 0; const char *q = NULL;
+    frame->has_result = 1; frame->result = NULL;
+    if (nargs < 1 || !annot_member_of(args[0], what, cls, kind, name, desc)) return;
+    q = strchr(desc, '(');
+    if (q != NULL) { q++; while (*q != ')' && *q) { while (*q == '[') q++; if (*q == 'L') while (*q != ';' && *q) q++; if (*q) q++; np++; } }
+    void *outer = new_object_array(np); nabu_interp_tag_array(outer, "[[Ljava/lang/annotation/Annotation;");
+    annot_rec_t *r = annot_find(cls, "p", name, desc);
+    const unsigned char *p = r != NULL ? r->bytes : NULL; int have = p != NULL ? p[0] : 0; if (p != NULL) p++;
+    for (int i = 0; i < np; i++) {
+        void *inner;
+        if (r != NULL && i < have) { int na = (int)rd_u2(p); void *arr = new_object_array(na); int k = 0; p += 2; for (int j = 0; j < na; j++) { void *a = annot_make_instance(r->cp, &p); if (a != NULL) ((void **)((char *)arr + 8))[k++] = a; } *(int *)arr = k; inner = arr; }
+        else inner = new_object_array(0);
+        nabu_interp_tag_array(inner, "[Ljava/lang/annotation/Annotation;");
+        ((void **)((char *)outer + 8))[i] = inner;
+    }
+    frame->result = outer;
+}
+static void native_method_getParameterAnnotations(nabu_interp_frame_t *frame, void **args, int nargs) { annot_param_annotations(frame, args, nargs, 0); }
+static void native_ctor_getParameterAnnotations(nabu_interp_frame_t *frame, void **args, int nargs) { annot_param_annotations(frame, args, nargs, 1); }
 
 #include "nabu_fileio.h"
 #include "nabu_nio.h"
@@ -7063,6 +7287,29 @@ static void register_builtins(void) {
     register_native("java/lang/ref/PhantomReference", "refersToImpl", "(Ljava/lang/Object;)Z", native_reference_refersTo);
     register_native("java/lang/ref/Reference", "clear0", "()V", native_reference_clear0);
     register_native("java/lang/ref/Reference", "get0", "()Ljava/lang/Object;", native_reference_get0);
+    register_native("java/lang/Class", "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", native_class_getDeclaredAnnotations);
+    register_native("java/lang/Class", "getAnnotations", "()[Ljava/lang/annotation/Annotation;", native_class_getAnnotations);
+    register_native("java/lang/Class", "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", native_class_getAnnotation);
+    register_native("java/lang/Class", "getDeclaredAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", native_class_getDeclaredAnnotation);
+    register_native("java/lang/Class", "isAnnotationPresent", "(Ljava/lang/Class;)Z", native_class_isAnnotationPresent);
+    register_native("java/lang/reflect/Method", "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", native_method_getDeclaredAnnotations);
+    register_native("java/lang/reflect/Method", "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", native_method_getAnnotation);
+    register_native("java/lang/reflect/Method", "getDeclaredAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", native_method_getAnnotation);
+    register_native("java/lang/reflect/Method", "isAnnotationPresent", "(Ljava/lang/Class;)Z", native_method_isAnnotationPresent);
+    register_native("java/lang/reflect/Method", "getAnnotations", "()[Ljava/lang/annotation/Annotation;", native_method_getDeclaredAnnotations);
+    register_native("java/lang/reflect/Method", "getParameterAnnotations", "()[[Ljava/lang/annotation/Annotation;", native_method_getParameterAnnotations);
+    register_native("java/lang/reflect/Constructor", "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", native_ctor_getDeclaredAnnotations);
+    register_native("java/lang/reflect/Constructor", "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", native_ctor_getAnnotation);
+    register_native("java/lang/reflect/Constructor", "getDeclaredAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", native_ctor_getAnnotation);
+    register_native("java/lang/reflect/Constructor", "isAnnotationPresent", "(Ljava/lang/Class;)Z", native_ctor_isAnnotationPresent);
+    register_native("java/lang/reflect/Constructor", "getAnnotations", "()[Ljava/lang/annotation/Annotation;", native_ctor_getDeclaredAnnotations);
+    register_native("java/lang/reflect/Constructor", "getParameterAnnotations", "()[[Ljava/lang/annotation/Annotation;", native_ctor_getParameterAnnotations);
+    register_native("java/lang/reflect/Field", "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", native_field_getDeclaredAnnotations);
+    register_native("java/lang/reflect/Field", "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", native_field_getAnnotation);
+    register_native("java/lang/reflect/Field", "getDeclaredAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", native_field_getAnnotation);
+    register_native("java/lang/reflect/Field", "isAnnotationPresent", "(Ljava/lang/Class;)Z", native_field_isAnnotationPresent);
+    register_native("java/lang/reflect/Field", "getAnnotations", "()[Ljava/lang/annotation/Annotation;", native_field_getDeclaredAnnotations);
+    register_native("NabuAnnotationHandler", "invoke", "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;", native_annotation_invoke);
     register_native("java/lang/ref/Reference", "refersTo0", "(Ljava/lang/Object;)Z", native_reference_refersTo);
     register_native("java/lang/ref/PhantomReference", "refersTo0", "(Ljava/lang/Object;)Z", native_reference_refersTo);
     register_native("jdk/internal/reflect/Reflection", "registerFieldsToFilter", "(Ljava/lang/Class;Ljava/util/Set;)V", native_nothing);
@@ -7721,6 +7968,8 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
             char *fattr_name = nabu_cp_utf8(cp, fattr);
             if (fattr_name != NULL && strcmp(fattr_name, "Signature") == 0 && alen == 2 && fname != NULL)
                 member_sig_add(this_class_name, fname, nabu_cp_utf8(cp, fdesc_idx), nabu_cp_utf8(cp, rd_u2(p)));
+            if (fattr_name != NULL && strcmp(fattr_name, "RuntimeVisibleAnnotations") == 0 && fname != NULL)
+                annot_store(this_class_name, "f", fname, "", cp, p, alen);
             if ((faccess & 0x0008) && fattr_name != NULL && strcmp(fattr_name, "ConstantValue") == 0 && alen == 2 && fname != NULL) {
                 /* a static final constant that the compiler did not inline: its value is there from the start */
                 int ci = rd_u2(p);
@@ -7784,6 +8033,12 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
                 }
             } else if (attr_name != NULL && strcmp(attr_name, "Signature") == 0 && alen == 2 && mname != NULL && mdesc != NULL) {
                 member_sig_add(this_class_name, mname, mdesc, nabu_cp_utf8(cp, rd_u2(p)));
+                p += alen;
+            } else if (attr_name != NULL && strcmp(attr_name, "RuntimeVisibleAnnotations") == 0 && mname != NULL && mdesc != NULL) {
+                annot_store(this_class_name, "m", mname, mdesc, cp, p, alen);
+                p += alen;
+            } else if (attr_name != NULL && strcmp(attr_name, "RuntimeVisibleParameterAnnotations") == 0 && mname != NULL && mdesc != NULL) {
+                annot_store(this_class_name, "p", mname, mdesc, cp, p, alen);
                 p += alen;
             } else if (attr_name != NULL && strcmp(attr_name, "AnnotationDefault") == 0 && mname != NULL && mdesc != NULL) {
                 annot_default_add(this_class_name, mname, mdesc, cp, p, alen);
@@ -8009,6 +8264,9 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
                 for (int b = 0; b < num_bs; b++) free(raw_args[b]);
                 free(raw_args);
                 cp->bootstrap_methods = bsm;
+            } else if (attr_name != NULL && strcmp(attr_name, "RuntimeVisibleAnnotations") == 0) {
+                annot_store(this_class_name, "@", "", "", cp, p, alen);
+                p += alen;
             } else if (attr_name != NULL && strcmp(attr_name, "Signature") == 0 && alen >= 2) {
                 const char *sg = nabu_cp_utf8(cp, rd_u2(p));   /* the generic signature of the class (Class.getGenericSignature0) */
                 if (sg != NULL) class_signature_put(this_class_name, sg);

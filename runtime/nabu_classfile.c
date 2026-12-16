@@ -5178,6 +5178,18 @@ static void native_secproploader_loadMaster(nabu_interp_frame_t *frame, void **a
         sec_set(props, "securerandom.source", "file:/dev/random"); sec_set(props, "keystore.type", "pkcs12");
     }
 }
+/* x.isAssignableFrom(y) for array classes: descriptors "[Ljava/lang/Object;" (array covariance: Parameter[] is an Object[]). */
+static int array_assignable(const char *x, const char *y) {
+    if (x[0] == '[' && y[0] == '[') return array_assignable(x + 1, y + 1);   /* component types */
+    if (x[0] == '[') return 0;
+    if (y[0] == '[') return strcmp(x, "Ljava/lang/Object;") == 0 || strcmp(x, "Ljava/lang/Cloneable;") == 0 || strcmp(x, "Ljava/io/Serializable;") == 0;
+    if (x[0] != 'L' || y[0] != 'L') return strcmp(x, y) == 0;   /* a primitive component */
+    char xn[300], yn[300]; snprintf(xn, sizeof xn, "%s", x + 1); snprintf(yn, sizeof yn, "%s", y + 1);
+    size_t xl = strlen(xn), yl = strlen(yn); if (xl > 0 && xn[xl - 1] == ';') xn[xl - 1] = 0; if (yl > 0 && yn[yl - 1] == ';') yn[yl - 1] = 0;
+    if (strcmp(xn, yn) == 0 || strcmp(xn, "java/lang/Object") == 0) return 1;
+    nabu_classfile_load_class(yn);
+    return nabu_interp_class_is_a(yn, xn);
+}
 static void native_class_isAssignableFrom(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *a = nargs > 0 ? class_handle_name(args[0]) : NULL, *b = nargs > 1 ? class_handle_name(args[1]) : NULL;
     int r = 0;
@@ -5187,6 +5199,10 @@ static void native_class_isAssignableFrom(nabu_interp_frame_t *frame, void **arg
         for (char *q = y; *q; q++) if (*q == '.') *q = '/';
         int prim = strchr(y, '/') == NULL && y[0] != '[' && (strcmp(y, "int") == 0 || strcmp(y, "long") == 0 || strcmp(y, "double") == 0 || strcmp(y, "float") == 0 || strcmp(y, "boolean") == 0 || strcmp(y, "char") == 0 || strcmp(y, "short") == 0 || strcmp(y, "byte") == 0 || strcmp(y, "void") == 0);
         if (strcmp(x, y) == 0) r = 1;
+        else if (x[0] == '[' || y[0] == '[') {
+            char xd[310]; if (x[0] == '[') snprintf(xd, sizeof xd, "%s", x); else snprintf(xd, sizeof xd, "L%s;", x);
+            r = array_assignable(xd, y);
+        }
         else if (!prim && strcmp(x, "java/lang/Object") == 0) r = 1;
         else if (!prim && y[0] != '[') { nabu_classfile_load_class(y); r = nabu_interp_class_is_a(y, x); }
     }

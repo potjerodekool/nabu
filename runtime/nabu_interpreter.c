@@ -1955,6 +1955,25 @@ static int invoke_returns_void(nabu_interp_method_t *m, int idx) {
     e->site_void = is_void_return(d) ? 1 : 2;
     return e->site_void == 1;
 }
+static void *mh_convert(void *v, char from, char to);
+/* The return type of the call site (a descriptor character, '[' as 'L'): 0 when unknown. */
+static char invoke_return_kind(nabu_interp_method_t *m, int idx) {
+    if (m->const_pool == NULL || idx <= 0 || idx >= m->const_pool->count) return 0;
+    nabu_cp_entry *e = &m->const_pool->entries[idx];
+    if (e->ref_nat <= 0) return 0;
+    const char *d = nabu_cp_utf8(m->const_pool, m->const_pool->entries[e->ref_nat].nat_desc);
+    const char *r = d != NULL ? strrchr(d, ')') : NULL;
+    return r != NULL ? (r[1] == '[' ? 'L' : r[1]) : 0;
+}
+/* A closure that implements a method returning a reference by an implementation returning a primitive (List::size as a Function):
+ * the result is boxed, a 0 as the tagged zero (a raw 0 would be null). */
+static void *closure_box_result(nabu_closure_t *cl, void *r, char site_ret) {
+    if (site_ret != 'L' || cl->impl_desc == NULL) return r;
+    const char *rp = strrchr(cl->impl_desc, ')');
+    if (rp == NULL || rp[1] == 'L' || rp[1] == '[' || rp[1] == 'V') return r;
+    return mh_convert(r, rp[1], 'L');
+}
+
 /* ---- VarHandle ----
  * A VarHandle is an object of java/lang/invoke/VarHandle with an entry in a table: an instance field (a slot of the object), a
  * static field (its static slot) or the elements of an array. A call on it (invokevirtual of a signature-polymorphic method) is
@@ -3616,7 +3635,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                         void **sam_args = (void **)malloc(sizeof(void *) * (sam_params > 0 ? sam_params : 1));
                         for (int i = sam_params - 1; i >= 0; i--) sam_args[i] = pop(f);
                         pop(f); /* receiver (closure) */
-                        void *r = call_closure(cl, sam_args, sam_params);
+                        void *r = closure_box_result(cl, call_closure(cl, sam_args, sam_params), invoke_return_kind(m, idx));
                         free(sam_args);
                         if (interp_pending_exception != NULL) {
                             if (interp_jmp_active) longjmp(interp_jmp_buf, 1);
@@ -3858,7 +3877,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                         void **sam_args = (void **)malloc(sizeof(void *) * (sam_params > 0 ? sam_params : 1));
                         for (int i = sam_params - 1; i >= 0; i--) sam_args[i] = pop(f);
                         pop(f); /* receiver */
-                        void *r = call_closure(cl, sam_args, sam_params);
+                        void *r = closure_box_result(cl, call_closure(cl, sam_args, sam_params), invoke_return_kind(m, idx));
                         free(sam_args);
                         if (interp_pending_exception != NULL) { if (interp_jmp_active) longjmp(interp_jmp_buf, 1); }
                         if (!invoke_returns_void(m, idx)) push(f, r);   /* the call site decides: a constructor reference returns the object, list::add as a Consumer returns nothing */

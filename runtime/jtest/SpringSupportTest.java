@@ -120,6 +120,8 @@ public class SpringSupportTest {
         { java.util.Map<Method, String> mm = new java.util.HashMap<>(); for (Method x : Runnable.class.getMethods()) mm.put(x, x.getName());
           Runnable pr = (Runnable) Proxy.newProxyInstance(SpringSupportTest.class.getClassLoader(), new Class<?>[]{Runnable.class}, (p0, m0, a0) -> { System.out.println("proxy " + mm.get(m0) + " " + m0.equals(Runnable.class.getMethods()[0])); return null; });
           pr.run(); }
+        { java.util.List<java.util.List<String>> ll = new java.util.ArrayList<>(); ll.add(java.util.Arrays.asList("a", "b")); ll.add(new java.util.ArrayList<>());
+          System.out.println(ll.stream().map(java.util.List::size).reduce(0, (x, y) -> x + y) + " " + ll.stream().map(java.util.List::size).reduce(0, Integer::sum)); }
         System.err.println("to stderr");
     }
 

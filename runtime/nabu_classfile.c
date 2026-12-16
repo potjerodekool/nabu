@@ -1284,6 +1284,26 @@ static void native_method_invoke(nabu_interp_frame_t *frame, void **args, int na
     /* find method */
     nabu_interp_method_t *m = nabu_interp_find_method(info->cls, info->name, info->desc);
     void *r = NULL;
+    if (target != NULL && isInstance && nabu_is_proxy(target) && (m == NULL || (m->code == NULL && !m->is_native))) {
+        /* Method.invoke on a Proxy: its InvocationHandler answers (annotations are Proxies) */
+        void *handler = nabu_proxy_handler(target);
+        const char *hcls = handler != NULL ? nabu_compiled_type_name(handler) : NULL;
+        const char *idesc = "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;";
+        nabu_interp_method_t *hm = hcls != NULL ? nabu_interp_find_method(hcls, "invoke", idesc) : NULL;
+        void *hargs[4] = { handler, target, methodObj, args != NULL && nargs > 2 ? args[2] : NULL };
+        void *hr = NULL;
+        if (hm != NULL) hr = nabu_interp_invoke(hm, hargs, 4);
+        else {
+            void *nf = hcls != NULL ? nabu_find_native(hcls, "invoke", idesc) : NULL;
+            if (nf != NULL) {
+                nabu_interp_method_t *nm = (nabu_interp_method_t *)calloc(1, sizeof(nabu_interp_method_t));
+                nm->class_name = strdup(hcls); nm->name = strdup("invoke"); nm->desc = strdup(idesc); nm->is_native = 1; nm->native_fn = nf; nm->max_locals = 8; nm->max_stack = 8;
+                hr = nabu_interp_invoke(nm, hargs, 4);
+            }
+        }
+        free(cargs);
+        frame->result = hr; frame->has_result = 1; return;
+    }
     if (m != NULL) {
         r = nabu_interp_invoke(m, cargs, total);
     } else {

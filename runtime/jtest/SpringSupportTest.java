@@ -117,6 +117,9 @@ public class SpringSupportTest {
         { Ann an2 = AnnHolder.class.getAnnotation(Ann.class); InvocationHandler ih2 = Proxy.getInvocationHandler(an2); try { System.out.println(ih2.invoke(an2, Ann.class.getDeclaredMethod("name"), null)); } catch (Throwable t) { System.out.println(t); } }
         try { Ann an3 = AnnHolder.class.getAnnotation(Ann.class); System.out.println(Ann.class.getMethod("name").invoke(an3) + " " + Ann.class.getMethod("n").invoke(an3) + " " + ((String[]) Ann.class.getMethod("tags").invoke(an3)).length); } catch (Exception e) { System.out.println(e); }
         { Class<?>[] nm = AnnHolder.class.getNestMembers(); System.out.println(nm.length + " " + nm[0].getSimpleName()); }
+        { java.util.Map<Method, String> mm = new java.util.HashMap<>(); for (Method x : Runnable.class.getMethods()) mm.put(x, x.getName());
+          Runnable pr = (Runnable) Proxy.newProxyInstance(SpringSupportTest.class.getClassLoader(), new Class<?>[]{Runnable.class}, (p0, m0, a0) -> { System.out.println("proxy " + mm.get(m0) + " " + m0.equals(Runnable.class.getMethods()[0])); return null; });
+          pr.run(); }
         System.err.println("to stderr");
     }
 

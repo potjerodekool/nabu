@@ -938,6 +938,20 @@ static void native_class_getNestMembers(nabu_interp_frame_t *frame, void **args,
     nabu_interp_tag_array(arr, "[Ljava/lang/Class;");
     frame->result = arr; frame->has_result = 1;
 }
+/* Method/Constructor/Field.equals: the same member of the same class (a Proxy hands its handler another Method object than getMethods: a HashMap keyed by Method must still find it) */
+static void native_member_equals(nabu_interp_frame_t *frame, void **args, int nargs) {
+    void *a = nargs > 0 ? args[0] : NULL, *b = nargs > 1 ? args[1] : NULL; int eq = 0;
+    if (a == b) eq = 1;
+    else if (a != NULL && b != NULL) {
+        nabu_method_info_t *ma = nabu_lookup_method_info(a), *mb = nabu_lookup_method_info(b);
+        nabu_constructor_info_t *ca = nabu_lookup_ctor_info(a), *cb = nabu_lookup_ctor_info(b);
+        nabu_field_info_t *fa = nabu_lookup_field_info(a), *fb = nabu_lookup_field_info(b);
+        if (ma && mb) eq = strcmp(ma->cls, mb->cls) == 0 && strcmp(ma->name, mb->name) == 0 && strcmp(ma->desc, mb->desc) == 0;
+        else if (ca && cb) eq = strcmp(ca->cls, cb->cls) == 0 && strcmp(ca->desc, cb->desc) == 0;
+        else if (fa && fb) eq = strcmp(fa->cls, fb->cls) == 0 && strcmp(fa->name, fb->name) == 0;
+    }
+    frame->result = (void *)(intptr_t)eq; frame->has_result = 1;
+}
 static void native_class_getEnclosingMethod0(nabu_interp_frame_t *frame, void **args, int nargs) {
     char b[300]; const char *c = internal_class_arg(args, nargs, b, sizeof b);
     if (c != NULL && member_sig_get(c, "$enclcls", "") == NULL) nabu_classfile_load_class(c);
@@ -7189,6 +7203,9 @@ static void register_builtins(void) {
     register_native("java/lang/reflect/Field", "setDouble", "(Ljava/lang/Object;D)V", native_field_setDoubleW);
     register_native("java/lang/reflect/Field", "set", "(Ljava/lang/Object;Ljava/lang/Object;)V", native_field_set);
     register_native("java/lang/reflect/Constructor", "newInstance", "([Ljava/lang/Object;)Ljava/lang/Object;", native_constructor_newInstance);
+    register_native("java/lang/reflect/Method", "equals", "(Ljava/lang/Object;)Z", native_member_equals);
+    register_native("java/lang/reflect/Constructor", "equals", "(Ljava/lang/Object;)Z", native_member_equals);
+    register_native("java/lang/reflect/Field", "equals", "(Ljava/lang/Object;)Z", native_member_equals);
     register_native("java/lang/reflect/Method", "invoke", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", native_method_invoke);
     register_native("jdk/internal/reflect/Reflection", "getCallerClass", "()Ljava/lang/Class;", native_reflection_getCallerClass);
     register_native("java/lang/String", "<init>", "()V", native_string_init_empty);

@@ -6048,6 +6048,16 @@ static void native_string_compareToIgnoreCase(nabu_interp_frame_t *frame, void *
     free(ua); free(ub);
     STR_RESULT(frame, (void *)(intptr_t)(la - lb));
 }
+/* JavaLangAccess.concat(prefix, value, suffix) (the JDK appends to byte arrays; a String here is a C string) */
+static void native_jla_concat(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *pre = nargs > 1 && args[1] != NULL ? (const char *)args[1] : "null";
+    char *mid = nargs > 2 && args[2] != NULL ? nabu_interp_object_to_string(args[2]) : NULL;
+    const char *suf = nargs > 3 && args[3] != NULL ? (const char *)args[3] : "null";
+    const char *m = mid != NULL ? mid : "null";
+    size_t n = strlen(pre) + strlen(m) + strlen(suf) + 1; char *r = (char *)malloc(n);
+    snprintf(r, n, "%s%s%s", pre, m, suf);
+    frame->result = (void *)nabu_interp_intern(r); free(r); frame->has_result = 1;
+}
 /* String.CASE_INSENSITIVE_ORDER: compare(this, a, b) */
 static void native_string_cic_compare(nabu_interp_frame_t *frame, void **args, int nargs) {
     if (nargs < 3) { STR_RESULT(frame, (void *)(intptr_t)0); return; }
@@ -7179,6 +7189,7 @@ static void register_builtins(void) {
     register_native("java/lang/String", "offsetByCodePoints", "(II)I", native_string_offsetByCodePoints);
     register_native("java/lang/String", "codePoints", "()Ljava/util/stream/IntStream;", native_string_chars);
     register_native("java/lang/String", "compareToIgnoreCase", "(Ljava/lang/String;)I", native_string_compareToIgnoreCase);
+    register_native("java/lang/System$1", "concat", "(Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/String;", native_jla_concat);
     register_native("java/lang/String$CaseInsensitiveComparator", "compare", "(Ljava/lang/String;Ljava/lang/String;)I", native_string_cic_compare);
     register_native("java/lang/String", "contentEquals", "(Ljava/lang/CharSequence;)Z", native_string_contentEquals);
     register_native("java/lang/String", "contentEquals", "(Ljava/lang/StringBuffer;)Z", native_string_contentEquals);

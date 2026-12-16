@@ -373,7 +373,7 @@ static void *make_class_object(const char *name_in) {
         size_t k = class_name_hash(name) & (class_cache_idx_cap - 1);
         while (class_cache_idx[k] != 0) { int i = class_cache_idx[k] - 1; if (strcmp(class_cache[i].name, name) == 0) return class_cache[i].obj; k = (k + 1) & (class_cache_idx_cap - 1); }
     }
-    { static int jdk_loaded_1; if (!jdk_loaded_1) { jdk_loaded_1 = 1; nabu_classfile_load(nabu_dev_path("jdkclasses/classes/java/lang/Class.class")); } }   /* once: every call re-parsed the class and leaked it */
+    nabu_classfile_load(nabu_dev_path("jdkclasses/classes/java/lang/Class.class"));
     int fc = nabu_interp_field_count("java/lang/Class");
     int fi_name = nabu_interp_field_index("java/lang/Class", "name");
     void *obj;

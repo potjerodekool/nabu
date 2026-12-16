@@ -2746,6 +2746,45 @@ static void native_classloader_defineClass(nabu_interp_frame_t *frame, void **ar
     if (nabu_classfile_load_bytes(copy, len, "defineClass") != 0) { nabu_interp_throw_msg("java/lang/ClassFormatError", "java/lang/LinkageError", name); return; }
     frame->result = make_class_object(name != NULL ? name : "java/lang/Object");
 }
+/* the name (internal form) of the class in a class file; 0 when the bytes are no class file */
+static int classfile_this_name(const unsigned char *b, int len, char *out, size_t n) {
+    if (len < 10 || b[0] != 0xCA || b[1] != 0xFE) return 0;
+    int cnt = (b[8] << 8) | b[9], pos = 10;
+    int *off = (int *)calloc((size_t)cnt + 1, sizeof(int));
+    if (off == NULL) return 0;
+    for (int i = 1; i < cnt && pos < len; i++) {
+        off[i] = pos; int tag = b[pos];
+        switch (tag) {
+            case 1: pos += 3 + ((b[pos + 1] << 8) | b[pos + 2]); break;
+            case 3: case 4: case 9: case 10: case 11: case 12: case 17: case 18: pos += 5; break;
+            case 5: case 6: pos += 9; i++; break;
+            case 15: pos += 4; break;
+            default: pos += 3; break;
+        }
+    }
+    int ok = 0;
+    if (pos + 6 <= len) {
+        int ti = (b[pos + 2] << 8) | b[pos + 3];
+        if (ti > 0 && ti < cnt && off[ti] > 0) {
+            int ni = (b[off[ti] + 1] << 8) | b[off[ti] + 2];
+            if (ni > 0 && ni < cnt && off[ni] > 0) {
+                int l = (b[off[ni] + 1] << 8) | b[off[ni] + 2];
+                if ((size_t)l < n) { memcpy(out, b + off[ni] + 3, (size_t)l); out[l] = 0; ok = 1; }
+            }
+        }
+    }
+    free(off);
+    return ok;
+}
+/* MethodHandles.Lookup.defineClass(byte[]): the class goes into the program like a ClassLoader.defineClass */
+static void native_lookup_defineClass(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->has_result = 1; frame->result = NULL;
+    void *arr = nargs > 1 ? args[1] : NULL; char name[300];
+    if (arr == NULL || *(int *)arr <= 0 || !classfile_this_name((unsigned char *)arr + 8, *(int *)arr, name, sizeof name)) { nabu_interp_throw_msg("java/lang/ClassFormatError", "java/lang/LinkageError", NULL); return; }
+    int len = *(int *)arr; unsigned char *copy = (unsigned char *)malloc((size_t)len); memcpy(copy, (char *)arr + 8, (size_t)len);
+    if (nabu_classfile_load_bytes(copy, len, "Lookup.defineClass") != 0) { nabu_interp_throw_msg("java/lang/ClassFormatError", "java/lang/LinkageError", name); return; }
+    frame->result = make_class_object(name);
+}
 static void native_classloader_loadClass(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *name = NULL;
     if (nargs > 1 && args != NULL && args[1] != NULL) name = (const char *)args[1];
@@ -4998,6 +5037,8 @@ static void *new_lookup(const char *cls) {
     void *lk = nabu_interp_new_object("java/lang/invoke/MethodHandles$Lookup");
     int fi = nabu_interp_field_index("java/lang/invoke/MethodHandles$Lookup", "lookupClass");
     if (lk != NULL && fi >= 0 && cls != NULL) ((void **)((char *)lk + sizeof(nabu_object)))[fi] = nabu_class_object_for_name(cls);
+    int fm = nabu_interp_field_index("java/lang/invoke/MethodHandles$Lookup", "allowedModes");
+    if (lk != NULL && fm >= 0) ((void **)((char *)lk + sizeof(nabu_object)))[fm] = (void *)(intptr_t)(0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x40);   /* a Lookup of the program has full privilege */
     return lk;
 }
 static const char *lookup_class_name(void *lk) {
@@ -7190,6 +7231,7 @@ static void register_builtins(void) {
     register_native("java/util/zip/Inflater", "getAdler", "(J)I", native_inflater_getAdler);
     register_native("java/util/zip/Inflater", "inflateBytesBytes", "(J[BII[BII)J", native_inflater_bytesBytes);
     /* the interpreter has no module system: every class is accessible to a Lookup (findClass, accessClass) */
+    register_native("java/lang/invoke/MethodHandles$Lookup", "defineClass", "([B)Ljava/lang/Class;", native_lookup_defineClass);
     register_native("java/lang/invoke/MethodHandles$Lookup", "isClassAccessible", "(Ljava/lang/Class;)Z", native_lookup_class_accessible);
     register_native("java/lang/Class", "getEnclosingMethod", "()Ljava/lang/reflect/Method;", native_class_getEnclosingMethod);
     register_native("java/lang/Class", "getEnclosingConstructor", "()Ljava/lang/reflect/Constructor;", native_class_getEnclosingConstructor);

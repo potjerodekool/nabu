@@ -1,3 +1,4 @@
+import java.lang.reflect.*;
 import java.util.*;
 import java.util.function.Supplier;
 
@@ -56,6 +57,66 @@ public class SpringSupportTest {
         Package pk2 = java.util.List.class.getPackage();
         System.out.println((pk == null ? "nopkg" : "[" + pk.getName() + "]") + " " + pk2.getName() + " " + pk2.getImplementationVersion() + " " + (pk2 == java.util.Map.class.getPackage()) + " " + int.class.getPackage());
         System.out.println((ModuleLayer.boot() != null) + " " + ModuleLayer.boot().findModule("no.such.module").isPresent());
+        { java.nio.file.Path tp = java.nio.file.Paths.get("."); System.out.println(java.nio.file.Files.isDirectory(tp) + " " + java.nio.file.Files.exists(tp.resolve("no-such-file-xyz"))); }
+        System.out.println(TagImpl.TAG + " " + TagImpl.TAG.length() + " " + new TagImpl().tag());
+        { Object zero = 0; System.out.println(Integer.class.cast(zero) + " " + Integer.class.isInstance(zero) + " " + Number.class.isInstance(zero) + " " + String.class.isInstance(zero)); }
+        {
+            java.lang.reflect.Method gm = null;
+            for (java.lang.reflect.Method x : GenericHolder.class.getDeclaredMethods()) if (x.getName().equals("m")) gm = x;
+            for (java.lang.reflect.Type t : gm.getGenericParameterTypes()) System.out.println(t.getTypeName());
+            System.out.println(gm.getGenericReturnType().getTypeName());
+            java.lang.reflect.Type ft = GenericHolder.class.getField("items").getGenericType();
+            System.out.println(ft.getTypeName() + " " + (ft instanceof java.lang.reflect.ParameterizedType pt ? pt.getActualTypeArguments()[0].getTypeName() : "-"));
+            System.out.println(GenericHolder.class.getDeclaredConstructors()[0].getGenericParameterTypes()[0].getTypeName());
+        }
+        {
+            Outer<String> o = new Outer<>();
+            Outer<String>.Inner in = o.new Inner();
+            System.out.println(Outer.Inner.class.getDeclaringClass().getSimpleName() + " " + Outer.Inner.class.getEnclosingClass().getSimpleName() + " " + in.getClass().getEnclosingClass().getSimpleName());
+            System.out.println(Outer.Inner.class.getDeclaredField("val").getGenericType().getTypeName() + " " + Outer.Inner.class.getDeclaredMethod("get").getGenericReturnType().getTypeName());
+            Runnable r = new Runnable() { public void run() {} };
+            System.out.println(r.getClass().getEnclosingClass().getSimpleName() + " " + r.getClass().getEnclosingMethod().getName() + " " + (Outer.class.getDeclaringClass() == null));
+        }
+        {
+            byte[] gz = { 31,-117,8,0,0,0,0,0,2,-1,75,76,74,78,-124,33,-123,-100,-52,-68,84,-123,-4,52,-123,-110,-44,-118,18,29,-123,-94,-44,-126,-44,-60,-110,-44,20,56,-125,43,113,84,-15,-88,-30,81,-59,-44,86,12,0,111,-77,-16,62,-124,3,0,0 };
+            try (java.util.zip.GZIPInputStream gi = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(gz))) {
+                byte[] un = gi.readAllBytes();
+                System.out.println(gz.length + " " + un.length + " " + new String(un, 0, 12));
+            }
+            byte[] zl = { 120,-100,75,76,74,78,-124,33,-123,-100,-52,-68,84,-123,-4,52,-123,-110,-44,-118,18,29,-123,-94,-44,-126,-44,-60,-110,-44,20,56,-125,43,113,84,-15,-88,-30,81,-59,-44,86,12,0,-24,16,69,96 };
+            java.util.zip.Inflater inf = new java.util.zip.Inflater(); inf.setInput(zl); byte[] ib = new byte[2000]; int n = inf.inflate(ib);
+            System.out.println(n + " " + new String(ib, 0, 6) + " " + inf.finished() + " " + inf.getTotalIn()); inf.end();
+            try { java.util.zip.Inflater bad = new java.util.zip.Inflater(); bad.setInput(new byte[]{1, 2, 3, 4, 5}); bad.inflate(new byte[10]); } catch (java.util.zip.DataFormatException e) { System.out.println("DFE " + e.getMessage()); }
+        }
+        {
+            Svc sv = (Svc) java.lang.reflect.Proxy.newProxyInstance(SpringSupportTest.class.getClassLoader(), new Class<?>[] { Svc.class }, (pxy, mt, ar) ->
+                mt.getName() + " " + mt.getParameterTypes().length + " " + mt.getParameterTypes()[0].getSimpleName() + " " + mt.getReturnType().getSimpleName() + " " + mt.getDeclaringClass().getSimpleName() + " " + ar[0] + " " + ar[1]);
+            System.out.println(sv.call("p", 7));
+        }
+        {
+            java.lang.invoke.MethodHandles.Lookup lk = java.lang.invoke.MethodHandles.lookup();
+            System.out.println(lk.findClass("java.util.ArrayList").getSimpleName() + " " + lk.findClass("SpringSupportTest$Svc").getSimpleName());
+            try { lk.findClass("no.such.Type"); } catch (ClassNotFoundException e) { System.out.println("CNFE"); }
+        }
+        { java.util.ServiceLoader<Svc> sl = java.util.ServiceLoader.load(Svc.class); System.out.println(sl.stream().count() + " " + sl.findFirst().isPresent() + " " + sl.iterator().hasNext()); }
+        System.out.println(Mode.class.isEnum() + " " + Cfg.class.isAnnotation() + " " + Cfg.class.isInterface() + " " + Mode.class.isAnnotation() + " " + (Mode.class.getModifiers() & 0x4000) + " " + String.class.isEnum());
+        { java.util.TreeMap<String,Integer> tm = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER); tm.put("b", 1); tm.put("A", 2); tm.put("B", 3); System.out.println(tm + " " + String.CASE_INSENSITIVE_ORDER.compare("abc", "ABD")); }
+        System.out.println(Svc.class.getSuperclass() + " " + Svc.class.getMethods().length);
+        {
+            Ann an = AnnHolder.class.getAnnotation(Ann.class);
+            System.out.println(an.name() + " " + an.n() + " " + an.mode() + " " + an.type().getSimpleName() + " " + an.tags().length + an.tags()[1] + " " + an.inner().v() + " " + an.annotationType().getSimpleName());
+            System.out.println(AnnSub.class.getAnnotation(Ann.class) != null);
+            System.out.println(AnnSub.class.getDeclaredAnnotations().length + " " + AnnSub.class.getAnnotations().length + " " + AnnHolder.class.isAnnotationPresent(Ann.class) + " " + AnnHolder.class.isAnnotationPresent(Deprecated.class));
+            Method am = AnnHolder.class.getDeclaredMethod("m", String.class, int.class);
+            System.out.println(am.getAnnotation(Ann.class).name() + " " + am.getAnnotation(Ann.class).n() + " " + am.getAnnotations().length + " " + am.getParameterAnnotations()[0].length + " " + am.getParameterAnnotations()[1].length + " " + ((Ann) am.getParameterAnnotations()[0][0]).name());
+            Field af = AnnHolder.class.getDeclaredField("f");
+            System.out.println(af.getAnnotation(Ann.class).name() + " " + af.isAnnotationPresent(Ann.class) + " " + AnnHolder.class.getDeclaredField("g").getAnnotations().length);
+            System.out.println(AnnHolder.class.getDeclaredConstructor().getAnnotation(Ann.class).name());
+        }
+        { AnnotatedElement ae = AnnHolder.class; System.out.println(ae.getDeclaredAnnotations().length + " " + ae.getAnnotations().length + " " + (ae.getAnnotation(Ann.class) != null) + " " + ae.isAnnotationPresent(Ann.class)); }
+        { Ann an2 = AnnHolder.class.getAnnotation(Ann.class); InvocationHandler ih2 = Proxy.getInvocationHandler(an2); try { System.out.println(ih2.invoke(an2, Ann.class.getDeclaredMethod("name"), null)); } catch (Throwable t) { System.out.println(t); } }
+        try { Ann an3 = AnnHolder.class.getAnnotation(Ann.class); System.out.println(Ann.class.getMethod("name").invoke(an3) + " " + Ann.class.getMethod("n").invoke(an3) + " " + ((String[]) Ann.class.getMethod("tags").invoke(an3)).length); } catch (Exception e) { System.out.println(e); }
+        { Class<?>[] nm = AnnHolder.class.getNestMembers(); System.out.println(nm.length + " " + nm[0].getSimpleName()); }
         System.err.println("to stderr");
     }
 
@@ -67,4 +128,27 @@ public class SpringSupportTest {
     static class Introspect {
         static String decap(String n) { return n.length() > 1 && Character.isUpperCase(n.charAt(0)) && Character.isUpperCase(n.charAt(1)) ? n : Character.toLowerCase(n.charAt(0)) + n.substring(1); }
     }
+    interface HasTag { String TAG = String.valueOf(System.getProperty("no.such.prop", "tag") + "!"); }
+    static class TagImpl implements HasTag { String tag() { return TAG; } }
+    public static class GenericHolder {
+        public java.util.List<String> items;
+        public GenericHolder(java.util.function.Supplier<java.util.Map<String, Integer>> sup) {}
+        public java.util.Optional<String> m(java.util.Map<String, Integer> a, java.util.List<? extends Number> b, String c) { return null; }
+    }
+    public static class Outer<V> {
+        public class Inner { public V val; public V get() { return val; } }
+    }
+    public interface Svc { String call(String a, int b); }
+
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @java.lang.annotation.Inherited @interface Ann {
+        String name() default "dflt"; int n() default 7; AMode mode() default AMode.A; Class<?> type() default Object.class; String[] tags() default { "x", "y" }; Inner inner() default @Inner(v = 3);
+    }
+    @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @interface Inner { int v(); }
+    enum AMode { A, B }
+    @Ann(name = "cls", mode = AMode.B, type = String.class, tags = { "p", "q", "r" }) static class AnnHolder {
+        @Ann(name = "field") String f; String g;
+        @Ann(name = "ctor") AnnHolder() { }
+        @Ann(name = "meth", n = 9) void m(@Ann(name = "par") String a, int b) { }
+    }
+    static class AnnSub extends AnnHolder { }
 }

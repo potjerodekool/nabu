@@ -193,6 +193,7 @@ int nabu_interp_hash_code(void *value);
 void *nabu_interp_box_double(double v);
 void *nabu_interp_box_float(float v);
 void *nabu_interp_box_long(int64_t v);
+void *nabu_reflect_method_object(const char *cls, const char *name, const char *desc);   /* the Method object of a method (a Proxy hands it to its handler) */
 int nabu_interp_heap_box(void *v, char *kind, int64_t *bits);
 char *nabu_interp_number_text(void *v);
 char *nabu_interp_sb_text(void *obj);

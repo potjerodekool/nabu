@@ -666,6 +666,19 @@ void *nabu_interp_get_static(const char *cls, const char *name) {
     return sl != NULL ? sl->value : NULL;
 }
 
+/* A static field named through a class but declared in a superclass or (a superinterface of) an interface: the slot of the declaring class. */
+static nabu_static_t *static_slot_inherited(const char *cls, const char *fname, int depth) {
+    if (cls == NULL || depth > 40) return NULL;
+    ensure_clinit(cls);
+    nabu_static_t *sl = static_slot(cls, fname, 0);
+    if (sl != NULL) return sl;
+    int ic = nabu_get_interface_count(cls);
+    char **ifs = ic > 0 ? nabu_get_interfaces(cls) : NULL;
+    for (int i = 0; ifs != NULL && i < ic && sl == NULL; i++) sl = static_slot_inherited(ifs[i], fname, depth + 1);
+    if (sl == NULL) sl = static_slot_inherited(nabu_class_super_name(cls), fname, depth + 1);
+    return sl;
+}
+
 /* The value of a static final field from its ConstantValue attribute (read when the class is loaded). */
 void nabu_interp_set_static(const char *cls, const char *name, void *value) {
     nabu_static_t *sl = static_slot(cls, name, 1);
@@ -1606,13 +1619,14 @@ int interp_instanceof(void *obj, const char *cname) {
     if (rt != NULL) return class_is_a(rt, cname, 0);
     {   /* a tagged Boolean, Character, Byte or Short */
         int bk = nabu_box_kind(obj);
-        const char *bt = bk == 1 ? "java/lang/Boolean" : bk == 2 ? "java/lang/Character" : bk == 4 ? "java/lang/Byte" : bk == 5 ? "java/lang/Short" : NULL;
+        const char *bt = bk == 1 ? "java/lang/Boolean" : bk == 2 ? "java/lang/Character" : bk == 3 ? "java/lang/Integer" : bk == 4 ? "java/lang/Byte" : bk == 5 ? "java/lang/Short" : NULL;   /* kind 3: the tagged zero, an Integer */
+        if (bk == 3) return strcmp(cname, "java/lang/Long") == 0 || class_is_a("java/lang/Integer", cname, 0);   /* the zero of an Integer or a Long */
         if (bt != NULL) return class_is_a(bt, cname, 0);
     }
     {   /* a raw boxed number (an Integer, or a Short or Byte that was not boxed by valueOf): counts as an Integer */
         uintptr_t u = (uintptr_t)obj;
         if (u < 0x100000000ull || u >= 0xffffffff80000000ull)
-            return strcmp(cname, "java/lang/Integer") == 0 || strcmp(cname, "java/lang/Number") == 0
+            return strcmp(cname, "java/lang/Integer") == 0 || strcmp(cname, "java/lang/Long") == 0 || strcmp(cname, "java/lang/Number") == 0
                     || strcmp(cname, "java/lang/Comparable") == 0 || strcmp(cname, "java/io/Serializable") == 0;
     }
     if (nabu_is_known_string(obj) || (uintptr_t)obj > 0x10000) {
@@ -2860,8 +2874,10 @@ void *nabu_interp_invoke(nabu_interp_method_t *m, void **args, int nargs) {
 static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
     if (m == NULL) return NULL;
     { static int trace_calls = -1; if (trace_calls < 0) trace_calls = getenv("NABU_TRACE_CALLS") != NULL;
-      if (trace_calls) { fprintf(stderr, "call %s.%s%s", m->class_name ? m->class_name : "?", m->name ? m->name : "?", m->desc ? m->desc : "");
-          if (trace_calls == 1 && getenv("NABU_TRACE_ARGS") != NULL) { fprintf(stderr, " ["); for (int ai = 0; ai < nargs && ai < 4; ai++) fprintf(stderr, "%s%p", ai ? "," : "", args[ai]); fprintf(stderr, "]"); }
+      static const char *trace_only = (const char *)1;   /* NABU_TRACE_ONLY=prefix: only the calls of the classes that start with it */
+      if (trace_only == (const char *)1) trace_only = getenv("NABU_TRACE_ONLY");
+      if (trace_calls && (trace_only == NULL || (m->class_name != NULL && strncmp(m->class_name, trace_only, strlen(trace_only)) == 0))) { fprintf(stderr, "call %s.%s%s", m->class_name ? m->class_name : "?", m->name ? m->name : "?", m->desc ? m->desc : "");
+          if (trace_calls == 1 && getenv("NABU_TRACE_ARGS") != NULL) { fprintf(stderr, " ["); for (int ai = 0; ai < nargs && ai < 4; ai++) { const char *tn = args[ai] != NULL && (uintptr_t)args[ai] > 0x100000000ull && (uintptr_t)args[ai] < 0x800000000000ull ? interp_type_name(args[ai]) : NULL; fprintf(stderr, "%s%p%s%s", ai ? "," : "", args[ai], tn ? ":" : "", tn ? tn : ""); } fprintf(stderr, "]"); }
           fprintf(stderr, "\n"); } }
     if (m->class_name != NULL && m->name != NULL && strcmp(m->name, "<clinit>") != 0) ensure_clinit(m->class_name);
     /* If JIT-compiled and not deoptimized, call the compiled function directly. */
@@ -3452,10 +3468,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                             ensure_clinit(cname);
                             nabu_static_t *sl = static_slot(cname, fname, 0);
                             /* a static field of a superclass or interface, named through a subclass (SHA2.padding is DigestBase's) */
-                            for (const char *sup = sl == NULL ? nabu_class_super_name(cname) : NULL; sup != NULL && sl == NULL; sup = nabu_class_super_name(sup)) {
-                                ensure_clinit(sup);
-                                sl = static_slot(sup, fname, 0);
-                            }
+                            if (sl == NULL) sl = static_slot_inherited(cname, fname, 0);
                             val = sl != NULL ? sl->value : NULL; resolved = 1;
                         }
                     }
@@ -3840,11 +3853,19 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                          char *mn = method_name ? method_name : "invoke";
                          const char *hcls = handler ? interp_type_name(handler) : NULL;
                          if (hcls == NULL) hcls = "java/lang/Object";
+                         /* The Method object of the invoked interface method (its parameter types too), as the JDK's Proxy gives it. */
+                         void *real_method = NULL;
+                         if (m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) {
+                             nabu_cp_entry *pe2 = &m->const_pool->entries[idx];
+                             if ((pe2->tag == 10 || pe2->tag == 11) && pe2->ref_nat > 0 && pe2->ref_class > 0)
+                                 real_method = nabu_reflect_method_object(nabu_cp_class_name(m->const_pool, pe2->ref_class), mn,
+                                                                         nabu_cp_utf8(m->const_pool, m->const_pool->entries[pe2->ref_nat].nat_desc));
+                         }
                          /* Create a Method object for the invoked method. */
                          nabu_classfile_load_class("java/lang/reflect/Method");
                          int mfc = nabu_interp_field_count("java/lang/reflect/Method");
-                         void *methodObj = calloc(1, sizeof(nabu_object) + (size_t)(mfc > 0 ? mfc : 1) * sizeof(void *));
-                         if (methodObj != NULL) {
+                         void *methodObj = real_method != NULL ? real_method : calloc(1, sizeof(nabu_object) + (size_t)(mfc > 0 ? mfc : 1) * sizeof(void *));
+                         if (methodObj != NULL && real_method == NULL) {
                              nabu_type_info *mti = (nabu_type_info *)nabu_register_interpreted_type("java/lang/reflect/Method", "java/lang/Object", 0, NULL, NULL);
                              ((nabu_object *)methodObj)->type = mti;
                              int fi_name = nabu_interp_field_index("java/lang/reflect/Method", "name");
@@ -4015,6 +4036,11 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                             int dup = 0;
                             for (int d = 0; d < chain_count; d++) if (strcmp(chain[d], cname) == 0) { dup = 1; break; }
                             if (!dup && chain_count < 8) chain[chain_count++] = cname;
+                        }
+                        if (getenv("NABU_TRACE_IFACE") != NULL && mname != NULL && strstr(mname, getenv("NABU_TRACE_IFACE")) != NULL) {
+                            fprintf(stderr, "invokeinterface %s.%s%s recv=%s chain:", cname, mname, mdesc, recv_type ? recv_type : "?");
+                            for (int t = 0; t < chain_count; t++) fprintf(stderr, " %s(%s)", chain[t], nabu_find_native(chain[t], mname, mdesc) ? "native" : "-");
+                            fprintf(stderr, "\n");
                         }
                         /* Try native find across chain. */
                         void *nf = NULL;
@@ -4327,6 +4353,13 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 }
                 if (cname != NULL && getenv("NABU_TRACE_EXC") != NULL && (strstr(cname, "Exception") != NULL || strstr(cname, "Error") != NULL))
                     fprintf(stderr, "new %s in %s.%s%s pc=%d\n", cname, m->class_name, m->name, m->desc, f->pc);
+                if (cname != NULL && cname[0] != '[' && strncmp(cname, "java/", 5) != 0 && strncmp(cname, "javax/", 6) != 0 && strncmp(cname, "jdk/", 4) != 0 && strncmp(cname, "sun/", 4) != 0
+                        && nabu_classfile_load_class(cname) != 0 && nabu_interp_find_method(cname, NULL, NULL) == NULL) {
+                    /* a class of a library that is not on the class path: code probes for optional classes (Hibernate and Oracle's OsonModule) */
+                    nabu_interp_throw_msg("java/lang/NoClassDefFoundError", "java/lang/LinkageError", cname);
+                    if (interp_jmp_active) longjmp(interp_jmp_buf, 1);
+                    running = 0; break;
+                }
                 push(f, interp_new_object(cname));
                 break;
             }
@@ -4385,7 +4418,12 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 int idx = (m->code[f->pc] << 8) | m->code[f->pc+1]; f->pc += 2;
                 void *obj = pop(f);
                 const char *cname = (m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) ? nabu_cp_class_name(m->const_pool, idx) : NULL;
-                push(f, (void *)(intptr_t)interp_instanceof(obj, cname));
+                int io = interp_instanceof(obj, cname);
+                { static const char *dbg = (const char *)1; if (dbg == (const char *)1) dbg = getenv("NABU_TRACE_INSTANCEOF");
+                  if (dbg != NULL && !io && obj != NULL && cname != NULL && strstr(cname, dbg) != NULL) {
+                      const char *tn = interp_type_name(obj);
+                      fprintf(stderr, "instanceof false: %p type=%s of %s in %s.%s; is_a=%d\n", obj, tn ? tn : "?", cname, m->class_name, m->name, tn ? class_is_a(tn, cname, 0) : -1); } }
+                push(f, (void *)(intptr_t)io);
                 break;
             }
             case 0xc5: { /* multianewarray */

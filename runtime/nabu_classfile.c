@@ -952,6 +952,8 @@ static void native_member_equals(nabu_interp_frame_t *frame, void **args, int na
     }
     frame->result = (void *)(intptr_t)eq; frame->has_result = 1;
 }
+/* type annotations (RuntimeVisibleTypeAnnotations) are not kept: the members have none */
+static void native_no_bytes(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = NULL; frame->has_result = 1; }
 static void native_class_getEnclosingMethod0(nabu_interp_frame_t *frame, void **args, int nargs) {
     char b[300]; const char *c = internal_class_arg(args, nargs, b, sizeof b);
     if (c != NULL && member_sig_get(c, "$enclcls", "") == NULL) nabu_classfile_load_class(c);
@@ -7162,6 +7164,10 @@ static void register_builtins(void) {
     register_native("java/lang/Class", "getEnclosingMethod", "()Ljava/lang/reflect/Method;", native_class_getEnclosingMethod);
     register_native("java/lang/Class", "getEnclosingConstructor", "()Ljava/lang/reflect/Constructor;", native_class_getEnclosingConstructor);
     register_native("java/lang/Class", "getNestMembers", "()[Ljava/lang/Class;", native_class_getNestMembers);
+    register_native("java/lang/reflect/Constructor", "getTypeAnnotationBytes0", "()[B", native_no_bytes);
+    register_native("java/lang/reflect/Method", "getTypeAnnotationBytes0", "()[B", native_no_bytes);
+    register_native("java/lang/reflect/Field", "getTypeAnnotationBytes0", "()[B", native_no_bytes);
+    register_native("java/lang/Class", "getRawTypeAnnotations", "()[B", native_no_bytes);
     register_native("java/lang/Class", "getDeclaringClass0", "()Ljava/lang/Class;", native_class_getDeclaringClass0);
     register_native("java/lang/Class", "getEnclosingMethod0", "()[Ljava/lang/Object;", native_class_getEnclosingMethod0);
     register_native("java/lang/Class", "getGenericSignature0", "()Ljava/lang/String;", native_class_getGenericSignature0);

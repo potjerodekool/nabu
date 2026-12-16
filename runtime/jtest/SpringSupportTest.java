@@ -123,6 +123,7 @@ public class SpringSupportTest {
         { java.util.List<java.util.List<String>> ll = new java.util.ArrayList<>(); ll.add(java.util.Arrays.asList("a", "b")); ll.add(new java.util.ArrayList<>());
           System.out.println(ll.stream().map(java.util.List::size).reduce(0, (x, y) -> x + y) + " " + ll.stream().map(java.util.List::size).reduce(0, Integer::sum)); }
         System.out.println(java.util.Arrays.toString(new Object[]{"x", 5, long.class, String.class, 1.5, null}));
+        { Constructor<?> k0 = AnnHolder.class.getDeclaredConstructors()[0]; System.out.println(k0.getAnnotatedReceiverType() + " " + (k0.getAnnotatedReturnType() != null)); }
         System.err.println("to stderr");
     }
 

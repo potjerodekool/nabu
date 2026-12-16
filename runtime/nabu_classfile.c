@@ -2671,6 +2671,12 @@ static void native_classloader_loadClass(nabu_interp_frame_t *frame, void **args
     if (nabu_classfile_load_class(internal) == 0 || nabu_classfile_load_class(name) == 0) {
         frame->result = make_class_object(name);
     } else {
+        if (internal[0] != '[' && strncmp(internal, "java/", 5) != 0 && strncmp(internal, "javax/", 6) != 0 && strncmp(internal, "jdk/", 4) != 0
+                && strncmp(internal, "sun/", 4) != 0 && nabu_interp_find_method(internal, NULL, NULL) == NULL) {
+            /* a class of a library or of the program that is not there: code probes for optional classes (Hibernate: Oracle's OsonFactory) */
+            nabu_interp_throw_msg("java/lang/ClassNotFoundException", "java/lang/ReflectiveOperationException", name);
+            frame->result = NULL; frame->has_result = 1; return;
+        }
         /* maybe already loaded; return handle anyway */
         frame->result = make_class_object(name);
     }

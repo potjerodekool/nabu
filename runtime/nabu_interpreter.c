@@ -633,9 +633,28 @@ typedef struct { char *cls; char *name; void *value; } nabu_static_t;
 static nabu_static_t **statics = NULL;
 static int statics_count = 0, statics_cap = 0;
 
+/* a hash table over (class, name): every getstatic of a field not yet cached used to scan all the statics of all the classes */
+static nabu_static_t **static_hash = NULL;
+static size_t static_hash_cap = 0;
+static size_t static_hash_of(const char *cls, const char *name) {
+    size_t h = 1469598103934665603ULL;
+    for (const unsigned char *p = (const unsigned char *)cls; *p; p++) h = (h ^ *p) * 1099511628211ULL;
+    h = (h ^ '.') * 1099511628211ULL;
+    for (const unsigned char *p = (const unsigned char *)name; *p; p++) h = (h ^ *p) * 1099511628211ULL;
+    return h;
+}
+static void static_hash_put(nabu_static_t *sl) {
+    size_t i = static_hash_of(sl->cls, sl->name) & (static_hash_cap - 1);
+    while (static_hash[i] != NULL) i = (i + 1) & (static_hash_cap - 1);
+    static_hash[i] = sl;
+}
 static nabu_static_t *static_slot(const char *cls, const char *name, int create) {
-    for (int i = 0; i < statics_count; i++) {
-        if (strcmp(statics[i]->cls, cls) == 0 && strcmp(statics[i]->name, name) == 0) return statics[i];
+    if (static_hash_cap > 0) {
+        size_t i = static_hash_of(cls, name) & (static_hash_cap - 1);
+        while (static_hash[i] != NULL) {
+            if (strcmp(static_hash[i]->name, name) == 0 && strcmp(static_hash[i]->cls, cls) == 0) return static_hash[i];
+            i = (i + 1) & (static_hash_cap - 1);
+        }
     }
     if (!create) return NULL;
     if (statics_count >= statics_cap) {
@@ -649,6 +668,14 @@ static nabu_static_t *static_slot(const char *cls, const char *name, int create)
     sl->cls = strdup(cls);
     sl->name = strdup(name);
     statics[statics_count++] = sl;
+    if ((size_t)statics_count * 2 > static_hash_cap) {
+        size_t nc = static_hash_cap == 0 ? 1024 : static_hash_cap * 2;
+        nabu_static_t **nh = (nabu_static_t **)calloc(nc, sizeof(nabu_static_t *));
+        if (nh != NULL) {
+            free(static_hash); static_hash = nh; static_hash_cap = nc;
+            for (int i = 0; i < statics_count; i++) static_hash_put(statics[i]);
+        }
+    } else static_hash_put(sl);
     return sl;
 }
 

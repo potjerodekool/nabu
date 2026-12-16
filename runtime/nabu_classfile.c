@@ -3630,18 +3630,12 @@ static void native_arrays_toString_obj(nabu_interp_frame_t *frame, void **args, 
     buf[pos++] = '[';
     for (int i = 0; i < len; i++) {
         if (i > 0) { buf[pos++] = ','; buf[pos++] = ' '; }
-        const char *s = (const char *)arr[i];
-        int printable = (s != NULL) && ((uintptr_t)s >= (1 << 20));
-        if (printable) {
-            for (int k = 0; k < 8 && s[k]; k++) if ((unsigned char)s[k] < 32) { printable = 0; break; }
-        }
-        char tmp[256];
-        if (arr[i] == NULL) snprintf(tmp, sizeof(tmp), "null");
-        else if (printable && s && s[0]) snprintf(tmp, sizeof(tmp), "%s", s);
-        else snprintf(tmp, sizeof(tmp), "%d", (int)(intptr_t)arr[i]);
+        char *own = arr[i] == NULL ? NULL : nabu_interp_object_to_string(arr[i]);   /* String.valueOf of the element: a Class, a box, an object with its own toString() */
+        const char *tmp = own != NULL ? own : "null";
         size_t tl = strlen(tmp);
-        if (pos + tl + 4 > cap) { cap *= 2; buf = (char *)realloc(buf, cap); }
+        while (pos + tl + 4 > cap) { cap *= 2; buf = (char *)realloc(buf, cap); }
         memcpy(buf + pos, tmp, tl); pos += tl;
+        free(own);
     }
     buf[pos++] = ']'; buf[pos] = 0;
     frame->result = (void *)buf;

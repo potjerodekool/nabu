@@ -1569,7 +1569,7 @@ int nabu_interp_call_equals(void *a, void *b) {
     const char *rt = interp_type_name(a);
     if (rt == NULL) return -1;
     nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy(rt, "equals", "(Ljava/lang/Object;)Z", 0);
-    if (t == NULL || !(t->code != NULL || (t->is_native && strcmp(t->class_name, "java/lang/Object") != 0))) return -1;
+    if (t == NULL || strcmp(t->class_name, "java/lang/Object") == 0 || !(t->code != NULL || t->is_native)) return -1;   /* Object.equals is the native we come from: no recursion */
     void *x[2] = { a, b };
     return ((int)(intptr_t)nabu_interp_invoke(t, x, 2)) != 0;
 }

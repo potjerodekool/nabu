@@ -4348,6 +4348,13 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 }
                 if (cname != NULL && getenv("NABU_TRACE_EXC") != NULL && (strstr(cname, "Exception") != NULL || strstr(cname, "Error") != NULL))
                     fprintf(stderr, "new %s in %s.%s%s pc=%d\n", cname, m->class_name, m->name, m->desc, f->pc);
+                if (cname != NULL && cname[0] != '[' && strncmp(cname, "java/", 5) != 0 && strncmp(cname, "javax/", 6) != 0 && strncmp(cname, "jdk/", 4) != 0 && strncmp(cname, "sun/", 4) != 0
+                        && nabu_classfile_load_class(cname) != 0 && nabu_interp_find_method(cname, NULL, NULL) == NULL) {
+                    /* a class of a library that is not on the class path: code probes for optional classes (Hibernate and Oracle's OsonModule) */
+                    nabu_interp_throw_msg("java/lang/NoClassDefFoundError", "java/lang/LinkageError", cname);
+                    if (interp_jmp_active) longjmp(interp_jmp_buf, 1);
+                    running = 0; break;
+                }
                 push(f, interp_new_object(cname));
                 break;
             }

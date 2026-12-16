@@ -1570,8 +1570,14 @@ int nabu_interp_call_equals(void *a, void *b) {
     if (rt == NULL) return -1;
     nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy(rt, "equals", "(Ljava/lang/Object;)Z", 0);
     if (t == NULL || strcmp(t->class_name, "java/lang/Object") == 0 || !(t->code != NULL || t->is_native)) return -1;   /* Object.equals is the native we come from: no recursion */
+    /* the equals() of a class that calls super.equals() reaches Object.equals (this native) again for the same pair: identity then */
+    static __thread void *active_a, *active_b;
+    if (active_a == a && active_b == b) return -1;
+    void *sa = active_a, *sb = active_b; active_a = a; active_b = b;
     void *x[2] = { a, b };
-    return ((int)(intptr_t)nabu_interp_invoke(t, x, 2)) != 0;
+    int r = ((int)(intptr_t)nabu_interp_invoke(t, x, 2)) != 0;
+    active_a = sa; active_b = sb;
+    return r;
 }
 
 int nabu_interp_hash_code(void *v) {

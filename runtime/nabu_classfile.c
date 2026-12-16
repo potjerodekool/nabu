@@ -915,6 +915,29 @@ static void native_class_getDeclaringClass0(nabu_interp_frame_t *frame, void **a
     const char *d = c != NULL ? member_sig_get(c, "$decl", "") : NULL;
     frame->result = d != NULL ? make_class_object(d) : NULL; frame->has_result = 1;
 }
+static void native_class_getNestMembers(nabu_interp_frame_t *frame, void **args, int nargs) {
+    char b[300]; const char *c = internal_class_arg(args, nargs, b, sizeof b);
+    char host[300]; if (c != NULL) snprintf(host, sizeof host, "%s", c);
+    for (int depth = 0; c != NULL && depth < 16; depth++) {   /* the nest host: the outermost declaring class */
+        if (member_sig_get(host, "$decl", "") == NULL && member_sig_get(host, "$nest", "") == NULL) nabu_classfile_load_class(host);
+        const char *d = member_sig_get(host, "$decl", "");
+        if (d == NULL) break;
+        snprintf(host, sizeof host, "%s", d);
+    }
+    if (c != NULL && member_sig_get(host, "$nest", "") == NULL) nabu_classfile_load_class(host);
+    const char *nm = c != NULL ? member_sig_get(host, "$nest", "") : NULL;
+    int cnt = 1; for (const char *q = nm != NULL ? nm : ""; *q; q++) if (*q == ';') cnt++;
+    void *arr = new_object_array(cnt); void **el = (void **)((char *)arr + 8);
+    el[0] = c != NULL ? make_class_object(host) : NULL;
+    int i = 1; const char *q = nm != NULL ? nm : "";
+    while (*q && i < cnt) {
+        const char *e = strchr(q, ';'); if (e == NULL) break;
+        char one[300]; size_t l = (size_t)(e - q); if (l >= sizeof one) l = sizeof one - 1; memcpy(one, q, l); one[l] = 0;
+        el[i++] = make_class_object(one); q = e + 1;
+    }
+    nabu_interp_tag_array(arr, "[Ljava/lang/Class;");
+    frame->result = arr; frame->has_result = 1;
+}
 static void native_class_getEnclosingMethod0(nabu_interp_frame_t *frame, void **args, int nargs) {
     char b[300]; const char *c = internal_class_arg(args, nargs, b, sizeof b);
     if (c != NULL && member_sig_get(c, "$enclcls", "") == NULL) nabu_classfile_load_class(c);
@@ -7130,6 +7153,7 @@ static void register_builtins(void) {
     register_native("java/lang/invoke/MethodHandles$Lookup", "isClassAccessible", "(Ljava/lang/Class;)Z", native_lookup_class_accessible);
     register_native("java/lang/Class", "getEnclosingMethod", "()Ljava/lang/reflect/Method;", native_class_getEnclosingMethod);
     register_native("java/lang/Class", "getEnclosingConstructor", "()Ljava/lang/reflect/Constructor;", native_class_getEnclosingConstructor);
+    register_native("java/lang/Class", "getNestMembers", "()[Ljava/lang/Class;", native_class_getNestMembers);
     register_native("java/lang/Class", "getDeclaringClass0", "()Ljava/lang/Class;", native_class_getDeclaringClass0);
     register_native("java/lang/Class", "getEnclosingMethod0", "()[Ljava/lang/Object;", native_class_getEnclosingMethod0);
     register_native("java/lang/Class", "getGenericSignature0", "()Ljava/lang/String;", native_class_getGenericSignature0);
@@ -8314,6 +8338,16 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
                         if (ed != NULL) member_sig_add(this_class_name, "$encldesc", "", ed);
                     }
                 }
+                p += alen;
+            } else if (attr_name != NULL && strcmp(attr_name, "NestMembers") == 0) {
+                /* Class.getNestMembers: the classes of the nest, ';' separated */
+                int nc = rd_u2(p); size_t cap = 1; char *buf = (char *)calloc(1, 1);
+                for (int k = 0; k < nc; k++) {
+                    char *mn = nabu_cp_class_name(cp, rd_u2(p + 2 + k * 2));
+                    if (mn == NULL) continue;
+                    cap += strlen(mn) + 1; buf = (char *)realloc(buf, cap); strcat(buf, mn); strcat(buf, ";");
+                }
+                member_sig_add(this_class_name, "$nest", "", buf);
                 p += alen;
             } else if (attr_name != NULL && strcmp(attr_name, "InnerClasses") == 0) {
                 /* a nested class has its own flags (public static ...): those are what Class.getModifiers gives */

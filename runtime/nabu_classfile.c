@@ -373,7 +373,7 @@ static void *make_class_object(const char *name_in) {
         size_t k = class_name_hash(name) & (class_cache_idx_cap - 1);
         while (class_cache_idx[k] != 0) { int i = class_cache_idx[k] - 1; if (strcmp(class_cache[i].name, name) == 0) return class_cache[i].obj; k = (k + 1) & (class_cache_idx_cap - 1); }
     }
-    nabu_classfile_load(nabu_dev_path("jdkclasses/classes/java/lang/Class.class"));
+    { static int jdk_loaded_1; if (!jdk_loaded_1) { jdk_loaded_1 = 1; nabu_classfile_load(nabu_dev_path("jdkclasses/classes/java/lang/Class.class")); } }   /* once: every call re-parsed the class and leaked it */
     int fc = nabu_interp_field_count("java/lang/Class");
     int fi_name = nabu_interp_field_index("java/lang/Class", "name");
     void *obj;
@@ -972,7 +972,7 @@ static void native_class_getDeclaredMethods(nabu_interp_frame_t *frame, void **a
     snprintf(internal, sizeof(internal), "%s", clsname);
     for (char *p = internal; *p; p++) if (*p == '.') *p = '/';
     /* ensure Method.class loaded for field indices */
-    nabu_classfile_load(nabu_dev_path("jdkclasses/classes/java/lang/reflect/Method.class"));
+    { static int jdk_loaded_2; if (!jdk_loaded_2) { jdk_loaded_2 = 1; nabu_classfile_load(nabu_dev_path("jdkclasses/classes/java/lang/reflect/Method.class")); } }   /* once: every call re-parsed the class and leaked it */
     /* collect methods */
     /* count */
     int cnt = nabu_interp_methods_for_class(internal, NULL, 10000);
@@ -1357,7 +1357,7 @@ static void native_class_getDeclaredConstructors(nabu_interp_frame_t *frame, voi
     char internal[256];
     snprintf(internal, sizeof(internal), "%s", clsname);
     for (char *p = internal; *p; p++) if (*p == '.') *p = '/';
-    nabu_classfile_load(nabu_dev_path("jdkclasses/classes/java/lang/reflect/Constructor.class"));
+    { static int jdk_loaded_3; if (!jdk_loaded_3) { jdk_loaded_3 = 1; nabu_classfile_load(nabu_dev_path("jdkclasses/classes/java/lang/reflect/Constructor.class")); } }   /* once: every call re-parsed the class and leaked it */
     /* collect <init> methods */
     int cnt = 0;
     nabu_interp_method_t **all = NULL;
@@ -1969,7 +1969,7 @@ static void native_class_getDeclaredFields(nabu_interp_frame_t *frame, void **ar
     char internal[256];
     snprintf(internal, sizeof(internal), "%s", clsname);
     for (char *p = internal; *p; p++) if (*p == '.') *p = '/';
-    nabu_classfile_load(nabu_dev_path("jdkclasses/classes/java/lang/reflect/Field.class"));
+    { static int jdk_loaded_4; if (!jdk_loaded_4) { jdk_loaded_4 = 1; nabu_classfile_load(nabu_dev_path("jdkclasses/classes/java/lang/reflect/Field.class")); } }   /* once: every call re-parsed the class and leaked it */
     /* count fields for this class */
     int cnt = 0;
     for (int i = 0; i < field_count_g; i++) {

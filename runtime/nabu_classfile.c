@@ -4492,6 +4492,11 @@ static void native_reference_refersTo(nabu_interp_frame_t *frame, void **args, i
     void *ref = nargs > 0 && args[0] != NULL && fi >= 0 ? ((void **)((char *)args[0] + sizeof(nabu_object)))[fi] : NULL;
     NATIVE_RET_INT(frame, ref == (nargs > 1 ? args[1] : NULL));
 }
+static void native_reference_get0(nabu_interp_frame_t *frame, void **args, int nargs) {   /* newer JDK patch releases: Reference.get() calls the native get0() */
+    int fi = nabu_interp_field_index("java/lang/ref/Reference", "referent");
+    frame->result = nargs > 0 && args[0] != NULL && fi >= 0 ? ((void **)((char *)args[0] + sizeof(nabu_object)))[fi] : NULL;
+    frame->has_result = 1;
+}
 static void native_reference_clear0(nabu_interp_frame_t *frame, void **args, int nargs) {
     int fi = nabu_interp_field_index("java/lang/ref/Reference", "referent");
     if (nargs > 0 && args[0] != NULL && fi >= 0) ((void **)((char *)args[0] + sizeof(nabu_object)))[fi] = NULL;
@@ -7053,6 +7058,9 @@ static void register_builtins(void) {
     register_native("java/lang/ref/Reference", "refersToImpl", "(Ljava/lang/Object;)Z", native_reference_refersTo);
     register_native("java/lang/ref/PhantomReference", "refersToImpl", "(Ljava/lang/Object;)Z", native_reference_refersTo);
     register_native("java/lang/ref/Reference", "clear0", "()V", native_reference_clear0);
+    register_native("java/lang/ref/Reference", "get0", "()Ljava/lang/Object;", native_reference_get0);
+    register_native("java/lang/ref/Reference", "refersTo0", "(Ljava/lang/Object;)Z", native_reference_refersTo);
+    register_native("java/lang/ref/PhantomReference", "refersTo0", "(Ljava/lang/Object;)Z", native_reference_refersTo);
     register_native("jdk/internal/reflect/Reflection", "registerFieldsToFilter", "(Ljava/lang/Class;Ljava/util/Set;)V", native_nothing);
     register_native("jdk/internal/reflect/Reflection", "registerMethodsToFilter", "(Ljava/lang/Class;Ljava/util/Set;)V", native_nothing);
     register_native("jdk/internal/misc/VM", "getSavedProperty", "(Ljava/lang/String;)Ljava/lang/String;", native_null);

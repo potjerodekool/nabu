@@ -2660,6 +2660,19 @@ static void native_true(nabu_interp_frame_t *frame, void **args, int nargs) {
     frame->has_result = 1;
 }
 
+static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char *origin);
+/* ClassLoader.defineClass(name, bytes, off, len[, pd]): a class made at run time (ByteBuddy, Proxy generators) is loaded from the bytes */
+static void native_classloader_defineClass(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->has_result = 1; frame->result = NULL;
+    const char *name = nargs > 1 ? (const char *)args[1] : NULL;
+    void *arr = nargs > 2 ? args[2] : NULL;
+    int off = nargs > 3 ? (int)(intptr_t)args[3] : 0, len = nargs > 4 ? (int)(intptr_t)args[4] : 0;
+    if (arr == NULL || len <= 0 || off < 0 || off + len > *(int *)arr) { nabu_interp_throw_msg("java/lang/ClassFormatError", "java/lang/LinkageError", name); return; }
+    unsigned char *copy = (unsigned char *)malloc((size_t)len);
+    memcpy(copy, (char *)arr + 8 + off, (size_t)len);
+    if (nabu_classfile_load_bytes(copy, len, "defineClass") != 0) { nabu_interp_throw_msg("java/lang/ClassFormatError", "java/lang/LinkageError", name); return; }
+    frame->result = make_class_object(name != NULL ? name : "java/lang/Object");
+}
 static void native_classloader_loadClass(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *name = NULL;
     if (nargs > 1 && args != NULL && args[1] != NULL) name = (const char *)args[1];
@@ -7142,6 +7155,8 @@ static void register_builtins(void) {
     register_native("java/lang/Class", "getClassLoader", "()Ljava/lang/ClassLoader;", native_class_getClassLoader);
     register_native("java/lang/Thread", "getContextClassLoader", "()Ljava/lang/ClassLoader;", native_cl_handle);
     register_native("java/lang/ClassLoader", "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", native_classloader_loadClass);
+    register_native("java/lang/ClassLoader", "defineClass", "(Ljava/lang/String;[BII)Ljava/lang/Class;", native_classloader_defineClass);
+    register_native("java/lang/ClassLoader", "defineClass", "(Ljava/lang/String;[BIILjava/security/ProtectionDomain;)Ljava/lang/Class;", native_classloader_defineClass);
     register_native("java/lang/ClassLoader", "findLoadedClass", "(Ljava/lang/String;)Ljava/lang/Class;", native_classloader_findLoadedClass);
     register_native("java/lang/ClassLoader", "findClass", "(Ljava/lang/String;)Ljava/lang/Class;", native_classloader_findClass);
     register_native("java/lang/ClassLoader", "findBootstrapClassOrNull", "(Ljava/lang/String;)Ljava/lang/Class;", native_classloader_findClass);

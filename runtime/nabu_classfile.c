@@ -7498,6 +7498,7 @@ static void register_builtins(void) {
     /* Also on java/lang/reflect/Proxy for API compat */
     register_native("java/lang/reflect/Proxy", "isProxyClass", "(Ljava/lang/Class;)Z", native_reflect_isProxyClass);
     register_native("java/lang/reflect/Proxy", "getInvocationHandler", "(Ljava/lang/Object;)Ljava/lang/Object;", native_reflect_getInvocationHandler);
+    register_native("java/lang/reflect/Proxy", "getInvocationHandler", "(Ljava/lang/Object;)Ljava/lang/reflect/InvocationHandler;", native_reflect_getInvocationHandler);
     register_native("java/lang/reflect/Proxy", "newProxyInstance", "(Ljava/lang/ClassLoader;[Ljava/lang/Class;Ljava/lang/reflect/InvocationHandler;)Ljava/lang/Object;", native_proxy_newProxyInstance);
     register_native("java/io/PrintStream", "write", "([BII)V", native_stdout_write_bytes);
     register_native("java/io/PrintStream", "write", "(I)V", native_stdout_write_byte);

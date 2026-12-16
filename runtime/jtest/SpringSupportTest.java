@@ -114,6 +114,7 @@ public class SpringSupportTest {
             System.out.println(AnnHolder.class.getDeclaredConstructor().getAnnotation(Ann.class).name());
         }
         { AnnotatedElement ae = AnnHolder.class; System.out.println(ae.getDeclaredAnnotations().length + " " + ae.getAnnotations().length + " " + (ae.getAnnotation(Ann.class) != null) + " " + ae.isAnnotationPresent(Ann.class)); }
+        { Ann an2 = AnnHolder.class.getAnnotation(Ann.class); InvocationHandler ih2 = Proxy.getInvocationHandler(an2); try { System.out.println(ih2.invoke(an2, Ann.class.getDeclaredMethod("name"), null)); } catch (Throwable t) { System.out.println(t); } }
         System.err.println("to stderr");
     }
 

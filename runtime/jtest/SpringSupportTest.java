@@ -100,6 +100,7 @@ public class SpringSupportTest {
         { java.util.ServiceLoader<Svc> sl = java.util.ServiceLoader.load(Svc.class); System.out.println(sl.stream().count() + " " + sl.findFirst().isPresent() + " " + sl.iterator().hasNext()); }
         System.out.println(Mode.class.isEnum() + " " + Cfg.class.isAnnotation() + " " + Cfg.class.isInterface() + " " + Mode.class.isAnnotation() + " " + (Mode.class.getModifiers() & 0x4000) + " " + String.class.isEnum());
         { java.util.TreeMap<String,Integer> tm = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER); tm.put("b", 1); tm.put("A", 2); tm.put("B", 3); System.out.println(tm + " " + String.CASE_INSENSITIVE_ORDER.compare("abc", "ABD")); }
+        System.out.println(Svc.class.getSuperclass() + " " + Svc.class.getMethods().length);
         System.err.println("to stderr");
     }
 

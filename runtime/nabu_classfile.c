@@ -5220,7 +5220,11 @@ static void native_string_join5(nabu_interp_frame_t *frame, void **args, int nar
 static void native_class_getSuperclass(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *cls = (nargs > 0) ? class_handle_name(args[0]) : NULL;
     const char *sup = NULL;
-    if (cls != NULL && cls[0] != '[') { nabu_classfile_load_class(cls); sup = nabu_class_super_name(cls); }
+    if (cls != NULL && cls[0] != '[') {
+        nabu_classfile_load_class(cls); sup = nabu_class_super_name(cls);
+        nabu_hier_t *hh = hier_find(cls);
+        if (hh != NULL && (hh->access & 0x0200) != 0) sup = NULL;   /* an interface has no superclass (its class file names Object) */
+    }
     frame->result = sup != NULL ? make_class_object(sup) : NULL;
     frame->has_result = 1;
 }

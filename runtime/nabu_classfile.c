@@ -527,6 +527,8 @@ static void native_class_getSimpleName(nabu_interp_frame_t *frame, void **args, 
 
 int nabu_is_proxy(void *p);
 int nabu_proxy_instanceof(void *p, const char *cname);
+const char *nabu_proxy_class_name(void *p);
+static int proxy_class_info(const char *cname, char ***names, int *n);
 
 static void native_object_getClass(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
@@ -544,7 +546,7 @@ static void native_object_getClass(nabu_interp_frame_t *frame, void **args, int 
     if (tn != NULL && strcmp(tn, "java/lang/Object") == 0) tn = NULL;
     if (tn == NULL && obj != NULL) tn = nabu_interp_closure_class(obj);   /* a lambda */
     if (tn == NULL && obj != NULL && !nabu_is_proxy(obj) && interp_instanceof(obj, "java/lang/String")) tn = "java/lang/String";   /* a plain char * */
-    if (obj != NULL && nabu_is_proxy(obj)) tn = "jdk/proxy1/$Proxy0";
+    if (obj != NULL && nabu_is_proxy(obj)) tn = nabu_proxy_class_name(obj);
     if (tn == NULL) tn = "java/lang/Object";
     frame->result = make_class_object(tn);
     frame->has_result = 1;
@@ -2206,7 +2208,30 @@ static void native_field_set(nabu_interp_frame_t *frame, void **args, int nargs)
 /* ---- Proxy side table ----
  * A proxy is a heap object of the type of its first interface; the side table (open addressing on the object address, grows) keeps
  * its handler and the names of all its interfaces, which instanceof and Class.isInstance ask. */
-typedef struct { void *obj; void *handler; char **ifaces; int nifaces; } proxy_entry_t;
+typedef struct { void *obj; void *handler; char **ifaces; int nifaces; const char *cname; } proxy_entry_t;
+/* one proxy class (jdk.proxy1.$ProxyN) for each list of interfaces */
+typedef struct { char *name; char **ifaces; int n; } proxy_class_t;
+static proxy_class_t *proxy_classes = NULL;
+static int proxy_class_count = 0;
+static const char *proxy_class_of(char **ifaces, int n) {
+    for (int i = 0; i < proxy_class_count; i++) {
+        if (proxy_classes[i].n != n) continue;
+        int same = 1;
+        for (int k = 0; k < n && same; k++) if (strcmp(proxy_classes[i].ifaces[k], ifaces[k]) != 0) same = 0;
+        if (same) return proxy_classes[i].name;
+    }
+    proxy_classes = (proxy_class_t *)realloc(proxy_classes, sizeof(proxy_class_t) * (size_t)(proxy_class_count + 1));
+    proxy_class_t *c = &proxy_classes[proxy_class_count];
+    char nm[64]; snprintf(nm, sizeof nm, "jdk/proxy1/$Proxy%d", proxy_class_count);
+    c->name = strdup(nm); c->n = n; c->ifaces = (char **)malloc(sizeof(char *) * (size_t)(n > 0 ? n : 1));
+    for (int k = 0; k < n; k++) c->ifaces[k] = strdup(ifaces[k]);
+    proxy_class_count++;
+    return c->name;
+}
+static int proxy_class_info(const char *cname, char ***names, int *n) {
+    for (int i = 0; cname != NULL && i < proxy_class_count; i++) if (strcmp(proxy_classes[i].name, cname) == 0) { *names = proxy_classes[i].ifaces; *n = proxy_classes[i].n; return 1; }
+    return 0;
+}
 static proxy_entry_t *proxy_tab = NULL;
 static size_t proxy_cap = 0, proxy_n = 0;
 
@@ -2231,18 +2256,19 @@ static void proxy_register(void *obj, void *handler, char **ifaces, int nifaces)
     }
     size_t j = proxy_slot(obj, proxy_cap);
     while (proxy_tab[j].obj != NULL) j = (j + 1) & (proxy_cap - 1);
-    proxy_tab[j].obj = obj; proxy_tab[j].handler = handler; proxy_tab[j].ifaces = ifaces; proxy_tab[j].nifaces = nifaces;
+    proxy_tab[j].obj = obj; proxy_tab[j].handler = handler; proxy_tab[j].ifaces = ifaces; proxy_tab[j].nifaces = nifaces; proxy_tab[j].cname = proxy_class_of(ifaces, nifaces);
     proxy_n++;
 }
 
 int nabu_is_proxy(void *p) { return proxy_find(p) != NULL; }
+const char *nabu_proxy_class_name(void *p) { proxy_entry_t *e = proxy_find(p); return e != NULL ? e->cname : "jdk/proxy1/$Proxy0"; }
 void *nabu_proxy_handler(void *p) { proxy_entry_t *e = proxy_find(p); return e != NULL ? e->handler : NULL; }
 /* Is the proxy p an instance of the class cname: one of its interfaces (or what they extend), or java/lang/reflect/Proxy. */
 int nabu_proxy_instanceof(void *p, const char *cname) {
     proxy_entry_t *e = proxy_find(p);
     if (e == NULL || cname == NULL) return 0;
     if (strcmp(cname, "java/lang/reflect/Proxy") == 0) return 1;
-    for (int i = 0; i < e->nifaces; i++) if (strcmp(e->ifaces[i], cname) == 0 || nabu_interp_class_is_a(e->ifaces[i], cname)) return 1;
+    for (int i = 0; i < e->nifaces; i++) { if (strcmp(e->ifaces[i], cname) == 0) return 1; nabu_classfile_load_class(e->ifaces[i]); if (nabu_interp_class_is_a(e->ifaces[i], cname)) return 1; }
     return 0;
 }
 
@@ -3421,9 +3447,10 @@ static void native_class_getInterfaces(nabu_interp_frame_t *frame, void **args, 
     if (cn != NULL) { snprintf(internal, sizeof internal, "%s", cn); for (char *q = internal; *q; q++) if (*q == '.') *q = '/'; nabu_classfile_load_class(internal); }
     int cnt = internal[0] ? nabu_get_interface_count(internal) : 0;
     char **names = cnt > 0 ? nabu_get_interfaces(internal) : NULL;
+    if (internal[0] && strstr(internal, "$Proxy") != NULL) { char **pn; int pc; if (proxy_class_info(internal, &pn, &pc)) { names = pn; cnt = pc; } }
     void *arr = calloc(1, 8 + (size_t)(cnt > 0 ? cnt : 1) * sizeof(void *));
     *(int *)arr = names != NULL ? cnt : 0;
-    for (int i = 0; names != NULL && i < cnt; i++) ((void **)((char *)arr + 8))[i] = make_class_object(names[i]);
+    for (int i = 0; names != NULL && i < cnt; i++) { nabu_classfile_load_class(names[i]); ((void **)((char *)arr + 8))[i] = make_class_object(names[i]); }
     frame->result = arr; frame->has_result = 1;
 }
 /* StackWalker: the interpreter keeps no stack of frames that a program could walk, so a walk sees an empty stream of frames
@@ -5256,7 +5283,12 @@ static void native_class_isAssignableFrom(nabu_interp_frame_t *frame, void **arg
         for (char *q = x; *q; q++) if (*q == '.') *q = '/';
         for (char *q = y; *q; q++) if (*q == '.') *q = '/';
         int prim = strchr(y, '/') == NULL && y[0] != '[' && (strcmp(y, "int") == 0 || strcmp(y, "long") == 0 || strcmp(y, "double") == 0 || strcmp(y, "float") == 0 || strcmp(y, "boolean") == 0 || strcmp(y, "char") == 0 || strcmp(y, "short") == 0 || strcmp(y, "byte") == 0 || strcmp(y, "void") == 0);
+        char **pin; int pcn;
         if (strcmp(x, y) == 0) r = 1;
+        else if (strstr(y, "$Proxy") != NULL && proxy_class_info(y, &pin, &pcn)) {   /* a proxy class: its interfaces */
+            if (strcmp(x, "java/lang/reflect/Proxy") == 0 || strcmp(x, "java/lang/Object") == 0) r = 1;
+            for (int k = 0; k < pcn && !r; k++) { nabu_classfile_load_class(pin[k]); if (strcmp(pin[k], x) == 0 || nabu_interp_class_is_a(pin[k], x)) r = 1; }
+        }
         else if (x[0] == '[' || y[0] == '[') {
             char xd[310]; if (x[0] == '[') snprintf(xd, sizeof xd, "%s", x); else snprintf(xd, sizeof xd, "L%s;", x);
             r = array_assignable(xd, y);

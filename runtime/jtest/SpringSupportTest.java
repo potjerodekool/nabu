@@ -144,6 +144,10 @@ public class SpringSupportTest {
         abstract class DnBase implements DnA {}
         class DnImpl extends DnBase implements DnB {}
         System.out.println(new DnImpl().cnt());
+        interface PxBase {}
+        interface PxSub extends PxBase, AutoCloseable {}
+        Object pxo = java.lang.reflect.Proxy.newProxyInstance(SpringSupportTest.class.getClassLoader(), new Class<?>[]{PxSub.class, Runnable.class}, (pp, mm, aa) -> null);
+        System.out.println((pxo instanceof PxBase) + " " + PxBase.class.isInstance(pxo) + " " + AutoCloseable.class.isInstance(pxo) + " " + java.util.Arrays.toString(pxo.getClass().getInterfaces()) + " " + PxBase.class.isAssignableFrom(pxo.getClass()) + " " + (PxBase.class.cast(pxo) == pxo));
         System.err.println("to stderr");
     }
 

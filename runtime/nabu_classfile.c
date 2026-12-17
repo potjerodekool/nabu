@@ -5335,7 +5335,7 @@ static void *system_properties(void) {
 #endif
         {"user.dir", cwd}, {"user.home", home != NULL ? home : cwd}, {"user.name", user != NULL ? user : "user"},
         {"user.language", "en"}, {"user.country", "US"}, {"user.script", ""}, {"user.variant", ""}, {"user.language.display", "en"}, {"user.country.display", "US"},
-        {"file.encoding", "UTF-8"}, {"native.encoding", "UTF-8"}, {"sun.jnu.encoding", "UTF-8"}, {"stdout.encoding", "UTF-8"}, {"stderr.encoding", "UTF-8"},
+        {"file.encoding", "UTF-8"}, {"native.encoding", "UTF-8"}, {"sun.jnu.encoding", "UTF-8"}, {"stdout.encoding", "UTF-8"}, {"stderr.encoding", "UTF-8"}, {"stdin.encoding", "UTF-8"},
     };
     for (size_t i = 0; i < sizeof kv / sizeof kv[0]; i++) props_call("setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", strdup(kv[i][0]), strdup(kv[i][1]));
     /* NABU_SYSPROPS="key=value|key2=value2": what -Dkey=value gives a JVM (a program that runs in the interpreter has no command line for it) */

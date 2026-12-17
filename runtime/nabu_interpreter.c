@@ -49,6 +49,7 @@ NABU_TLS_VAR(int, interp_jmp_active, 0)
 #define interp_jmp_active NABU_TLS(interp_jmp_active)
 /* Not per thread: compiled code stores into this address. A thread hands the lock over only at a blocking native, and an exception is
  * taken (caught, or reported at the end of a thread) before any such point. */
+const char *nabu_trace_member(void *obj);
 static void *interp_pending_exception = NULL;
 /* Floats and doubles in a slot (the 32 or 64 bits), and the conversions of the JVM (a NaN gives 0, the range saturates). */
 static inline void *F2S(float v) { int b; memcpy(&b, &v, sizeof b); return (void *)(intptr_t)b; }
@@ -1323,6 +1324,7 @@ static int invoke_is_default_method(nabu_cp *cp, int idx) {
     if (strcmp(mn, "equals") == 0 || strcmp(mn, "hashCode") == 0 || strcmp(mn, "toString") == 0 || strcmp(mn, "getClass") == 0) return 0;
     nabu_classfile_load_class(cn);
     nabu_interp_method_t *t = nabu_interp_find_method(cn, mn, md);
+    if (t == NULL) t = nabu_interp_resolve_in_hierarchy(cn, mn, md, 0);   /* a default of a super-interface (It extends Iterable: spliterator()) */
     return t != NULL && t->code != NULL && !t->is_native && !(t->access & 0x0008);
 }
 
@@ -2961,7 +2963,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
       static const char *trace_only = (const char *)1;   /* NABU_TRACE_ONLY=prefix: only the calls of the classes that start with it */
       if (trace_only == (const char *)1) trace_only = getenv("NABU_TRACE_ONLY");
       if (trace_calls && (trace_only == NULL || (m->class_name != NULL && strncmp(m->class_name, trace_only, strlen(trace_only)) == 0))) { fprintf(stderr, "call %s.%s%s", m->class_name ? m->class_name : "?", m->name ? m->name : "?", m->desc ? m->desc : "");
-          if (trace_calls == 1 && getenv("NABU_TRACE_ARGS") != NULL) { fprintf(stderr, " ["); for (int ai = 0; ai < nargs && ai < 4; ai++) { const char *tn = args[ai] != NULL && (uintptr_t)args[ai] > 0x100000000ull && (uintptr_t)args[ai] < 0x800000000000ull ? interp_type_name(args[ai]) : NULL; fprintf(stderr, "%s%p%s%s", ai ? "," : "", args[ai], tn ? ":" : "", tn ? tn : ""); } fprintf(stderr, "]"); }
+          if (trace_calls == 1 && getenv("NABU_TRACE_ARGS") != NULL) { fprintf(stderr, " ["); for (int ai = 0; ai < nargs && ai < 4; ai++) { const char *tn = args[ai] != NULL && (uintptr_t)args[ai] > 0x100000000ull && (uintptr_t)args[ai] < 0x800000000000ull ? interp_type_name(args[ai]) : NULL; { const char *mem = tn != NULL ? nabu_trace_member(args[ai]) : NULL; fprintf(stderr, "%s%p%s%s%s%s", ai ? "," : "", args[ai], tn ? ":" : "", tn ? tn : "", mem ? "=" : "", mem ? mem : ""); } } fprintf(stderr, "]"); }
           fprintf(stderr, "\n"); } }
     if (m->class_name != NULL && m->name != NULL && strcmp(m->name, "<clinit>") != 0) ensure_clinit(m->class_name);
     /* If JIT-compiled and not deoptimized, call the compiled function directly. */
@@ -4156,6 +4158,8 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                                 if (target != NULL && target->code == NULL && !target->is_native) target = NULL;   /* abstract */
                             }
                             if (target == NULL) target = nabu_interp_find_method(cname, mname, mdesc);
+                            if (target != NULL && target->code == NULL && !target->is_native) target = NULL;
+                            if (target == NULL) target = nabu_interp_resolve_in_hierarchy(cname, mname, mdesc, 0);   /* a default of a super-interface of the named one */
                         }
                         /* Insert into itable cache if resolved. */
                         if (target != NULL && recv_type_for_cache != NULL && cname && mname && mdesc) {

@@ -737,6 +737,15 @@ static void nabu_register_field_info(void *obj, const char *cls, const char *nam
 }
 
 static nabu_field_info_t *nabu_lookup_field_info(void *obj) { return (nabu_field_info_t *)pmap_get(&nabu_field_map, obj); }
+/* NABU_TRACE_ARGS: the member that a Field or Method object stands for ("cls.name"), or NULL */
+const char *nabu_trace_member(void *obj) {
+    static char buf[300];
+    nabu_field_info_t *fi = nabu_lookup_field_info(obj);
+    if (fi != NULL) { snprintf(buf, sizeof buf, "%s.%s", fi->cls, fi->name); return buf; }
+    nabu_method_info_t *mi = (nabu_method_info_t *)pmap_get(&nabu_method_map, obj);
+    if (mi != NULL) { snprintf(buf, sizeof buf, "%s.%s%s", mi->cls, mi->name, mi->desc); return buf; }
+    return NULL;
+}
 static nabu_constructor_info_t *nabu_lookup_ctor_info(void *obj) { return (nabu_constructor_info_t *)pmap_get(&nabu_ctor_map, obj); }
 static nabu_method_info_t *nabu_lookup_method_info(void *obj) { return (nabu_method_info_t *)pmap_get(&nabu_method_map, obj); }
 

@@ -151,6 +151,10 @@ public class SpringSupportTest {
         Object pxr = java.lang.reflect.Proxy.newProxyInstance(SpringSupportTest.class.getClassLoader(), new Class<?>[]{java.util.function.Supplier.class}, (pp, mm, aa) -> "via " + mm.getName());
         java.util.function.Function<java.util.function.Supplier<String>, String> pxf = java.util.function.Supplier::get;
         System.out.println(pxf.apply((java.util.function.Supplier<String>) pxr) + " " + java.util.stream.Stream.of(pxr).map(o -> ((java.util.function.Supplier<?>) o)).map(java.util.function.Supplier::get).toList());
+        interface ItSub<T> extends Iterable<T> { }
+        java.util.List<String> itl = new java.util.ArrayList<>(java.util.List.of("x"));
+        ItSub<String> itsub = itl::iterator;
+        System.out.println(java.util.stream.StreamSupport.stream(itsub.spliterator(), false).findFirst().isPresent() + " " + itsub.spliterator().getClass().getSimpleName());
         System.err.println("to stderr");
     }
 

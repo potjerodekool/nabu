@@ -195,7 +195,7 @@ public class SpringSupportTest {
                 java.nio.file.Files.createSymbolicLink(root.resolve("ln"), f.getParent());
                 java.util.List<String> seen = new ArrayList<>();
                 java.nio.file.Files.walkFileTree(root, new java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
-                    public java.nio.file.FileVisitResult visitFile(java.nio.file.Path q, java.nio.file.attribute.BasicFileAttributes at) { seen.add(root.relativize(q) + ":" + at.size()); return java.nio.file.FileVisitResult.CONTINUE; } });
+                    public java.nio.file.FileVisitResult visitFile(java.nio.file.Path q, java.nio.file.attribute.BasicFileAttributes at) { seen.add(root.relativize(q) + ":" + (at.isSymbolicLink() ? "link" : String.valueOf(at.size()))); return java.nio.file.FileVisitResult.CONTINUE; } });
                 java.util.Collections.sort(seen);
                 System.out.println("path " + java.nio.file.Files.readAllLines(f) + " " + java.nio.file.Files.size(f) + " " + seen + " " + java.nio.file.Files.isSymbolicLink(root.resolve("ln")) + " " + java.nio.file.Files.readSymbolicLink(root.resolve("ln")).equals(f.getParent()));
                 try (java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(f, java.nio.file.StandardOpenOption.READ, java.nio.file.StandardOpenOption.WRITE)) {

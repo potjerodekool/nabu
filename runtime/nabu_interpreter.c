@@ -648,6 +648,8 @@ void nabu_interp_pending_set_field(const char *cls, const char *field, void *val
     if (fi >= 0 && interp_pending_exception != NULL) ((void **)((char *)interp_pending_exception + sizeof(nabu_object)))[fi] = value;
 }
 
+void nabu_interp_throw_object(void *exc) { if (exc != NULL) interp_pending_exception = exc; }
+
 void nabu_interp_deoptimize_all(void) {
     for (nabu_interp_method_t *m = method_head; m != NULL; m = m->next) {
         if (m->compiled_fn != NULL) {

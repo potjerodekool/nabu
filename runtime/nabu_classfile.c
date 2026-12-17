@@ -2928,6 +2928,12 @@ static int classfile_this_name(const unsigned char *b, int len, char *out, size_
     return ok;
 }
 /* MethodHandles.Lookup.defineClass(byte[]): the class goes into the program like a ClassLoader.defineClass */
+/* Lookup.ensureInitialized(Class): runs the static initializer (SharedSecrets.ensureClassInitialized: FileDescriptor registers its access object there). */
+static void native_lookup_ensureInitialized(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *cn = nargs > 1 && args[1] != NULL ? class_handle_name(args[1]) : NULL;
+    if (cn != NULL) { char *c = strdup(cn); for (char *q = c; *q; q++) if (*q == '.') *q = '/'; nabu_interp_ensure_clinit(c); free(c); }
+    frame->result = nargs > 1 ? args[1] : NULL; frame->has_result = 1;
+}
 static void native_lookup_defineClass(nabu_interp_frame_t *frame, void **args, int nargs) {
     frame->has_result = 1; frame->result = NULL;
     void *arr = nargs > 1 ? args[1] : NULL; char name[300];
@@ -7127,6 +7133,7 @@ static void native_ctor_getParameterAnnotations(nabu_interp_frame_t *frame, void
 #include "nabu_fileio.h"
 #include "nabu_nio.h"
 #include "nabu_net.h"
+#include "nabu_unixfs.h"
 static void register_builtins(void) {
     static int done = 0;
     if (done) return;
@@ -7516,6 +7523,7 @@ static void register_builtins(void) {
     register_native("java/util/zip/Inflater", "inflateBytesBytes", "(J[BII[BII)J", native_inflater_bytesBytes);
     /* the interpreter has no module system: every class is accessible to a Lookup (findClass, accessClass) */
     register_native("java/lang/invoke/MethodHandles$Lookup", "defineClass", "([B)Ljava/lang/Class;", native_lookup_defineClass);
+    register_native("java/lang/invoke/MethodHandles$Lookup", "ensureInitialized", "(Ljava/lang/Class;)Ljava/lang/Class;", native_lookup_ensureInitialized);
     register_native("java/lang/invoke/MethodHandles$Lookup", "isClassAccessible", "(Ljava/lang/Class;)Z", native_lookup_class_accessible);
     register_native("java/lang/Class", "getEnclosingMethod", "()Ljava/lang/reflect/Method;", native_class_getEnclosingMethod);
     register_native("java/lang/Class", "getEnclosingConstructor", "()Ljava/lang/reflect/Constructor;", native_class_getEnclosingConstructor);
@@ -7680,6 +7688,9 @@ static void register_builtins(void) {
     register_fileio_natives();
     register_nio_natives();
     register_net_natives();
+#ifndef _WIN32
+    if (getenv("NABU_NIO_STRING") == NULL) register_unixfs_natives();
+#endif
     register_sb_natives("java/lang/StringBuilder");
     register_sb_natives("java/lang/StringBuffer");
     {   /* StringBuffer: the same natives as StringBuilder (no locking needed under the GIL) */

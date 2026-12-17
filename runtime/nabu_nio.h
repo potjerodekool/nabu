@@ -418,6 +418,9 @@ static void nio_Files_isSameFile(nabu_interp_frame_t *frame, void **args, int na
 static void register_nio_natives(void) {
     static const char *const P = "Ljava/nio/file/Path;";
     char d[400];
+#ifndef _WIN32
+    if (getenv("NABU_NIO_STRING") == NULL) return;   /* Linux and macOS: the JDK's own file system (sun.nio.fs) runs as bytecode over nabu_unixfs.h; NABU_NIO_STRING brings the Path-as-String natives back */
+#endif
     register_native("java/nio/file/Path", "of", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;", nio_Path_of);
     register_native("java/nio/file/Path", "of", "(Ljava/net/URI;)Ljava/nio/file/Path;", nio_Path_ofURI);
     register_native("java/nio/file/Paths", "get", "(Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path;", nio_Path_of);

@@ -1608,6 +1608,11 @@ static void native_object_toString(nabu_interp_frame_t *frame, void **args, int 
         frame->has_result = 1;
         return;
     }
+    if ((uintptr_t)obj == 0x570D007 || (uintptr_t)obj == 0x570D008) { frame->result = (void *)strdup((uintptr_t)obj == 0x570D007 ? "true" : "false"); frame->has_result = 1; return; }
+    if ((uintptr_t)obj < 0x100000000ull || (uintptr_t)obj >= 0x800000000000ull) {   /* not a pointer: a raw number */
+        char buf[64]; snprintf(buf, sizeof(buf), "%lld", (long long)(intptr_t)obj);
+        frame->result = (void *)strdup(buf); frame->has_result = 1; return;
+    }
     /* If it's a string (char*), return it. */
     const char *s = (const char *)obj;
     int printable = 1;

@@ -176,6 +176,23 @@ public class SpringSupportTest {
             java.lang.invoke.MethodHandle uc = java.lang.invoke.MethodHandles.lookup().unreflectConstructor(HideA.class.getDeclaredConstructor());
             System.out.println("unreflectConstructor " + ((Object) uc.invoke()).getClass().getSimpleName());
         } catch (Throwable e) { System.out.println("unreflectConstructor failed " + e); }
+        {   // a Long is not an Integer
+            Object l5 = 5L, i5 = 5, l0 = 0L, i0 = 0, big = 1L << 40, neg = -7L;
+            System.out.println("long " + (l5 instanceof Long) + " " + (i5 instanceof Long) + " " + (l0 instanceof Long) + " " + (i0 instanceof Long) + " " + (l5 instanceof Integer) + " " + (i5 instanceof Integer) + " " + (l0 instanceof Integer) + " " + (big instanceof Long) + " " + (neg instanceof Long));
+            System.out.println("long " + l5.getClass().getSimpleName() + " " + i5.getClass().getSimpleName() + " " + l0.getClass().getSimpleName() + " " + i0.getClass().getSimpleName() + " " + big.getClass().getSimpleName());
+            System.out.println("long " + l5.equals(i5) + " " + i5.equals(l5) + " " + l5.equals(5L) + " " + l0.equals(0L) + " " + l0.equals(i0) + " " + i0.equals(l0) + " " + big.equals(1L << 40));
+            Object c1 = 100L, c2 = 100L, d1 = 1000L, d2 = 1000L;
+            System.out.println("long " + (c1 == c2) + " " + (d1 == d2) + " " + c1.hashCode() + " " + big.hashCode() + " " + neg.hashCode());
+            Map<Object, String> lm = new HashMap<>();
+            lm.put(1, "int"); lm.put(1L, "long"); lm.put(0, "zi"); lm.put(0L, "zl");
+            System.out.println("long " + lm.size() + " " + lm.get(1) + " " + lm.get(1L) + " " + lm.get(0) + " " + lm.get(0L));
+            Number[] ns = { 1, 2L, 3.0, 4f, (short) 5, (byte) 6 };
+            StringBuilder nsb = new StringBuilder("long");
+            for (Number n : ns) nsb.append(' ').append(n.getClass().getSimpleName()).append(n.longValue());
+            System.out.println(nsb);
+            Long boxed = Long.valueOf(42); long un = boxed;
+            System.out.println("long " + boxed + " " + (un + 1) + " " + boxed.compareTo(41L) + " " + Long.valueOf(7).equals(7L) + " " + String.valueOf((Object) 9L) + " " + Objects.equals(3L, 3));
+        }
         System.err.println("to stderr");
     }
 

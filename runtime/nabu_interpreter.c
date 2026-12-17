@@ -1715,13 +1715,13 @@ int interp_instanceof(void *obj, const char *cname) {
     {   /* a tagged Boolean, Character, Byte or Short */
         int bk = nabu_box_kind(obj);
         const char *bt = bk == 1 ? "java/lang/Boolean" : bk == 2 ? "java/lang/Character" : bk == 3 ? "java/lang/Integer" : bk == 4 ? "java/lang/Byte" : bk == 5 ? "java/lang/Short" : NULL;   /* kind 3: the tagged zero, an Integer */
-        if (bk == 3) return strcmp(cname, "java/lang/Long") == 0 || class_is_a("java/lang/Integer", cname, 0);   /* the zero of an Integer or a Long */
+        if (bk == 3) return class_is_a("java/lang/Integer", cname, 0);   /* the zero of an Integer */
         if (bt != NULL) return class_is_a(bt, cname, 0);
     }
     {   /* a raw boxed number (an Integer, or a Short or Byte that was not boxed by valueOf): counts as an Integer */
         uintptr_t u = (uintptr_t)obj;
         if (u < 0x100000000ull || u >= 0xffffffff80000000ull)
-            return strcmp(cname, "java/lang/Integer") == 0 || strcmp(cname, "java/lang/Long") == 0 || strcmp(cname, "java/lang/Number") == 0
+            return strcmp(cname, "java/lang/Integer") == 0 || strcmp(cname, "java/lang/Number") == 0
                     || strcmp(cname, "java/lang/Comparable") == 0 || strcmp(cname, "java/io/Serializable") == 0;
     }
     if (nabu_is_known_string(obj) || (uintptr_t)obj > 0x10000) {
@@ -2601,9 +2601,9 @@ static int recv_depth_lo(nabu_interp_method_t *m, int idx) { int n = invoke_para
 static int recv_depth_hi(nabu_interp_method_t *m, int idx) { int n = invoke_param_count(m, idx); return n >= 0 ? n + 1 : 8; }
 
 /* ---- Boxed numbers ----
- * An Integer (and a Short, Byte, and a Long in int range) is its raw value, a 0 of any kind a tagged box (nabu_box_zero).
- * A Double, a Float and a Long beyond int range are objects of the JDK class with the bits in their `value` slot: their raw
- * bits would look like heap pointers or like another number. */
+ * An Integer (and a Short, Byte) is its raw value, a 0 a tagged box (nabu_box_zero).
+ * A Double, a Float and a Long are objects of the JDK class with the bits in their `value` slot: their raw bits would look
+ * like heap pointers or like another number (and a Long must not be an Integer). */
 void *nabu_interp_box_heap(const char *cls, int64_t bits) {
     void *o = interp_new_object(cls);
     if (o == NULL) return NULL;
@@ -2613,9 +2613,13 @@ void *nabu_interp_box_heap(const char *cls, int64_t bits) {
 }
 void *nabu_interp_box_double(double v) { int64_t b; memcpy(&b, &v, sizeof b); return nabu_interp_box_heap("java/lang/Double", b); }
 void *nabu_interp_box_float(float v) { int32_t b; memcpy(&b, &v, sizeof b); return nabu_interp_box_heap("java/lang/Float", (int64_t)b); }
-void *nabu_interp_box_long(int64_t v) {
-    if (v == 0) return nabu_box_zero(0);
-    if (v >= -2147483648LL && v <= 2147483647LL) return (void *)(intptr_t)v;
+void *nabu_interp_box_long(int64_t v) {   /* a Long is always an object of its class: not an Integer (instanceof, getClass), and -128..127 are cached as Long.valueOf does */
+    static void *cache[256];
+    if (v >= -128 && v <= 127) {
+        void **c = &cache[v + 128];
+        if (*c == NULL) *c = nabu_interp_box_heap("java/lang/Long", v);
+        return *c;
+    }
     return nabu_interp_box_heap("java/lang/Long", v);
 }
 /* A boxed number that is an object: its kind ('D', 'F' or 'J') and bits; 0 when v is not one. */

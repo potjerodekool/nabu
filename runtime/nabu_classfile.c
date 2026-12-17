@@ -2268,6 +2268,7 @@ int nabu_proxy_instanceof(void *p, const char *cname) {
     proxy_entry_t *e = proxy_find(p);
     if (e == NULL || cname == NULL) return 0;
     if (strcmp(cname, "java/lang/reflect/Proxy") == 0) return 1;
+    if (e->cname != NULL && strcmp(cname, e->cname) == 0) return 1;   /* its own proxy class */
     for (int i = 0; i < e->nifaces; i++) { if (strcmp(e->ifaces[i], cname) == 0) return 1; nabu_classfile_load_class(e->ifaces[i]); if (nabu_interp_class_is_a(e->ifaces[i], cname)) return 1; }
     return 0;
 }

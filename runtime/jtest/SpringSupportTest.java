@@ -147,7 +147,7 @@ public class SpringSupportTest {
         interface PxBase {}
         interface PxSub extends PxBase, AutoCloseable {}
         Object pxo = java.lang.reflect.Proxy.newProxyInstance(SpringSupportTest.class.getClassLoader(), new Class<?>[]{PxSub.class, Runnable.class}, (pp, mm, aa) -> null);
-        System.out.println((pxo instanceof PxBase) + " " + PxBase.class.isInstance(pxo) + " " + AutoCloseable.class.isInstance(pxo) + " " + java.util.Arrays.toString(pxo.getClass().getInterfaces()) + " " + PxBase.class.isAssignableFrom(pxo.getClass()) + " " + (PxBase.class.cast(pxo) == pxo));
+        System.out.println((pxo instanceof PxBase) + " " + PxBase.class.isInstance(pxo) + " " + AutoCloseable.class.isInstance(pxo) + " " + java.util.Arrays.toString(pxo.getClass().getInterfaces()) + " " + PxBase.class.isAssignableFrom(pxo.getClass()) + " " + (PxBase.class.cast(pxo) == pxo) + " " + pxo.getClass().isInstance(pxo));
         System.err.println("to stderr");
     }
 

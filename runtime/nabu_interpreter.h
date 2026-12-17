@@ -210,6 +210,8 @@ void nabu_register_method_info(void *obj, const char *cls, const char *name, con
 
 /* Field tracking for interpreted objects. */
 int nabu_interp_field_index(const char *class_name, const char *field_name);
+/** Whether the class itself declares a static field of the name (a subclass may hide the static field of its superclass: CharJdbcType.INSTANCE). */
+int nabu_interp_declares_static(const char *class_name, const char *field_name);
 int nabu_interp_field_count(const char *class_name);
 int nabu_interp_method_count(void);
 void nabu_interp_register_field(const char *class_name, const char *field_name, int index);

@@ -2120,6 +2120,11 @@ static char field_desc_char(const char *cls, const char *name) {
     return 0;
 }
 
+int nabu_interp_declares_static(const char *cls, const char *name) {
+    for (int i = 0; i < field_count_g; i++)
+        if ((fields[i].access & 0x0008) && strcmp(fields[i].class_name, cls) == 0 && strcmp(fields[i].name, name) == 0) return 1;
+    return 0;
+}
 /* The slot of a field: in the object for an instance field, the static slot of the class for a static one (target is then ignored). */
 static void **field_slot(nabu_field_info_t *info, void *target) {
     for (int i = 0; i < field_count_g; i++) {

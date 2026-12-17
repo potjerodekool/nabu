@@ -171,6 +171,7 @@ public class SpringSupportTest {
         if (java.io.File.separatorChar == '/') {   // sockets: a ServerSocketChannel, a SocketChannel and a Selector on the loopback
             try { System.out.println("net " + netEcho()); } catch (Exception e) { System.out.println("net failed " + e); }
         }
+        System.out.println("hidden static " + HideB.INSTANCE.n() + " " + HideA.INSTANCE.n());
         System.err.println("to stderr");
     }
 
@@ -207,6 +208,8 @@ public class SpringSupportTest {
     static class AnnSub extends AnnHolder { }
     @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @interface TaMark {}
     static class TaHolder { @TaMark String f; @TaMark String m(@TaMark String a, String b) { return a; } }
+    public static class HideA { public static final HideA INSTANCE = new HideA(); String n() { return "A"; } }
+    public static class HideB extends HideA { public static final HideB INSTANCE = new HideB(); String n() { return "B"; } }
     public interface LongZero { long count(); long add(long a, long b); }
     public static class LongZeroImpl implements LongZero { public long count() { return 0L; } public long add(long a, long b) { return a + b; } }
     static String netEcho() throws Exception {

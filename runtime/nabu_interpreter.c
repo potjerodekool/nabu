@@ -3610,7 +3610,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                             ensure_clinit(cname);
                             nabu_static_t *sl = static_slot(cname, fname, 0);
                             /* a static field of a superclass or interface, named through a subclass (SHA2.padding is DigestBase's) */
-                            if (sl == NULL) sl = static_slot_inherited(cname, fname, 0);
+                            if (sl == NULL && !nabu_interp_declares_static(cname, fname)) sl = static_slot_inherited(cname, fname, 0);
                             val = sl != NULL ? sl->value : NULL; resolved = 1;
                         }
                     }
@@ -3631,7 +3631,8 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                         if (cname && fname) {
                             if (strcmp(m->name, "<clinit>") != 0 || strcmp(m->class_name, cname) != 0) ensure_clinit(cname);
                             nabu_static_t *sl = static_slot(cname, fname, 0);
-                            for (const char *sup = sl == NULL ? nabu_class_super_name(cname) : NULL; sup != NULL && sl == NULL; sup = nabu_class_super_name(sup)) sl = static_slot(sup, fname, 0);
+                            if (sl == NULL && !nabu_interp_declares_static(cname, fname))   /* not one the class hides (CharJdbcType.INSTANCE hides VarcharJdbcType.INSTANCE) */
+                                for (const char *sup = nabu_class_super_name(cname); sup != NULL && sl == NULL; sup = nabu_class_super_name(sup)) sl = static_slot(sup, fname, 0);
                             if (sl == NULL) sl = static_slot(cname, fname, 1);
                             if (sl != NULL) sl->value = val;
                         }

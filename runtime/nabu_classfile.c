@@ -2120,6 +2120,11 @@ static char field_desc_char(const char *cls, const char *name) {
     return 0;
 }
 
+int nabu_interp_declares_static(const char *cls, const char *name) {
+    for (int i = 0; i < field_count_g; i++)
+        if ((fields[i].access & 0x0008) && strcmp(fields[i].class_name, cls) == 0 && strcmp(fields[i].name, name) == 0) return 1;
+    return 0;
+}
 /* The slot of a field: in the object for an instance field, the static slot of the class for a static one (target is then ignored). */
 static void **field_slot(nabu_field_info_t *info, void *target) {
     for (int i = 0; i < field_count_g; i++) {
@@ -6794,6 +6799,7 @@ static void *annot_make_instance(nabu_cp *cp, const unsigned char **pp) {
     }
     *pp = p;
     if (!iface[0]) return NULL;
+    if (nabu_classfile_load_class(iface) != 0) return NULL;   /* an annotation class that is not there (javax.annotation.processing.Generated, SOURCE retention) is not seen at run time, as on the JVM */
     nabu_type_info *hti = (nabu_type_info *)nabu_register_interpreted_type("NabuAnnotationHandler", "java/lang/Object", 0, NULL, NULL);
     void *h = calloc(1, sizeof(nabu_object) + 4 * sizeof(void *)); ((nabu_object *)h)->type = hti;
     void **hf = (void **)((char *)h + sizeof(nabu_object));

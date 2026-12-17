@@ -162,6 +162,9 @@ public class SpringSupportTest {
         System.out.println(Long.toString(1234567L, 35) + " " + Long.toString(-99L, 7) + " " + Long.toString(Long.MIN_VALUE, 36) + " " + Long.toString(0L, 2) + " " + new java.math.BigInteger("324860868455255813486776152106561994547").toString(35));
         Module modx = String.class.getModule(); System.out.println((modx != null) + " " + modx.isExported("java.util") + " " + SpringSupportTest.class.getModule().isExported("x", modx));
         { String nz = "abc" + "\0"; char[] nzc = nz.toCharArray(); System.out.println(nz.length() + " " + nzc.length + " " + (int) nzc[3] + " " + (int) nz.charAt(3) + " " + new StringBuilder("q").append((char) 0).length()); }
+        { java.lang.reflect.Method tm = TaHolder.class.getDeclaredMethod("m", String.class, String.class);
+          java.lang.reflect.Parameter[] tps = tm.getParameters();
+          System.out.println(tps[0].getAnnotatedType().isAnnotationPresent(TaMark.class) + " " + tps[1].getAnnotatedType().isAnnotationPresent(TaMark.class) + " " + tm.getAnnotatedReturnType().isAnnotationPresent(TaMark.class) + " " + (tps[0].getAnnotatedType().getType() == String.class) + " " + TaHolder.class.getDeclaredField("f").getAnnotatedType().getAnnotations().length); }
         System.err.println("to stderr");
     }
 
@@ -196,4 +199,6 @@ public class SpringSupportTest {
         @Ann(name = "meth", n = 9) void m(@Ann(name = "par") String a, int b) { }
     }
     static class AnnSub extends AnnHolder { }
+    @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @interface TaMark {}
+    static class TaHolder { @TaMark String f; @TaMark String m(@TaMark String a, String b) { return a; } }
 }

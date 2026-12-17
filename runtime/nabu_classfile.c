@@ -5323,6 +5323,16 @@ static void native_class_isAssignableFrom(nabu_interp_frame_t *frame, void **arg
     }
     frame->result = (void *)(intptr_t)r; frame->has_result = 1;
 }
+/* Modules: every class is in one unnamed module that exports and opens everything (Spring's ClassUtils asks Module.isExported) */
+static void native_class_getModule(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+    static void *unnamed = NULL;
+    if (unnamed == NULL) { nabu_classfile_load_class("java/lang/Module"); unnamed = nabu_interp_new_object("java/lang/Module"); }
+    frame->result = unnamed; frame->has_result = 1;
+}
+static void native_module_true(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)1; frame->has_result = 1; }
+static void native_module_false(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)0; frame->has_result = 1; }
+static void native_module_null(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = NULL; frame->has_result = 1; }
 static void native_class_isInstance(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *cn = nargs > 0 ? class_handle_name(args[0]) : NULL;
     int r = 0;
@@ -7411,6 +7421,16 @@ static void register_builtins(void) {
     register_native("java/security/Security$SecPropLoader", "loadMaster", "()V", native_secproploader_loadMaster);
     register_native("java/lang/Class", "isInstance", "(Ljava/lang/Object;)Z", native_class_isInstance);
     register_native("java/lang/Class", "isAssignableFrom", "(Ljava/lang/Class;)Z", native_class_isAssignableFrom);
+    register_native("java/lang/Class", "getModule", "()Ljava/lang/Module;", native_class_getModule);
+    register_native("java/lang/Module", "isExported", "(Ljava/lang/String;)Z", native_module_true);
+    register_native("java/lang/Module", "isExported", "(Ljava/lang/String;Ljava/lang/Module;)Z", native_module_true);
+    register_native("java/lang/Module", "isOpen", "(Ljava/lang/String;)Z", native_module_true);
+    register_native("java/lang/Module", "isOpen", "(Ljava/lang/String;Ljava/lang/Module;)Z", native_module_true);
+    register_native("java/lang/Module", "canRead", "(Ljava/lang/Module;)Z", native_module_true);
+    register_native("java/lang/Module", "isNamed", "()Z", native_module_false);
+    register_native("java/lang/Module", "getName", "()Ljava/lang/String;", native_module_null);
+    register_native("java/lang/Module", "getDescriptor", "()Ljava/lang/module/ModuleDescriptor;", native_module_null);
+    register_native("java/lang/Module", "getClassLoader", "()Ljava/lang/ClassLoader;", native_module_null);
     register_native("java/lang/System", "mapLibraryName", "(Ljava/lang/String;)Ljava/lang/String;", native_system_mapLibraryName);
     register_native("jdk/internal/util/StaticProperty", "userLanguage", "()Ljava/lang/String;", native_sp_userLanguage);
     register_native("jdk/internal/util/StaticProperty", "userScript", "()Ljava/lang/String;", native_sp_userScript);

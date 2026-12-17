@@ -1388,6 +1388,12 @@ static void *call_closure(nabu_closure_t *cl, void **sam_args, int sam_params) {
     nabu_interp_method_t *target = native_method_for(cl->impl_class, cl->impl_name, cl->impl_desc);   /* a native comes before the JDK's bytecode (Integer::valueOf must not build the Integer cache) */
     if (target == NULL) target = nabu_interp_find_method(cl->impl_class, cl->impl_name, cl->impl_desc);
     if (is_instance && args[0] != NULL && (target == NULL || (target->code == NULL && !target->is_native))) {
+        nabu_closure_t *rcl = nabu_as_closure(args[0]);
+        if (rcl != NULL) {   /* this::accept where this is a lambda: the abstract method of the interface runs the lambda */
+            void *r2 = call_closure(rcl, args + 1, total - 1);
+            free(args);
+            return r2;
+        }
         const char *rt = interp_type_name(args[0]);   /* an interface method: the receiver's class decides */
         if (rt != NULL) { nabu_interp_method_t *t2 = nabu_interp_resolve_in_hierarchy(rt, cl->impl_name, cl->impl_desc, 0); if (t2 != NULL) target = t2; }
     }
@@ -3000,6 +3006,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
             void *exc = interp_pending_exception;
             interp_pending_exception = NULL;
             int found = 0;
+            if (getenv("NABU_TRACE_EXC") != NULL && exc != NULL && ((nabu_object *)exc)->type != NULL) fprintf(stderr, "unwinding %s through %s.%s pc=%d\n", ((nabu_type_info *)((nabu_object *)exc)->type)->name, m->class_name, m->name, f->pc);
             for (int h = 0; h < m->exc_count; h++) {
                 if (f->pc >= m->exc_start_pc[h] && f->pc <= m->exc_end_pc[h]) {
                     int type_idx = m->exc_type_idx[h];

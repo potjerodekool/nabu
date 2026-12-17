@@ -133,6 +133,12 @@ public class SpringSupportTest {
         class DmX implements DmD, DmC {}
         DmA dmx = new DmX();
         System.out.println(dmx.who() + " " + new DmX().who());
+        interface SamAcc { void accept(int i, String s);
+            default void each(String[] cols, String p) { java.util.function.BiConsumer<Integer, String> bc = this::accept; for (int i = 0; i < cols.length; i++) bc.accept(i, p + cols[i]); } }
+        java.util.List<String> samOut = new java.util.ArrayList<>();
+        SamAcc sam = (i, sv) -> samOut.add(i + ":" + sv);
+        sam.each(new String[]{"x", "y"}, "k");
+        System.out.println(samOut);
         System.err.println("to stderr");
     }
 

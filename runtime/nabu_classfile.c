@@ -2370,6 +2370,7 @@ static int u8_ascii(const char *s) { for (; *s; s++) if ((signed char)*s < 0) re
 static int u8_decode(const unsigned char *p, int *cp) {
     int c = p[0];
     if (c < 0x80) { *cp = c; return 1; }
+    if (c == 0xC0 && p[1] == 0x80) { *cp = 0; return 2; }   /* modified UTF-8: the char 0 (a C string cannot hold a zero byte) */
     if (c >= 0xC2 && c < 0xE0 && (p[1] & 0xC0) == 0x80) { *cp = ((c & 0x1F) << 6) | (p[1] & 0x3F); return 2; }
     if (c >= 0xE0 && c < 0xF0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80) { *cp = ((c & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F); return 3; }
     if (c >= 0xF0 && c < 0xF5 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80) {
@@ -2378,6 +2379,7 @@ static int u8_decode(const unsigned char *p, int *cp) {
     *cp = c; return 1;
 }
 static int u8_put(int cp, char *out) {   /* the UTF-8 bytes of a code point (a surrogate gets its three bytes); returns their number */
+    if (cp == 0) { out[0] = (char)0xC0; out[1] = (char)0x80; return 2; }
     if (cp < 0x80) { out[0] = (char)cp; return 1; }
     if (cp < 0x800) { out[0] = (char)(0xC0 | (cp >> 6)); out[1] = (char)(0x80 | (cp & 0x3F)); return 2; }
     if (cp < 0x10000) { out[0] = (char)(0xE0 | (cp >> 12)); out[1] = (char)(0x80 | ((cp >> 6) & 0x3F)); out[2] = (char)(0x80 | (cp & 0x3F)); return 3; }
@@ -4312,7 +4314,8 @@ static void native_sb_append_char(nabu_interp_frame_t *frame, void **args, int n
     void *obj = (args != NULL) ? args[0] : NULL;
     unsigned c = (nargs > 1) ? (unsigned)(intptr_t)args[1] & 0xffff : 0;
     char tmp[8];
-    if (c < 0x80) { tmp[0] = (char)c; tmp[1] = 0; }
+    if (c == 0) { tmp[0] = (char)0xC0; tmp[1] = (char)0x80; tmp[2] = 0; }   /* modified UTF-8 */
+    else if (c < 0x80) { tmp[0] = (char)c; tmp[1] = 0; }
     else if (c < 0x800) { tmp[0] = (char)(0xC0 | (c >> 6)); tmp[1] = (char)(0x80 | (c & 0x3F)); tmp[2] = 0; }
     else { tmp[0] = (char)(0xE0 | (c >> 12)); tmp[1] = (char)(0x80 | ((c >> 6) & 0x3F)); tmp[2] = (char)(0x80 | (c & 0x3F)); tmp[3] = 0; }
     sb_append_text(frame, obj, strdup(tmp));

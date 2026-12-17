@@ -161,6 +161,7 @@ public class SpringSupportTest {
         System.out.println(mrf.apply(new MrSub()) + " " + mrf.apply(new MrBase()) + " " + java.util.Optional.of(new MrSub()).map(MrBase::who).get());
         System.out.println(Long.toString(1234567L, 35) + " " + Long.toString(-99L, 7) + " " + Long.toString(Long.MIN_VALUE, 36) + " " + Long.toString(0L, 2) + " " + new java.math.BigInteger("324860868455255813486776152106561994547").toString(35));
         Module modx = String.class.getModule(); System.out.println((modx != null) + " " + modx.isExported("java.util") + " " + SpringSupportTest.class.getModule().isExported("x", modx));
+        { String nz = "abc" + "\0"; char[] nzc = nz.toCharArray(); System.out.println(nz.length() + " " + nzc.length + " " + (int) nzc[3] + " " + (int) nz.charAt(3) + " " + new StringBuilder("q").append((char) 0).length()); }
         System.err.println("to stderr");
     }
 

@@ -159,6 +159,7 @@ public class SpringSupportTest {
         class MrSub extends MrBase { @Override String who() { return "sub"; } }
         java.util.function.Function<MrBase, String> mrf = MrBase::who;
         System.out.println(mrf.apply(new MrSub()) + " " + mrf.apply(new MrBase()) + " " + java.util.Optional.of(new MrSub()).map(MrBase::who).get());
+        System.out.println(Long.toString(1234567L, 35) + " " + Long.toString(-99L, 7) + " " + Long.toString(Long.MIN_VALUE, 36) + " " + Long.toString(0L, 2) + " " + new java.math.BigInteger("324860868455255813486776152106561994547").toString(35));
         System.err.println("to stderr");
     }
 

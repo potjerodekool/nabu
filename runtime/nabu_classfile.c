@@ -2691,6 +2691,21 @@ static void native_long_toString(nabu_interp_frame_t *frame, void **args, int na
     frame->has_result = 1;
 }
 
+/* Long.toString(long, radix): the JDK's version builds a Latin-1 byte[] for a String of its own */
+static void native_long_toString_radix(nabu_interp_frame_t *frame, void **args, int nargs) {
+    int64_t v = (nargs > 0 && args != NULL) ? (int64_t)(intptr_t)args[0] : 0;
+    int radix = (nargs > 1 && args != NULL) ? (int)(intptr_t)args[1] : 10;
+    if (radix < 2 || radix > 36) radix = 10;
+    char buf[80]; int pos = 79; buf[pos] = 0;
+    int neg = v < 0;
+    uint64_t u = neg ? (uint64_t)0 - (uint64_t)v : (uint64_t)v;
+    if (u == 0) buf[--pos] = '0';
+    while (u != 0) { int d = (int)(u % (uint64_t)radix); buf[--pos] = (char)(d < 10 ? '0' + d : 'a' + d - 10); u /= (uint64_t)radix; }
+    if (neg) buf[--pos] = '-';
+    frame->result = (void *)strdup(buf + pos);
+    frame->has_result = 1;
+}
+
 static void __attribute__((unused)) native_long_parseLong(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     const char *s = (args != NULL) ? (const char *)args[0] : NULL;
@@ -7258,6 +7273,7 @@ static void register_builtins(void) {
     register_native("java/lang/System", "identityHashCode", "(Ljava/lang/Object;)I", native_system_identityHashCode);
     /* Long */
     register_native("java/lang/Long", "toString", "(J)Ljava/lang/String;", native_long_toString);
+    register_native("java/lang/Long", "toString", "(JI)Ljava/lang/String;", native_long_toString_radix);
     /* Long.parseLong is the JDK's bytecode: it checks the digits, throws NumberFormatException and does not clamp to a 32-bit long on Windows */
     register_native("java/lang/Double", "valueOf", "(D)Ljava/lang/Double;", native_box_double);
     /* Double */

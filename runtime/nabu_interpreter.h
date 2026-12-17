@@ -258,6 +258,7 @@ static inline const char *nabu_box_text(void *p, char *buf) {
 
 /* The Class object for a class or primitive name (implemented by the class file loader). */
 void *nabu_class_object_for_name(const char *name);
+void nabu_interp_pending_set_field(const char *cls, const char *field, void *value);
 /* Throw an exception of the given class (and its superclass) when the current native returns. */
 void nabu_interp_throw(const char *class_name, const char *super_class_name);
 /* The same with a message (the Throwable field detailMessage). */

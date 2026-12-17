@@ -2488,10 +2488,21 @@ static void native_string_indexOf_str(nabu_interp_frame_t *frame, void **args, i
     U8_RET_INT(frame, p ? (int)(p - s) : -1);
 }
 
+/* The index exceptions of the JDK (Preconditions.outOfBounds): "Index 5 out of bounds for length 3", "Range [5, 3) out of bounds for length 3". */
+static int sioobe_index(nabu_interp_frame_t *frame, const char *cls, int i, int n) {
+    char m[96]; snprintf(m, sizeof m, "Index %d out of bounds for length %d", i, n);
+    nabu_interp_throw_msg(cls, "java/lang/IndexOutOfBoundsException", m); frame->has_result = 0; return 1;
+}
+static int sioobe_range(nabu_interp_frame_t *frame, int from, int to, int n) {
+    char m[112]; snprintf(m, sizeof m, "Range [%d, %d) out of bounds for length %d", from, to, n);
+    nabu_interp_throw_msg("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException", m); frame->has_result = 0; return 1;
+}
+static int ulen_of(const char *s) { return s == NULL ? 0 : u8_ascii(s) ? (int)strlen(s) : u16_count(s); }
 static void native_string_substring(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = (args != NULL) ? (const char *)args[0] : NULL;
     int start = (nargs > 1) ? (int)(intptr_t)args[1] : 0;
     if (!s) { frame->result = (void *)strdup(""); frame->has_result = 1; return; }
+    if (nargs > 2) { int e = (int)(intptr_t)args[2], n = ulen_of(s); if (start < 0 || e > n || start > e) { sioobe_range(frame, start, e, n); return; } }
     if (start == 0 && (nargs <= 2 || (int)(intptr_t)args[2] == (u8_ascii(s) ? (int)strlen(s) : u16_count(s)))) { frame->result = (void *)s; frame->has_result = 1; return; }   /* the whole string: this, as in Java */
     if (!u8_ascii(s)) {
         int n; uint16_t *u = u16_from(s, &n);
@@ -2658,6 +2669,30 @@ static void native_system_arraycopy(nabu_interp_frame_t *frame, void **args, int
     void *dest = (nargs > 2) ? args[2] : NULL;
     int destPos = (nargs > 3) ? (int)(intptr_t)args[3] : 0;
     int length = (nargs > 4) ? (int)(intptr_t)args[4] : 0;
+    if (src != NULL && dest != NULL) {   /* the checks and messages of System.arraycopy (a null stays lenient: JDK classes run without their state) */
+        const char *sd = nabu_interp_array_desc(src), *dd = nabu_interp_array_desc(dest);
+        const char *kinds = "ZCFDBSIJ"; const char *names[] = { "boolean", "char", "float", "double", "byte", "short", "int", "long" };
+        char sn[40], dn[40], m[160];
+        for (int w = 0; w < 2; w++) {
+            const char *d = w ? dd : sd; char *o = w ? dn : sn; void *a = w ? dest : src;
+            const char *k = (d != NULL && d[0] == '[' && d[1] != 0 && d[2] == 0) ? strchr(kinds, d[1]) : NULL;
+            snprintf(o, 40, "%s[%d]", k != NULL ? names[k - kinds] : "object array", *(int *)a);
+        }
+        if (sd != NULL && dd != NULL && sd[0] == '[' && dd[0] == '[' && ((sd[1] != 'L' && sd[1] != '[') || (dd[1] != 'L' && dd[1] != '[')) && strcmp(sd, dd) != 0) {
+            char a1[40], b1[40]; const char *k1 = strchr(kinds, sd[1]), *k2 = strchr(kinds, dd[1]);
+            snprintf(a1, sizeof a1, "%s[]", sd[1] == 'L' || sd[1] == '[' ? "object array" : (k1 != NULL ? names[k1 - kinds] : "?"));
+            snprintf(b1, sizeof b1, "%s[]", dd[1] == 'L' || dd[1] == '[' ? "object array" : (k2 != NULL ? names[k2 - kinds] : "?"));
+            snprintf(m, sizeof m, "arraycopy: type mismatch: can not copy %s into %s", a1, b1);
+            nabu_interp_throw_msg("java/lang/ArrayStoreException", "java/lang/RuntimeException", m); frame->has_result = 0; return;
+        }
+        const char *bad = NULL;
+        if (srcPos < 0) { snprintf(m, sizeof m, "arraycopy: source index %d out of bounds for %s", srcPos, sn); bad = m; }
+        else if (destPos < 0) { snprintf(m, sizeof m, "arraycopy: destination index %d out of bounds for %s", destPos, dn); bad = m; }
+        else if (length < 0) { snprintf(m, sizeof m, "arraycopy: length %d is negative", length); bad = m; }
+        else if ((int64_t)srcPos + length > *(int *)src) { snprintf(m, sizeof m, "arraycopy: last source index %lld out of bounds for %s", (long long)srcPos + length, sn); bad = m; }
+        else if ((int64_t)destPos + length > *(int *)dest) { snprintf(m, sizeof m, "arraycopy: last destination index %lld out of bounds for %s", (long long)destPos + length, dn); bad = m; }
+        if (bad != NULL) { nabu_interp_throw_msg("java/lang/ArrayIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException", bad); frame->has_result = 0; return; }
+    }
     if (src && dest && length > 0) {
         int esize = ((int *)src)[1] & 0xff;   /* the upper bits are the array class */
         if (esize <= 0) esize = (((int *)dest)[1] & 0xff) > 0 ? (((int *)dest)[1] & 0xff) : (int)sizeof(void *);
@@ -2670,6 +2705,10 @@ static void native_system_arraycopy(nabu_interp_frame_t *frame, void **args, int
     frame->has_result = 0;
 }
 
+static void native_require_nonnull(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs < 1 || args[0] == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); frame->has_result = 0; return; }
+    frame->result = args[0]; frame->has_result = 1;
+}
 static void native_object_hashCode(nabu_interp_frame_t *frame, void **args, int nargs) {
     frame->result = (void *)(intptr_t)nabu_interp_hash_code(nargs > 0 ? args[0] : NULL);
     frame->has_result = 1;
@@ -3042,6 +3081,8 @@ static void fmt_throw(const char *cls, const char *super, const char *msg) {
 static void fmt_illegal_conv(int conv, const char *cls) {
     char m[300]; snprintf(m, sizeof m, "%c != %s", conv, cls); for (char *q = m; *q; q++) if (*q == '/') *q = '.';
     fmt_throw("java/util/IllegalFormatConversionException", "java/util/IllegalFormatException", m);
+    nabu_interp_pending_set_field("java/util/IllegalFormatConversionException", "c", (void *)(intptr_t)conv);   /* its getMessage() is made of c and arg */
+    nabu_interp_pending_set_field("java/util/IllegalFormatConversionException", "arg", nabu_class_object_for_name(cls));
 }
 /* the decimal digits of a number: digits without leading zeros, and where the point sits (value = 0.DIGITS * 10^point) */
 typedef struct { char dig[420]; int nd; int point; int neg; int special; /* 1 NaN, 2 Infinity */ } fdig_t;
@@ -3196,7 +3237,9 @@ static void *format_core(const char *fmt, void *arr) {
         }
         if (conv == 0 || !strchr("bBhHsScCdoxXeEfgG%n", conv)) {
             char m[40]; snprintf(m, sizeof m, "Conversion = '%c'", conv ? conv : '%');
-            fmt_throw("java/util/UnknownFormatConversionException", "java/util/IllegalFormatException", m); free(out.p); return NULL;
+            fmt_throw("java/util/UnknownFormatConversionException", "java/util/IllegalFormatException", m);
+            { char cs[8]; snprintf(cs, sizeof cs, "%c", conv ? conv : '%'); nabu_interp_pending_set_field("java/util/UnknownFormatConversionException", "s", strdup(cs)); }
+            free(out.p); return NULL;
         }
         p = sp + 1;
         if (conv == 'n') {
@@ -3210,7 +3253,9 @@ static void *format_core(const char *fmt, void *arr) {
         int ai = prev ? last : index > 0 ? index - 1 : ordinary++;
         if (ai < 0 || ai >= fargc) {
             char m[120]; snprintf(m, sizeof m, "Format specifier '%s'", specText);
-            fmt_throw("java/util/MissingFormatArgumentException", "java/util/IllegalFormatException", m); free(out.p); return NULL;
+            fmt_throw("java/util/MissingFormatArgumentException", "java/util/IllegalFormatException", m);
+            nabu_interp_pending_set_field("java/util/MissingFormatArgumentException", "s", strdup(specText));
+            free(out.p); return NULL;
         }
         last = ai;
         void *v = fargs[ai]; farg_t a; fmt_classify(v, &a);
@@ -3742,9 +3787,8 @@ static void native_sb_delete(nabu_interp_frame_t *frame, void **args, int nargs)
     char *cur = sb_get(obj);
     if (cur == NULL) { frame->result = obj; frame->has_result = 1; return; }
     int ulen = u8_ascii(cur) ? (int)strlen(cur) : u16_count(cur);
-    if (start < 0) start = 0;
     if (end > ulen) end = ulen;
-    if (start > end) start = end;
+    if (start < 0 || start > end) { sioobe_range(frame, start, end, ulen); return; }
     start = u8_off(cur, start); end = u8_off(cur, end);
     int len = (int)strlen(cur);
     char *nb = (char *)malloc(len - (end - start) + 1);
@@ -3921,7 +3965,20 @@ static void native_string_join(nabu_interp_frame_t *frame, void **args, int narg
 static void native_double_parseDouble(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     const char *s = (args != NULL) ? (const char *)args[0] : NULL;
-    double v = s ? atof(s) : 0.0;
+    double v = 0.0;
+    if (s != NULL) {   /* Java's grammar: optional space around, sign, digits with a point and an exponent, NaN, Infinity, hex floats and d/f suffixes */
+        const char *b = s; while (*b == ' ' || *b == '\t' || *b == '\n') b++;
+        char *end = NULL; v = strtod(b, &end);
+        int ok = end != b && b[0] != 0;
+        if (ok && (b[0] == 'n' || b[0] == 'i' || strstr(b, "inf") != NULL || strstr(b, "nan") != NULL) && strncmp(b, "NaN", 3) != 0 && strncmp(b, "Infinity", 8) != 0 && strncmp(b, "+Infinity", 9) != 0 && strncmp(b, "-Infinity", 9) != 0 && strncmp(b, "+NaN", 4) != 0 && strncmp(b, "-NaN", 4) != 0) ok = 0;
+        if (ok && (*end == 'd' || *end == 'D' || *end == 'f' || *end == 'F')) end++;
+        while (ok && (*end == ' ' || *end == '\t' || *end == '\n')) end++;
+        if (ok && *end != 0) ok = 0;
+        if (!ok) {
+            char m[300]; snprintf(m, sizeof m, *b == 0 ? "empty String" : "For input string: \"%s\"", s);
+            nabu_interp_throw_msg("java/lang/NumberFormatException", "java/lang/IllegalArgumentException", m); frame->has_result = 0; return;
+        }
+    } else { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); frame->has_result = 0; return; }
     int64_t bits; memcpy(&bits, &v, sizeof(bits));
     frame->result = (void *)(intptr_t)bits;
     frame->has_result = 1;
@@ -4290,6 +4347,7 @@ static void native_string_charAt(nabu_interp_frame_t *frame, void **args, int na
     const char *s = (const char *)(args != NULL ? args[0] : NULL);
     int idx = (args != NULL && nargs > 1) ? (int)(intptr_t)args[1] : 0;
     int v = 0;
+    if (s && (idx < 0 || idx >= ulen_of(s))) { sioobe_index(frame, "java/lang/StringIndexOutOfBoundsException", idx, ulen_of(s)); return; }
     if (s && idx >= 0) {
         if (u8_ascii(s)) { if (idx < (int)strlen(s)) v = (unsigned char)s[idx]; }
         else { int n; uint16_t *u = u16_from(s, &n); if (idx < n) v = u[idx]; free(u); }
@@ -4303,6 +4361,7 @@ static void native_string_codePointAt(nabu_interp_frame_t *frame, void **args, i
     const char *s = (const char *)(args != NULL ? args[0] : NULL);
     if (s != NULL && !u8_ascii(s)) {
         int idx = nargs > 1 ? (int)(intptr_t)args[1] : 0, n; uint16_t *u = u16_from(s, &n); int v = 0;
+        if (idx < 0 || idx >= n) { free(u); sioobe_index(frame, "java/lang/StringIndexOutOfBoundsException", idx, n); return; }
         if (idx >= 0 && idx < n) { v = u[idx]; if (v >= 0xD800 && v < 0xDC00 && idx + 1 < n && u[idx + 1] >= 0xDC00 && u[idx + 1] < 0xE000) v = 0x10000 + ((v - 0xD800) << 10) + (u[idx + 1] - 0xDC00); }
         free(u); U8_RET_INT(frame, v); return;
     }
@@ -4492,6 +4551,7 @@ static void native_string_equalsIgnoreCase(nabu_interp_frame_t *frame, void **ar
 static void native_string_repeat(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = arg_cstr(args, 0, nargs);
     int n = nargs > 1 ? (int)(intptr_t)args[1] : 0;
+    if (n < 0) { char m[48]; snprintf(m, sizeof m, "count is negative: %d", n); nabu_interp_throw_msg("java/lang/IllegalArgumentException", "java/lang/RuntimeException", m); frame->has_result = 0; return; }
     size_t sl = strlen(s);
     char *r = (char *)malloc(sl * (size_t)(n > 0 ? n : 0) + 1);
     r[0] = 0;
@@ -4502,6 +4562,7 @@ static void native_string_substring_from(nabu_interp_frame_t *frame, void **args
     const char *s = arg_cstr(args, 0, nargs);
     int from = nargs > 1 ? (int)(intptr_t)args[1] : 0;
     if (from == 0 && args != NULL && args[0] != NULL) { frame->result = args[0]; frame->has_result = 1; return; }
+    if (from < 0 || from > ulen_of(s)) { sioobe_range(frame, from, ulen_of(s), ulen_of(s)); return; }
     if (!u8_ascii(s)) { int n; uint16_t *u = u16_from(s, &n); char *r = from >= 0 && from <= n ? u8_from(u, from, n) : strdup(""); free(u); U8_RET_STR(frame, r); return; }
     int len = (int)strlen(s);
     frame->result = strdup(from >= 0 && from <= len ? s + from : "");
@@ -4566,6 +4627,7 @@ static void native_sb_length(nabu_interp_frame_t *frame, void **args, int nargs)
 static void native_sb_charAt(nabu_interp_frame_t *frame, void **args, int nargs) {
     char *cur = sb_get(nargs > 0 ? args[0] : NULL);
     int i = nargs > 1 ? (int)(intptr_t)args[1] : 0, v = 0;
+    if (cur && (i < 0 || i >= ulen_of(cur))) { sioobe_index(frame, "java/lang/StringIndexOutOfBoundsException", i, ulen_of(cur)); return; }
     if (cur && i >= 0) {
         if (u8_ascii(cur)) { if (i < (int)strlen(cur)) v = (unsigned char)cur[i]; }
         else { int n; uint16_t *u = u16_from(cur, &n); if (i < n) v = u[i]; free(u); }
@@ -4590,6 +4652,7 @@ static void native_sb_deleteCharAt(nabu_interp_frame_t *frame, void **args, int 
     void *obj = nargs > 0 ? args[0] : NULL;
     char *cur = sb_get(obj);
     int i = nargs > 1 ? (int)(intptr_t)args[1] : 0;
+    if (cur && (i < 0 || i >= ulen_of(cur))) { sioobe_index(frame, "java/lang/StringIndexOutOfBoundsException", i, ulen_of(cur)); return; }
     if (cur && i >= 0) {
         int off = u8_ascii(cur) ? (i < (int)strlen(cur) ? i : -1) : u8_off(cur, i);
         if (off >= 0 && cur[off]) { int cp, k = u8_decode((const unsigned char *)cur + off, &cp); char *t = strdup(cur); memmove(t + off, t + off + k, strlen(t + off + k) + 1); sb_set(obj, t); free(t); }
@@ -5738,7 +5801,7 @@ static void native_sb_repeat_seq(nabu_interp_frame_t *frame, void **args, int na
 static void native_sb_setCharAt(nabu_interp_frame_t *frame, void **args, int nargs) {
     char *cur = sb_get(args[0]); int idx = nargs > 1 ? (int)(intptr_t)args[1] : 0; unsigned c = nargs > 2 ? (unsigned)(intptr_t)args[2] & 0xffff : 0;
     int ulen = cur != NULL ? (u8_ascii(cur) ? (int)strlen(cur) : u16_count(cur)) : 0;
-    if (idx < 0 || idx >= ulen) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    if (idx < 0 || idx >= ulen) { sioobe_index(frame, "java/lang/StringIndexOutOfBoundsException", idx, ulen); return; }
     int off = u8_off(cur, idx), cp, k = u8_decode((const unsigned char *)cur + off, &cp), len = (int)strlen(cur);
     char *nb = (char *)malloc((size_t)len + 4); int w = off;
     memcpy(nb, cur, (size_t)off); sb_put_char(nb, &w, c);
@@ -5751,7 +5814,7 @@ static void native_sb_replace(nabu_interp_frame_t *frame, void **args, int nargs
     int st = nargs > 1 ? (int)(intptr_t)args[1] : 0, en = nargs > 2 ? (int)(intptr_t)args[2] : 0;
     const char *r = nargs > 3 && args[3] != NULL ? (const char *)args[3] : "";
     if (en > len) en = len;
-    if (st < 0 || st > len || st > en) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    if (st < 0 || st > len || st > en) { sioobe_range(frame, st, en, len); return; }
     st = u8_off(cur, st); en = u8_off(cur, en);
     char *nb = (char *)malloc(strlen(cur) + strlen(r) + 1);
     memcpy(nb, cur, (size_t)st); strcpy(nb + st, r); strcat(nb, cur + en);
@@ -5761,7 +5824,7 @@ static void native_sb_replace(nabu_interp_frame_t *frame, void **args, int nargs
 static void native_sb_substring(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (start) and (start, end) */
     const char *cur = sb_text(args[0]); int len = u8_ascii(cur) ? (int)strlen(cur) : u16_count(cur);
     int st = nargs > 1 ? (int)(intptr_t)args[1] : 0, en = nargs > 2 ? (int)(intptr_t)args[2] : len;
-    if (st < 0 || en > len || st > en) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    if (st < 0 || en > len || st > en) { sioobe_range(frame, st, en, len); return; }
     st = u8_off(cur, st); en = u8_off(cur, en);
     char *r = (char *)malloc((size_t)(en - st) + 1); memcpy(r, cur + st, (size_t)(en - st)); r[en - st] = 0;
     frame->result = r; frame->has_result = 1;
@@ -5785,7 +5848,7 @@ static void native_sb_lastIndexOf(nabu_interp_frame_t *frame, void **args, int n
 }
 static void sb_insert_text(nabu_interp_frame_t *frame, void *obj, int idx, const char *s) {
     const char *cur = sb_text(obj); int ulen = u8_ascii(cur) ? (int)strlen(cur) : u16_count(cur);
-    if (idx < 0 || idx > ulen) { nabu_interp_throw("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException"); frame->has_result = 0; return; }
+    if (idx < 0 || idx > ulen) { sioobe_range(frame, idx, ulen, ulen); return; }
     idx = u8_off(cur, idx);
     char *nb = (char *)malloc(strlen(cur) + strlen(s) + 1);
     memcpy(nb, cur, (size_t)idx); strcpy(nb + idx, s); strcat(nb, cur + idx);

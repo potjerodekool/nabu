@@ -180,6 +180,16 @@ public class SpringSupportTest {
             java.time.LocalDate fd = java.time.LocalDate.of(2026, 3, 9); java.time.LocalTime ft = java.time.LocalTime.of(14, 5, 7);
             System.out.println(String.format(java.util.Locale.US, "fmt %tY-%<tm-%<td %<tB %<tA %<tj|%tT %<tp %<tI|%a %A %a", fd, ft, 1.0, 255.5, -2.25));
         }
+        {   // exceptions and messages of the JDK
+            Runnable[] exs = {
+                () -> "abc".substring(5), () -> "abc".substring(2, 1), () -> "abc".charAt(5), () -> "abc".charAt(-1), () -> "abc".codePointAt(7),
+                () -> new StringBuilder("abc").charAt(5), () -> new StringBuilder("abc").setCharAt(5, 'x'), () -> new StringBuilder("abc").insert(9, "x"),
+                () -> new StringBuilder("abc").deleteCharAt(9), () -> new StringBuilder("abc").delete(5, 6), () -> new StringBuilder("abc").substring(5),
+                () -> { int[] n = new int[Integer.parseInt("-1")]; }, () -> System.arraycopy(new int[2], 0, new int[1], 0, 2), () -> System.arraycopy(new int[2], 0, new long[2], 0, 2),
+                () -> System.arraycopy(new int[2], -1, new int[2], 0, 1), () -> Double.parseDouble("abc"), () -> Double.parseDouble(""), () -> "a".repeat(-1),
+                () -> { long z = Long.parseLong("0"); long r = 5L % z; }, () -> String.format("%d", "x"), () -> String.format("%s %s", "x"), () -> String.format("%q", 1) };
+            for (Runnable r : exs) { try { r.run(); System.out.println("exc none"); } catch (RuntimeException e) { System.out.println("exc " + e.getClass().getSimpleName() + ": " + e.getMessage()); } }
+        }
         {   // checkcast throws a ClassCastException
             Object cs = "str", ci = 5, cl = 5L, ca = new int[1], co = new Object();
             Runnable[] casts = {

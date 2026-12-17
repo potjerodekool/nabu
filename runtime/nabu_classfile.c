@@ -1336,6 +1336,23 @@ static void native_method_invoke(nabu_interp_frame_t *frame, void **args, int na
             if (vm != NULL && (vm->code != NULL || vm->is_native)) m = vm;
         }
     }
+    if (m != NULL && !m->is_native && m->class_name != NULL) {
+        /* a native registered for the method wins over the JDK's bytecode (Lookup.defineClass, ...): the same rule as for a direct call */
+        static pmap_t native_for_bytecode;   /* method -> its native (made once), or the method itself when it has none */
+        nabu_interp_method_t *cached = (nabu_interp_method_t *)pmap_get(&native_for_bytecode, m);
+        if (cached == NULL) {
+            void *nf0 = nabu_find_native(m->class_name, m->name, m->desc);
+            cached = m;
+            if (nf0 != NULL) {
+                nabu_interp_method_t *nm0 = (nabu_interp_method_t *)calloc(1, sizeof(nabu_interp_method_t));
+                nm0->class_name = strdup(m->class_name); nm0->name = strdup(m->name); nm0->desc = strdup(m->desc);
+                nm0->is_native = 1; nm0->native_fn = nf0; nm0->max_locals = 8; nm0->max_stack = 8;
+                cached = nm0;
+            }
+            pmap_put(&native_for_bytecode, m, cached);
+        }
+        m = cached;
+    }
     void *r = NULL;
     if (target != NULL && isInstance && nabu_is_proxy(target) && (m == NULL || (m->code == NULL && !m->is_native))) {
         /* Method.invoke on a Proxy: its InvocationHandler answers (annotations are Proxies) */

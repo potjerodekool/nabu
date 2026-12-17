@@ -172,6 +172,10 @@ public class SpringSupportTest {
             try { System.out.println("net " + netEcho()); } catch (Exception e) { System.out.println("net failed " + e); }
         }
         System.out.println("hidden static " + HideB.INSTANCE.n() + " " + HideA.INSTANCE.n());
+        try {
+            java.lang.invoke.MethodHandle uc = java.lang.invoke.MethodHandles.lookup().unreflectConstructor(HideA.class.getDeclaredConstructor());
+            System.out.println("unreflectConstructor " + ((Object) uc.invoke()).getClass().getSimpleName());
+        } catch (Throwable e) { System.out.println("unreflectConstructor failed " + e); }
         System.err.println("to stderr");
     }
 

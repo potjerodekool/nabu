@@ -126,6 +126,13 @@ public class SpringSupportTest {
         { Constructor<?> k0 = AnnHolder.class.getDeclaredConstructors()[0]; System.out.println(k0.getAnnotatedReceiverType() + " " + (k0.getAnnotatedReturnType() != null)); }
         try { Object o9 = new java.util.ArrayList<>(java.util.Arrays.asList(1, 2)); System.out.println(java.util.Collection.class.getMethod("size").invoke(o9) + " " + Object.class.getMethod("toString").invoke(o9)); } catch (Exception e) { System.out.println(e); }
         System.out.println(Object[].class.isAssignableFrom(String[].class) + " " + Object[].class.isAssignableFrom(int[].class) + " " + Object.class.isAssignableFrom(int[].class) + " " + String[].class.isAssignableFrom(Object[].class) + " " + Object[][].class.isAssignableFrom(String[][].class) + " " + java.io.Serializable.class.isAssignableFrom(String[].class) + " " + CharSequence[].class.isAssignableFrom(String[].class));
+        interface DmA { default String who() { return "A"; } }
+        interface DmB extends DmA { default String who() { return "B"; } }
+        interface DmC extends DmB {}
+        interface DmD extends DmA {}
+        class DmX implements DmD, DmC {}
+        DmA dmx = new DmX();
+        System.out.println(dmx.who() + " " + new DmX().who());
         System.err.println("to stderr");
     }
 

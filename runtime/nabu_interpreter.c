@@ -2863,11 +2863,14 @@ nabu_interp_method_t *nabu_interp_resolve_in_hierarchy(const char *cls, const ch
     if (t != NULL) return t;
     int ic = nabu_get_interface_count(cls);
     char **ifs = ic > 0 ? nabu_get_interfaces(cls) : NULL;
+    /* the default method of the most specific interface wins (B extends A, both with m(): B.m, whatever the order of the interfaces) */
+    nabu_interp_method_t *best = NULL;
     for (int i = 0; ifs != NULL && i < ic; i++) {
         t = nabu_interp_resolve_in_hierarchy(ifs[i], name, desc, depth + 1);
-        if (t != NULL) return t;
+        if (t == NULL) continue;
+        if (best == NULL || (t->class_name != NULL && best->class_name != NULL && strcmp(t->class_name, best->class_name) != 0 && nabu_interp_class_is_a(t->class_name, best->class_name))) best = t;
     }
-    return NULL;
+    return best;
 }
 
 /* invokevirtual picks the method of the receiver's class (an override), invokespecial and an unfound method walk up from

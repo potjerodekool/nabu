@@ -180,6 +180,33 @@ public class SpringSupportTest {
             java.time.LocalDate fd = java.time.LocalDate.of(2026, 3, 9); java.time.LocalTime ft = java.time.LocalTime.of(14, 5, 7);
             System.out.println(String.format(java.util.Locale.US, "fmt %tY-%<tm-%<td %<tB %<tA %<tj|%tT %<tp %<tI|%a %A %a", fd, ft, 1.0, 255.5, -2.25));
         }
+        if (java.io.File.separatorChar == '/') {   // java.nio.file: the Path of the JDK (sun.nio.fs) as bytecode
+            try {
+                java.nio.file.Path root = java.nio.file.Files.createTempDirectory("nabuPath");
+                java.nio.file.Path pa = java.nio.file.Path.of("/a/b/../c/d.txt");
+                Object po = pa;
+                System.out.println("path " + (po instanceof java.nio.file.Path) + " " + pa.getFileName() + " " + pa.getParent() + " " + pa.getNameCount() + " " + pa.normalize() + " " + pa.startsWith("/a") + " " + pa.startsWith("/a/b/../c/d.tx") + " " + pa.endsWith("c/d.txt")
+                        + " " + java.nio.file.Path.of("/x/y").relativize(java.nio.file.Path.of("/x/z/w")) + " " + java.nio.file.Path.of("/a/b").equals(java.nio.file.Path.of("/a/b")) + " " + java.nio.file.Path.of("/a/b").compareTo(java.nio.file.Path.of("/a/c")));
+                java.nio.file.Path f = root.resolve("sub/dir").resolve("f.txt");
+                java.nio.file.Files.createDirectories(f.getParent());
+                java.nio.file.Files.writeString(f, "hello\nworld\n");
+                java.nio.file.Files.copy(f, root.resolve("copy.txt"));
+                java.nio.file.Files.move(root.resolve("copy.txt"), root.resolve("sub/moved.txt"));
+                java.nio.file.Files.createSymbolicLink(root.resolve("ln"), f.getParent());
+                java.util.List<String> seen = new ArrayList<>();
+                java.nio.file.Files.walkFileTree(root, new java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+                    public java.nio.file.FileVisitResult visitFile(java.nio.file.Path q, java.nio.file.attribute.BasicFileAttributes at) { seen.add(root.relativize(q) + ":" + (at.isSymbolicLink() ? "link" : String.valueOf(at.size()))); return java.nio.file.FileVisitResult.CONTINUE; } });
+                java.util.Collections.sort(seen);
+                System.out.println("path " + java.nio.file.Files.readAllLines(f) + " " + java.nio.file.Files.size(f) + " " + seen + " " + java.nio.file.Files.isSymbolicLink(root.resolve("ln")) + " " + java.nio.file.Files.readSymbolicLink(root.resolve("ln")).equals(f.getParent()));
+                try (java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(f, java.nio.file.StandardOpenOption.READ, java.nio.file.StandardOpenOption.WRITE)) {
+                    ch.position(6); java.nio.ByteBuffer bb = java.nio.ByteBuffer.allocate(5); ch.read(bb); ch.write(java.nio.ByteBuffer.wrap("!".getBytes()), ch.size());
+                    System.out.println("path " + new String(bb.array()) + " " + ch.size() + " " + ch.position());
+                }
+                try { java.nio.file.Files.readString(root.resolve("none")); } catch (java.nio.file.NoSuchFileException e) { System.out.println("path nosuch " + root.relativize(java.nio.file.Path.of(e.getFile()))); }
+                try (java.util.stream.Stream<java.nio.file.Path> w = java.nio.file.Files.walk(root)) { w.sorted(java.util.Comparator.reverseOrder()).forEach(q -> q.toFile().delete()); }
+                System.out.println("path cleaned " + java.nio.file.Files.exists(root));
+            } catch (Exception e) { System.out.println("path failed " + e); }
+        }
         {   // exceptions and messages of the JDK
             Runnable[] exs = {
                 () -> "abc".substring(5), () -> "abc".substring(2, 1), () -> "abc".charAt(5), () -> "abc".charAt(-1), () -> "abc".codePointAt(7),

@@ -4855,7 +4855,10 @@ static void native_lookup_findStaticSetter(nabu_interp_frame_t *frame, void **ar
 /* Lookup.unreflect(Method) and unreflectConstructor(Constructor): the side table of the reflection objects has class, name and descriptor. */
 static void native_lookup_unreflect(nabu_interp_frame_t *frame, void **args, int nargs) {
     nabu_method_info_t *mi = nargs > 1 ? nabu_lookup_method_info(args[1]) : NULL;
-    if (mi == NULL) { mh_result(frame, NULL); return; }
+    nabu_method_info_t cmi;   /* a Constructor (unreflectConstructor) is in the side table of the constructors */
+    nabu_constructor_info_t *ci = mi == NULL && nargs > 1 ? nabu_lookup_ctor_info(args[1]) : NULL;
+    if (ci != NULL) { cmi.obj = ci->obj; cmi.cls = ci->cls; cmi.name = "<init>"; cmi.desc = ci->desc; mi = &cmi; }
+    if (mi == NULL) { if (getenv("NABU_TRACE_MH")) fprintf(stderr, "unreflect: no method info for %s\n", nargs > 1 && args[1] != NULL ? nabu_compiled_type_name(args[1]) : "null"); mh_result(frame, NULL); return; }
     nabu_interp_method_t *m = nabu_interp_find_method(mi->cls, mi->name, mi->desc);
     int is_static = m != NULL && (m->access & 0x0008);
     int ctor = strcmp(mi->name, "<init>") == 0;

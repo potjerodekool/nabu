@@ -6794,6 +6794,7 @@ static void *annot_make_instance(nabu_cp *cp, const unsigned char **pp) {
     }
     *pp = p;
     if (!iface[0]) return NULL;
+    if (nabu_classfile_load_class(iface) != 0) return NULL;   /* an annotation class that is not there (javax.annotation.processing.Generated, SOURCE retention) is not seen at run time, as on the JVM */
     nabu_type_info *hti = (nabu_type_info *)nabu_register_interpreted_type("NabuAnnotationHandler", "java/lang/Object", 0, NULL, NULL);
     void *h = calloc(1, sizeof(nabu_object) + 4 * sizeof(void *)); ((nabu_object *)h)->type = hti;
     void **hf = (void **)((char *)h + sizeof(nabu_object));

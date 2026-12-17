@@ -5208,7 +5208,8 @@ static void native_mh_byteArrayViewVarHandle(nabu_interp_frame_t *frame, void **
 }
 static void native_mh_arrayElementVarHandle(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = nabu_interp_varhandle_new(2, "", ""); frame->has_result = 1; }
 /* The shared Cleaner: nothing is ever collected out from under an object, so a registered action never runs. */
-static void native_cleaner(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = nabu_interp_new_object("java/lang/Object"); frame->has_result = 1; }
+static void native_cleaner(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = nabu_interp_new_object("java/lang/ref/Cleaner"); frame->has_result = 1; }
+static void native_cleaner_register(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = nabu_interp_new_object("java/lang/ref/Cleaner$Cleanable"); frame->has_result = 1; }
 /* SharedSecrets.getJavaLangAccess(): the JDK sets it in System.initPhase1, which does not run here; do what that does, once. */
 static void native_getJavaLangAccess(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)args; (void)nargs;
@@ -7769,7 +7770,7 @@ static void register_builtins(void) {
     register_native("java/lang/String", "join", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;I)Ljava/lang/String;", native_string_join5);
     register_native("jdk/internal/access/SharedSecrets", "getJavaLangAccess", "()Ljdk/internal/access/JavaLangAccess;", native_getJavaLangAccess);
     register_native("jdk/internal/ref/CleanerFactory", "cleaner", "()Ljava/lang/ref/Cleaner;", native_cleaner);
-    register_native("java/lang/ref/Cleaner", "register", "(Ljava/lang/Object;Ljava/lang/Runnable;)Ljava/lang/ref/Cleaner$Cleanable;", native_cleaner);
+    register_native("java/lang/ref/Cleaner", "register", "(Ljava/lang/Object;Ljava/lang/Runnable;)Ljava/lang/ref/Cleaner$Cleanable;", native_cleaner_register);
     register_native("java/lang/Thread", "yield", "()V", native_thread_yield);
     register_native("java/lang/Thread", "onSpinWait", "()V", native_thread_yield);
     register_native("java/lang/ThreadGroup", "getMaxPriority", "()I", native_ten);

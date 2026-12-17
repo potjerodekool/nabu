@@ -180,6 +180,18 @@ public class SpringSupportTest {
             java.time.LocalDate fd = java.time.LocalDate.of(2026, 3, 9); java.time.LocalTime ft = java.time.LocalTime.of(14, 5, 7);
             System.out.println(String.format(java.util.Locale.US, "fmt %tY-%<tm-%<td %<tB %<tA %<tj|%tT %<tp %<tI|%a %A %a", fd, ft, 1.0, 255.5, -2.25));
         }
+        {   // checkcast throws a ClassCastException
+            Object cs = "str", ci = 5, cl = 5L, ca = new int[1], co = new Object();
+            Runnable[] casts = {
+                () -> { String v = (String) ci; }, () -> { Integer v = (Integer) cl; },
+                () -> { String v = (String) co; }, () -> { String v = (String) ca; }, () -> { Runnable v = (Runnable) co; },
+                () -> { Map<?, ?> v = (Map<?, ?>) new ArrayList<String>(); }, () -> { Comparable<?> v = (Comparable<?>) cs; },
+                () -> { String v = (String) null; }, () -> { List<?> v = (List<?>) new ArrayList<String>(); } };
+            StringBuilder cb = new StringBuilder("cast");
+            for (Runnable r : casts) { try { r.run(); cb.append(" ok"); } catch (ClassCastException e) { cb.append(" CCE"); } }
+            System.out.println(cb);
+            try { String v = (String) co; } catch (ClassCastException e) { System.out.println("cast " + e.getMessage()); }
+        }
         {   // a Long is not an Integer
             Object l5 = 5L, i5 = 5, l0 = 0L, i0 = 0, big = 1L << 40, neg = -7L;
             System.out.println("long " + (l5 instanceof Long) + " " + (i5 instanceof Long) + " " + (l0 instanceof Long) + " " + (i0 instanceof Long) + " " + (l5 instanceof Integer) + " " + (i5 instanceof Integer) + " " + (l0 instanceof Integer) + " " + (big instanceof Long) + " " + (neg instanceof Long));

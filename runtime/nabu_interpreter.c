@@ -1698,6 +1698,33 @@ static int array_desc_assignable(const char *from, const char *to) {
     return class_is_a(fn, tn, 0);
 }
 
+static int interp_cast_check(void) { static int on = -1; if (on < 0) on = getenv("NABU_NO_CAST_CHECK") == NULL; return on; }
+/* The class of a value for checkcast, or NULL when it cannot be told for sure (null, arrays, lambdas, proxies, a raw number that could be a Short or Byte). */
+static const char *interp_cast_source(void *obj) {
+    { const char *ad = nabu_interp_array_desc(obj); if (ad != NULL) return ad; }
+    if (nabu_is_proxy(obj) || nabu_as_closure(obj) != NULL) return NULL;
+    const char *rt = interp_type_name(obj);
+    if (rt != NULL) return strcmp(rt, "java/io/PrintStream") == 0 ? NULL : rt;
+    switch (nabu_box_kind(obj)) { case 1: return "java/lang/Boolean"; case 2: return "java/lang/Character"; case 4: return "java/lang/Byte"; case 5: return "java/lang/Short"; case 3: return "java/lang/Integer"; default: break; }
+    if (nabu_is_known_string(obj)) return "java/lang/String";
+    return NULL;
+}
+static const char *interp_cce_module(const char *c, char *buf, size_t n) {
+    int jdk = c[0] == '[' || strncmp(c, "java/", 5) == 0 || strncmp(c, "javax/", 6) == 0 || strncmp(c, "jdk/", 4) == 0 || strncmp(c, "sun/", 4) == 0;
+    snprintf(buf, n, "%s", jdk ? "module java.base of loader 'bootstrap'" : "unnamed module of loader 'app'");
+    return buf;
+}
+static void interp_throw_cce(const char *from, const char *to) {
+    char a[300], b[300], ma[80], mb[80], msg[1000];
+    snprintf(a, sizeof a, "%s", from); snprintf(b, sizeof b, "%s", to);
+    for (char *q = a; *q; q++) if (*q == '/') *q = '.';
+    for (char *q = b; *q; q++) if (*q == '/') *q = '.';
+    interp_cce_module(from, ma, sizeof ma); interp_cce_module(to, mb, sizeof mb);
+    if (strcmp(ma, mb) == 0) snprintf(msg, sizeof msg, "class %s cannot be cast to class %s (%s and %s are in %s)", a, b, a, b, ma);
+    else snprintf(msg, sizeof msg, "class %s cannot be cast to class %s (%s is in %s; %s is in %s)", a, b, a, ma, b, mb);
+    nabu_interp_throw_msg("java/lang/ClassCastException", "java/lang/RuntimeException", msg);
+}
+
 int interp_instanceof(void *obj, const char *cname) {
     if (obj == NULL || cname == NULL) return 0;
     if (strcmp(cname, "java/lang/Object") == 0) return 1;
@@ -4565,7 +4592,24 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 if (interp_jmp_active) longjmp(interp_jmp_buf, 1);
                 running = 0; break;
             }
-            case 0xc0: { f->pc += 2; break; }
+            case 0xc0: {   /* checkcast: a value whose class is known and is not the one asked for is a ClassCastException; the others (null, arrays, lambdas, proxies, sentinels) pass */
+                int idx = (m->code[f->pc] << 8) | m->code[f->pc+1]; f->pc += 2;
+                void *obj = pop(f); push(f, obj);
+                if (obj != NULL && interp_cast_check()) {
+                    const char *cname = (m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) ? nabu_cp_class_name(m->const_pool, idx) : NULL;
+                    const char *vt = cname != NULL && cname[0] != '[' ? interp_cast_source(obj) : NULL;
+                    if (vt == NULL && cname != NULL && cname[0] != '[' && (uintptr_t)obj < 0x100000000ull && strcmp(cname, "java/lang/String") == 0) vt = "java/lang/Integer";   /* a raw number cast to String */
+                    if (vt != NULL && vt[0] == '[' && !interp_instanceof(obj, cname)) { interp_throw_cce(vt, cname); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
+                    if (vt != NULL && vt[0] != '[' && strcmp(vt, "java/lang/String") == 0 && (strcmp(cname, "java/lang/CharSequence") == 0 || strcmp(cname, "java/lang/Comparable") == 0 || strcmp(cname, "java/io/Serializable") == 0
+                            || strcmp(cname, "java/lang/constant/Constable") == 0 || strcmp(cname, "java/lang/constant/ConstantDesc") == 0)) vt = NULL;
+                    if (vt != NULL && vt[0] != '[' && !class_is_a(vt, cname, 0) && nabu_classfile_load_class(cname) == 0) {
+                        interp_throw_cce(vt, cname);
+                        if (interp_jmp_active) longjmp(interp_jmp_buf, 1);
+                        running = 0; break;
+                    }
+                }
+                break;
+            }
             case 0xc2: case 0xc3: {   /* monitorenter / monitorexit */
                 void *mo = pop(f);
                 if (op == 0xc2) { if (!nabu_interp_monitor_enter(mo)) { if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; } }

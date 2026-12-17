@@ -5988,7 +5988,7 @@ static int numbers_equal(void *a, void *b) {
     char ka, kb; int64_t ba, bb;
     if (!number_of(a, &ka, &ba) || !number_of(b, &kb, &bb)) return 0;
     int fa = ka == 'D' || ka == 'F', fb = kb == 'D' || kb == 'F';
-    return fa == fb && (!fa || ka == kb) && ba == bb;
+    return fa == fb && (!fa || ka == kb) && (fa || (ka == 'J') == (kb == 'J')) && ba == bb;   /* a Long equals only a Long, an Integer only an Integer */
 }
 
 /* Byte.compareTo and Short.compareTo are the difference of the values */

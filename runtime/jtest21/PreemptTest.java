@@ -29,6 +29,15 @@ public class PreemptTest {
         run("stream", () -> List.of(1, 2).stream().map(x -> { spin(); return x; }).forEach(x -> {}));
         run("synchronized", () -> { synchronized (PreemptTest.class) { spin(); } });
         run("computation", () -> { long s = 0; for (long i = 0; i < 3_000_000_000L && !flag; i++) s += i; });
+        run("clinit", () -> System.out.println(SlowInit.V));   // a <clinit> that spins: preempted, the flag is set by main
+        {   // a class that is being initialized by one thread is waited for by the others (JLS 12.4.2)
+            int[] seen = new int[2];
+            Thread[] ts = new Thread[2];
+            for (int i = 0; i < 2; i++) { int k = i; ts[i] = new Thread(() -> seen[k] = RaceInit.X); }
+            for (Thread x : ts) x.start();
+            for (Thread x : ts) x.join();
+            System.out.println("race " + seen[0] + " " + seen[1]);
+        }
         ExecutorService ex = Executors.newFixedThreadPool(2, r -> { Thread t = new Thread(r); t.setDaemon(true); return t; });
         flag = false;
         Future<?> f = ex.submit(PreemptTest::spin);
@@ -36,4 +45,6 @@ public class PreemptTest {
         try { f.get(5, TimeUnit.SECONDS); System.out.println("executor ok"); } catch (TimeoutException e) { System.out.println("executor STUCK"); }
         ex.shutdownNow();
     }
+    static class SlowInit { static final int V; static { spin(); V = 42; } }
+    static class RaceInit { static int X; static { for (int i = 0; i < 300000; i++) X += 1; X = 7; } }
 }

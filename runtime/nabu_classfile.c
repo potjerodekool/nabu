@@ -1287,6 +1287,8 @@ static void *box_by_desc(char d, void *raw) {
     if (d == 'C') return nabu_box_char((int)(intptr_t)raw);
     if (d == 'F') { int bits = (int)(intptr_t)raw; float fl; memcpy(&fl, &bits, sizeof fl); return nabu_interp_box_float(fl); }
     if (d == 'D') { int64_t bits = (int64_t)(intptr_t)raw; double dv; memcpy(&dv, &bits, sizeof dv); return nabu_interp_box_double(dv); }
+    if (d == 'J') return nabu_interp_box_long((int64_t)(intptr_t)raw);
+    if (d == 'I' || d == 'S' || d == 'B') return raw == NULL ? nabu_box_zero(0) : raw;   /* 0 is the null pointer: a tagged zero */
     return raw;
 }
 

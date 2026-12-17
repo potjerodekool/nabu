@@ -165,6 +165,9 @@ public class SpringSupportTest {
         { java.lang.reflect.Method tm = TaHolder.class.getDeclaredMethod("m", String.class, String.class);
           java.lang.reflect.Parameter[] tps = tm.getParameters();
           System.out.println(tps[0].getAnnotatedType().isAnnotationPresent(TaMark.class) + " " + tps[1].getAnnotatedType().isAnnotationPresent(TaMark.class) + " " + tm.getAnnotatedReturnType().isAnnotationPresent(TaMark.class) + " " + (tps[0].getAnnotatedType().getType() == String.class) + " " + TaHolder.class.getDeclaredField("f").getAnnotatedType().getAnnotations().length); }
+        { Object lz = LongZero.class.getMethod("count").invoke(new LongZeroImpl());
+          LongZero lzp = (LongZero) java.lang.reflect.Proxy.newProxyInstance(LongZero.class.getClassLoader(), new Class[] { LongZero.class }, (pxl, mm, ag) -> mm.getName().equals("add") ? (Object) ((Long) ag[0] + (Long) ag[1]) : (Object) 0L);
+          System.out.println((lz == null) + " " + lz + " " + lzp.count() + " " + lzp.add(5000000000L, 7L)); }
         System.err.println("to stderr");
     }
 
@@ -201,4 +204,6 @@ public class SpringSupportTest {
     static class AnnSub extends AnnHolder { }
     @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @interface TaMark {}
     static class TaHolder { @TaMark String f; @TaMark String m(@TaMark String a, String b) { return a; } }
+    public interface LongZero { long count(); long add(long a, long b); }
+    public static class LongZeroImpl implements LongZero { public long count() { return 0L; } public long add(long a, long b) { return a + b; } }
 }

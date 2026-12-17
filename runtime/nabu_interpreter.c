@@ -4017,6 +4017,22 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                              }
                              nabu_register_method_info(methodObj, iface_name ? iface_name : "java/lang/Object", mn, "()Ljava/lang/Object;");
                          }
+                         /* the primitives of the call are boxed for the handler (a long 0 is no null), its result is unboxed by the return type */
+                         const char *pdesc = NULL;
+                         if (m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) {
+                             nabu_cp_entry *pe3 = &m->const_pool->entries[idx];
+                             if ((pe3->tag == 10 || pe3->tag == 11) && pe3->ref_nat > 0) pdesc = nabu_cp_utf8(m->const_pool, m->const_pool->entries[pe3->ref_nat].nat_desc);
+                         }
+                         if (pdesc != NULL) {
+                             const char *pq = strchr(pdesc, '('); pq = pq ? pq + 1 : pdesc;
+                             for (int i = 0; i < proxy_sam && *pq && *pq != ')'; i++) {
+                                 char pc = *pq;
+                                 if (pc != 'L' && pc != '[') sam_args[i] = mh_convert(sam_args[i], pc, 'L');
+                                 while (*pq == '[') pq++;
+                                 if (*pq == 'L') while (*pq && *pq != ';') pq++;
+                                 if (*pq) pq++;
+                             }
+                         }
                          /* Create Object[] args array. */
                          void *argsArr = calloc(1, 8 + (size_t)(proxy_sam > 0 ? proxy_sam : 1) * sizeof(void *));
                          if (argsArr != NULL) *(int *)argsArr = proxy_sam;
@@ -4079,6 +4095,10 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                              }
                          }
                          free(sam_args);
+                         if (pdesc != NULL) {
+                             const char *rp = strchr(pdesc, ')');
+                             if (rp != NULL && rp[1] != 'L' && rp[1] != '[' && rp[1] != 'V' && invoked) r = mh_convert(r, 'L', rp[1]);
+                         }
                          push(f, r);
                          break;
                      }

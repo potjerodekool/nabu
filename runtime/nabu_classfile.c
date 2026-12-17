@@ -3155,6 +3155,7 @@ static int fmt_hash(void *v, farg_t *a) {
     void *ca[1] = { v };
     return (int)(intptr_t)nabu_interp_invoke_by_name(tn, "hashCode", "()I", ca, 1);
 }
+static int format_in_fallback = 0;   /* the Formatter of the JDK does not call this native again for its own work */
 static void *format_core(const char *fmt, void *arr) {
     void **fargs = NULL; int fargc = 0;
     if (arr != NULL) { fargs = (void **)((char *)arr + 8); fargc = *(int *)arr; }
@@ -3174,6 +3175,25 @@ static void *format_core(const char *fmt, void *arr) {
         int conv = (unsigned char)*sp;
         char specText[80];
         { size_t sl = (size_t)(sp - p) + (conv ? 1 : 0); if (sl >= sizeof specText) sl = sizeof specText - 1; memcpy(specText, p, sl); specText[sl] = 0; }
+        if (conv != 0 && strchr("tTaA", conv) && !format_in_fallback) {   /* date and time conversions and %a: the JDK's own Formatter, as bytecode */
+            nabu_classfile_load_class("java/util/Formatter");
+            nabu_interp_method_t *fi = nabu_interp_resolve_in_hierarchy("java/util/Formatter", "<init>", "()V", 0);
+            nabu_interp_method_t *ff = nabu_interp_find_method("java/util/Formatter", "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/util/Formatter;");   /* the bytecode, not the native of this file */
+            nabu_interp_method_t *gl = nabu_interp_resolve_in_hierarchy("java/util/Locale", "getDefault", "()Ljava/util/Locale;", 0);
+            nabu_interp_method_t *ft = nabu_interp_resolve_in_hierarchy("java/util/Formatter", "toString", "()Ljava/lang/String;", 0);
+            void *fo = fi != NULL ? nabu_interp_new_object("java/util/Formatter") : NULL;
+            if (fo != NULL && ff != NULL && ff->code != NULL && ft != NULL) {
+                free(out.p);
+                format_in_fallback = 1;
+                void *ia[1] = { fo }; nabu_interp_invoke(fi, ia, 1);
+                void *loc = gl != NULL ? nabu_interp_invoke(gl, NULL, 0) : NULL;
+                void *fa[4] = { fo, loc, (void *)fmt, arr }; void *fr = nabu_interp_invoke(ff, fa, 4);
+                void *res = NULL;
+                if (fr != NULL) { void *ta[1] = { fo }; res = nabu_interp_invoke(ft, ta, 1); }   /* NULL: an exception of the Formatter is pending */
+                format_in_fallback = 0;
+                return res != NULL ? (void *)strdup((const char *)res) : NULL;
+            }
+        }
         if (conv == 0 || !strchr("bBhHsScCdoxXeEfgG%n", conv)) {
             char m[40]; snprintf(m, sizeof m, "Conversion = '%c'", conv ? conv : '%');
             fmt_throw("java/util/UnknownFormatConversionException", "java/util/IllegalFormatException", m); free(out.p); return NULL;

@@ -7033,6 +7033,7 @@ static void native_ctor_getParameterAnnotations(nabu_interp_frame_t *frame, void
 
 #include "nabu_fileio.h"
 #include "nabu_nio.h"
+#include "nabu_net.h"
 static void register_builtins(void) {
     static int done = 0;
     if (done) return;
@@ -7585,6 +7586,7 @@ static void register_builtins(void) {
     register_native("java/io/PrintWriter", "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/io/PrintWriter;", native_writer_printf_l);
     register_fileio_natives();
     register_nio_natives();
+    register_net_natives();
     register_sb_natives("java/lang/StringBuilder");
     register_sb_natives("java/lang/StringBuffer");
     {   /* StringBuffer: the same natives as StringBuilder (no locking needed under the GIL) */

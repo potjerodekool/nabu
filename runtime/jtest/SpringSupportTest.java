@@ -139,6 +139,11 @@ public class SpringSupportTest {
         SamAcc sam = (i, sv) -> samOut.add(i + ":" + sv);
         sam.each(new String[]{"x", "y"}, "k");
         System.out.println(samOut);
+        interface DnA { default int cnt() { return 0; } }
+        interface DnB extends DnA { default int cnt() { return 1; } }
+        abstract class DnBase implements DnA {}
+        class DnImpl extends DnBase implements DnB {}
+        System.out.println(new DnImpl().cnt());
         System.err.println("to stderr");
     }
 

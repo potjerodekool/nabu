@@ -2865,17 +2865,20 @@ nabu_interp_method_t *nabu_interp_resolve_in_hierarchy(const char *cls, const ch
     if (nat != NULL) return nat;
     nabu_interp_method_t *t = nabu_interp_find_method(cls, name, desc);
     if (t != NULL && (t->code != NULL || t->is_native)) return t;
-    t = nabu_interp_resolve_in_hierarchy(nabu_class_super_name(cls), name, desc, depth + 1);
-    if (t != NULL) return t;
+    nabu_interp_method_t *sup = nabu_interp_resolve_in_hierarchy(nabu_class_super_name(cls), name, desc, depth + 1);
     int ic = nabu_get_interface_count(cls);
     char **ifs = ic > 0 ? nabu_get_interfaces(cls) : NULL;
     /* the default method of the most specific interface wins (B extends A, both with m(): B.m, whatever the order of the interfaces) */
     nabu_interp_method_t *best = NULL;
     for (int i = 0; ifs != NULL && i < ic; i++) {
-        t = nabu_interp_resolve_in_hierarchy(ifs[i], name, desc, depth + 1);
-        if (t == NULL) continue;
-        if (best == NULL || (t->class_name != NULL && best->class_name != NULL && strcmp(t->class_name, best->class_name) != 0 && nabu_interp_class_is_a(t->class_name, best->class_name))) best = t;
+        nabu_interp_method_t *c = nabu_interp_resolve_in_hierarchy(ifs[i], name, desc, depth + 1);
+        if (c == NULL) continue;
+        if (best == NULL || (c->class_name != NULL && best->class_name != NULL && strcmp(c->class_name, best->class_name) != 0 && nabu_interp_class_is_a(c->class_name, best->class_name))) best = c;
     }
+    /* what the superclass gives can be a default method of an interface that an interface of this class overrides (BasicValuedModelPart.getJdbcTypeCount over ValuedModelPart's) */
+    if (sup != NULL && best != NULL && sup->class_name != NULL && best->class_name != NULL && strcmp(sup->class_name, best->class_name) != 0
+            && nabu_interp_class_is_a(best->class_name, sup->class_name)) return best;
+    if (sup != NULL) return sup;
     return best;
 }
 

@@ -642,6 +642,12 @@ void nabu_interp_throw_msg(const char *cls, const char *super_cls, const char *m
     interp_pending_exception = exc;
 }
 
+/* Sets a field of the exception that nabu_interp_throw_msg left pending (classes whose getMessage() is made of their own fields). */
+void nabu_interp_pending_set_field(const char *cls, const char *field, void *value) {
+    int fi = nabu_interp_field_index(cls, field);
+    if (fi >= 0 && interp_pending_exception != NULL) ((void **)((char *)interp_pending_exception + sizeof(nabu_object)))[fi] = value;
+}
+
 void nabu_interp_deoptimize_all(void) {
     for (nabu_interp_method_t *m = method_head; m != NULL; m = m->next) {
         if (m->compiled_fn != NULL) {
@@ -1698,6 +1704,7 @@ static int array_desc_assignable(const char *from, const char *to) {
     return class_is_a(fn, tn, 0);
 }
 
+static void interp_throw_negsize(int n) { char m[24]; snprintf(m, sizeof m, "%d", n); nabu_interp_throw_msg("java/lang/NegativeArraySizeException", "java/lang/RuntimeException", m); }
 static int interp_cast_check(void) { static int on = -1; if (on < 0) on = getenv("NABU_NO_CAST_CHECK") == NULL; return on; }
 /* The class of a value for checkcast, or NULL when it cannot be told for sure (null, arrays, lambdas, proxies, a raw number that could be a Short or Byte). */
 static const char *interp_cast_source(void *obj) {
@@ -3496,7 +3503,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
             case 0x6d: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)(b==0?0:(b==-1?(int64_t)(0ul-(uint64_t)a):a/b))); break; }
             case 0x6e: { float b=S2F(pop(f)); float a=S2F(pop(f)); push(f,F2S(a/b)); break; }
             case 0x6f: { double b=S2D(pop(f)); double a=S2D(pop(f)); push(f,D2S(a/b)); break; }
-            case 0x71: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)(b==0?0:(b==-1?0:a%b))); break; }
+            case 0x71: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); if (b == 0) { interp_pending_exc("java/lang/ArithmeticException", "/ by zero"); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; } push(f,(void*)(intptr_t)(b==-1?0:a%b)); break; }
             case 0x72: { float b=S2F(pop(f)); float a=S2F(pop(f)); push(f,F2S(fmodf(a,b))); break; }
             case 0x73: { double b=S2D(pop(f)); double a=S2D(pop(f)); push(f,D2S(fmod(a,b))); break; }
             case 0x75: { int64_t a=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)(-a)); break; }
@@ -4562,6 +4569,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
             case 0xbc: {
                 int type = m->code[f->pc++];
                 int count = (int)(intptr_t)pop(f);
+                if (count < 0) { interp_throw_negsize(count); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
                 int esize = 1;
                 switch (type) { case 4: case 8: esize=1; break; case 5: case 9: esize=2; break; case 6: case 10: esize=4; break; case 7: case 11: esize=8; break; default: esize=1; break; }
                 void *arr = calloc(1, 8 + (size_t)count * esize);
@@ -4576,6 +4584,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
             case 0xbd: {
                 int idx = (m->code[f->pc] << 8) | m->code[f->pc+1]; f->pc += 2;
                 int count = (int)(intptr_t)pop(f);
+                if (count < 0) { interp_throw_negsize(count); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
                 void *arr = calloc(1, 8 + (size_t)count * sizeof(void *));
                 if (arr != NULL) {
                     *(int *)arr = count; ((int *)arr)[1] = (int)sizeof(void *);

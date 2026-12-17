@@ -1388,6 +1388,26 @@ static void *call_closure(nabu_closure_t *cl, void **sam_args, int sam_params) {
     nabu_interp_method_t *target = native_method_for(cl->impl_class, cl->impl_name, cl->impl_desc);   /* a native comes before the JDK's bytecode (Integer::valueOf must not build the Integer cache) */
     if (target == NULL) target = nabu_interp_find_method(cl->impl_class, cl->impl_name, cl->impl_desc);
     if (is_instance && args[0] != NULL && (target == NULL || (target->code == NULL && !target->is_native))) {
+        if (nabu_is_proxy(args[0])) {   /* EntityManagerFactory::getMetamodel on a Proxy: the call goes to its InvocationHandler */
+            void *handler = nabu_proxy_handler(args[0]);
+            void *methodObj = nabu_reflect_method_object(cl->impl_class, cl->impl_name, cl->impl_desc);
+            int na = total - 1;
+            void *argsArr = calloc(1, 8 + (size_t)(na > 0 ? na : 1) * sizeof(void *));
+            *(int *)argsArr = na;
+            for (int i = 0; i < na; i++) ((void **)((char *)argsArr + 8))[i] = args[i + 1];
+            const char *idesc = "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;";
+            void *hr = NULL;
+            nabu_closure_t *hcl = nabu_as_closure(handler);
+            void *hargs[4] = { handler, args[0], methodObj, argsArr };
+            if (hcl != NULL) hr = call_closure(hcl, hargs + 1, 3);
+            else {
+                const char *hcls = handler != NULL ? interp_type_name(handler) : NULL;
+                nabu_interp_method_t *hm = hcls != NULL ? nabu_interp_resolve_in_hierarchy(hcls, "invoke", idesc, 0) : NULL;
+                if (hm != NULL) hr = nabu_interp_invoke(hm, hargs, 4);
+            }
+            free(args);
+            return hr;
+        }
         nabu_closure_t *rcl = nabu_as_closure(args[0]);
         if (rcl != NULL) {   /* this::accept where this is a lambda: the abstract method of the interface runs the lambda */
             void *r2 = call_closure(rcl, args + 1, total - 1);

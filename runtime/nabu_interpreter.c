@@ -280,12 +280,14 @@ static nabu_interp_method_t *class_first_get(const char *cls) {
     return NULL;
 }
 
+static void class_methods_add(nabu_interp_method_t *m);
 int nabu_interp_register_method(nabu_interp_method_t *m) {
     if (m == NULL) return -1;
     m->next = method_head;
     method_head = m;
     method_index_add(m);
     class_first_put(m);
+    class_methods_add(m);
     if (method_count_val >= method_cap) {
         int newcap = method_cap == 0 ? 16 : method_cap * 2;
         nabu_interp_method_t **arr = (nabu_interp_method_t **)realloc(
@@ -335,15 +337,38 @@ nabu_interp_method_t *nabu_interp_find_method(const char *class_name,
     return NULL;
 }
 
+/* the methods of each class, in registration order (a scan over every method for each class that is loaded or reflected was most of the start) */
+typedef struct { const char *key; nabu_interp_method_t **arr; int n, cap; } class_methods_t;
+static class_methods_t *cm_tab = NULL; static size_t cm_cap = 0, cm_n = 0;
+static void class_methods_add(nabu_interp_method_t *m) {
+    if (m->class_name == NULL) return;
+    if ((cm_n + 1) * 2 > cm_cap) {
+        size_t nc = cm_cap ? cm_cap * 2 : 2048; class_methods_t *nt = (class_methods_t *)calloc(nc, sizeof *nt);
+        for (size_t i = 0; i < cm_cap; i++) if (cm_tab[i].key != NULL) {
+            size_t j = class_first_hash(cm_tab[i].key) & (nc - 1); while (nt[j].key != NULL) j = (j + 1) & (nc - 1); nt[j] = cm_tab[i];
+        }
+        free(cm_tab); cm_tab = nt; cm_cap = nc;
+    }
+    size_t j = class_first_hash(m->class_name) & (cm_cap - 1);
+    while (cm_tab[j].key != NULL && strcmp(cm_tab[j].key, m->class_name) != 0) j = (j + 1) & (cm_cap - 1);
+    class_methods_t *c = &cm_tab[j];
+    if (c->key == NULL) { c->key = m->class_name; cm_n++; }
+    if (c->n == c->cap) { c->cap = c->cap ? c->cap * 2 : 8; c->arr = (nabu_interp_method_t **)realloc(c->arr, sizeof(void *) * c->cap); }
+    c->arr[c->n++] = m;
+}
 int nabu_interp_methods_for_class(const char *class_name, nabu_interp_method_t **out, int max) {
-    int cnt = 0;
-    for (nabu_interp_method_t *m = method_head; m != NULL && cnt < max; m = m->next) {
-        if (class_name != NULL && m->class_name != NULL && strcmp(m->class_name, class_name) == 0) {
-            if (out) out[cnt] = m;
+    if (class_name == NULL) return 0;
+    if (cm_cap == 0) return 0;
+    for (size_t j = class_first_hash(class_name) & (cm_cap - 1); cm_tab[j].key != NULL; j = (j + 1) & (cm_cap - 1)) {
+        if (strcmp(cm_tab[j].key, class_name) != 0) continue;
+        class_methods_t *c = &cm_tab[j]; int cnt = 0;
+        for (int i = c->n - 1; i >= 0 && cnt < max; i--) {   /* newest first, as the list was */
+            if (out) out[cnt] = c->arr[i];
             cnt++;
         }
+        return cnt;
     }
-    return cnt;
+    return 0;
 }
 
 /* ---- Frame helpers ---- */
@@ -2890,7 +2915,28 @@ static void *record_object_method(const char *cls, nabu_bootstrap_method_t *bm, 
     return (void *)(intptr_t)(same ? 1 : 0);
 }
 
+static nabu_interp_method_t *resolve_in_hierarchy_uncached(const char *cls, const char *name, const char *desc, int depth);
+/* The answer for a (class, name, descriptor) as long as no method was registered since (a class load can add a more specific one). The walk
+ * over superclasses and interfaces costs a hash probe and string compares per level, and invokevirtual asks it for every call it cannot cache. */
+typedef struct { char *cls, *name, *desc; int epoch; nabu_interp_method_t *res; } resolve_cache_t;
+#define RESOLVE_CACHE_SIZE 65536
+static resolve_cache_t *resolve_cache = NULL;
 nabu_interp_method_t *nabu_interp_resolve_in_hierarchy(const char *cls, const char *name, const char *desc, int depth) {
+    if (cls == NULL || name == NULL || desc == NULL || depth != 0) return resolve_in_hierarchy_uncached(cls, name, desc, depth);
+    if (resolve_cache == NULL) resolve_cache = (resolve_cache_t *)calloc(RESOLVE_CACHE_SIZE, sizeof(resolve_cache_t));
+    size_t h = method_key_hash(cls, name, desc); h ^= h >> 29;
+    resolve_cache_t *e = &resolve_cache[h & (RESOLVE_CACHE_SIZE - 1)];
+    int epoch = method_count_val;
+    if (e->cls != NULL && e->epoch == epoch && strcmp(e->name, name) == 0 && strcmp(e->cls, cls) == 0 && strcmp(e->desc, desc) == 0) return e->res;
+    nabu_interp_method_t *r = resolve_in_hierarchy_uncached(cls, name, desc, 0);
+    if (epoch == method_count_val) {   /* nothing was loaded while resolving */
+        free(e->cls); free(e->name); free(e->desc);
+        e->cls = strdup(cls); e->name = strdup(name); e->desc = strdup(desc); e->epoch = epoch; e->res = r;
+    }
+    return r;
+}
+
+static nabu_interp_method_t *resolve_in_hierarchy_uncached(const char *cls, const char *name, const char *desc, int depth) {
     if (cls == NULL || depth > 40) return NULL;
     nabu_interp_method_t *nat = native_method_for(cls, name, desc);
     if (nat != NULL) return nat;

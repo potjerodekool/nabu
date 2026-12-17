@@ -157,7 +157,12 @@ static nabu_interp_field_t *fields = NULL;
 static int field_count_g = 0;
 static int field_cap = 0;
 
+typedef struct { const char *key; int own; int snap; } own_fc_t;
+static own_fc_t *own_fc = NULL; static size_t own_fc_cap = 0, own_fc_n = 0;
+static size_t own_fc_hash(const char *s) { size_t h = 1469598103934665603ull; for (; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211ull; return h ^ (h >> 31); }
+static void own_fc_invalidate(const char *cls);
 void nabu_interp_register_field_ex(const char *cls, const char *name, int index, const char *desc, int access) {
+    own_fc_invalidate(cls);
     if (field_count_g >= field_cap) {
         int nc = field_cap == 0 ? 16 : field_cap * 2;
         nabu_interp_field_t *a = (nabu_interp_field_t *)realloc(fields, sizeof(nabu_interp_field_t) * nc);
@@ -219,7 +224,32 @@ int nabu_interp_field_index(const char *class_name, const char *field_name) {
 }
 
 /* The fields that the class declares itself. */
+static int own_field_count_scan(const char *class_name);
+static void own_fc_invalidate(const char *cls) {
+    if (own_fc_cap == 0) return;
+    for (size_t j = own_fc_hash(cls) & (own_fc_cap - 1); own_fc[j].key != NULL; j = (j + 1) & (own_fc_cap - 1))
+        if (strcmp(own_fc[j].key, cls) == 0) { own_fc[j].snap = -1; return; }
+}
+/* cached for as long as no field was registered (every object that is created asked for it, with a scan over all fields of all classes) */
 static int own_field_count(const char *class_name) {
+    if (own_fc_cap != 0) {
+        for (size_t j = own_fc_hash(class_name) & (own_fc_cap - 1); own_fc[j].key != NULL; j = (j + 1) & (own_fc_cap - 1))
+            if (strcmp(own_fc[j].key, class_name) == 0) {
+                if (own_fc[j].snap >= 0) return own_fc[j].own;
+                own_fc[j].own = own_field_count_scan(class_name); own_fc[j].snap = 1; return own_fc[j].own;
+            }
+    }
+    int v = own_field_count_scan(class_name);
+    if ((own_fc_n + 1) * 2 > own_fc_cap) {
+        size_t nc = own_fc_cap ? own_fc_cap * 2 : 4096; own_fc_t *nt = (own_fc_t *)calloc(nc, sizeof *nt);
+        for (size_t i = 0; i < own_fc_cap; i++) if (own_fc[i].key != NULL) { size_t j = own_fc_hash(own_fc[i].key) & (nc - 1); while (nt[j].key != NULL) j = (j + 1) & (nc - 1); nt[j] = own_fc[i]; }
+        free(own_fc); own_fc = nt; own_fc_cap = nc;
+    }
+    size_t j = own_fc_hash(class_name) & (own_fc_cap - 1); while (own_fc[j].key != NULL) j = (j + 1) & (own_fc_cap - 1);
+    own_fc[j].key = strdup(class_name); own_fc[j].own = v; own_fc[j].snap = 1; own_fc_n++;
+    return v;
+}
+static int own_field_count_scan(const char *class_name) {
     int maxidx = -1;
     for (int i = 0; i < field_count_g; i++) {
         if (strcmp(fields[i].class_name, class_name) == 0) {

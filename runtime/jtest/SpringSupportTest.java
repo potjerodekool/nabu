@@ -155,6 +155,10 @@ public class SpringSupportTest {
         java.util.List<String> itl = new java.util.ArrayList<>(java.util.List.of("x"));
         ItSub<String> itsub = itl::iterator;
         System.out.println(java.util.stream.StreamSupport.stream(itsub.spliterator(), false).findFirst().isPresent() + " " + itsub.spliterator().getClass().getSimpleName());
+        class MrBase { String who() { return "base"; } }
+        class MrSub extends MrBase { @Override String who() { return "sub"; } }
+        java.util.function.Function<MrBase, String> mrf = MrBase::who;
+        System.out.println(mrf.apply(new MrSub()) + " " + mrf.apply(new MrBase()) + " " + java.util.Optional.of(new MrSub()).map(MrBase::who).get());
         System.err.println("to stderr");
     }
 

@@ -1389,6 +1389,15 @@ static void *call_closure(nabu_closure_t *cl, void **sam_args, int sam_params) {
     }
     nabu_interp_method_t *target = native_method_for(cl->impl_class, cl->impl_name, cl->impl_desc);   /* a native comes before the JDK's bytecode (Integer::valueOf must not build the Integer cache) */
     if (target == NULL) target = nabu_interp_find_method(cl->impl_class, cl->impl_name, cl->impl_desc);
+    if (is_instance && args[0] != NULL && target != NULL && (target->code != NULL || target->is_native) && !(target->access & 0x000A)
+            && !nabu_is_proxy(args[0]) && nabu_as_closure(args[0]) == NULL) {
+        /* a method reference is a virtual call: the receiver's class can override the method (PropertyDescriptor::getReadMethod on a GenericTypeAwarePropertyDescriptor) */
+        const char *rt0 = interp_type_name(args[0]);
+        if (rt0 != NULL && strcmp(rt0, cl->impl_class) != 0 && !is_jdk_class(rt0)) {
+            nabu_interp_method_t *t3 = nabu_interp_resolve_in_hierarchy(rt0, cl->impl_name, cl->impl_desc, 0);
+            if (t3 != NULL) target = t3;
+        }
+    }
     if (is_instance && args[0] != NULL && (target == NULL || (target->code == NULL && !target->is_native))) {
         if (nabu_is_proxy(args[0])) {   /* EntityManagerFactory::getMetamodel on a Proxy: the call goes to its InvocationHandler */
             void *handler = nabu_proxy_handler(args[0]);

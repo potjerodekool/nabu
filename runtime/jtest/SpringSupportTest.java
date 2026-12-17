@@ -168,6 +168,9 @@ public class SpringSupportTest {
         { Object lz = LongZero.class.getMethod("count").invoke(new LongZeroImpl());
           LongZero lzp = (LongZero) java.lang.reflect.Proxy.newProxyInstance(LongZero.class.getClassLoader(), new Class[] { LongZero.class }, (pxl, mm, ag) -> mm.getName().equals("add") ? (Object) ((Long) ag[0] + (Long) ag[1]) : (Object) 0L);
           System.out.println((lz == null) + " " + lz + " " + lzp.count() + " " + lzp.add(5000000000L, 7L)); }
+        if (java.io.File.separatorChar == '/') {   // sockets: a ServerSocketChannel, a SocketChannel and a Selector on the loopback
+            try { System.out.println("net " + netEcho()); } catch (Exception e) { System.out.println("net failed " + e); }
+        }
         System.err.println("to stderr");
     }
 
@@ -206,4 +209,34 @@ public class SpringSupportTest {
     static class TaHolder { @TaMark String f; @TaMark String m(@TaMark String a, String b) { return a; } }
     public interface LongZero { long count(); long add(long a, long b); }
     public static class LongZeroImpl implements LongZero { public long count() { return 0L; } public long add(long a, long b) { return a + b; } }
+    static String netEcho() throws Exception {
+        java.nio.channels.ServerSocketChannel server = java.nio.channels.ServerSocketChannel.open();
+        server.bind(new java.net.InetSocketAddress(java.net.InetAddress.getByName("127.0.0.1"), 0));
+        int port = ((java.net.InetSocketAddress) server.getLocalAddress()).getPort();
+        Thread t = new Thread(() -> {
+            try (java.nio.channels.SocketChannel c = server.accept()) {
+                java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(64);
+                c.read(b); b.flip(); c.write(b);
+            } catch (Exception e) { e.printStackTrace(); }
+        });
+        t.start();
+        String echoed;
+        try (java.nio.channels.SocketChannel c = java.nio.channels.SocketChannel.open(new java.net.InetSocketAddress("127.0.0.1", port))) {
+            c.write(java.nio.ByteBuffer.wrap("hello".getBytes()));
+            java.nio.ByteBuffer r = java.nio.ByteBuffer.allocate(64);
+            c.read(r); r.flip();
+            echoed = new String(r.array(), 0, r.limit());
+        }
+        t.join();
+        server.configureBlocking(false);
+        java.nio.channels.Selector sel = java.nio.channels.Selector.open();
+        server.register(sel, java.nio.channels.SelectionKey.OP_ACCEPT);
+        int none = sel.selectNow();
+        java.nio.channels.SocketChannel c2 = java.nio.channels.SocketChannel.open(new java.net.InetSocketAddress("127.0.0.1", port));
+        int one = sel.select(5000);
+        java.nio.channels.SocketChannel acc = server.accept();
+        boolean ok = acc != null && ((java.net.InetSocketAddress) acc.getRemoteAddress()).getAddress().isLoopbackAddress();
+        c2.close(); if (acc != null) acc.close(); sel.close(); server.close();
+        return echoed + " " + none + " " + one + " " + ok;
+    }
 }

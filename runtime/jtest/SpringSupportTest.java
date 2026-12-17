@@ -117,6 +117,57 @@ public class SpringSupportTest {
         { Ann an2 = AnnHolder.class.getAnnotation(Ann.class); InvocationHandler ih2 = Proxy.getInvocationHandler(an2); try { System.out.println(ih2.invoke(an2, Ann.class.getDeclaredMethod("name"), null)); } catch (Throwable t) { System.out.println(t); } }
         try { Ann an3 = AnnHolder.class.getAnnotation(Ann.class); System.out.println(Ann.class.getMethod("name").invoke(an3) + " " + Ann.class.getMethod("n").invoke(an3) + " " + ((String[]) Ann.class.getMethod("tags").invoke(an3)).length); } catch (Exception e) { System.out.println(e); }
         { Class<?>[] nm = AnnHolder.class.getNestMembers(); System.out.println(nm.length + " " + nm[0].getSimpleName()); }
+        { java.util.Map<Method, String> mm = new java.util.HashMap<>(); for (Method x : Runnable.class.getMethods()) mm.put(x, x.getName());
+          Runnable pr = (Runnable) Proxy.newProxyInstance(SpringSupportTest.class.getClassLoader(), new Class<?>[]{Runnable.class}, (p0, m0, a0) -> { System.out.println("proxy " + mm.get(m0) + " " + m0.equals(Runnable.class.getMethods()[0])); return null; });
+          pr.run(); }
+        { java.util.List<java.util.List<String>> ll = new java.util.ArrayList<>(); ll.add(java.util.Arrays.asList("a", "b")); ll.add(new java.util.ArrayList<>());
+          System.out.println(ll.stream().map(java.util.List::size).reduce(0, (x, y) -> x + y) + " " + ll.stream().map(java.util.List::size).reduce(0, Integer::sum)); }
+        System.out.println(java.util.Arrays.toString(new Object[]{"x", 5, long.class, String.class, 1.5, null}));
+        { Constructor<?> k0 = AnnHolder.class.getDeclaredConstructors()[0]; System.out.println(k0.getAnnotatedReceiverType() + " " + (k0.getAnnotatedReturnType() != null)); }
+        try { Object o9 = new java.util.ArrayList<>(java.util.Arrays.asList(1, 2)); System.out.println(java.util.Collection.class.getMethod("size").invoke(o9) + " " + Object.class.getMethod("toString").invoke(o9)); } catch (Exception e) { System.out.println(e); }
+        System.out.println(Object[].class.isAssignableFrom(String[].class) + " " + Object[].class.isAssignableFrom(int[].class) + " " + Object.class.isAssignableFrom(int[].class) + " " + String[].class.isAssignableFrom(Object[].class) + " " + Object[][].class.isAssignableFrom(String[][].class) + " " + java.io.Serializable.class.isAssignableFrom(String[].class) + " " + CharSequence[].class.isAssignableFrom(String[].class));
+        interface DmA { default String who() { return "A"; } }
+        interface DmB extends DmA { default String who() { return "B"; } }
+        interface DmC extends DmB {}
+        interface DmD extends DmA {}
+        class DmX implements DmD, DmC {}
+        DmA dmx = new DmX();
+        System.out.println(dmx.who() + " " + new DmX().who());
+        interface SamAcc { void accept(int i, String s);
+            default void each(String[] cols, String p) { java.util.function.BiConsumer<Integer, String> bc = this::accept; for (int i = 0; i < cols.length; i++) bc.accept(i, p + cols[i]); } }
+        java.util.List<String> samOut = new java.util.ArrayList<>();
+        SamAcc sam = (i, sv) -> samOut.add(i + ":" + sv);
+        sam.each(new String[]{"x", "y"}, "k");
+        System.out.println(samOut);
+        interface DnA { default int cnt() { return 0; } }
+        interface DnB extends DnA { default int cnt() { return 1; } }
+        abstract class DnBase implements DnA {}
+        class DnImpl extends DnBase implements DnB {}
+        System.out.println(new DnImpl().cnt());
+        interface PxBase {}
+        interface PxSub extends PxBase, AutoCloseable {}
+        Object pxo = java.lang.reflect.Proxy.newProxyInstance(SpringSupportTest.class.getClassLoader(), new Class<?>[]{PxSub.class, Runnable.class}, (pp, mm, aa) -> null);
+        System.out.println((pxo instanceof PxBase) + " " + PxBase.class.isInstance(pxo) + " " + AutoCloseable.class.isInstance(pxo) + " " + java.util.Arrays.toString(pxo.getClass().getInterfaces()) + " " + PxBase.class.isAssignableFrom(pxo.getClass()) + " " + (PxBase.class.cast(pxo) == pxo) + " " + pxo.getClass().isInstance(pxo));
+        Object pxr = java.lang.reflect.Proxy.newProxyInstance(SpringSupportTest.class.getClassLoader(), new Class<?>[]{java.util.function.Supplier.class}, (pp, mm, aa) -> "via " + mm.getName());
+        java.util.function.Function<java.util.function.Supplier<String>, String> pxf = java.util.function.Supplier::get;
+        System.out.println(pxf.apply((java.util.function.Supplier<String>) pxr) + " " + java.util.stream.Stream.of(pxr).map(o -> ((java.util.function.Supplier<?>) o)).map(java.util.function.Supplier::get).toList());
+        interface ItSub<T> extends Iterable<T> { }
+        java.util.List<String> itl = new java.util.ArrayList<>(java.util.List.of("x"));
+        ItSub<String> itsub = itl::iterator;
+        System.out.println(java.util.stream.StreamSupport.stream(itsub.spliterator(), false).findFirst().isPresent() + " " + itsub.spliterator().getClass().getSimpleName());
+        class MrBase { String who() { return "base"; } }
+        class MrSub extends MrBase { @Override String who() { return "sub"; } }
+        java.util.function.Function<MrBase, String> mrf = MrBase::who;
+        System.out.println(mrf.apply(new MrSub()) + " " + mrf.apply(new MrBase()) + " " + java.util.Optional.of(new MrSub()).map(MrBase::who).get());
+        System.out.println(Long.toString(1234567L, 35) + " " + Long.toString(-99L, 7) + " " + Long.toString(Long.MIN_VALUE, 36) + " " + Long.toString(0L, 2) + " " + new java.math.BigInteger("324860868455255813486776152106561994547").toString(35));
+        Module modx = String.class.getModule(); System.out.println((modx != null) + " " + modx.isExported("java.util") + " " + SpringSupportTest.class.getModule().isExported("x", modx));
+        { String nz = "abc" + "\0"; char[] nzc = nz.toCharArray(); System.out.println(nz.length() + " " + nzc.length + " " + (int) nzc[3] + " " + (int) nz.charAt(3) + " " + new StringBuilder("q").append((char) 0).length()); }
+        { java.lang.reflect.Method tm = TaHolder.class.getDeclaredMethod("m", String.class, String.class);
+          java.lang.reflect.Parameter[] tps = tm.getParameters();
+          System.out.println(tps[0].getAnnotatedType().isAnnotationPresent(TaMark.class) + " " + tps[1].getAnnotatedType().isAnnotationPresent(TaMark.class) + " " + tm.getAnnotatedReturnType().isAnnotationPresent(TaMark.class) + " " + (tps[0].getAnnotatedType().getType() == String.class) + " " + TaHolder.class.getDeclaredField("f").getAnnotatedType().getAnnotations().length); }
+        { Object lz = LongZero.class.getMethod("count").invoke(new LongZeroImpl());
+          LongZero lzp = (LongZero) java.lang.reflect.Proxy.newProxyInstance(LongZero.class.getClassLoader(), new Class[] { LongZero.class }, (pxl, mm, ag) -> mm.getName().equals("add") ? (Object) ((Long) ag[0] + (Long) ag[1]) : (Object) 0L);
+          System.out.println((lz == null) + " " + lz + " " + lzp.count() + " " + lzp.add(5000000000L, 7L)); }
         System.err.println("to stderr");
     }
 
@@ -151,4 +202,8 @@ public class SpringSupportTest {
         @Ann(name = "meth", n = 9) void m(@Ann(name = "par") String a, int b) { }
     }
     static class AnnSub extends AnnHolder { }
+    @java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @interface TaMark {}
+    static class TaHolder { @TaMark String f; @TaMark String m(@TaMark String a, String b) { return a; } }
+    public interface LongZero { long count(); long add(long a, long b); }
+    public static class LongZeroImpl implements LongZero { public long count() { return 0L; } public long add(long a, long b) { return a + b; } }
 }

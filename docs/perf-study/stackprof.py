@@ -8,6 +8,8 @@ the way RtlVirtualUnwind does it. Names: the exe's global symbols, the static fu
   stackprof.py run EXE CWD SECONDS OBJDIR [--callers name,name] [--depth N] [--port P] [path ...]
       start EXE (an HTTP server on 127.0.0.1:P, default 8080), warm it up with 1500 GETs of the paths (default /),
       then sample only while a second process sends the same GETs one after another
+  stackprof.py startup EXE CWD SECONDS OBJDIR [--callers ...] [--depth N] [--port P]
+      start EXE and sample it from the first moment until SECONDS have passed or the port answers (the start time, not the load)
   stackprof.py report SAMPLES.json EXE OBJDIR [--callers ...] [--depth N]
       the same report again from the saved samples
 """
@@ -309,6 +311,9 @@ def sample(pid, proc, seconds, unwinder, exe_base):
                         top = struct.unpack('<Q', read(proc, teb + 8, 8))[0] if teb else 0
                         handles[tid] = (h, top)
             last = now
+        if os.environ.get('STACKPROF_MAIN') and handles:   # only the first thread of the process (the main thread)
+            first = min(handles)
+            handles = {first: handles[first]}
         for tid, (h, top) in handles.items():
             if k32.SuspendThread(h) == 0xFFFFFFFF: continue
             ctypes.c_uint32.from_address(ctx + 0x30).value = 0x100003      # CONTEXT_CONTROL | CONTEXT_INTEGER
@@ -459,6 +464,37 @@ def main():
         return
     exe, cwd, seconds, objdir = os.path.abspath(sys.argv[2]), sys.argv[3], float(sys.argv[4]), sys.argv[5]
     callers, depth, paths = options(sys.argv[6:])
+    if sys.argv[1] == 'startup':
+        p = subprocess.Popen([exe], cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        t0 = time.time()
+        proc = k32.OpenProcess(0x0410, False, p.pid)
+        mods = []
+        while time.time() - t0 < 5:
+            mods = modules(proc)
+            if any(os.path.normcase(path) == os.path.normcase(exe) for b, s_, path in mods) and len(mods) > 3: break
+        unwinder = Unwinder([PE(path, base, size) for base, size, path in mods])
+        exe_base = next(b for b, sz, path in mods if os.path.normcase(path) == os.path.normcase(exe))
+        stop = {'at': None}
+        def watch():
+            while stop['at'] is None:
+                try:
+                    c = http.client.HTTPConnection('127.0.0.1', PORT, timeout=2); c.request('GET', '/store/inventory'); r = c.getresponse(); r.read()
+                    if r.status == 200: stop['at'] = time.time() - t0
+                except Exception: time.sleep(0.05)
+        import threading
+        threading.Thread(target=watch, daemon=True).start()
+        stacks = []
+        try:
+            while time.time() - t0 < seconds and stop['at'] is None:
+                stacks += sample(p.pid, proc, 0.25, unwinder, exe_base)
+            mods = modules(proc)
+        finally:
+            p.kill(); p.wait()
+        print('first 200 after %s s' % (stop['at'],))
+        out = os.path.join(tempfile.gettempdir(), 'stackprof_startup.json')
+        json.dump({'modules': mods, 'stacks': stacks}, open(out, 'w'))
+        report(stacks, Namer(exe, objdir, mods), callers, depth)
+        return
     paths = paths or ['/']
     p = subprocess.Popen([exe], cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

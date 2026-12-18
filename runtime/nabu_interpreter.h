@@ -95,6 +95,7 @@ typedef struct nabu_interp_method {
 typedef struct nabu_interp_frame {
     nabu_interp_method_t *method;
     int pc;
+    int op_pc;   /* where the instruction that runs began (pc is past its operands): for the message of a NullPointerException */
     /* Operand stack (void* slots; ints worden als (void*)(intptr_t) opgeslagen). */
     void **stack;
     int stack_top;

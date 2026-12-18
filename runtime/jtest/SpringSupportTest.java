@@ -232,6 +232,17 @@ public class SpringSupportTest {
             }
             System.out.println("hot " + names);
         }
+        {   // helpful NullPointerException messages
+            NpeHolder h = new NpeHolder(); String[] sa = new String[1];
+            Runnable[] npes = {
+                () -> npe1(null), () -> npe2(), () -> npe3(), () -> npe4(h), () -> npe5(h), () -> npe6(sa), () -> npe7(null), () -> npe8(null),
+                () -> npe9(h), () -> npe10(null), () -> npe11(), () -> npe12(), () -> npe13(null, 1L), () -> npe14(h), () -> npe15(h, 1L, null),
+                () -> npe16(h), () -> npe17(null)
+            };
+            for (int i = 0; i < npes.length; i++) {
+                try { npes[i].run(); System.out.println("npe " + i + " none"); } catch (NullPointerException e) { System.out.println("npe " + i + " " + e.getMessage()); }
+            }
+        }
         {   // exceptions and messages of the JDK
             Runnable[] exs = {
                 () -> "abc".substring(5), () -> "abc".substring(2, 1), () -> "abc".charAt(5), () -> "abc".charAt(-1), () -> "abc".codePointAt(7),
@@ -311,6 +322,25 @@ public class SpringSupportTest {
     public static class HideB extends HideA { public static final HideB INSTANCE = new HideB(); String n() { return "B"; } }
     public interface LongZero { long count(); long add(long a, long b); }
     public static class LongZeroImpl implements LongZero { public long count() { return 0L; } public long add(long a, long b) { return a + b; } }
+    static class NpeHolder { String name; int[] arr; NpeHolder next; static NpeHolder SH; void call(long l, String s, int[] a) { } String inst() { return null; } }
+    static String npeRet() { return null; }
+    static void npe1(String s) { s.length(); }
+    static void npe2() { String s = null; s.length(); }
+    static void npe3() { npeRet().length(); }
+    static void npe4(NpeHolder h) { h.next.name = "x"; }
+    static void npe5(NpeHolder h) { int x = h.arr[2]; }
+    static void npe6(String[] a) { a[0].length(); }
+    static void npe7(int[] a) { a[1] = 3; }
+    static void npe8(int[] a) { int l = a.length; }
+    static void npe9(NpeHolder h) { h.name.concat(npeRet()); }
+    static void npe10(NpeHolder h) { }
+    static void npe11() { throw null; }
+    static void npe12() { NpeHolder.SH.name = ""; }
+    static void npe13(NpeHolder h, long l) { h.call(l, "a", new int[0]); }
+    static void npe14(NpeHolder h) { h.inst().length(); }
+    static void npe15(NpeHolder h, long l, String s) { s.isEmpty(); }
+    static void npe16(NpeHolder h) { long x = h.arr[0]; }
+    static void npe17(Object o) { o.hashCode(); }
     static void traceC() { throw new IllegalStateException("boom"); }
     static void traceB() { traceC(); }
     static void traceA() { try { traceB(); } catch (RuntimeException e) { throw new RuntimeException("wrapped", e); } }

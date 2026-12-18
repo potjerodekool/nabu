@@ -70,9 +70,10 @@ static void interp_array_dbg(void *arr, int idx, nabu_interp_method_t *m, int pc
 }
 /* A pending exception of the given class with a message (NULL for none), made like any exception of interpreted code. */
 static void interp_pending_exc(const char *cls, const char *msg) { nabu_interp_throw_msg(cls, "java/lang/RuntimeException", msg); }
+static char *interp_npe_text(void);
 static void interp_throw_array_at(int is_null, int idx, int len) {
     char msg[96]; snprintf(msg, sizeof msg, "Index %d out of bounds for length %d", idx, len);
-    if (is_null) interp_pending_exc("java/lang/NullPointerException", NULL);
+    if (is_null) { char *t = interp_npe_text(); interp_pending_exc("java/lang/NullPointerException", t); free(t); }
     else interp_pending_exc("java/lang/ArrayIndexOutOfBoundsException", msg);
 }
 static void interp_throw_array(int is_null) { interp_throw_array_at(is_null, 0, 0); }
@@ -638,6 +639,8 @@ static int class_is_a(const char *cls, const char *target, int depth);
 static int exception_is(void *exc, const char *tname);
 NABU_TLS_VAR(struct nabu_interp_frame *, interp_cur_frame, NULL)
 #define interp_cur_frame NABU_TLS(interp_cur_frame)
+#include "nabu_npe.h"
+static char *interp_npe_text(void) { return npe_message(interp_cur_frame); }
 #define TRACE_DEPTH 128
 #define TRACE_SLOTS 32768
 typedef struct { void *exc; int n; struct { nabu_interp_method_t *m; int pc; } fr[TRACE_DEPTH]; } trace_rec_t;
@@ -3248,6 +3251,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
         }
         if (f->pc <= prev_pc && --interp_poll_budget <= 0) interp_safepoint();   /* a backward branch: a place to give the turn up */
         prev_pc = f->pc;
+        f->op_pc = f->pc;
         unsigned char op = m->code[f->pc++];
 
 
@@ -4683,6 +4687,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
             case 0xbe: { void *arr=pop(f); int len=0; if (arr == NULL && strict_nulls(m)) { interp_array_dbg(NULL, -1, m, f->pc); interp_throw_array(1); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; } if(arr!=NULL) len=*(int*)arr; push(f,(void*)(intptr_t)len); break; }
             case 0xbf: {
                 void *exc = pop(f);
+                if (exc == NULL && strict_nulls(m)) { interp_throw_array(1); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }   /* throw null */
                 interp_pending_exception = exc;
                 if (interp_jmp_active) longjmp(interp_jmp_buf, 1);
                 running = 0; break;

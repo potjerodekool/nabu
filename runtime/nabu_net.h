@@ -18,6 +18,10 @@
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #endif
+#ifdef __APPLE__
+#include <sys/event.h>
+#include <sys/time.h>
+#endif
 
 #define NET_IOS_EOF (-1)
 #define NET_IOS_UNAVAILABLE (-2)
@@ -363,6 +367,38 @@ static void net_NT_signal0(nabu_interp_frame_t *frame, void **args, int nargs) {
     net_void(frame);
 }
 
+/* ---- KQueue (macOS): the selector of the JDK ---- */
+#ifdef __APPLE__
+static void net_KQueue_keventSize(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; net_ret(frame, (intptr_t)sizeof(struct kevent)); }
+static void net_KQueue_identOffset(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; net_ret(frame, (intptr_t)offsetof(struct kevent, ident)); }
+static void net_KQueue_filterOffset(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; net_ret(frame, (intptr_t)offsetof(struct kevent, filter)); }
+static void net_KQueue_flagsOffset(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; net_ret(frame, (intptr_t)offsetof(struct kevent, flags)); }
+static void net_KQueue_create(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs; int fd = kqueue();
+    if (fd < 0) { nabu_interp_throw_msg("java/io/IOException", "java/lang/Exception", strerror(errno)); net_ret(frame, -1); return; }
+    net_ret(frame, fd);
+}
+/* register(kqfd, fd, filter, flags): 0, or the errno */
+static void net_KQueue_register(nabu_interp_frame_t *frame, void **args, int nargs) {
+    struct kevent ev; EV_SET(&ev, (uintptr_t)net_i(args, nargs, 1), (int16_t)net_i(args, nargs, 2), (uint16_t)net_i(args, nargs, 3), 0, 0, NULL);
+    int r = kevent((int)net_i(args, nargs, 0), &ev, 1, NULL, 0, NULL);
+    net_ret(frame, r < 0 ? errno : 0);
+}
+static void net_KQueue_poll(nabu_interp_frame_t *frame, void **args, int nargs) {
+    int64_t timeout = net_i(args, nargs, 3); struct timespec ts; struct timespec *tp = NULL;
+    if (timeout >= 0) { ts.tv_sec = (time_t)(timeout / 1000); ts.tv_nsec = (long)((timeout % 1000) * 1000000L); tp = &ts; }
+    int rel = net_block_begin();
+    int r = kevent((int)net_i(args, nargs, 0), NULL, 0, (struct kevent *)(intptr_t)net_i(args, nargs, 1), (int)net_i(args, nargs, 2), tp);
+    int err = r < 0 ? errno : 0;
+    net_block_end(rel);
+    if (r < 0) {
+        if (err == EINTR) { net_ret(frame, 0); return; }
+        nabu_interp_throw_msg("java/io/IOException", "java/lang/Exception", strerror(err)); net_ret(frame, -1); return;
+    }
+    net_ret(frame, r);
+}
+#endif
+
 /* ---- EPoll and EventFD (Linux) ---- */
 #ifdef __linux__
 static void net_EPoll_eventSize(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; net_ret(frame, (intptr_t)sizeof(struct epoll_event)); }
@@ -489,6 +525,15 @@ static void register_net_natives(void) {
     register_native(NT, "supportPendingSignals0", "()Z", net_false);
     register_native(NT, "current0", "()J", net_NT_current0);
     register_native(NT, "signal0", "(J)V", net_NT_signal0);
+#ifdef __APPLE__
+    register_native("sun/nio/ch/KQueue", "keventSize", "()I", net_KQueue_keventSize);
+    register_native("sun/nio/ch/KQueue", "identOffset", "()I", net_KQueue_identOffset);
+    register_native("sun/nio/ch/KQueue", "filterOffset", "()I", net_KQueue_filterOffset);
+    register_native("sun/nio/ch/KQueue", "flagsOffset", "()I", net_KQueue_flagsOffset);
+    register_native("sun/nio/ch/KQueue", "create", "()I", net_KQueue_create);
+    register_native("sun/nio/ch/KQueue", "register", "(IIII)I", net_KQueue_register);
+    register_native("sun/nio/ch/KQueue", "poll", "(IJIJ)I", net_KQueue_poll);
+#endif
 #ifdef __linux__
     register_native("sun/nio/ch/EPoll", "eventSize", "()I", net_EPoll_eventSize);
     register_native("sun/nio/ch/EPoll", "eventsOffset", "()I", net_EPoll_eventsOffset);

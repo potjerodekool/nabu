@@ -42,24 +42,10 @@ jobs:
           brew install coreutils
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
 
-      - name: JDK classes of this platform (for the natives)
-        if: runner.os == 'macOS'
-        run: |
-          javap -p -constants --module java.base sun.nio.ch.KQueue sun.nio.ch.KQueueSelectorImpl sun.nio.fs.BsdNativeDispatcher sun.nio.fs.MacOSXNativeDispatcher sun.nio.ch.UnixFileDispatcherImpl sun.nio.fs.UnixNativeDispatcher | grep -v '^  private static final\|lambda' | head -150 || true
-
       - name: Interpreter tests against java
         run: |
           bash runtime/run-interp-jdk-tests.sh 2>&1 | tee jdk-tests.log
           ! grep -q '^FAIL' jdk-tests.log
-
-      - name: Selector calls of SpringSupportTest (macOS)
-        if: failure() && runner.os == 'macOS'
-        run: |
-          O="${TMPDIR:-/tmp}/nabu-interp-jdk-tests"
-          cd "$O"
-          export NABU_DEV_DIR="$O/dev" NABU_CLASSPATH="$O/classes:$O/lib.jar"
-          export NABU_JDK_CLINIT='java/io/:java/nio/:java/text/:java/net/:java/security/:jdk/:sun/:java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/:-java/lang/invoke/'
-          NABU_TRACE_CALLS=1 NABU_TRACE_ONLY=sun/nio/fs NABU_TRACE_ARGS=1 timeout 300 ./test_run "$O/classes/SpringSupportTest.class" SpringSupportTest 2>&1 | grep -a '^call sun/nio/fs' | grep -a -i 'clonefile\|copyFile\|bufferedCopy\|directCopy\|transfer\|UnixCopy' | cut -c1-220 | head -40
 
       - name: Interpreter tests
         run: |

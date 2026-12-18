@@ -1735,6 +1735,11 @@ static void interp_throw_negsize(int n) { char m[24]; snprintf(m, sizeof m, "%d"
 static int interp_cast_check(void) { static int on = -1; if (on < 0) on = getenv("NABU_NO_CAST_CHECK") == NULL; return on; }
 /* The class of a value for checkcast, or NULL when it cannot be told for sure (null, arrays, lambdas, proxies, a raw number that could be a Short or Byte). */
 static const char *interp_cast_source(void *obj) {
+    {   /* a raw 64-bit value (the bytes of some text, a hash) that is no pointer: only printable bytes in a 6 to 8 byte value */
+        uint64_t v = (uint64_t)(uintptr_t)obj; int n = 0, ok = 1;
+        for (; v != 0; v >>= 8, n++) { unsigned b = (unsigned)(v & 0xff); if (b < 0x20 || b > 0x7e) { ok = 0; break; } }
+        if (ok && n >= 5) return NULL;
+    }
     { const char *ad = nabu_interp_array_desc(obj); if (ad != NULL) return ad; }
     if (nabu_is_proxy(obj) || nabu_as_closure(obj) != NULL) return NULL;
     const char *rt = interp_type_name(obj);

@@ -2653,10 +2653,17 @@ static void native_string_toLowerCase(nabu_interp_frame_t *frame, void **args, i
     if (!s) { frame->result = (void *)strdup(""); frame->has_result = 1; return; }
     if (!u8_ascii(s)) {
         int n, cp; uint16_t *u = u16_from(s, &n); char *r = (char *)malloc((size_t)n * 6 + 1); int w = 0;
+        int prev = 0;   /* the code point before, for the final sigma */
         for (const unsigned char *p = (const unsigned char *)s; *p; ) {
             p += u8_decode(p, &cp);
-            if (0 && cp == 0xDF) { r[w++] = 'S'; r[w++] = 'S'; continue; }   /* sharp s */
-            w += u8_put(cp_lower(cp), r + w);
+            if (cp == 0x130) { w += u8_put('i', r + w); w += u8_put(0x307, r + w); prev = cp; continue; }   /* dotted capital I: i and a combining dot above */
+            if (cp == 0x3A3) {   /* capital sigma ends a word as the final sigma: after a letter and before none */
+                int nx = 0; if (*p) u8_decode(p, &nx);
+                int after_letter = prev != 0 && (cp_lower(prev) != prev || cp_upper(prev) != prev);
+                int before_letter = nx != 0 && (cp_lower(nx) != nx || cp_upper(nx) != nx);
+                w += u8_put(after_letter && !before_letter ? 0x3C2 : 0x3C3, r + w); prev = cp; continue;
+            }
+            w += u8_put(cp_lower(cp), r + w); prev = cp;
         }
         r[w] = 0; free(u); frame->result = (void *)r; frame->has_result = 1; return;
     }
@@ -5599,6 +5606,57 @@ static void native_class_getSuperclass(nabu_interp_frame_t *frame, void **args, 
     frame->has_result = 1;
 }
 
+/* Class.isRecord0 (the superclass is checked by the Java code, but the JDK asks the VM too) and Class.getRecordComponents0: a record's components are
+ * its instance fields in the order of the class file; the accessor is the method of that name without parameters. */
+static void native_class_isRecord0(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *cls = (nargs > 0) ? class_handle_name(args[0]) : NULL;
+    const char *sup = cls != NULL && cls[0] != '[' ? nabu_class_super_name(cls) : NULL;
+    frame->result = (void *)(intptr_t)(sup != NULL && strcmp(sup, "java/lang/Record") == 0); frame->has_result = 1;
+}
+static void native_class_getRecordComponents0(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->result = NULL; frame->has_result = 1;
+    if (nargs < 1 || args[0] == NULL) return;
+    nabu_interp_frame_t t1, t2; memset(&t1, 0, sizeof t1); memset(&t2, 0, sizeof t2);
+    void *targs[1] = { args[0] };
+    native_class_getDeclaredFields(&t1, targs, 1);
+    native_class_getDeclaredMethods(&t2, targs, 1);
+    void *fa = t1.result, *ma = t2.result;
+    int fn = fa != NULL ? *(int *)fa : 0, mn = ma != NULL ? *(int *)ma : 0;
+    void **fe = fa != NULL ? (void **)((char *)fa + 8) : NULL, **me = ma != NULL ? (void **)((char *)ma + 8) : NULL;
+    { static int loaded; if (!loaded) { loaded = 1; nabu_classfile_load(nabu_dev_path("jdkclasses/classes/java/lang/reflect/RecordComponent.class")); } }
+    int rc = nabu_interp_field_count("java/lang/reflect/RecordComponent");
+    int r_clazz = nabu_interp_field_index("java/lang/reflect/RecordComponent", "clazz"), r_name = nabu_interp_field_index("java/lang/reflect/RecordComponent", "name"),
+        r_type = nabu_interp_field_index("java/lang/reflect/RecordComponent", "type"), r_acc = nabu_interp_field_index("java/lang/reflect/RecordComponent", "accessor"),
+        r_sig = nabu_interp_field_index("java/lang/reflect/RecordComponent", "signature");
+    int f_name = nabu_interp_field_index("java/lang/reflect/Field", "name"), f_mod = nabu_interp_field_index("java/lang/reflect/Field", "modifiers"),
+        f_type = nabu_interp_field_index("java/lang/reflect/Field", "type"), f_sig = nabu_interp_field_index("java/lang/reflect/Field", "signature"),
+        m_name = nabu_interp_field_index("java/lang/reflect/Method", "name"), m_par = nabu_interp_field_index("java/lang/reflect/Method", "parameterTypes");
+    if (f_name < 0 || f_mod < 0 || rc <= 0) return;
+    void *arr = calloc(1, 8 + (size_t)(fn > 0 ? fn : 1) * sizeof(void *));
+    if (arr == NULL) return;
+    void **el = (void **)((char *)arr + 8); int n = 0;
+    for (int i = 0; i < fn; i++) {
+        void **ff = (void **)((char *)fe[i] + sizeof(nabu_object));
+        if (((int)(intptr_t)ff[f_mod] & 0x0008) != 0) continue;   /* static */
+        void *obj = calloc(1, sizeof(nabu_object) + (size_t)rc * sizeof(void *));
+        if (obj == NULL) continue;
+        ((nabu_object *)obj)->type = (nabu_type_info *)nabu_register_interpreted_type("java/lang/reflect/RecordComponent", "java/lang/Object", 0, NULL, NULL);
+        void **rf = (void **)((char *)obj + sizeof(nabu_object));
+        if (r_clazz >= 0) rf[r_clazz] = args[0];
+        if (r_name >= 0) rf[r_name] = ff[f_name];
+        if (r_type >= 0 && f_type >= 0) rf[r_type] = ff[f_type];
+        if (r_sig >= 0 && f_sig >= 0) rf[r_sig] = ff[f_sig];
+        if (r_acc >= 0 && m_name >= 0) for (int j = 0; j < mn; j++) {
+            void **mf = (void **)((char *)me[j] + sizeof(nabu_object));
+            void *pa = m_par >= 0 ? mf[m_par] : NULL;
+            if (mf[m_name] != NULL && ff[f_name] != NULL && strcmp((const char *)mf[m_name], (const char *)ff[f_name]) == 0 && (pa == NULL || *(int *)pa == 0)) { rf[r_acc] = me[j]; break; }
+        }
+        el[n++] = obj;
+    }
+    *(int *)arr = n;
+    frame->result = arr;
+}
+
 /* Class.getEnumConstantsShared(): values() of the enum, NULL for a class that is not one. */
 static void native_class_getEnumConstantsShared(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *cls = (nargs > 0) ? class_handle_name(args[0]) : NULL;
@@ -7351,6 +7409,8 @@ static void register_builtins(void) {
     register_native("jdk/internal/misc/CDS", "initializeFromArchive", "(Ljava/lang/Class;)V", native_nothing);
     register_native("jdk/internal/util/ArraysSupport", "hashCode", "([Ljava/lang/Object;III)I", native_arrayssupport_hashCode);
     register_native("java/lang/Class", "getSuperclass", "()Ljava/lang/Class;", native_class_getSuperclass);
+    register_native("java/lang/Class", "isRecord0", "()Z", native_class_isRecord0);
+    register_native("java/lang/Class", "getRecordComponents0", "()[Ljava/lang/reflect/RecordComponent;", native_class_getRecordComponents0);
     register_native("java/lang/Class", "getEnumConstantsShared", "()[Ljava/lang/Object;", native_class_getEnumConstantsShared);
     register_native("java/lang/Class", "getEnumConstants", "()[Ljava/lang/Object;", native_class_getEnumConstantsShared);
     register_native("java/lang/String", "join", "(Ljava/lang/CharSequence;Ljava/lang/Iterable;)Ljava/lang/String;", native_string_join_iterable);

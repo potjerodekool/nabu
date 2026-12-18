@@ -243,6 +243,17 @@ public class SpringSupportTest {
                 try { npes[i].run(); System.out.println("npe " + i + " none"); } catch (NullPointerException e) { System.out.println("npe " + i + " " + e.getMessage()); }
             }
         }
+        {   // record components through reflection (Jackson and Spring read a record's properties from them)
+            var rcs = RecPet.class.getRecordComponents();
+            StringBuilder rsb = new StringBuilder("record " + RecPet.class.isRecord() + " " + String.class.isRecord() + " " + rcs.length);
+            for (var rc : rcs) rsb.append(' ').append(rc.getName()).append(':').append(rc.getType().getSimpleName()).append(':').append(rc.getAccessor().getName());
+            System.out.println(rsb + " " + (String.class.getRecordComponents() == null));
+            try { System.out.println("record call " + rcs[0].getAccessor().invoke(new RecPet(7L, "x", java.util.List.of()))); } catch (Exception e) { System.out.println("record call failed " + e); }
+        }
+        {   // case mapping with more than one char or a context
+            String lo = "\u0130".toLowerCase();
+            System.out.println("lower " + lo.length() + " " + (int) lo.charAt(0) + " " + "\u03a3\u0391\u03a3 \u0391\u03a3".toLowerCase().equals("\u03c3\u03b1\u03c2 \u03b1\u03c2") + " " + "\u00df".toUpperCase());
+        }
         {   // exceptions and messages of the JDK
             Runnable[] exs = {
                 () -> "abc".substring(5), () -> "abc".substring(2, 1), () -> "abc".charAt(5), () -> "abc".charAt(-1), () -> "abc".codePointAt(7),
@@ -322,6 +333,7 @@ public class SpringSupportTest {
     public static class HideB extends HideA { public static final HideB INSTANCE = new HideB(); String n() { return "B"; } }
     public interface LongZero { long count(); long add(long a, long b); }
     public static class LongZeroImpl implements LongZero { public long count() { return 0L; } public long add(long a, long b) { return a + b; } }
+    record RecPet(long id, String name, java.util.List<String> tags) { static int COUNT; }
     static class NpeHolder { String name; int[] arr; NpeHolder next; static NpeHolder SH; void call(long l, String s, int[] a) { } String inst() { return null; } }
     static String npeRet() { return null; }
     static void npe1(String s) { s.length(); }

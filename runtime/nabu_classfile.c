@@ -6252,6 +6252,18 @@ static void native_string_toCharArray(nabu_interp_frame_t *frame, void **args, i
     for (int i = 0; i < n; i++) ((unsigned short *)((char *)arr + 8))[i] = (unsigned char)s[i];
     STR_RESULT(frame, arr);
 }
+/* String.getBytes(int srcBegin, int srcEnd, byte[] dst, int dstBegin) (deprecated): the low 8 bits of each char */
+static void native_string_getBytes_range(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    int b = nargs > 1 ? (int)(intptr_t)args[1] : 0, e = nargs > 2 ? (int)(intptr_t)args[2] : 0, db = nargs > 4 ? (int)(intptr_t)args[4] : 0;
+    void *dst = nargs > 3 ? args[3] : NULL;
+    int n; uint16_t *u = u16_from(s, &n);
+    frame->has_result = 0;
+    if (b < 0 || b > e || e > n) { free(u); nabu_interp_throw_msg("java/lang/StringIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException", "begin out of range"); return; }
+    if (dst == NULL || db < 0 || db + (e - b) > *(int *)dst) { free(u); nabu_interp_throw_msg("java/lang/ArrayIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException", "dstBegin out of range"); return; }
+    for (int i = b; i < e; i++) ((signed char *)((char *)dst + 8))[db + i - b] = (signed char)(u[i] & 0xff);
+    free(u);
+}
 static void native_string_indexOf_char_from(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
     int ch = nargs > 1 ? (int)(intptr_t)args[1] : 0, from = nargs > 2 ? (int)(intptr_t)args[2] : 0, r = -1;
@@ -7586,6 +7598,7 @@ static void register_builtins(void) {
     register_native("java/lang/String", "valueOf", "([C)Ljava/lang/String;", native_string_valueOf_chars);
     register_native("java/lang/String", "copyValueOf", "([C)Ljava/lang/String;", native_string_valueOf_chars);
     register_native("java/lang/String", "toCharArray", "()[C", native_string_toCharArray);
+    register_native("java/lang/String", "getBytes", "(II[BI)V", native_string_getBytes_range);
     register_native("java/lang/String", "getChars", "(II[CI)V", native_string_getChars);
     register_native("java/lang/String", "indexOf", "(II)I", native_string_indexOf_char_from);
     register_native("java/lang/String", "indexOf", "(Ljava/lang/String;I)I", native_string_indexOf_str_from);

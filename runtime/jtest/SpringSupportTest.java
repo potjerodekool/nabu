@@ -207,6 +207,10 @@ public class SpringSupportTest {
                 System.out.println("path cleaned " + java.nio.file.Files.exists(root));
             } catch (Exception e) { System.out.println("path failed " + e); }
         }
+        {   // deprecated String.getBytes(int, int, byte[], int)
+            byte[] gb = new byte[5]; "h\u00e9llo".getBytes(1, 4, gb, 1);
+            System.out.println("getBytes " + java.util.Arrays.toString(gb));
+        }
         {   // exceptions and messages of the JDK
             Runnable[] exs = {
                 () -> "abc".substring(5), () -> "abc".substring(2, 1), () -> "abc".charAt(5), () -> "abc".charAt(-1), () -> "abc".codePointAt(7),

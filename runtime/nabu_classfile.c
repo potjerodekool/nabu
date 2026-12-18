@@ -853,6 +853,26 @@ static char *member_sig_key(const char *cls, const char *name, const char *desc)
     size_t n = strlen(cls) + strlen(name) + strlen(desc) + 3; char *k = (char *)malloc(n);
     snprintf(k, n, "%s.%s.%s", cls, name, desc); return k;
 }
+/* the SourceFile attribute of a class, for stack traces */
+typedef struct { char *cls; char *file; } src_entry_t;
+static src_entry_t *src_tab = NULL; static size_t src_cap = 0, src_n = 0;
+static size_t src_hash(const char *s) { size_t h = 1469598103934665603ull; for (; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211ull; return h; }
+static void source_file_add(const char *cls, const char *file) {
+    if (src_n * 2 >= src_cap) {
+        size_t nc = src_cap ? src_cap * 2 : 4096; src_entry_t *nt = (src_entry_t *)calloc(nc, sizeof *nt);
+        for (size_t i = 0; i < src_cap; i++) if (src_tab[i].cls != NULL) { size_t k = src_hash(src_tab[i].cls) & (nc - 1); while (nt[k].cls != NULL) k = (k + 1) & (nc - 1); nt[k] = src_tab[i]; }
+        free(src_tab); src_tab = nt; src_cap = nc;
+    }
+    size_t k = src_hash(cls) & (src_cap - 1);
+    while (src_tab[k].cls != NULL) { if (strcmp(src_tab[k].cls, cls) == 0) return; k = (k + 1) & (src_cap - 1); }
+    src_tab[k].cls = strdup(cls); src_tab[k].file = strdup(file); src_n++;
+}
+const char *nabu_interp_source_file(const char *cls) {
+    if (src_cap == 0 || cls == NULL) return NULL;
+    size_t k = src_hash(cls) & (src_cap - 1);
+    while (src_tab[k].cls != NULL) { if (strcmp(src_tab[k].cls, cls) == 0) return src_tab[k].file; k = (k + 1) & (src_cap - 1); }
+    return NULL;
+}
 static void member_sig_add(const char *cls, const char *name, const char *desc, const char *sig) {
     if (cls == NULL || name == NULL || desc == NULL || sig == NULL) return;
     if ((member_sigs_n + 1) * 2 > member_sigs_cap) {
@@ -3345,6 +3365,7 @@ static void native_float_toIntBits(nabu_interp_frame_t *frame, void **args, int 
  * currency.data and the other resources of java.base are). The stream is a ByteArrayInputStream of the bytes, so the JDK classes must be
  * loadable; where they are not (an executable without them), the answer is null as before. */
 static void *str_new_array(int n, int esize);
+static void register_trace_natives(void);
 static unsigned char *resource_file(const char *path, size_t *len) {
     FILE *f = fopen(path, "rb");
     if (f == NULL) return NULL;
@@ -7688,6 +7709,7 @@ static void register_builtins(void) {
     register_fileio_natives();
     register_nio_natives();
     register_net_natives();
+    register_trace_natives();
 #ifndef _WIN32
     if (getenv("NABU_NIO_STRING") == NULL) register_unixfs_natives();
 #endif
@@ -8148,16 +8170,19 @@ static const char *const synth_exc[][2] = {
 static void thr_set(void *self, int slot, void *v) { if (self != NULL) ((void **)((char *)self + sizeof(nabu_object)))[slot] = v; }
 static void *thr_get(void *self, int slot) { return self != NULL ? ((void **)((char *)self + sizeof(nabu_object)))[slot] : NULL; }
 static int thr_text(const void *p) { return (uintptr_t)p >= 0x100000000ull && (uintptr_t)p < 0x800000000000ull; }
-static void native_thr_init0(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->has_result = 0; }
+static void native_thr_init0(nabu_interp_frame_t *frame, void **args, int nargs) { if (nargs >= 1) nabu_interp_trace_capture(args[0]); frame->has_result = 0; }
 static void native_thr_init_s(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs >= 1) nabu_interp_trace_capture(args[0]);
     if (nargs >= 2) thr_set(args[0], 0, args[1]);
     frame->has_result = 0;
 }
 static void native_thr_init_sc(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs >= 1) nabu_interp_trace_capture(args[0]);
     if (nargs >= 3) { thr_set(args[0], 0, args[1]); thr_set(args[0], 1, args[2]); }
     frame->has_result = 0;
 }
 static void native_thr_init_c(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs >= 1) nabu_interp_trace_capture(args[0]);
     if (nargs >= 2) {
         thr_set(args[0], 1, args[1]);
         const char *cn = args[1] != NULL ? nabu_compiled_type_name(args[1]) : NULL;
@@ -8192,21 +8217,50 @@ static void native_thr_toString(nabu_interp_frame_t *frame, void **args, int nar
     if (thr_text(m)) { strcat(t, ": "); strcat(t, m); }
     frame->result = t; frame->has_result = 1;
 }
+static void native_thr_fill(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; nabu_interp_trace_capture(args[0]); frame->result = args[0]; frame->has_result = 1; }
 static void native_thr_self(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; frame->result = args[0]; frame->has_result = 1; }
 static void native_thr_stack(nabu_interp_frame_t *frame, void **args, int nargs) {
-    (void)args; (void)nargs;
-    void *arr = calloc(1, 8); ((int *)arr)[1] = (int)sizeof(void *);
+    (void)nargs;
+    int n = 0; const char *c, *m, *f; int l;
+    while (nabu_interp_trace_get(args[0], n, &c, &m, &f, &l)) n++;
+    void *arr = str_new_array(n, (int)sizeof(void *));
+    for (int i = 0; i < n; i++) {
+        nabu_interp_trace_get(args[0], i, &c, &m, &f, &l);
+        char *dc = strdup(c); for (char *q = dc; *q; q++) if (*q == '/') *q = '.';
+        void *a[4] = { dc, (void *)m, (void *)f, (void *)(intptr_t)l };
+        ((void **)((char *)arr + 8))[i] = nio_new("java/lang/StackTraceElement", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)V", a, 4);
+    }
     nabu_interp_tag_array(arr, "[Ljava/lang/StackTraceElement;");
     frame->result = arr; frame->has_result = 1;
 }
+static void native_thr_fill_i(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; nabu_interp_trace_capture(args[0]); frame->result = args[0]; frame->has_result = 1; }
+/* Throwable of the JDK (bytecode): fillInStackTrace(int) is its native, getOurStackTrace reads what it made */
+static void register_trace_natives(void) {
+    register_native("java/lang/Throwable", "fillInStackTrace", "(I)Ljava/lang/Throwable;", native_thr_fill_i);
+    register_native("java/lang/Throwable", "getOurStackTrace", "()[Ljava/lang/StackTraceElement;", native_thr_stack);
+}
+static void thr_print_one(void *t, const char *prefix, int depth) {
+    const char *cn = nabu_compiled_type_name(t);
+    const char *m = thr_get(t, 0);
+    char *nm = strdup(cn != NULL ? cn : "java/lang/Throwable");
+    for (char *q = nm; *q; q++) if (*q == '/') *q = '.';
+    fprintf(stderr, "%s%s%s%s\n", prefix, nm, thr_text(m) ? ": " : "", thr_text(m) ? m : "");
+    free(nm);
+    const char *c, *mt, *f; int l;
+    for (int i = 0; nabu_interp_trace_get(t, i, &c, &mt, &f, &l); i++) {
+        char *dc = strdup(c); for (char *q = dc; *q; q++) if (*q == '/') *q = '.';
+        if (f != NULL && l >= 0) fprintf(stderr, "\tat %s.%s(%s:%d)\n", dc, mt, f, l);
+        else if (f != NULL) fprintf(stderr, "\tat %s.%s(%s)\n", dc, mt, f);
+        else fprintf(stderr, "\tat %s.%s(Unknown Source)\n", dc, mt);
+        free(dc);
+    }
+    void *cause = thr_get(t, 1);
+    if (cause != NULL && cause != t && depth < 8 && nabu_compiled_type_name(cause) != NULL) thr_print_one(cause, "Caused by: ", depth + 1);
+}
 static void native_thr_print(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
-    const char *cn = nabu_compiled_type_name(args[0]);
-    const char *m = thr_get(args[0], 0);
-    char *t = strdup(cn != NULL ? cn : "java/lang/Throwable");
-    for (char *q = t; *q; q++) if (*q == '/') *q = '.';
-    fprintf(stderr, "%s%s%s\n", t, thr_text(m) ? ": " : "", thr_text(m) ? m : "");
-    free(t); frame->has_result = 0;
+    thr_print_one(args[0], "", 0);
+    frame->has_result = 0;
 }
 static void synth_throwable_once(void) {
     static int done = 0;
@@ -8224,7 +8278,7 @@ static void synth_throwable_once(void) {
     register_native(T, "getCause", "()Ljava/lang/Throwable;", native_thr_getCause);
     register_native(T, "initCause", "(Ljava/lang/Throwable;)Ljava/lang/Throwable;", native_thr_initCause);
     register_native(T, "toString", "()Ljava/lang/String;", native_thr_toString);
-    register_native(T, "fillInStackTrace", "()Ljava/lang/Throwable;", native_thr_self);
+    register_native(T, "fillInStackTrace", "()Ljava/lang/Throwable;", native_thr_fill);
     register_native(T, "getStackTrace", "()[Ljava/lang/StackTraceElement;", native_thr_stack);
     register_native(T, "setStackTrace", "([Ljava/lang/StackTraceElement;)V", native_thr_init0);
     register_native(T, "addSuppressed", "(Ljava/lang/Throwable;)V", native_thr_init0);
@@ -8469,6 +8523,7 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
         unsigned char *code_bytes = NULL;
         int code_len = 0;
         int max_stack = 16, max_locals = 16;
+        int line_n_tmp = 0; unsigned short *line_pc_tmp = NULL, *line_no_tmp = NULL;
         int saved_et_count = 0;
         const unsigned char *saved_exc_ptr = NULL;
         for (int a = 0; a < attr_count; a++) {
@@ -8492,8 +8547,17 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
                 /* code attributes */
                 int ca_count = rd_u2(p); p += 2;
                 for (int c = 0; c < ca_count; c++) {
-                    p += 2; /* name */
+                    int can = rd_u2(p); p += 2;
                     unsigned int calen = rd_u4(p); p += 4;
+                    const char *caname = nabu_cp_utf8(cp, can);
+                    if (caname != NULL && strcmp(caname, "LineNumberTable") == 0 && calen >= 2) {
+                        int n = rd_u2(p);
+                        if (line_n_tmp == 0 && n > 0 && (unsigned)(2 + n * 4) <= calen) {
+                            line_pc_tmp = (unsigned short *)malloc(sizeof(unsigned short) * (size_t)n); line_no_tmp = (unsigned short *)malloc(sizeof(unsigned short) * (size_t)n);
+                            for (int k = 0; k < n; k++) { line_pc_tmp[k] = (unsigned short)rd_u2(p + 2 + k * 4); line_no_tmp[k] = (unsigned short)rd_u2(p + 4 + k * 4); }
+                            line_n_tmp = n;
+                        }
+                    }
                     p += calen;
                 }
             } else if (attr_name != NULL && strcmp(attr_name, "Signature") == 0 && alen == 2 && mname != NULL && mdesc != NULL) {
@@ -8528,7 +8592,7 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
         m->is_native = 0;
         m->native_fn = NULL;
         m->const_pool = cp; /* share cp (owned by class; leaked per class but fine) */
-
+        m->line_n = line_n_tmp; m->line_pc = line_pc_tmp; m->line_no = line_no_tmp;
 
         /* Patch bytecode: resolve invoke* and getstatic/putstatic etc. */
         if (code_bytes != NULL) {
@@ -8624,7 +8688,11 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
             int aname = rd_u2(p); p += 2;
             unsigned int alen = rd_u4(p); p += 4;
             char *attr_name = nabu_cp_utf8(cp, aname);
-            if (attr_name != NULL && strcmp(attr_name, "BootstrapMethods") == 0) {
+            if (attr_name != NULL && strcmp(attr_name, "SourceFile") == 0 && alen == 2) {
+                const char *sf = nabu_cp_utf8(cp, rd_u2(p));
+                if (sf != NULL) source_file_add(this_class_name, sf);
+                p += alen;
+            } else if (attr_name != NULL && strcmp(attr_name, "BootstrapMethods") == 0) {
                 int num_bs = rd_u2(p); p += 2;
                 bsm = (nabu_bootstrap_methods_t *)calloc(1, sizeof(nabu_bootstrap_methods_t));
                 bsm->count = num_bs;

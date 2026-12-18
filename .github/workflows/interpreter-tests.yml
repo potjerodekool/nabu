@@ -1,0 +1,46 @@
+name: Interpreter tests
+
+# The C bytecode interpreter (runtime/): its own tests compare the output with `java` (run-interp-jdk-tests.sh) or with fixed text
+# (run-interp-tests.sh). POSIX only. macOS checks the file system of the JDK (sun.nio.fs) that runs there as bytecode.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'runtime/**'
+      - '.github/workflows/interpreter-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  interpreter:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+
+      - name: GNU timeout (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install coreutils
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+
+      - name: Interpreter tests against java
+        run: |
+          bash runtime/run-interp-jdk-tests.sh 2>&1 | tee jdk-tests.log
+          ! grep -q '^FAIL' jdk-tests.log
+
+      - name: Interpreter tests
+        run: |
+          bash runtime/run-interp-tests.sh 2>&1 | tee interp-tests.log
+          ! grep -q '^FAIL' interp-tests.log

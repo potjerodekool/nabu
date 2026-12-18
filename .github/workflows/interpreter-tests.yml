@@ -58,6 +58,6 @@ jobs:
             head -c 1500 "$t.out"; tail -c 800 "$t.out"
             if command -v lldb >/dev/null; then
               echo "-- lldb"
-              timeout 300 lldb -b -o run -o 'bt 25' -- ./test_run "$O/classes/$t.class" $t 2>&1 | tail -40 || true
+              timeout 300 lldb -b -o run -o 'thread backtrace' -o 'bt all' -- ./test_run "$O/classes/$t.class" $t 2>&1 | tail -40 || true
             fi
           done

@@ -42,6 +42,7 @@ typedef struct {
     nabu_cp_entry *entries;
     int count;
     nabu_bootstrap_methods_t *bootstrap_methods;
+    const char *owner;   /* the class whose constant pool this is (set where its methods are compiled to machine code) */
 } nabu_cp;
 typedef struct nabu_interp_method {
     char *class_name;   /* interne naam (pkg/Cls), eigendom */
@@ -75,6 +76,7 @@ typedef struct nabu_interp_method {
     void *compiled_fn;
     /* Whether JIT compilation has been attempted. */
     int jit_attempted;
+    int jit_retries;
     /* Call counter for hot method detection. */
     int call_count;
     /* Whether the method is deoptimized (compiled_fn should not be used). */
@@ -142,6 +144,8 @@ int nabu_classfile_load_class(const char *internal_name);
 void nabu_register_interfaces(const char *class_name, char **ifaces, int count);
 const char *nabu_class_super_name(const char *class_name);
 const char *nabu_interp_uncaught_exception(void);
+/* Waits for the non-daemon threads that still run (call it before main returns). */
+void nabu_interp_await_threads(void);
 const char *nabu_interp_main_class(void);
 const char *nabu_interp_closure_class(void *p);   /* the synthetic class of a lambda, NULL for anything else */   /* the class main() started with, or NULL */
 const char *nabu_interp_uncaught_message(void);   /* getMessage() of it, or NULL */

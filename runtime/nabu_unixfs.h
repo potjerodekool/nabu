@@ -158,11 +158,11 @@ static void ufs_directCopy0(nabu_interp_frame_t *frame, void **args, int nargs) 
     if (n < 0) { ufs_throw(frame, errno); return; }
     FIO_RET_INT(frame, 0);
 }
-/* UnixCopyFile.transfer(dst, src, addressToPollForCancel): the copy of the other systems than Linux (macOS) */
-static void ufs_transfer(nabu_interp_frame_t *frame, void **args, int nargs) {
-    (void)nargs; int dst = UFS_I(0), src = UFS_I(1); volatile int *cancel = (volatile int *)(intptr_t)UFS_L(2);
-    char buf[65536]; ssize_t n;
-    while ((n = read(src, buf, sizeof buf)) > 0) {
+/* UnixFileSystem.bufferedCopy0(dst, src, address, size, addressToPollForCancel): the copy of the other systems than Linux (macOS) */
+static void ufs_bufferedCopy0(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs; int dst = UFS_I(0), src = UFS_I(1); char *buf = (char *)(intptr_t)UFS_L(2); int size = UFS_I(3); volatile int *cancel = (volatile int *)(intptr_t)UFS_L(4);
+    ssize_t n;
+    while ((n = read(src, buf, (size_t)size)) > 0) {
         if (cancel != NULL && *cancel != 0) { ufs_throw(frame, ECANCELED); return; }
         for (ssize_t off = 0; off < n; ) { ssize_t w = write(dst, buf + off, (size_t)(n - off)); if (w < 0) { ufs_throw(frame, errno); return; } off += w; }
     }
@@ -269,7 +269,7 @@ static void register_unixfs_natives(void) {
     register_native(U, "fchmodatNoFollowSupported0", "()Z", ufs_false);
     register_native("sun/nio/fs/LinuxNativeDispatcher", "init", "()V", ufs_noop);
     register_native("sun/nio/fs/LinuxNativeDispatcher", "directCopy0", "(IIJ)I", ufs_directCopy0);
-    register_native("sun/nio/fs/UnixCopyFile", "transfer", "(IIJ)V", ufs_transfer);
+    register_native("sun/nio/fs/UnixFileSystem", "bufferedCopy0", "(IIJIJ)V", ufs_bufferedCopy0);
     register_native("sun/nio/fs/BsdNativeDispatcher", "initIDs", "()V", ufs_noop);
     register_native("sun/nio/fs/MacOSXNativeDispatcher", "initIDs", "()V", ufs_noop);
     register_native("sun/nio/fs/MacOSXNativeDispatcher", "normalizepath", "([CI)[C", ufs_normalizepath);

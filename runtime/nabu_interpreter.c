@@ -633,7 +633,7 @@ void nabu_interp_throw(const char *cls, const char *super_cls) { nabu_interp_thr
 /* ---- Stack traces ----
  * The frames of the bytecode methods that run are chained (caller) per thread. When a Throwable is made the chain is copied into a
  * table keyed by the exception (a direct mapped table of the last ones: a newer exception that falls on the same slot replaces
- * the trace of an older one), and Throwable.getStackTrace / printStackTrace read it back. Native methods and JIT code have no frame. */
+ * the trace of an older one), and Throwable.getStackTrace / printStackTrace read it back. Native methods (shown as Native Method) and JIT code (no line) have frames too. */
 static int class_is_a(const char *cls, const char *target, int depth);
 static int exception_is(void *exc, const char *tname);
 NABU_TLS_VAR(struct nabu_interp_frame *, interp_cur_frame, NULL)
@@ -642,6 +642,13 @@ NABU_TLS_VAR(struct nabu_interp_frame *, interp_cur_frame, NULL)
 #define TRACE_SLOTS 32768
 typedef struct { void *exc; int n; struct { nabu_interp_method_t *m; int pc; } fr[TRACE_DEPTH]; } trace_rec_t;
 static trace_rec_t *trace_tab[TRACE_SLOTS];
+/* 1 when the JDK declares the method native (a frame shown as Native Method): its class file says so. A native that stands in for bytecode is 0. */
+static int trace_is_jvm_native(nabu_interp_method_t *m) {
+    if (!m->is_native) return 0;
+    if ((m->access & 0x0100) != 0) return 1;
+    nabu_interp_method_t *d = nabu_interp_find_method(m->class_name, m->name, m->desc);
+    return d != NULL && (d->access & 0x0100) != 0;
+}
 static size_t trace_slot(void *exc) { return (((uintptr_t)exc >> 4) * 2654435761u) & (TRACE_SLOTS - 1); }
 void nabu_interp_trace_capture(void *exc) {
     if (exc == NULL) return;
@@ -653,6 +660,7 @@ void nabu_interp_trace_capture(void *exc) {
         /* the constructors of the exception itself are no part of the trace (Throwable.fillInStackTrace skips them) */
         if (skipping && f->method != NULL && f->method->name != NULL && (strcmp(f->method->name, "fillInStackTrace") == 0
             || (strcmp(f->method->name, "<init>") == 0 && exception_is(exc, f->method->class_name)))) continue;
+        if (f->method != NULL && f->method->is_native && !trace_is_jvm_native(f->method)) continue;   /* a native that stands in for bytecode: the JVM shows Java code */
         skipping = 0;
         r->fr[r->n].m = f->method; r->fr[r->n].pc = f->pc; r->n++;
     }
@@ -660,7 +668,8 @@ void nabu_interp_trace_capture(void *exc) {
     free(trace_tab[k]); trace_tab[k] = r;
 }
 static int trace_line(nabu_interp_method_t *m, int pc) {
-    if (m->line_n <= 0) return -1;
+    if (trace_is_jvm_native(m)) return -2;   /* (Native Method) */
+    if (pc < 0 || m->line_n <= 0) return -1;
     int p = pc > 0 ? pc - 1 : 0, best = -1, bpc = -1;
     for (int i = 0; i < m->line_n; i++) if (m->line_pc[i] <= p && m->line_pc[i] >= bpc) { bpc = m->line_pc[i]; best = m->line_no[i]; }
     return best;
@@ -1391,7 +1400,10 @@ static void *jit_invoke(nabu_interp_method_t *m, void **args, int nargs) {
     int n = 0;
     if ((m->access & 0x0008) == 0 && nargs > 0) { buf[n] = jit_pack('L', args != NULL ? args[0] : NULL); n++; }   /* this */
     for (char c; n < nargs && n < 64 && (c = jit_next_type(&p)) != 0; n++) buf[n] = jit_pack(c, args != NULL ? args[n] : NULL);
+    nabu_interp_frame_t jf; memset(&jf, 0, sizeof jf);   /* the compiled code has no pc: a frame of the trace without a line */
+    jf.method = m; jf.pc = -1; jf.caller = interp_cur_frame; interp_cur_frame = &jf;
     int64_t raw = ((int64_t (*)(const int64_t *))m->compiled_fn)(buf);
+    interp_cur_frame = jf.caller;
     const char *rd = strchr(m->desc, ')');
     return jit_unpack(rd != NULL ? rd[1] : 'V', raw);
 }
@@ -3151,6 +3163,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
     }
     if (m->is_native) {
         nabu_interp_frame_t *f = frame_new(m);
+        f->caller = interp_cur_frame; interp_cur_frame = f;   /* a native is a frame of the trace too (Native Method) */
         if (m->native_fn != NULL) {
             typedef void (*native_fn_t)(nabu_interp_frame_t *, void **, int);
             if (m->reentrant == 0) m->reentrant = nabu_native_is_reentrant(m->class_name, m->name) ? 1 : 2;
@@ -3176,6 +3189,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
             if (counts) interp_native_depth--;
         }
         void *r = f->has_result ? f->result : NULL;
+        interp_cur_frame = f->caller;
         frame_free(f);
         return r;
     }

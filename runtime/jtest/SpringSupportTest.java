@@ -211,6 +211,27 @@ public class SpringSupportTest {
             byte[] gb = new byte[5]; "h\u00e9llo".getBytes(1, 4, gb, 1);
             System.out.println("getBytes " + java.util.Arrays.toString(gb));
         }
+        {   // stack traces: lines of the bytecode, causes, native frames, and compiled (JIT) methods (their frames have names only)
+            try { traceA(); } catch (RuntimeException e) {
+                StackTraceElement[] st = e.getStackTrace();
+                System.out.println("trace " + st[0].getMethodName() + ":" + st[0].getLineNumber() + " " + st[1].getMethodName() + ":" + st[1].getLineNumber());
+                StackTraceElement[] ct = e.getCause().getStackTrace();
+                System.out.println("cause " + ct[0].getMethodName() + ":" + ct[0].getLineNumber() + " " + ct[1].getMethodName() + ":" + ct[1].getLineNumber() + " " + ct[2].getMethodName() + ":" + ct[2].getLineNumber());
+            }
+            try { traceD(); } catch (ArrayIndexOutOfBoundsException e) { System.out.println("aioobe " + e.getStackTrace()[0].getMethodName() + ":" + e.getStackTrace()[0].getLineNumber()); }
+            try { System.arraycopy(new int[1], 0, new int[1], 0, 5); } catch (ArrayIndexOutOfBoundsException e) {
+                StackTraceElement t = e.getStackTrace()[0];
+                System.out.println("native " + t.getClassName() + "." + t.getMethodName() + " " + t.isNativeMethod() + " " + t.getLineNumber());
+            }
+            String names = "";
+            for (int i = 0; i < 3000; i++) {
+                try { traceA(); } catch (RuntimeException e) {
+                    names = e.getStackTrace()[0].getMethodName() + "," + e.getStackTrace()[1].getMethodName() + "," + e.getCause().getStackTrace()[0].getMethodName()
+                        + "," + e.getCause().getStackTrace()[1].getMethodName() + "," + e.getCause().getStackTrace()[2].getMethodName();
+                }
+            }
+            System.out.println("hot " + names);
+        }
         {   // exceptions and messages of the JDK
             Runnable[] exs = {
                 () -> "abc".substring(5), () -> "abc".substring(2, 1), () -> "abc".charAt(5), () -> "abc".charAt(-1), () -> "abc".codePointAt(7),

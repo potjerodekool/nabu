@@ -8281,7 +8281,8 @@ static void thr_print_one(void *t, const char *prefix, int depth) {
     const char *c, *mt, *f; int l;
     for (int i = 0; nabu_interp_trace_get(t, i, &c, &mt, &f, &l); i++) {
         char *dc = strdup(c); for (char *q = dc; *q; q++) if (*q == '/') *q = '.';
-        if (f != NULL && l >= 0) fprintf(stderr, "\tat %s.%s(%s:%d)\n", dc, mt, f, l);
+        if (l == -2) fprintf(stderr, "\tat %s.%s(Native Method)\n", dc, mt);
+        else if (f != NULL && l >= 0) fprintf(stderr, "\tat %s.%s(%s:%d)\n", dc, mt, f, l);
         else if (f != NULL) fprintf(stderr, "\tat %s.%s(%s)\n", dc, mt, f);
         else fprintf(stderr, "\tat %s.%s(Unknown Source)\n", dc, mt);
         free(dc);

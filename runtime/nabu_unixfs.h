@@ -276,6 +276,7 @@ static void register_unixfs_natives(void) {
     register_native(U, "fchmodatNoFollowSupported0", "()Z", ufs_false);
     register_native("sun/nio/fs/LinuxNativeDispatcher", "init", "()V", ufs_noop);
     register_native("sun/nio/fs/LinuxNativeDispatcher", "directCopy0", "(IIJ)I", ufs_directCopy0);
+    register_native("sun/nio/fs/BsdFileSystem", "directCopy0", "(IIJ)I", ufs_directCopy0);
 #ifdef __APPLE__
     register_native("sun/nio/fs/BsdNativeDispatcher", "clonefile0", "(JJI)I", ufs_clonefile0);
 #endif

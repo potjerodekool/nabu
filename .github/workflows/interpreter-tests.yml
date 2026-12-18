@@ -63,6 +63,8 @@ jobs:
             echo "== $t"
             timeout 120 ./test_run "$O/classes/$t.class" $t > "$t.out" 2>&1 || echo "exit $?"
             head -c 1500 "$t.out"; tail -c 800 "$t.out"
+            echo "-- crash stack"
+            NABU_CRASH_BT=1 timeout 120 ./test_run "$O/classes/$t.class" $t 2>&1 >/dev/null | grep -a -A30 CRASH | head -40
             echo "-- without the JIT"
             NABU_JIT=0 timeout 120 ./test_run "$O/classes/$t.class" $t > "$t.nojit" 2>&1 || echo "exit $?"
             head -c 600 "$t.nojit"

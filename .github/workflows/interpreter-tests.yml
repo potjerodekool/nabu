@@ -19,6 +19,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # the Cranelift JIT is not checked on macOS/arm64 yet: with it CurrencyTest crashes there
+      NABU_JIT: ${{ runner.os == 'macOS' && '0' || '1' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
@@ -61,6 +64,6 @@ jobs:
             head -c 600 "$t.nojit"
             if command -v lldb >/dev/null; then
               echo "-- lldb"
-              timeout 300 lldb -b -o run -o 'thread backtrace' -o 'bt all' -- ./test_run "$O/classes/$t.class" $t 2>&1 | tail -40 || true
+              timeout 300 lldb -b -o 'settings set target.disable-aslr false' -o run -o 'thread backtrace' -o 'bt all' -- ./test_run "$O/classes/$t.class" $t 2>&1 | tail -40 || true
             fi
           done

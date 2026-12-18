@@ -451,11 +451,6 @@ void nabu_interp_tag_array(void *arr, const char *desc) {
  * ones the compiled runtime uses to tell an array from a String or an object). */
 const char *nabu_interp_array_desc(const void *p) {
     if ((uintptr_t)p < 0x100000000ull || (uintptr_t)p >= 0x800000000000ull) return NULL;
-    {   /* a raw 64-bit value that is the bytes of some text (5 or more printable bytes) is no pointer */
-        uint64_t v = (uint64_t)(uintptr_t)p; int n = 0, ok = 1;
-        for (; v != 0; v >>= 8, n++) { unsigned b = (unsigned)(v & 0xff); if (b < 0x20 || b > 0x7e) { ok = 0; break; } }
-        if (ok && n >= 5) return NULL;
-    }
     const int32_t *w = (const int32_t *)p;
     int32_t es = w[1] & 0xff;
     if (w[0] < 0 || !(es == 1 || es == 2 || es == 4 || es == 8)) return NULL;
@@ -1740,11 +1735,6 @@ static void interp_throw_negsize(int n) { char m[24]; snprintf(m, sizeof m, "%d"
 static int interp_cast_check(void) { static int on = -1; if (on < 0) on = getenv("NABU_NO_CAST_CHECK") == NULL; return on; }
 /* The class of a value for checkcast, or NULL when it cannot be told for sure (null, arrays, lambdas, proxies, a raw number that could be a Short or Byte). */
 static const char *interp_cast_source(void *obj) {
-    {   /* a raw 64-bit value (the bytes of some text, a hash) that is no pointer: only printable bytes in a 6 to 8 byte value */
-        uint64_t v = (uint64_t)(uintptr_t)obj; int n = 0, ok = 1;
-        for (; v != 0; v >>= 8, n++) { unsigned b = (unsigned)(v & 0xff); if (b < 0x20 || b > 0x7e) { ok = 0; break; } }
-        if (ok && n >= 5) return NULL;
-    }
     { const char *ad = nabu_interp_array_desc(obj); if (ad != NULL) return ad; }
     if (nabu_is_proxy(obj) || nabu_as_closure(obj) != NULL) return NULL;
     const char *rt = interp_type_name(obj);

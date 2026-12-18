@@ -23,6 +23,12 @@ public class MonitorsTest {
         inside--;
     }
 
+    synchronized void slowSection() throws InterruptedException {   // long enough for a slow thread start of a loaded machine
+        inside++; maxInside = Math.max(maxInside, inside);
+        Thread.sleep(500);
+        inside--;
+    }
+
     synchronized int reenter(int n) { return n == 0 ? 0 : 1 + reenter(n - 1); }
 
     public static void main(String[] args) throws Exception {
@@ -63,8 +69,8 @@ public class MonitorsTest {
 
         // two different objects do not exclude each other
         inside = 0; maxInside = 0;
-        Thread a = new Thread(() -> { try { new MonitorsTest().instanceSection(); } catch (InterruptedException e) {} });
-        Thread b = new Thread(() -> { try { new MonitorsTest().instanceSection(); } catch (InterruptedException e) {} });
+        Thread a = new Thread(() -> { try { new MonitorsTest().slowSection(); } catch (InterruptedException e) {} });
+        Thread b = new Thread(() -> { try { new MonitorsTest().slowSection(); } catch (InterruptedException e) {} });
         a.start(); b.start(); a.join(); b.join();
         check("different objects", maxInside, 2);
 

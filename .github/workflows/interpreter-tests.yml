@@ -1,0 +1,77 @@
+name: Interpreter tests
+
+# The C bytecode interpreter (runtime/): its own tests compare the output with `java` (run-interp-jdk-tests.sh) or with fixed text
+# (run-interp-tests.sh). POSIX only. macOS checks the file system of the JDK (sun.nio.fs) that runs there as bytecode.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'runtime/**'
+      - '.github/workflows/interpreter-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  interpreter:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            jit: '1'
+          - os: macos-latest
+            jit: '1'
+    runs-on: ${{ matrix.os }}
+    env:
+      # the Cranelift JIT is not checked on macOS/arm64 yet: with it CurrencyTest crashes there
+      NABU_JIT: ${{ matrix.jit }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+
+      - name: GNU timeout (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install coreutils
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+
+      - name: Interpreter tests against java
+        run: |
+          bash runtime/run-interp-jdk-tests.sh 2>&1 | tee jdk-tests.log
+          ! grep -q '^FAIL' jdk-tests.log
+
+      - name: Interpreter tests
+        run: |
+          bash runtime/run-interp-tests.sh 2>&1 | tee interp-tests.log
+          ! grep -q '^FAIL' interp-tests.log
+
+      - name: Failed tests alone (exit code, output and backtrace)
+        if: failure()
+        run: |
+          O="${TMPDIR:-/tmp}/nabu-interp-jdk-tests"
+          cd "$O"
+          export NABU_DEV_DIR="$O/dev" NABU_CLASSPATH="$O/classes:$O/lib.jar"
+          export NABU_JDK_CLINIT='java/io/:java/nio/:java/text/:java/net/:java/security/:jdk/:sun/:java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/:-java/lang/invoke/'
+          for t in CurrencyTest JdkApi2Test; do
+            echo "== $t"
+            timeout 120 ./test_run "$O/classes/$t.class" $t > "$t.out" 2>&1 || echo "exit $?"
+            head -c 1500 "$t.out"; tail -c 800 "$t.out"
+            echo "-- crash stack"
+            NABU_CRASH_BT=1 timeout 120 ./test_run "$O/classes/$t.class" $t 2>&1 >/dev/null | grep -a -A30 CRASH | head -40
+            echo "-- last calls"
+            NABU_TRACE_CALLS=1 NABU_TRACE_ARGS=1 timeout 300 ./test_run "$O/classes/$t.class" $t 2>&1 >/dev/null | tail -25 | cut -c1-300
+            echo "-- without the JIT"
+            NABU_JIT=0 timeout 120 ./test_run "$O/classes/$t.class" $t > "$t.nojit" 2>&1 || echo "exit $?"
+            head -c 600 "$t.nojit"
+            if command -v lldb >/dev/null; then
+              echo "-- lldb"
+              timeout 300 lldb -b -o 'settings set target.disable-aslr false' -o run -o 'thread backtrace' -o 'bt all' -- ./test_run "$O/classes/$t.class" $t 2>&1 | tail -40 || true
+            fi
+          done

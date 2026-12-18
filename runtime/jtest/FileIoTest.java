@@ -14,7 +14,7 @@ public class FileIoTest {
         try (RandomAccessFile raf = new RandomAccessFile(f, "rw")) { raf.seek(raf.length()); raf.writeInt(7); raf.seek(0); System.out.println(raf.readLine() + " " + raf.length() + " " + raf.getFilePointer()); }
         File g = new File(f.getParentFile(), f.getName() + ".bak"); System.out.println(f.renameTo(g) + " " + f.exists() + " " + g.exists() + " " + g.delete() + " " + g.exists());
         File d = new File(f.getParentFile(), "nabu_dir_t"); System.out.println(d.mkdir() + " " + d.isDirectory());
-        new File(d, "b.txt").createNewFile(); new File(d, "a.txt").createNewFile(); System.out.println(Arrays.toString(d.list()) + " " + d.listFiles().length);
+        new File(d, "b.txt").createNewFile(); new File(d, "a.txt").createNewFile(); String[] names = d.list(); Arrays.sort(names); System.out.println(Arrays.toString(names) + " " + d.listFiles().length);   // the order of a directory is the file system's
         for (File c : d.listFiles()) c.delete(); System.out.println(d.delete() + " " + d.exists());
         try { new FileInputStream("/nonexistent/x"); } catch (FileNotFoundException e) { System.out.println(e.getMessage().startsWith("/nonexistent/x") || e.getMessage().startsWith("\\nonexistent\\x")); }
         System.out.println(new File("a/../b/./c").getCanonicalPath().replace('\\', '/').endsWith("/b/c") + " " + new File("x").getAbsoluteFile().isAbsolute());

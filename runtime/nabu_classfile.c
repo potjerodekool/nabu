@@ -4721,6 +4721,9 @@ static void native_unsafe_putLong(nabu_interp_frame_t *frame, void **args, int n
 static void native_unsafe_getRef(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = *(void **)UNSAFE_ADDR(args, nargs); frame->has_result = 1; }
 static void native_unsafe_putRef(nabu_interp_frame_t *frame, void **args, int nargs) { *(void **)UNSAFE_ADDR(args, nargs) = (nargs > 3) ? args[3] : NULL; frame->has_result = 0; }
 static void native_unsafe_getByte(nabu_interp_frame_t *frame, void **args, int nargs) { NATIVE_RET_INT(frame, *(int8_t *)UNSAFE_ADDR(args, nargs)); }
+static void native_unsafe_getShort(nabu_interp_frame_t *frame, void **args, int nargs) { int16_t v; memcpy(&v, UNSAFE_ADDR(args, nargs), 2); NATIVE_RET_INT(frame, v); }
+static void native_unsafe_getChar(nabu_interp_frame_t *frame, void **args, int nargs) { uint16_t v; memcpy(&v, UNSAFE_ADDR(args, nargs), 2); NATIVE_RET_INT(frame, v); }
+static void native_unsafe_putShort(nabu_interp_frame_t *frame, void **args, int nargs) { int16_t v = (nargs > 3) ? (int16_t)(intptr_t)args[3] : 0; memcpy(UNSAFE_ADDR(args, nargs), &v, 2); frame->has_result = 0; }
 static void native_unsafe_putByte(nabu_interp_frame_t *frame, void **args, int nargs) { *(int8_t *)UNSAFE_ADDR(args, nargs) = (nargs > 3) ? (int8_t)(intptr_t)args[3] : 0; frame->has_result = 0; }
 
 static void native_unsafe_copyMemory(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (this, src, srcOff, dst, dstOff, bytes) */
@@ -7225,6 +7228,22 @@ static void register_builtins(void) {
     register_native("jdk/internal/misc/Unsafe", "getLong", "(Ljava/lang/Object;J)J", native_unsafe_getLong);
     register_native("jdk/internal/misc/Unsafe", "getReference", "(Ljava/lang/Object;J)Ljava/lang/Object;", native_unsafe_getRef);
     register_native("jdk/internal/misc/Unsafe", "getByte", "(Ljava/lang/Object;J)B", native_unsafe_getByte);
+    register_native("jdk/internal/misc/Unsafe", "getShort", "(Ljava/lang/Object;J)S", native_unsafe_getShort);
+    register_native("jdk/internal/misc/Unsafe", "getChar", "(Ljava/lang/Object;J)C", native_unsafe_getChar);
+    register_native("jdk/internal/misc/Unsafe", "getShortVolatile", "(Ljava/lang/Object;J)S", native_unsafe_getShort);
+    register_native("jdk/internal/misc/Unsafe", "getCharVolatile", "(Ljava/lang/Object;J)C", native_unsafe_getChar);
+    register_native("jdk/internal/misc/Unsafe", "getShortAcquire", "(Ljava/lang/Object;J)S", native_unsafe_getShort);
+    register_native("jdk/internal/misc/Unsafe", "getCharAcquire", "(Ljava/lang/Object;J)C", native_unsafe_getChar);
+    register_native("jdk/internal/misc/Unsafe", "getShortOpaque", "(Ljava/lang/Object;J)S", native_unsafe_getShort);
+    register_native("jdk/internal/misc/Unsafe", "getCharOpaque", "(Ljava/lang/Object;J)C", native_unsafe_getChar);
+    register_native("jdk/internal/misc/Unsafe", "putShort", "(Ljava/lang/Object;JS)V", native_unsafe_putShort);
+    register_native("jdk/internal/misc/Unsafe", "putChar", "(Ljava/lang/Object;JC)V", native_unsafe_putShort);
+    register_native("jdk/internal/misc/Unsafe", "putShortVolatile", "(Ljava/lang/Object;JS)V", native_unsafe_putShort);
+    register_native("jdk/internal/misc/Unsafe", "putCharVolatile", "(Ljava/lang/Object;JC)V", native_unsafe_putShort);
+    register_native("jdk/internal/misc/Unsafe", "putShortRelease", "(Ljava/lang/Object;JS)V", native_unsafe_putShort);
+    register_native("jdk/internal/misc/Unsafe", "putCharRelease", "(Ljava/lang/Object;JC)V", native_unsafe_putShort);
+    register_native("jdk/internal/misc/Unsafe", "putShortOpaque", "(Ljava/lang/Object;JS)V", native_unsafe_putShort);
+    register_native("jdk/internal/misc/Unsafe", "putCharOpaque", "(Ljava/lang/Object;JC)V", native_unsafe_putShort);
     register_native("jdk/internal/misc/Unsafe", "getIntVolatile", "(Ljava/lang/Object;J)I", native_unsafe_getInt);
     register_native("jdk/internal/misc/Unsafe", "getLongVolatile", "(Ljava/lang/Object;J)J", native_unsafe_getLong);
     register_native("jdk/internal/misc/Unsafe", "getReferenceVolatile", "(Ljava/lang/Object;J)Ljava/lang/Object;", native_unsafe_getRef);

@@ -209,10 +209,19 @@ if command -v cargo >/dev/null 2>&1; then
   if [ "$out_jit" == "$out_java" ]; then echo "PASS StringsTest with the JIT"; else echo "FAIL StringsTest with the JIT"; diff <(echo "$out_java") <(echo "$out_jit"); fail=1; fi
   # almost everything compiled (threshold 2): a <clinit> that runs while the compiler works must not wait for the compiler's lock, and a
   # compiled call of a record's toString names the record
-  for t in EnumSwitchTest PatternSwitchTest StreamsTest RecordTest; do
+  # (JitClinitCatchTest: compiling a <clinit> must not initialize the classes its code only names, GenericsReflectTest: generic signatures)
+  for t in EnumSwitchTest PatternSwitchTest StreamsTest RecordTest JitClinitCatchTest GenericsReflectTest; do
     out_jit=$(cd "$O" && NABU_JIT_THRESHOLD=2 timeout 60 ./test_run "$O/classes/$t.class" $t 2>&1)
     out_java=$(cd "$O" && java -cp classes $t 2>&1)
     if [ "$out_jit" == "$out_java" ]; then echo "PASS $t with the JIT"; else echo "FAIL $t with the JIT"; diff <(echo "$out_java") <(echo "$out_jit"); fail=1; fi
+  done
+  # the JDK's own methods compile too (lenient about nulls, like the interpreter): with the threshold at 2 the output is that of the
+  # JDK classes interpreted (NABU_JIT_JDK=0)
+  for t in SpringSupportTest JdkCollectionsTest MethodHandlesTest ForkJoinTest OracleMixTest StreamsTest RegexTest DecimalFormatTest; do
+    jc=""; if [ $t == DecimalFormatTest ]; then jc='java/io/:java/nio/:java/text/:java/net/:java/security/:jdk/:sun/:java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/:-java/lang/invoke/'; fi   # (it needs the JDK's <clinit>s)
+    out_jit=$(cd "$O" && NABU_JDK_CLINIT="$jc" NABU_JIT_THRESHOLD=2 timeout 120 ./test_run "$O/classes/$t.class" $t 2>&1)
+    out_int=$(cd "$O" && NABU_JDK_CLINIT="$jc" NABU_JIT_JDK=0 timeout 120 ./test_run "$O/classes/$t.class" $t 2>&1)
+    if [ "$out_jit" == "$out_int" ]; then echo "PASS $t with the JIT on the JDK"; else echo "FAIL $t with the JIT on the JDK"; diff <(echo "$out_int") <(echo "$out_jit") | head -20; fail=1; fi
   done
   unset NABU_JIT_LIB NABU_JIT_THRESHOLD
 fi

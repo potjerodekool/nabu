@@ -4712,6 +4712,8 @@ static void native_unsafe_objectFieldOffset(nabu_interp_frame_t *frame, void **a
     const char *cls = (nargs > 1) ? class_handle_name(args[1]) : NULL;
     const char *name = (nargs > 2 && args[2] != NULL) ? (const char *)args[2] : NULL;
     int fi = (cls != NULL && name != NULL) ? nabu_interp_field_index(cls, name) : -1;
+    if (fi < 0 && cls != NULL && name != NULL) { nabu_classfile_load_class(cls); fi = nabu_interp_field_index(cls, name); }   /* the layout of a class that is not loaded yet */
+    if (fi < 0 && getenv("NABU_TRACE_UNSAFE") != NULL) fprintf(stderr, "unsafe: no field %s.%s\n", cls ? cls : "?", name ? name : "?");
     frame->result = (void *)(intptr_t)(fi >= 0 ? (int64_t)(sizeof(nabu_object) + (size_t)fi * sizeof(void *)) : -1L);
     frame->has_result = 1;
 }

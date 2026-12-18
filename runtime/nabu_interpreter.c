@@ -661,6 +661,7 @@ void nabu_interp_trace_capture(void *exc) {
     int skipping = 1;
     for (nabu_interp_frame_t *f = interp_cur_frame; f != NULL && r->n < TRACE_DEPTH; f = f->caller) {
         /* the constructors of the exception itself are no part of the trace (Throwable.fillInStackTrace skips them) */
+        if (f->method != NULL && f->method->name != NULL && f->method->name[0] == '$' && strcmp(f->method->name, "$jit$synth") == 0) continue;   /* the glue of compiled code */
         if (skipping && f->method != NULL && f->method->name != NULL && (strcmp(f->method->name, "fillInStackTrace") == 0
             || (strcmp(f->method->name, "<init>") == 0 && exception_is(exc, f->method->class_name)))) continue;
         if (f->method != NULL && f->method->is_native && !trace_is_jvm_native(f->method)) continue;   /* a native that stands in for bytecode: the JVM shows Java code */
@@ -1056,6 +1057,19 @@ static void jit_host_throw_arith_i(void) { interp_pending_exc("java/lang/Arithme
 #if 1   /* JIT: also on Windows */
 
 /* A field named by the constant pool: its descriptor, and the byte offset in the object or the address of the static's slot. */
+/* Whether the class, its interfaces and its superclasses are initialized (or have nothing to run): only then is the slot of a static field known. */
+static int jit_hierarchy_ready(const char *cls, int depth) {
+    if (cls == NULL || depth > 40 || is_jdk_class(cls)) return 1;
+    if (!strset_has(&clinit_done_set, cls) && !strset_has(&clinit_never_set, cls) && !strset_has(&clinit_started_set, cls)) {
+        nabu_classfile_load_class(cls);
+        if (nabu_interp_find_method(cls, "<clinit>", "()V") != NULL) return 0;
+    }
+    int ic = nabu_get_interface_count(cls);
+    char **ifs = ic > 0 ? nabu_get_interfaces(cls) : NULL;
+    for (int i = 0; ifs != NULL && i < ic; i++) if (!jit_hierarchy_ready(ifs[i], depth + 1)) return 0;
+    return jit_hierarchy_ready(nabu_class_super_name(cls), depth + 1);
+}
+static int jit_deferred = 0;   /* set when compiling had to give up only because a class was not initialized yet */
 static int jit_resolve_field(void *cpv, int idx, int is_static, int64_t *out, char *kind) {
     nabu_cp *cp = (nabu_cp *)cpv;
     if (cp == NULL || idx <= 0 || idx >= cp->count) return 0;
@@ -1079,8 +1093,10 @@ static int jit_resolve_field(void *cpv, int idx, int is_static, int64_t *out, ch
     }
     /* the special statics of the getstatic opcode (System.out, Boolean.TRUE, Integer.TYPE) and the JDK's are read by the interpreter */
     if (is_jdk_class(cname)) { *out = -1; return 1; }
-    ensure_clinit(cname);
-    nabu_static_t *sl = static_slot(cname, fname, 1);
+    /* the class is not initialized by compiling (the code may never run that getstatic): a class whose <clinit> has not run yet
+     * is left to the interpreter for now, and the method is compiled again later (jit_deferred) */
+    if (!jit_hierarchy_ready(cname, 0)) { jit_deferred = 1; return 0; }
+    nabu_static_t *sl = static_slot_inherited(cname, fname, 0);   /* the field may be declared in a superclass or an interface */
     if (sl == NULL) return 0;
     *out = (int64_t)(intptr_t)&sl->value;
     return 1;
@@ -1104,6 +1120,16 @@ static void *jit_new_array(int atype, int count) {
 static void *jit_new_multi(void *cp_v, int idx, int dims, const int *counts) {
     nabu_cp *cp = (nabu_cp *)cp_v;
     char *cname = NULL;
+    if (idx & 0x10000) {   /* anewarray of the class at idx: a typed array of references (the JDK asks for its class: toArray, copyOf) */
+        int count = counts[0];
+        const char *en = nabu_cp_class_name(cp, idx & 0xffff);
+        void *arr = calloc(1, 8 + (size_t)(count > 0 ? count : 0) * sizeof(void *));
+        if (arr != NULL) {
+            *(int *)arr = count; ((int *)arr)[1] = (int)sizeof(void *);
+            if (en != NULL) { char d[300]; interp_ref_array_desc(en, d, sizeof d); nabu_interp_tag_array(arr, d); }
+        }
+        return arr;
+    }
     if (cp != NULL && idx > 0 && idx < cp->count && cp->entries[idx].tag == 7) cname = nabu_cp_class_name(cp, idx);
     if (cname == NULL) cname = strdup("[[I");
     int *c = (int *)malloc(sizeof(int) * (size_t)(dims > 0 ? dims : 1));
@@ -1206,8 +1232,8 @@ static nabu_interp_method_t *jit_synth(nabu_cp *cp, int idx, int op, const char 
     char rc = rd != NULL ? rd[1] : 'V';
     code[n++] = rc == 'V' ? 0xb1 : rc == 'J' ? 0xad : rc == 'F' ? 0xae : rc == 'D' ? 0xaf : (rc == 'L' || rc == '[') ? 0xb0 : 0xac;
     nabu_interp_method_t *m = (nabu_interp_method_t *)calloc(1, sizeof(nabu_interp_method_t));
-    m->class_name = strdup("jit/Synth");
-    m->name = strdup("synth");
+    m->class_name = strdup(cp->owner != NULL ? cp->owner : "jit/Synth");   /* the class of the caller: MethodHandles.lookup() and the like ask for it */
+    m->name = strdup("$jit$synth");
     m->desc = strdup(mdesc);
     m->access = (op == 0xb8 || op == 0xba || op == 0xb2 || op == 0xb3) ? 0x0008 : 0;
     m->code = (uint8_t *)memcpy(malloc((size_t)n), code, (size_t)n);
@@ -1263,7 +1289,9 @@ static int jit_call_interface(void *cpv, int idx, const int64_t *args, int nargs
 static void *jit_new_object(void *cpv, int idx) {
     nabu_cp *cp = (nabu_cp *)cpv;
     if (cp == NULL || idx <= 0 || idx >= cp->count || cp->entries[idx].tag != 7) return NULL;
-    return interp_new_object(nabu_cp_class_name(cp, idx));
+    const char *cn = nabu_cp_class_name(cp, idx);
+    ensure_clinit(cn);   /* the interpreter does it at every new */
+    return interp_new_object(cn);
 }
 
 /* ---- interned Strings: a literal is one object per content ---- */
@@ -1327,6 +1355,32 @@ static int jit_exc_match(void *cpv, int type_idx) {
 static void *jit_exc_take(void) { void *e = interp_pending_exception; interp_pending_exception = NULL; return e; }
 
 static int jit_state = 0;   /* 0 not tried, 1 loaded, -1 not available */
+/* Bisecting: NABU_JIT_JDK_ONLY / NABU_JIT_JDK_SKIP are lists (separated by colons) of prefixes of "class.method" (the class with slashes). */
+static int jit_list_match(const char *list, const char *key) {
+    while (list != NULL && *list) {
+        const char *end = strchr(list, ':');
+        size_t n = end ? (size_t)(end - list) : strlen(list);
+        if (n > 0 && strncmp(key, list, n) == 0) return 1;
+        list = end ? end + 1 : NULL;
+    }
+    return 0;
+}
+static int jit_jdk_selected(nabu_interp_method_t *m) {
+    static const char *only = (const char *)1, *skip = (const char *)1;
+    if (only == (const char *)1) { only = getenv("NABU_JIT_JDK_ONLY"); skip = getenv("NABU_JIT_JDK_SKIP"); }
+    if (only == NULL && skip == NULL) return 1;
+    char key[512];
+    snprintf(key, sizeof key, "%s.%s", m->class_name, m->name);
+    if (only != NULL && !jit_list_match(only, key)) return 0;
+    return skip == NULL || !jit_list_match(skip, key);
+}
+static void (*jit_set_lenient_fn)(int) = NULL;
+/* NABU_JIT_JDK=0 keeps the JDK classes interpreted. */
+static int jit_jdk_off(void) {
+    static int off = -1;
+    if (off < 0) { const char *e = getenv("NABU_JIT_JDK"); off = (e != NULL && e[0] == '0'); }
+    return off;
+}
 static void *(*jit_compile_fn)(const uint8_t *, size_t, const char *, int, int, void *, void *, int, const int *, const int *, const int *, const int *) = NULL;
 
 static int jit_load(void) {
@@ -1348,6 +1402,7 @@ static int jit_load(void) {
     int (*init)(const nabu_jit_host_t *) = (int (*)(const nabu_jit_host_t *))NABU_DLSYM(handle, "nabu_jit_init");
     jit_compile_fn = (void *(*)(const uint8_t *, size_t, const char *, int, int, void *, void *, int, const int *, const int *, const int *, const int *))NABU_DLSYM(handle, "nabu_jit_compile");
     if (init == NULL || jit_compile_fn == NULL) return 0;
+    jit_set_lenient_fn = (void (*)(int))NABU_DLSYM(handle, "nabu_jit_set_lenient");
     static nabu_jit_host_t host = { jit_cp_int, jit_cp_long, jit_cp_float, jit_cp_double, jit_resolve_static,
                                     jit_host_call, jit_host_throw_arith, &interp_pending_exception,
                                     jit_resolve_field, jit_host_throw_exc, jit_new_array,
@@ -1382,7 +1437,12 @@ void *nabu_jit_try_compile(nabu_interp_method_t *m) {
         }
     }
 #if 1   /* JIT: also on Windows */
-    if (!jit_load() || m->desc == NULL || m->class_name == NULL || is_jdk_class(m->class_name)) return NULL;   /* the JDK relies on the interpreter's lenient null arrays */
+    if (!jit_load() || m->desc == NULL || m->class_name == NULL) return NULL;
+    int jdk = is_jdk_class(m->class_name);
+    if (m->const_pool != NULL) m->const_pool->owner = m->class_name;
+    if (jdk && (jit_jdk_off() || jit_set_lenient_fn == NULL)) return NULL;
+    if (!jit_jdk_selected(m)) return NULL;   /* bisecting */
+    if (jit_set_lenient_fn != NULL) jit_set_lenient_fn(jdk);   /* the JDK relies on the interpreter's lenient nulls: compiled code gets them too */
     interp_jit_compiling++;
     void *code = jit_compile_fn(m->code, (size_t)m->code_len, m->desc, (m->access & 0x0008) != 0, m->max_locals, m->const_pool, m,
                                   m->exc_count, m->exc_start_pc, m->exc_end_pc, m->exc_handler_pc, m->exc_type_idx);
@@ -3156,7 +3216,9 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
         m->jit_attempted = 1;
         /* Attempt JIT compilation for any bytecode. The Cranelift JIT will
          * return NULL if it cannot handle the bytecode. */
+        jit_deferred = 0;
         void *compiled = nabu_jit_try_compile(m);
+        if (compiled == NULL && jit_deferred && m->jit_retries < 8) { m->jit_retries++; m->jit_attempted = 0; m->call_count = 0; }   /* a class it names is not initialized yet: later */
         if (compiled != NULL) {
             m->compiled_fn = compiled;
 #if 1   /* JIT: also on Windows */
@@ -4939,6 +5001,10 @@ static void jthread_await_all(void) {
         nabu_gil_wait(-1);
     }
 }
+
+/* The same, asked for by the program's main before it returns: the atexit handler would run Java code on a thread whose thread locals
+ * are gone already (the JIT library's panics then abort the process). */
+void nabu_interp_await_threads(void) { if (nabu_threads_active) jthread_await_all(); }
 
 /* The first thread start: from here on the threads take turns under the lock. */
 static void jthread_activate(void) {

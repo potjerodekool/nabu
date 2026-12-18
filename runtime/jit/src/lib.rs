@@ -1020,14 +1020,57 @@ fn throw_if(b: &mut FunctionBuilder, fail: Value, kind: i64, ptr: Type, cc: Call
     b.switch_to_block(ok_blk);
 }
 
+/// JDK classes run lenient: they rely on a null array reading as 0, a null object's field reading as 0, stores to it being dropped
+/// and a call on a null receiver doing nothing (the interpreter does the same, they run without their <clinit>).
+static LENIENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The host sets this before it compiles a method of the JDK.
+#[no_mangle]
+pub extern "C" fn nabu_jit_set_lenient(on: c_int) {
+    LENIENT.store(on != 0, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn lenient() -> bool {
+    LENIENT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Runs `load` when `obj` is not null; a null `obj` gives 0 (lenient mode).
+fn lenient_load(b: &mut FunctionBuilder, obj: Value, ty: Type, load: impl FnOnce(&mut FunctionBuilder) -> Value) -> Value {
+    let ld = b.create_block();
+    let join = b.create_block();
+    b.append_block_param(join, ty);
+    let isnull = b.ins().icmp_imm_s(IntCC::Equal, obj, 0);
+    let zero = if ty == types::F32 { b.ins().f32const(0.0) } else if ty == types::F64 { b.ins().f64const(0.0) } else { b.ins().iconst(ty, 0) };
+    b.ins().brif(isnull, join, &[zero.into()], ld, &[]);
+    b.switch_to_block(ld);
+    let v = load(b);
+    b.ins().jump(join, &[v.into()]);
+    b.switch_to_block(join);
+    b.block_params(join)[0]
+}
+
+/// Runs `store` when `obj` is not null (lenient mode).
+fn lenient_store(b: &mut FunctionBuilder, obj: Value, store: impl FnOnce(&mut FunctionBuilder)) {
+    let st = b.create_block();
+    let join = b.create_block();
+    let isnull = b.ins().icmp_imm_s(IntCC::Equal, obj, 0);
+    b.ins().brif(isnull, join, &[], st, &[]);
+    b.switch_to_block(st);
+    store(b);
+    b.ins().jump(join, &[]);
+    b.switch_to_block(join);
+}
+
 fn null_check(b: &mut FunctionBuilder, obj: Value, ptr: Type, cc: CallConv, throw_exc_fn: i64, ex: &ExcCtx) {
     let isnull = b.ins().icmp_imm_s(IntCC::Equal, obj, 0);
     throw_if(b, isnull, 1, ptr, cc, throw_exc_fn, ex);
 }
 
 /// The address of element `idx` of an array (null and bounds checked): the length is at byte 0, the elements from byte 8.
-fn array_addr(b: &mut FunctionBuilder, arr: Value, idx: Value, size: i64, ptr: Type, cc: CallConv, throw_exc_fn: i64, ex: &ExcCtx) -> Value {
-    null_check(b, arr, ptr, cc, throw_exc_fn, ex);
+fn array_addr(b: &mut FunctionBuilder, arr: Value, idx: Value, size: i64, ptr: Type, cc: CallConv, throw_exc_fn: i64, ex: &ExcCtx, null_handled: bool) -> Value {
+    if !null_handled {
+        null_check(b, arr, ptr, cc, throw_exc_fn, ex);
+    }
     let len = b.ins().load(types::I32, MemFlagsData::trusted(), arr, 0);
     let bad = b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, idx, len);
     throw_if(b, bad, 2, ptr, cc, throw_exc_fn, ex);
@@ -1123,49 +1166,82 @@ fn emit(
         0x2e..=0x35 => {
             let idx = st.pop()?;
             let arr = st.pop()?;
-            let addr = array_addr(b, arr, idx, [4, 8, 4, 8, 8, 1, 2, 2][(op - 0x2e) as usize], ptr, cc, throw_exc_fn, ex);
             let fl = MemFlagsData::trusted();
-            let v = match op {
-                0x2e => b.ins().load(types::I32, fl, addr, 0),
-                0x2f => b.ins().load(types::I64, fl, addr, 0),
-                0x30 => b.ins().load(types::F32, fl, addr, 0),
-                0x31 => b.ins().load(types::F64, fl, addr, 0),
-                0x32 => {
-                    let v = b.ins().load(types::I64, fl, addr, 0);
-                    refs.insert(v);
-                    v
+            let elem_size = [4, 8, 4, 8, 8, 1, 2, 2][(op - 0x2e) as usize];
+            let rty = match op { 0x2f | 0x32 => types::I64, 0x30 => types::F32, 0x31 => types::F64, _ => types::I32 };
+            let do_load = |b: &mut FunctionBuilder| {
+                let addr = array_addr(b, arr, idx, elem_size, ptr, cc, throw_exc_fn, ex, lenient());
+                match op {
+                    0x2e => b.ins().load(types::I32, fl, addr, 0),
+                    0x2f | 0x32 => b.ins().load(types::I64, fl, addr, 0),
+                    0x30 => b.ins().load(types::F32, fl, addr, 0),
+                    0x31 => b.ins().load(types::F64, fl, addr, 0),
+                    0x33 => b.ins().sload8(types::I32, fl, addr, 0),
+                    0x34 => b.ins().uload16(types::I32, fl, addr, 0),
+                    _ => b.ins().sload16(types::I32, fl, addr, 0),
                 }
-                0x33 => b.ins().sload8(types::I32, fl, addr, 0),
-                0x34 => b.ins().uload16(types::I32, fl, addr, 0),
-                _ => b.ins().sload16(types::I32, fl, addr, 0),
             };
+            let v = if lenient() { lenient_load(b, arr, rty, do_load) } else { do_load(b) };
+            if op == 0x32 {
+                refs.insert(v);
+            }
             st.push(v);
         }
         0x4f..=0x56 => {
             let val = st.pop()?;
             let idx = st.pop()?;
             let arr = st.pop()?;
-            let addr = array_addr(b, arr, idx, [4, 8, 4, 8, 8, 1, 2, 2][(op - 0x4f) as usize], ptr, cc, throw_exc_fn, ex);
             let fl = MemFlagsData::trusted();
-            match op {
-                0x4f..=0x53 => {
-                    b.ins().store(fl, val, addr, 0);
+            let elem_size = [4, 8, 4, 8, 8, 1, 2, 2][(op - 0x4f) as usize];
+            let do_store = |b: &mut FunctionBuilder| {
+                let addr = array_addr(b, arr, idx, elem_size, ptr, cc, throw_exc_fn, ex, lenient());
+                match op {
+                    0x4f..=0x53 => {
+                        b.ins().store(fl, val, addr, 0);
+                    }
+                    0x54 => {
+                        b.ins().istore8(fl, val, addr, 0);
+                    }
+                    _ => {
+                        b.ins().istore16(fl, val, addr, 0);
+                    }
                 }
-                0x54 => {
-                    b.ins().istore8(fl, val, addr, 0);
-                }
-                _ => {
-                    b.ins().istore16(fl, val, addr, 0);
-                }
-            }
+            };
+            if lenient() { lenient_store(b, arr, do_store) } else { do_store(b) }
         }
         0xbe => {
             let arr = st.pop()?;
-            null_check(b, arr, ptr, cc, throw_exc_fn, ex);
-            let len = b.ins().load(types::I32, MemFlagsData::trusted(), arr, 0);
+            let len = if lenient() {
+                lenient_load(b, arr, types::I32, |b| b.ins().load(types::I32, MemFlagsData::trusted(), arr, 0))
+            } else {
+                null_check(b, arr, ptr, cc, throw_exc_fn, ex);
+                b.ins().load(types::I32, MemFlagsData::trusted(), arr, 0)
+            };
             st.push(len);
         }
-        0xbc | 0xbd => {
+        0xbd => {
+            // anewarray: a typed array (the class of its elements is at insn.a)
+            let count = st.pop()?;
+            let slot = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 4, 2));
+            b.ins().stack_store(ptr, count, slot, 0);
+            let mut sg = Signature::new(cc);
+            sg.params.push(AbiParam::new(ptr));
+            sg.params.push(AbiParam::new(types::I32));
+            sg.params.push(AbiParam::new(types::I32));
+            sg.params.push(AbiParam::new(ptr));
+            sg.returns.push(AbiParam::new(ptr));
+            let sigref = b.import_signature(sg);
+            let f = b.ins().iconst(ptr, host.new_multi as usize as i64);
+            let cpv = b.ins().iconst(ptr, cp as usize as i64);
+            let idxv = b.ins().iconst(types::I32, (insn.a | 0x10000) as i64);
+            let dv = b.ins().iconst(types::I32, 1);
+            let addr = b.ins().stack_addr(ptr, slot, 0);
+            let call = b.ins().call_indirect(sigref, f, &[cpv, idxv, dv, addr]);
+            let r = b.inst_results(call)[0];
+            refs.insert(r);
+            st.push(r);
+        }
+        0xbc => {
             let count = st.pop()?;
             let mut s = Signature::new(cc);
             s.params.push(AbiParam::new(types::I32));
@@ -1285,8 +1361,12 @@ fn emit(
                 }
                 0xb4 => {
                     let obj = st.pop()?;
-                    null_check(b, obj, ptr, cc, throw_exc_fn, ex);
-                    let raw = b.ins().load(types::I64, fl, obj, slot as i32);
+                    let raw = if lenient() {
+                        lenient_load(b, obj, types::I64, |b| b.ins().load(types::I64, fl, obj, slot as i32))
+                    } else {
+                        null_check(b, obj, ptr, cc, throw_exc_fn, ex);
+                        b.ins().load(types::I64, fl, obj, slot as i32)
+                    };
                     let v = from_slot(b, raw, t);
                     if t == Ty::A {
                         refs.insert(v);
@@ -1296,9 +1376,13 @@ fn emit(
                 _ => {
                     let v = st.pop()?;
                     let obj = st.pop()?;
-                    null_check(b, obj, ptr, cc, throw_exc_fn, ex);
                     let raw = to_slot(b, v, t);
-                    b.ins().store(fl, raw, obj, slot as i32);
+                    if lenient() {
+                        lenient_store(b, obj, |b| { b.ins().store(fl, raw, obj, slot as i32); });
+                    } else {
+                        null_check(b, obj, ptr, cc, throw_exc_fn, ex);
+                        b.ins().store(fl, raw, obj, slot as i32);
+                    }
                 }
             }
         }
@@ -1755,6 +1839,8 @@ fn emit(
             if kind == 0 {
                 return None;
             }
+            // lenient (JDK) code: a call on a null receiver goes on (the interpreter does it, in the frame of the synthetic method)
+            let kind = if lenient() && (kind == 3 || kind == 6) { 4 } else { kind };
             let desc = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str().ok()?;
             let (params, cret) = parse_desc(desc)?;
             let n = params.len() + if op == 0xb8 || op == 0xba { 0 } else { 1 };

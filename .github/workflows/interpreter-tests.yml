@@ -45,7 +45,7 @@ jobs:
           bash runtime/run-interp-tests.sh 2>&1 | tee interp-tests.log
           ! grep -q '^FAIL' interp-tests.log
 
-      - name: Failed tests alone (exit code and output)
+      - name: Failed tests alone (exit code, output and backtrace)
         if: failure()
         run: |
           O="${TMPDIR:-/tmp}/nabu-interp-jdk-tests"
@@ -53,5 +53,11 @@ jobs:
           export NABU_DEV_DIR="$O/dev" NABU_CLASSPATH="$O/classes:$O/lib.jar"
           export NABU_JDK_CLINIT='java/io/:java/nio/:java/text/:java/net/:java/security/:jdk/:sun/:java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/:-java/lang/invoke/'
           for t in CurrencyTest JdkApi2Test; do
-            echo "== $t"; timeout 120 ./test_run "$O/classes/$t.class" $t > "$t.out" 2>&1; echo "exit $?"; head -c 1500 "$t.out"; tail -c 800 "$t.out"
+            echo "== $t"
+            timeout 120 ./test_run "$O/classes/$t.class" $t > "$t.out" 2>&1 || echo "exit $?"
+            head -c 1500 "$t.out"; tail -c 800 "$t.out"
+            if command -v lldb >/dev/null; then
+              echo "-- lldb"
+              timeout 300 lldb -b -o run -o 'bt 25' -- ./test_run "$O/classes/$t.class" $t 2>&1 | tail -40 || true
+            fi
           done

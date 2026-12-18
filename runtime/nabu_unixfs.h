@@ -158,6 +158,13 @@ static void ufs_directCopy0(nabu_interp_frame_t *frame, void **args, int nargs) 
     if (n < 0) { ufs_throw(frame, errno); return; }
     FIO_RET_INT(frame, 0);
 }
+#ifdef __APPLE__
+#include <sys/clonefile.h>
+/* BsdNativeDispatcher.clonefile0(src, dst, flags): 0 or the errno (the copy of a file on macOS tries a clone first) */
+static void ufs_clonefile0(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs; int r = clonefile(UFS_P(0), UFS_P(1), (uint32_t)UFS_I(2)); FIO_RET_INT(frame, r == 0 ? 0 : errno);
+}
+#endif
 /* UnixFileSystem.bufferedCopy0(dst, src, address, size, addressToPollForCancel): the copy of the other systems than Linux (macOS) */
 static void ufs_bufferedCopy0(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs; int dst = UFS_I(0), src = UFS_I(1); char *buf = (char *)(intptr_t)UFS_L(2); int size = UFS_I(3); volatile int *cancel = (volatile int *)(intptr_t)UFS_L(4);
@@ -269,6 +276,9 @@ static void register_unixfs_natives(void) {
     register_native(U, "fchmodatNoFollowSupported0", "()Z", ufs_false);
     register_native("sun/nio/fs/LinuxNativeDispatcher", "init", "()V", ufs_noop);
     register_native("sun/nio/fs/LinuxNativeDispatcher", "directCopy0", "(IIJ)I", ufs_directCopy0);
+#ifdef __APPLE__
+    register_native("sun/nio/fs/BsdNativeDispatcher", "clonefile0", "(JJI)I", ufs_clonefile0);
+#endif
     register_native("sun/nio/fs/UnixFileSystem", "bufferedCopy0", "(IIJIJ)V", ufs_bufferedCopy0);
     register_native("sun/nio/fs/BsdNativeDispatcher", "initIDs", "()V", ufs_noop);
     register_native("sun/nio/fs/MacOSXNativeDispatcher", "initIDs", "()V", ufs_noop);

@@ -52,6 +52,15 @@ jobs:
           bash runtime/run-interp-jdk-tests.sh 2>&1 | tee jdk-tests.log
           ! grep -q '^FAIL' jdk-tests.log
 
+      - name: Selector calls of SpringSupportTest (macOS)
+        if: failure() && runner.os == 'macOS'
+        run: |
+          O="${TMPDIR:-/tmp}/nabu-interp-jdk-tests"
+          cd "$O"
+          export NABU_DEV_DIR="$O/dev" NABU_CLASSPATH="$O/classes:$O/lib.jar"
+          export NABU_JDK_CLINIT='java/io/:java/nio/:java/text/:java/net/:java/security/:jdk/:sun/:java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/:-java/lang/invoke/'
+          NABU_TRACE_CALLS=1 NABU_TRACE_ONLY=sun/nio/ch/KQueue NABU_TRACE_ARGS=1 timeout 300 ./test_run "$O/classes/SpringSupportTest.class" SpringSupportTest 2>&1 | grep -a '^call sun/nio/ch/KQueue' | cut -c1-200 | head -60
+
       - name: Interpreter tests
         run: |
           bash runtime/run-interp-tests.sh 2>&1 | tee interp-tests.log

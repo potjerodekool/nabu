@@ -65,6 +65,8 @@ jobs:
             head -c 1500 "$t.out"; tail -c 800 "$t.out"
             echo "-- crash stack"
             NABU_CRASH_BT=1 timeout 120 ./test_run "$O/classes/$t.class" $t 2>&1 >/dev/null | grep -a -A30 CRASH | head -40
+            echo "-- last calls"
+            NABU_TRACE_CALLS=1 NABU_TRACE_ARGS=1 timeout 300 ./test_run "$O/classes/$t.class" $t 2>&1 >/dev/null | tail -25 | cut -c1-300
             echo "-- without the JIT"
             NABU_JIT=0 timeout 120 ./test_run "$O/classes/$t.class" $t > "$t.nojit" 2>&1 || echo "exit $?"
             head -c 600 "$t.nojit"

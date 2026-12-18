@@ -783,8 +783,8 @@ static int jdk_clinit_allowed(const char *cls) {
 /* ---- Preemption ----
  * The threads take turns under the lock of the runtime, which was handed over only where a thread blocks. A thread that spins
  * (a loop that waits for a flag, a long computation) now gives its turn up every NABU_PREEMPT_BRANCHES backward branches, but only
- * where that is safe: another thread is waiting, no exception is pending (it is a global), no native method of the C stack is
- * running (it may keep state in C variables) and no <clinit> is running (the others would see half-made statics). */
+ * where that is safe: another thread is waiting, no exception is pending (it is a global) and no native method of the C stack is
+ * running (it may keep state in C variables). A <clinit> may be preempted: the others that need its class wait for it (see ensure_clinit). */
 NABU_TLS_VAR(int, interp_native_depth, 0)
 #define interp_native_depth NABU_TLS(interp_native_depth)
 NABU_TLS_VAR(int, interp_clinit_depth, 0)
@@ -798,7 +798,7 @@ static void interp_safepoint(void) {
         interp_poll_every = e != NULL && atoi(e) > 0 ? atoi(e) : 10000;
     }
     interp_poll_budget = interp_poll_every;
-    if (!nabu_threads_active || interp_pending_exception != NULL || interp_native_depth > 0 || interp_clinit_depth > 0) return;
+    if (!nabu_threads_active || interp_pending_exception != NULL || interp_native_depth > 0) return;
     if (nabu_gil_contended()) nabu_gil_yield();
 }
 
@@ -821,16 +821,41 @@ static void strset_add(nabu_strset_t *t, const char *s) {
     while (t->tab[k] != NULL) { if (strcmp(t->tab[k], s) == 0) return; k = (k + 1) & (t->cap - 1); }
     t->tab[k] = strdup(s); t->n++;
 }
-static nabu_strset_t clinit_done_set, clinit_never_set;
+static nabu_strset_t clinit_done_set, clinit_never_set, clinit_started_set;
+/* the classes whose <clinit> runs now and the thread that runs it: another thread that needs such a class waits (JLS 12.4.2), the thread itself goes on */
+#define CLINIT_RUNNING_MAX 256
+static struct { char *cls; uintptr_t owner; } clinit_running[CLINIT_RUNNING_MAX];
+static uintptr_t interp_thread_token(void) { return (uintptr_t)&interp_clinit_depth; }   /* the address of a thread local: one per thread */
+static int clinit_running_n = 0;
+static uintptr_t clinit_running_owner(const char *cls) {
+    for (int i = 0; i < clinit_running_n; i++) if (strcmp(clinit_running[i].cls, cls) == 0) return clinit_running[i].owner;
+    return 0;
+}
+static void clinit_running_remove(const char *cls) {
+    for (int i = 0; i < clinit_running_n; i++) if (strcmp(clinit_running[i].cls, cls) == 0) { free(clinit_running[i].cls); clinit_running[i] = clinit_running[--clinit_running_n]; return; }
+}
 static void ensure_clinit(const char *cls) {
     if (cls == NULL) return;
     if (strset_has(&clinit_done_set, cls) || strset_has(&clinit_never_set, cls)) return;
+    if (clinit_running_n > 0 && nabu_threads_active) {   /* running: the owner goes on, the others wait until it is done */
+        uintptr_t owner = clinit_running_owner(cls);
+        if (owner != 0) {
+            if (owner == interp_thread_token()) return;
+            while (clinit_running_owner(cls) != 0) nabu_gil_yield();
+            return;
+        }
+    } else if (strset_has(&clinit_started_set, cls)) return;   /* one thread: a clinit that reads its own statics must not loop */
     if (is_jdk_class(cls) && !jdk_clinit_allowed(cls)) { strset_add(&clinit_never_set, cls); return; }
-    strset_add(&clinit_done_set, cls);
-    /* marked first (above): a clinit that reads its own statics must not loop */
+    strset_add(&clinit_started_set, cls);
     nabu_classfile_load_class(cls);   /* a getstatic can come before any method of the class ran */
     nabu_interp_method_t *ci = nabu_interp_find_method(cls, "<clinit>", "()V");
-    if (ci != NULL) { interp_clinit_depth++; nabu_interp_invoke(ci, NULL, 0); interp_clinit_depth--; }
+    if (ci != NULL) {
+        int tracked = clinit_running_n < CLINIT_RUNNING_MAX;
+        if (tracked) { clinit_running[clinit_running_n].cls = strdup(cls); clinit_running[clinit_running_n].owner = interp_thread_token(); clinit_running_n++; }
+        interp_clinit_depth++; nabu_interp_invoke(ci, NULL, 0); interp_clinit_depth--;
+        if (tracked) clinit_running_remove(cls);
+    }
+    strset_add(&clinit_done_set, cls);
     if (getenv("NABU_TRACE_EXC") != NULL) fprintf(stderr, "clinit %s done%s\n", cls, interp_pending_exception != NULL ? " with an exception" : "");
 }
 

@@ -58,6 +58,10 @@ typedef struct nabu_interp_method {
     nabu_cp *const_pool;
     /* Bootstrap methods for invokedynamic (class-level, shared). */
     nabu_bootstrap_methods_t *bootstrap_methods;
+    /* The LineNumberTable: pc of the first instruction of a line and the line (for stack traces). */
+    int line_n;
+    unsigned short *line_pc;
+    unsigned short *line_no;
     /* Exception table (for try/catch). */
     int exc_count;
     int *exc_start_pc;
@@ -259,6 +263,10 @@ static inline const char *nabu_box_text(void *p, char *buf) {
 /* The Class object for a class or primitive name (implemented by the class file loader). */
 void *nabu_class_object_for_name(const char *name);
 void nabu_interp_throw_object(void *exc);
+/* Stack traces: the frames of the running thread are recorded when a Throwable is made (nabu_interp_trace_capture), asked with ..._get. */
+void nabu_interp_trace_capture(void *exc);
+int nabu_interp_trace_get(void *exc, int idx, const char **cls, const char **method, const char **file, int *line);   /* 0 when idx is past the end */
+const char *nabu_interp_source_file(const char *class_name);
 void nabu_interp_pending_set_field(const char *cls, const char *field, void *value);
 /* Throw an exception of the given class (and its superclass) when the current native returns. */
 void nabu_interp_throw(const char *class_name, const char *super_class_name);

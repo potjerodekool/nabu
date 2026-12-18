@@ -630,6 +630,49 @@ int nabu_jit_invoke_helper(void *method_ptr, int cp_index, int a0, int a1, int a
 /* Throw an exception from a native: the interpreter raises it when the native returns. */
 void nabu_interp_throw(const char *cls, const char *super_cls) { nabu_interp_throw_msg(cls, super_cls, NULL); }   /* room for all the fields of Throwable */
 
+/* ---- Stack traces ----
+ * The frames of the bytecode methods that run are chained (caller) per thread. When a Throwable is made the chain is copied into a
+ * table keyed by the exception (a direct mapped table of the last ones: a newer exception that falls on the same slot replaces
+ * the trace of an older one), and Throwable.getStackTrace / printStackTrace read it back. Native methods and JIT code have no frame. */
+static int class_is_a(const char *cls, const char *target, int depth);
+static int exception_is(void *exc, const char *tname);
+NABU_TLS_VAR(struct nabu_interp_frame *, interp_cur_frame, NULL)
+#define interp_cur_frame NABU_TLS(interp_cur_frame)
+#define TRACE_DEPTH 128
+#define TRACE_SLOTS 32768
+typedef struct { void *exc; int n; struct { nabu_interp_method_t *m; int pc; } fr[TRACE_DEPTH]; } trace_rec_t;
+static trace_rec_t *trace_tab[TRACE_SLOTS];
+static size_t trace_slot(void *exc) { return (((uintptr_t)exc >> 4) * 2654435761u) & (TRACE_SLOTS - 1); }
+void nabu_interp_trace_capture(void *exc) {
+    if (exc == NULL) return;
+    trace_rec_t *r = (trace_rec_t *)malloc(sizeof *r);
+    if (r == NULL) return;
+    r->exc = exc; r->n = 0;
+    int skipping = 1;
+    for (nabu_interp_frame_t *f = interp_cur_frame; f != NULL && r->n < TRACE_DEPTH; f = f->caller) {
+        /* the constructors of the exception itself are no part of the trace (Throwable.fillInStackTrace skips them) */
+        if (skipping && f->method != NULL && f->method->name != NULL && (strcmp(f->method->name, "fillInStackTrace") == 0
+            || (strcmp(f->method->name, "<init>") == 0 && exception_is(exc, f->method->class_name)))) continue;
+        skipping = 0;
+        r->fr[r->n].m = f->method; r->fr[r->n].pc = f->pc; r->n++;
+    }
+    size_t k = trace_slot(exc);
+    free(trace_tab[k]); trace_tab[k] = r;
+}
+static int trace_line(nabu_interp_method_t *m, int pc) {
+    if (m->line_n <= 0) return -1;
+    int p = pc > 0 ? pc - 1 : 0, best = -1, bpc = -1;
+    for (int i = 0; i < m->line_n; i++) if (m->line_pc[i] <= p && m->line_pc[i] >= bpc) { bpc = m->line_pc[i]; best = m->line_no[i]; }
+    return best;
+}
+int nabu_interp_trace_get(void *exc, int idx, const char **cls, const char **method, const char **file, int *line) {
+    trace_rec_t *r = exc != NULL ? trace_tab[trace_slot(exc)] : NULL;
+    if (r == NULL || r->exc != exc || idx < 0 || idx >= r->n) return 0;
+    nabu_interp_method_t *m = r->fr[idx].m;
+    *cls = m->class_name; *method = m->name; *file = nabu_interp_source_file(m->class_name); *line = trace_line(m, r->fr[idx].pc);
+    return 1;
+}
+
 void nabu_interp_throw_msg(const char *cls, const char *super_cls, const char *msg) {
     nabu_classfile_load_class(cls);   /* the layout of the fields (a class thrown by a native may not be loaded yet) */
     int fc = nabu_interp_field_count(cls), tc = nabu_interp_field_count("java/lang/Throwable");
@@ -639,6 +682,7 @@ void nabu_interp_throw_msg(const char *cls, const char *super_cls, const char *m
     nabu_init_object_ex(exc, cls, super_cls);
     int fi = nabu_interp_field_index("java/lang/Throwable", "detailMessage");
     if (fi >= 0 && msg != NULL) ((void **)((char *)exc + sizeof(nabu_object)))[fi] = strdup(msg);
+    nabu_interp_trace_capture(exc);
     interp_pending_exception = exc;
 }
 
@@ -3137,6 +3181,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
     }
     nabu_interp_frame_t *f = frame_new(m);
     place_args(f, m, args, nargs);
+    f->caller = interp_cur_frame; interp_cur_frame = f;
     void *result = NULL;
     int running = 1;
     int prev_active = interp_jmp_active;
@@ -4698,6 +4743,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
         }
     }
     interp_jmp_active = prev_active;
+    interp_cur_frame = f->caller;
     if (prev_active) memcpy(interp_jmp_buf, prev_jmp, sizeof(jmp_buf));
     frame_free(f);
     return result;

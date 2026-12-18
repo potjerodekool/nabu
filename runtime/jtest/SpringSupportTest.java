@@ -286,6 +286,11 @@ public class SpringSupportTest {
     public static class HideB extends HideA { public static final HideB INSTANCE = new HideB(); String n() { return "B"; } }
     public interface LongZero { long count(); long add(long a, long b); }
     public static class LongZeroImpl implements LongZero { public long count() { return 0L; } public long add(long a, long b) { return a + b; } }
+    static void traceC() { throw new IllegalStateException("boom"); }
+    static void traceB() { traceC(); }
+    static void traceA() { try { traceB(); } catch (RuntimeException e) { throw new RuntimeException("wrapped", e); } }
+    static void traceD() { int[] x = new int[1]; x[3] = 1; }
+
     static String netEcho() throws Exception {
         java.nio.channels.ServerSocketChannel server = java.nio.channels.ServerSocketChannel.open();
         server.bind(new java.net.InetSocketAddress(java.net.InetAddress.getByName("127.0.0.1"), 0));

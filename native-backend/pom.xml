@@ -131,6 +131,10 @@
                     <include>nabu_fileio.h</include>
                     <include>nabu_nio.h</include>
                     <include>nabu_inflater.h</include>
+                    <include>nabu_deflater.h</include>
+                    <include>nabu_npe.h</include>
+                    <include>nabu_net.h</include>
+                    <include>nabu_unixfs.h</include>
                 </includes>
             </resource>
         </resources>

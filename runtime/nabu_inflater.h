@@ -238,8 +238,11 @@ static int64_t jcl_inf_call(int64_t addr, const unsigned char *in, int32_t inlen
     }
     int finished = s->phase == INF_DONE;
     size_t left = s->in_len - s->in_pos;
-    int32_t used = inlen; /* unused input stays inside the state: all of it counts as used */
+    /* Input that waits for the rest of a symbol stays inside the state and counts as used. When the stream ends or the output is full,
+     * what this call did not read is given back, as zlib does: the caller still has it (the gzip trailer follows the stream). */
+    int32_t used = inlen;
     if (finished) used = left >= (size_t)inlen ? 0 : inlen - (int32_t)left;
+    else if (produced == (size_t)(outlen < 0 ? 0 : outlen) && left <= (size_t)inlen) { used = inlen - (int32_t)left; s->in_len = s->in_pos; }
     return (int64_t)((uint64_t)(used & 0x7fffffff) | ((uint64_t)(produced & 0x7fffffff) << 31)
             | ((uint64_t)finished << 62));
 }

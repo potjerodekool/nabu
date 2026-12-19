@@ -73,6 +73,9 @@ pub struct Host {
     pub poll: extern "C" fn(),
     /// multianewarray: the array of the class at a constant pool index, with `dims` counts.
     pub new_multi: extern "C" fn(cp: *mut c_void, idx: c_int, dims: c_int, counts: *const c_int) -> *mut c_void,
+    /// Before a method calls its own machine code (which passes no host function): non-zero, with a StackOverflowError pending, when the
+    /// stack is nearly spent.
+    pub stack_check: extern "C" fn() -> c_int,
 }
 
 struct Jit {
@@ -1874,6 +1877,18 @@ fn emit(
             let a = b.ins().stack_addr(ptr, args_slot, 0);
             if kind == 1 && method == self_method {
                 // a call of this very method: straight to the machine code, then look whether it left an exception
+                let sf = b.ins().iconst(ptr, host.stack_check as usize as i64);
+                let mut ssig = Signature::new(cc);
+                ssig.returns.push(AbiParam::new(types::I32));
+                let sref = b.import_signature(ssig);
+                let chk = b.ins().call_indirect(sref, sf, &[]);
+                let over = b.inst_results(chk)[0];
+                let over_blk = b.create_block();
+                let room_blk = b.create_block();
+                b.ins().brif(over, over_blk, &[], room_blk, &[]);
+                b.switch_to_block(over_blk);
+                exc_exit(b, ex, ptr, cc);
+                b.switch_to_block(room_blk);
                 let call = b.ins().call(self_ref, &[a]);
                 let raw = b.inst_results(call)[0];
                 let pa = b.ins().iconst(ptr, pending_addr);

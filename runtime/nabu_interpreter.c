@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE   /* pthread_getattr_np */
+#endif
 #include "nabu_interpreter.h"
 #include "nabu_runtime.h"
 #include "nabu_gc.h"
@@ -28,6 +31,8 @@
 #define NABU_DLSYM(h, n) ((void *)GetProcAddress((HMODULE)(h), (n)))
 #else
 #include <dlfcn.h>
+#include <pthread.h>
+#include <sys/resource.h>
 #define NABU_DLOPEN(p) dlopen((p), RTLD_NOW | RTLD_LOCAL)
 #define NABU_DLSYM(h, n) dlsym((h), (n))
 #endif
@@ -224,6 +229,15 @@ static int method_count_val = 0;
 void nabu_interp_init(void) {
     method_head = NULL;
     method_count_val = 0;
+#ifndef _WIN32
+    {   /* the main thread runs Java too: its stack may grow further than the usual 8 MB */
+        struct rlimit r; const rlim_t want = (rlim_t)64 << 20;
+        if (getrlimit(RLIMIT_STACK, &r) == 0 && r.rlim_cur != RLIM_INFINITY && r.rlim_cur < want) {
+            r.rlim_cur = r.rlim_max == RLIM_INFINITY || r.rlim_max > want ? want : r.rlim_max;
+            setrlimit(RLIMIT_STACK, &r);
+        }
+    }
+#endif
     nabu_jit_init();
 }
 
@@ -979,6 +993,41 @@ static void ensure_clinit(const char *cls) {
  * its 32 bits and a double as its 64 bits; the result goes back the same way. */
 
 #if 1   /* JIT: also on Windows */
+/* Java recursion is C recursion here (some KB a level): before the C stack of the thread runs out a StackOverflowError is thrown.
+ * The room that is left below the floor serves to make and throw it. */
+#define NABU_STACK_ROOM ((size_t)512 << 10)
+NABU_TLS_VAR(uintptr_t, interp_stack_lo, 0)
+#define interp_stack_lo NABU_TLS(interp_stack_lo)
+NABU_TLS_VAR(int, interp_overflowing, 0)
+#define interp_overflowing NABU_TLS(interp_overflowing)
+static uintptr_t stack_bottom(void) {
+#if defined(_WIN32)
+    ULONG_PTR lo = 0, hi = 0; GetCurrentThreadStackLimits(&lo, &hi); return (uintptr_t)lo;
+#elif defined(__APPLE__)
+    pthread_t t = pthread_self(); return (uintptr_t)pthread_get_stackaddr_np(t) - pthread_get_stacksize_np(t);
+#else
+    pthread_attr_t a; void *lo = NULL; size_t size = 0;
+    if (pthread_getattr_np(pthread_self(), &a) != 0) return 0;
+    pthread_attr_getstack(&a, &lo, &size); pthread_attr_destroy(&a);
+    return (uintptr_t)lo;
+#endif
+}
+static int stack_exhausted(void) {
+    char here;
+    if (interp_stack_lo == 0) { uintptr_t lo = stack_bottom(); interp_stack_lo = lo != 0 ? lo : 1; }
+    /* an address outside the stack of the thread (a fiber) is not measured */
+    return interp_stack_lo > 1 && (uintptr_t)&here > interp_stack_lo && (uintptr_t)&here - interp_stack_lo < NABU_STACK_ROOM;
+}
+
+/* Non-zero, with a StackOverflowError pending, when the stack is nearly spent. */
+static int stack_overflowed(void) {
+    if (interp_overflowing || !stack_exhausted()) return 0;
+    interp_overflowing = 1;
+    nabu_interp_throw_msg("java/lang/StackOverflowError", "java/lang/VirtualMachineError", NULL);
+    interp_overflowing = 0;
+    return 1;
+}
+
 typedef struct {
     int (*cp_int)(void *cp, int idx, int32_t *out);
     int (*cp_long)(void *cp, int idx, int64_t *out);
@@ -1006,6 +1055,7 @@ typedef struct {
     int *poll_budget;
     void (*poll)(void);
     void *(*new_multi)(void *cp, int idx, int dims, const int *counts);
+    int (*stack_check)(void);
 } nabu_jit_host_t;
 
 static int jit_cp_int(void *cpv, int idx, int32_t *out) {
@@ -1467,7 +1517,7 @@ static int jit_load(void) {
                                     jit_resolve_field, jit_host_throw_exc, jit_new_array,
                                     jit_resolve_invoke, jit_call_virtual, jit_call_interface, jit_call_synth,
                                     jit_new_object, jit_ldc_ref, jit_throw_obj, jit_exc_match, jit_exc_take,
-                                    jit_get_static, jit_put_static, jit_instance_of, &interp_poll_budget, interp_safepoint, jit_new_multi };
+                                    jit_get_static, jit_put_static, jit_instance_of, &interp_poll_budget, interp_safepoint, jit_new_multi, stack_overflowed };
     if (init(&host) != 0) return 0;
     jit_state = 1;
     return 1;
@@ -3273,6 +3323,7 @@ void *nabu_interp_invoke(nabu_interp_method_t *m, void **args, int nargs) {
 
 static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
     if (m == NULL) return NULL;
+    if (stack_overflowed()) return NULL;
     { static int trace_calls = -1; if (trace_calls < 0) trace_calls = getenv("NABU_TRACE_CALLS") != NULL;
       static const char *trace_only = (const char *)1;   /* NABU_TRACE_ONLY=prefix: only the calls of the classes that start with it */
       if (trace_only == (const char *)1) trace_only = getenv("NABU_TRACE_ONLY");
@@ -5117,7 +5168,7 @@ void nabu_interp_thread_start(nabu_interp_frame_t *frame, void **args, int nargs
     t->state = JT_RUNNABLE;
     t->next = jthreads;
     jthreads = t;
-    if (nabu_gc_thread_create(jthread_main, t, (size_t)16 << 20) != 0) { t->state = JT_TERMINATED; fprintf(stderr, "interp: cannot create a thread\n"); }
+    if (nabu_gc_thread_create(jthread_main, t, (size_t)32 << 20) != 0) { t->state = JT_TERMINATED; fprintf(stderr, "interp: cannot create a thread\n"); }
 }
 
 static int jt_is_done(void *arg) { return ((jthread *)arg)->state == JT_TERMINATED; }

@@ -514,6 +514,34 @@ static void native_class_forName0(nabu_interp_frame_t *frame, void **args, int n
     frame->has_result = 1;
 }
 
+/* Class.forName(Module, name): null when there is no such class (the resource bundles of jdk.localedata are loaded so) */
+static void native_class_forNameModule(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *name = (const char *)(nargs > 1 ? args[1] : NULL);
+    frame->result = NULL; frame->has_result = 1;
+    if (name == NULL) return;
+    char internal[256];
+    snprintf(internal, sizeof(internal), "%s", name);
+    for (char *p = internal; *p; p++) if (*p == '.') *p = '/';
+    if (nabu_classfile_load_class(internal) == 0) frame->result = make_class_object(internal);
+}
+
+/* Class.newInstance(): the class's no-argument constructor */
+static void native_class_newInstance(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *cn = class_handle_name(nargs > 0 ? args[0] : NULL);
+    frame->result = NULL; frame->has_result = 1;
+    if (cn == NULL) return;
+    char internal[256];
+    snprintf(internal, sizeof(internal), "%s", cn);
+    for (char *p = internal; *p; p++) if (*p == '.') *p = '/';
+    nabu_classfile_load_class(internal);
+    nabu_interp_method_t *m = nabu_interp_find_method(internal, "<init>", "()V");
+    if (m == NULL) { nabu_interp_throw_msg("java/lang/InstantiationException", "java/lang/ReflectiveOperationException", cn); return; }
+    nabu_interp_ensure_clinit(internal);
+    void *obj = nabu_interp_new_object(internal);
+    if (obj != NULL) { void *a[1] = { obj }; nabu_interp_invoke(m, a, 1); }
+    frame->result = obj;
+}
+
 static void native_class_getName(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     const char *handle = class_handle_name(args != NULL ? args[0] : NULL);
@@ -2164,6 +2192,13 @@ static int is_jar_path(const char *path) {
 static int collect_service_impls(const char *iface, char impls[64][256]) {
     int cnt = 0;
     if (iface == NULL) return 0;
+    /* the locale data of the module jdk.localedata (other languages than English), when its classes are there */
+    static const char *const locale_data[][2] = {
+        {"sun/util/locale/provider/LocaleDataMetaInfo", "sun/util/resources/cldr/provider/CLDRLocaleDataMetaInfo"},
+        {"sun/util/locale/provider/LocaleDataMetaInfo", "sun/util/resources/provider/NonBaseLocaleDataMetaInfo"},
+        {"sun/util/resources/LocaleData$CommonResourceBundleProvider", "sun/util/resources/provider/LocaleDataProvider"} };
+    for (int i = 0; i < 3; i++)
+        if (strcmp(iface, locale_data[i][0]) == 0 && nabu_classfile_load_class(locale_data[i][1]) == 0) snprintf(impls[cnt++], 256, "%s", locale_data[i][1]);
     FILE *f = fopen(nabu_dev_path("services.txt"), "r");
     if (f) {
         char line[512];
@@ -3427,7 +3462,46 @@ static int fmt_hash(void *v, farg_t *a) {
     return (int)(intptr_t)nabu_interp_invoke_by_name(tn, "hashCode", "()I", ca, 1);
 }
 static int format_in_fallback = 0;   /* the Formatter of the JDK does not call this native again for its own work */
+static __thread void *format_locale; static __thread int format_locale_given;   /* of the format call that takes a Locale */
+/* The JDK's Formatter, as bytecode; done stays 0 when it is not there. */
+static void *format_with_jdk(void *loc, const char *fmt, void *arr, int *done) {
+    nabu_classfile_load_class("java/util/Formatter");
+    nabu_interp_method_t *fi = nabu_interp_resolve_in_hierarchy("java/util/Formatter", "<init>", "()V", 0);
+    nabu_interp_method_t *ff = nabu_interp_find_method("java/util/Formatter", "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/util/Formatter;");   /* the bytecode, not the native of this file */
+    nabu_interp_method_t *ft = nabu_interp_resolve_in_hierarchy("java/util/Formatter", "toString", "()Ljava/lang/String;", 0);
+    void *fo = fi != NULL ? nabu_interp_new_object("java/util/Formatter") : NULL;
+    if (fo == NULL || ff == NULL || ff->code == NULL || ft == NULL) return NULL;
+    *done = 1;
+    format_in_fallback = 1;
+    void *ia[1] = { fo }; nabu_interp_invoke(fi, ia, 1);
+    void *fa[4] = { fo, loc, (void *)fmt, arr }; void *fr = nabu_interp_invoke(ff, fa, 4);
+    void *res = NULL;
+    if (fr != NULL) { void *ta[1] = { fo }; res = nabu_interp_invoke(ft, ta, 1); }   /* NULL: an exception of the Formatter is pending */
+    format_in_fallback = 0;
+    return res != NULL ? (void *)strdup((const char *)res) : NULL;
+}
+/* Locale.getDefault(FORMAT), NULL while the program has not touched it (then it is the English of the interpreter). */
+static void *default_format_locale(void) {
+    void **slot = (void **)nabu_interp_static_address("java/util/Locale", "defaultFormatLocale");
+    return slot != NULL ? *slot : NULL;
+}
+/* Whether numbers of this locale are written otherwise than in English. */
+static int format_needs_locale(void *loc) {
+    static void *last; static int last_needs;
+    if (loc == NULL) return 0;
+    if (loc == last) return last_needs;
+    void *a[1] = { loc };
+    const char *lang = (const char *)nabu_interp_invoke_by_name("java/util/Locale", "getLanguage", "()Ljava/lang/String;", a, 1);
+    last = loc; last_needs = lang != NULL && lang[0] != 0 && strcmp(lang, "en") != 0;
+    return last_needs;
+}
 static void *format_core(const char *fmt, void *arr) {
+    int explicit = format_locale_given; void *locale = format_locale;
+    format_locale_given = 0; format_locale = NULL;
+    if (!format_in_fallback && fmt != NULL) {
+        void *loc = explicit ? locale : default_format_locale();
+        if (format_needs_locale(loc)) { int done = 0; void *res = format_with_jdk(loc, fmt, arr, &done); if (done) return res; }
+    }
     void **fargs = NULL; int fargc = 0;
     if (arr != NULL) { fargs = (void **)((char *)arr + 8); fargc = *(int *)arr; }
     fb_t out = {0}; fb_add(&out, "", 0);
@@ -3447,23 +3521,8 @@ static void *format_core(const char *fmt, void *arr) {
         char specText[80];
         { size_t sl = (size_t)(sp - p) + (conv ? 1 : 0); if (sl >= sizeof specText) sl = sizeof specText - 1; memcpy(specText, p, sl); specText[sl] = 0; }
         if (conv != 0 && strchr("tTaA", conv) && !format_in_fallback) {   /* date and time conversions and %a: the JDK's own Formatter, as bytecode */
-            nabu_classfile_load_class("java/util/Formatter");
-            nabu_interp_method_t *fi = nabu_interp_resolve_in_hierarchy("java/util/Formatter", "<init>", "()V", 0);
-            nabu_interp_method_t *ff = nabu_interp_find_method("java/util/Formatter", "format", "(Ljava/util/Locale;Ljava/lang/String;[Ljava/lang/Object;)Ljava/util/Formatter;");   /* the bytecode, not the native of this file */
-            nabu_interp_method_t *gl = nabu_interp_resolve_in_hierarchy("java/util/Locale", "getDefault", "()Ljava/util/Locale;", 0);
-            nabu_interp_method_t *ft = nabu_interp_resolve_in_hierarchy("java/util/Formatter", "toString", "()Ljava/lang/String;", 0);
-            void *fo = fi != NULL ? nabu_interp_new_object("java/util/Formatter") : NULL;
-            if (fo != NULL && ff != NULL && ff->code != NULL && ft != NULL) {
-                free(out.p);
-                format_in_fallback = 1;
-                void *ia[1] = { fo }; nabu_interp_invoke(fi, ia, 1);
-                void *loc = gl != NULL ? nabu_interp_invoke(gl, NULL, 0) : NULL;
-                void *fa[4] = { fo, loc, (void *)fmt, arr }; void *fr = nabu_interp_invoke(ff, fa, 4);
-                void *res = NULL;
-                if (fr != NULL) { void *ta[1] = { fo }; res = nabu_interp_invoke(ft, ta, 1); }   /* NULL: an exception of the Formatter is pending */
-                format_in_fallback = 0;
-                return res != NULL ? (void *)strdup((const char *)res) : NULL;
-            }
+            int done = 0; void *res = format_with_jdk(explicit ? locale : default_format_locale(), fmt, arr, &done);
+            if (done) { free(out.p); return res; }
         }
         if (conv == 0 || !strchr("bBhHsScCdoxXeEfgG%n", conv)) {
             char m[40]; snprintf(m, sizeof m, "Conversion = '%c'", conv ? conv : '%');
@@ -3546,9 +3605,10 @@ static void native_string_format(nabu_interp_frame_t *frame, void **args, int na
     if (fmt == NULL) { frame->result = (void *)strdup(""); frame->has_result = 1; return; }
     frame->result = format_core(fmt, nargs > 1 ? args[1] : NULL); frame->has_result = 1;
 }
-static void native_string_format_l(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (Locale, String, Object[]): the locale is ignored */
+static void native_string_format_l(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (Locale, String, Object[]) */
     const char *fmt = (args != NULL && nargs > 1) ? (const char *)args[1] : NULL;
     if (fmt == NULL) { frame->result = (void *)strdup(""); frame->has_result = 1; return; }
+    format_locale = args[0]; format_locale_given = 1;
     frame->result = format_core(fmt, nargs > 2 ? args[2] : NULL); frame->has_result = 1;
 }
 
@@ -5591,6 +5651,44 @@ static void *props_call(const char *name, const char *desc, void *a0, void *a1) 
     return nabu_interp_invoke(m, args, 1 + (a0 != NULL) + (a1 != NULL));
 }
 
+/* The JDK whose files (lib/tzdb.dat, conf) the program reads as java.home: NABU_JAVA_HOME, else JAVA_HOME, else the JDK of the
+ * java on the PATH. NULL when there is none. */
+static const char *nabu_java_home(void) {
+    static char found[1024]; static int searched;
+    if (getenv("NABU_JAVA_HOME") != NULL) return getenv("NABU_JAVA_HOME");
+    if (searched) return found[0] ? found : NULL;
+    searched = 1;
+    char probe[1100];
+    const char *jh = getenv("JAVA_HOME");
+    if (jh != NULL) { snprintf(probe, sizeof probe, "%s/lib/tzdb.dat", jh); if (access(probe, F_OK) == 0) { snprintf(found, sizeof found, "%s", jh); return found; } }
+    const char *path = getenv("PATH");
+#ifdef _WIN32
+    const char sep = ';', *exe = "java.exe";
+#else
+    const char sep = ':', *exe = "java";
+#endif
+    while (path != NULL && *path) {
+        const char *end = strchr(path, sep); size_t len = end != NULL ? (size_t)(end - path) : strlen(path);
+        snprintf(probe, sizeof probe, "%.*s/%s", (int)len, path, exe);
+        path = end != NULL ? end + 1 : NULL;
+        if (len == 0 || access(probe, F_OK) != 0) continue;
+        char real[1100];
+#ifdef _WIN32
+        snprintf(real, sizeof real, "%s", probe);
+#else
+        char *r = realpath(probe, NULL); snprintf(real, sizeof real, "%s", r != NULL ? r : probe); free(r);   /* /usr/bin/java is a link */
+#endif
+        for (int up = 0; up < 2; up++) {   /* off with "java" and "bin" */
+            char *q = real + strlen(real); while (q > real && q[-1] != '/' && q[-1] != '\\') q--;
+            if (q > real) q[-1] = 0; else real[0] = 0;
+        }
+        snprintf(probe, sizeof probe, "%s/lib/tzdb.dat", real);
+        if (real[0] && access(probe, F_OK) == 0) { snprintf(found, sizeof found, "%s", real); return found; }
+        break;   /* the first java on the PATH decides */
+    }
+    return NULL;
+}
+
 static void *system_properties(void) {
     if (sysprops != NULL) return sysprops;
     nabu_classfile_load_class("java/util/Properties");
@@ -5616,7 +5714,7 @@ static void *system_properties(void) {
     const char *kv[][2] = {
         {"line.separator", lsep}, {"file.separator", fsep}, {"path.separator", psep},
         {"java.version", "25"}, {"java.specification.version", "25"}, {"java.vendor", "Nabu"}, {"java.vm.name", "Nabu interpreter"},
-        {"java.home", getenv("NABU_JAVA_HOME") != NULL ? getenv("NABU_JAVA_HOME") : home != NULL ? home : cwd}, {"java.io.tmpdir", tmp}, {"java.library.path", ""}, {"sun.boot.library.path", ""},
+        {"java.home", nabu_java_home() != NULL ? nabu_java_home() : home != NULL ? home : cwd}, {"java.io.tmpdir", tmp}, {"java.library.path", ""}, {"sun.boot.library.path", ""},
         {"os.name", osn}, {"os.version", "1.0"}, {"java.class.path", getenv("NABU_CLASSPATH") != NULL ? getenv("NABU_CLASSPATH") : ""}, {"java.class.version", "69.0"}, {"java.vm.version", "25"}, {"java.vm.vendor", "Nabu"}, {"java.runtime.version", "25"},
 #if defined(__aarch64__) || defined(_M_ARM64)
         {"os.arch", "aarch64"},
@@ -6284,6 +6382,11 @@ static void *format_text(void *fmt, void *arr) {
 static void format_into(nabu_interp_frame_t *frame, void **args, int nargs, int locale, int kind) {   /* kind 0: Formatter, 1: a Writer/PrintStream */
     void *self = args[0];
     void *fmt = nargs > 1 + locale ? args[1 + locale] : NULL, *arr = nargs > 2 + locale ? args[2 + locale] : NULL;
+    if (locale && nargs > 1) { format_locale = args[1]; format_locale_given = 1; }
+    else if (kind == 0 && self != NULL) {   /* new Formatter(locale).format(..) */
+        int li = nabu_interp_field_index("java/util/Formatter", "l");
+        if (li >= 0) { format_locale = ((void **)((char *)self + sizeof(nabu_object)))[li]; format_locale_given = format_locale != NULL; }
+    }
     void *text = format_text(fmt, arr);
     const char *tn = nabu_compiled_type_name(self);
     if (kind == 0) {
@@ -6306,6 +6409,7 @@ static void native_writer_printf_l(nabu_interp_frame_t *f, void **a, int n) { fo
 /* System.out.printf / format: System.out is a sentinel, not an object: the text goes to the standard output. */
 static void stream_printf(nabu_interp_frame_t *f, void **a, int n, int locale) {
     if ((uintptr_t)a[0] != 0x570D007 && (uintptr_t)a[0] != 0x570D008) { format_into(f, a, n, locale, 1); return; }
+    if (locale && n > 1) { format_locale = a[1]; format_locale_given = 1; }
     void *text = format_text(n > 1 + locale ? a[1 + locale] : NULL, n > 2 + locale ? a[2 + locale] : NULL);
     fputs(text != NULL ? (const char *)text : "null", stdout);
     f->result = a[0]; f->has_result = 1;
@@ -7854,6 +7958,8 @@ static void register_builtins(void) {
     register_native("java/lang/Double", "doubleValue", "()D", native_identity_int);
     register_native("java/lang/Integer", "toString", "(I)Ljava/lang/String;", native_integer_toString);
     /* JDK java.lang.Class intrinsics (minimal). */
+    register_native("java/lang/Class", "forName", "(Ljava/lang/Module;Ljava/lang/String;)Ljava/lang/Class;", native_class_forNameModule);
+    register_native("java/lang/Class", "newInstance", "()Ljava/lang/Object;", native_class_newInstance);
     register_native("java/lang/Class", "forName0", "(Ljava/lang/String;ZLjava/lang/ClassLoader;Ljava/lang/Class;)Ljava/lang/Class;", native_class_forName0);
     register_native("java/lang/Class", "getName0", "()Ljava/lang/String;", native_class_getName0);
     register_native("java/lang/Class", "getName", "()Ljava/lang/String;", native_class_getName);
@@ -8365,6 +8471,7 @@ static void register_builtins(void) {
     register_native("java/lang/ClassLoader", "getSystemClassLoader", "()Ljava/lang/ClassLoader;", native_cl_handle);
     /* ServiceLoader shim */
     register_native("java/util/ServiceLoader", "load", "(Ljava/lang/Class;)Ljava/util/ServiceLoader;", native_sl_load);
+    register_native("java/util/ServiceLoader", "loadInstalled", "(Ljava/lang/Class;)Ljava/util/ServiceLoader;", native_sl_load);   /* the locale data of jdk.localedata */
     register_native("java/util/ServiceLoader", "load", "(Ljava/lang/Class;Ljava/lang/ClassLoader;)Ljava/util/ServiceLoader;", native_sl_load2);
     register_native("java/util/ServiceLoader", "iterator", "()Ljava/util/Iterator;", native_sl_iterator);
     register_native("java/util/ServiceLoader", "stream", "()Ljava/util/stream/Stream;", native_sl_stream);

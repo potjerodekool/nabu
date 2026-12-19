@@ -24,6 +24,8 @@ jimage extract --dir "$O/x" --include 'regex:/java.base/.*' "$JH/lib/modules" ||
 mkdir -p "$O/dev/jdkclasses/classes"; cp -r "$O"/x/java.base/* "$O/dev/jdkclasses/classes/"
 # java.beans (PropertyDescriptor, Introspector: Spring Data reads the properties of an entity through them) is in java.desktop
 jimage extract --dir "$O/xd" --include 'regex:/java.desktop/(java/beans|com/sun/beans)/.*' "$JH/lib/modules" && cp -r "$O"/xd/java.desktop/* "$O/dev/jdkclasses/classes/"
+# the locale data of other languages than English (LocaleTest)
+jimage extract --dir "$O/xl" --include 'regex:/jdk.localedata/sun/.*' "$JH/lib/modules" && cp -r "$O"/xl/jdk.localedata/sun "$O/dev/jdkclasses/classes/"
 printf 'ServiceTest$Greeter=ServiceTest$En\n' > "$O/dev/services.txt"
 export NABU_DEV_DIR="$O/dev" NABU_CLASSPATH="$O/classes:$O/lib.jar"
 gcc -w ${NABU_TEST_CFLAGS:--O2 -fno-strict-aliasing} -DNABU_GC_NONE -I"$R" -o "$O/test_run" "$R/test_run.c" "$R"/nabu_runtime.c "$R"/gc_none.c "$R"/nabu_interpreter.c "$R"/nabu_classfile.c "$R"/test_stubs.c -lpthread -ldl -lm || exit 1
@@ -241,15 +243,18 @@ done
 out_j=$(cd "$O" && java -Duser.language=en -Duser.country=US -cp classes JvmCompareTest 2>&1)
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/JvmCompareTest.class" JvmCompareTest 2>&1)
 if [ "$out_n" == "$out_j" ]; then echo "PASS JvmCompareTest against java"; else echo "FAIL JvmCompareTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
-# compression (the zlib of the system) and reading it back, against java; a zip entry needs the time zones of the JDK
-jh=$(dirname $(dirname $(readlink -f $(which java))))
+# compression (the zlib of the system) and reading it back, against java; a zip entry needs the time zones of the JDK, found through the java on the PATH
 out_j=$(cd "$O" && java -cp classes DeflaterTest 2>&1)
-out_n=$(cd "$O" && NABU_JAVA_HOME="$jh" timeout 120 ./test_run "$O/classes/DeflaterTest.class" DeflaterTest 2>&1)
+out_n=$(cd "$O" && JAVA_HOME= timeout 120 ./test_run "$O/classes/DeflaterTest.class" DeflaterTest 2>&1)
 if [ "$out_n" == "$out_j" ]; then echo "PASS DeflaterTest against java"; else echo "FAIL DeflaterTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
 # serialization round trips (boxes, all field kinds, readResolve, readObject, collections, records), against java
 out_j=$(cd "$O" && java -Duser.language=en -cp classes SerializationTest 2>&1)
 out_n=$(cd "$O" && timeout 300 ./test_run "$O/classes/SerializationTest.class" SerializationTest 2>&1)
 if [ "$out_n" == "$out_j" ]; then echo "PASS SerializationTest against java"; else echo "FAIL SerializationTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
+# time zones and the formats of other locales (jdk.localedata), against java
+out_j=$(cd "$O" && java -Duser.language=en -Duser.country=US -cp classes LocaleTest 2>&1)
+out_n=$(cd "$O" && timeout 300 ./test_run "$O/classes/LocaleTest.class" LocaleTest 2>&1)
+if [ "$out_n" == "$out_j" ]; then echo "PASS LocaleTest against java"; else echo "FAIL LocaleTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
 # the class of an array (getClass, instanceof, Arrays.deepToString, copyOf, Array.newInstance, ArrayStoreException), against java
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/ArrayClassTest.class" ArrayClassTest 2>&1)
 out_j=$(cd "$O" && java -Duser.language=en -cp classes ArrayClassTest 2>&1)

@@ -435,6 +435,16 @@ static void *make_class_object(const char *name_in) {
         while (class_cache_idx[k] != 0) k = (k + 1) & (class_cache_idx_cap - 1);
         class_cache_idx[k] = class_cache_count;
     }
+    if (name[0] == '[' && fi_name >= 0) {   /* JDK code reads these fields of an array class (Class.descriptorString, getModifiers) */
+        static const char *const prims[8] = { "boolean", "byte", "char", "short", "int", "long", "float", "double" };
+        const char *p = strchr("ZBCSIJFD", name[1]);
+        char comp[600]; snprintf(comp, sizeof comp, "%s", p != NULL && name[1] != 0 && name[2] == 0 ? prims[p - "ZBCSIJFD"] : name + 1);
+        size_t l = strlen(comp); if (comp[0] == 'L' && l > 2 && comp[l - 1] == ';') { comp[l - 1] = 0; memmove(comp, comp + 1, l - 1); }
+        int fi_comp = nabu_interp_field_index("java/lang/Class", "componentType"), fi_mod = nabu_interp_field_index("java/lang/Class", "modifiers");
+        void **fields = (void **)((char *)obj + sizeof(nabu_object));
+        if (fi_mod >= 0) fields[fi_mod] = (void *)(intptr_t)0x0411;   /* public abstract final */
+        if (fi_comp >= 0) fields[fi_comp] = make_class_object(comp);
+    }
     return obj;
 }
 
@@ -700,7 +710,7 @@ void nabu_register_method_info(void *obj, const char *cls, const char *name, con
 }
 
 /* ---- Constructor side table ---- */
-typedef struct { void *obj; char *cls; char *desc; } nabu_constructor_info_t;
+typedef struct { void *obj; char *cls; char *desc; char *init_cls; } nabu_constructor_info_t;   /* init_cls: of a serialization constructor */
 static pmap_t nabu_ctor_map;
 
 static void nabu_register_ctor_info(void *obj, const char *cls, const char *desc) {
@@ -1627,7 +1637,7 @@ static void native_constructor_newInstance(nabu_interp_frame_t *frame, void **ar
         nabu_type_info *ti = (nabu_type_info *)nabu_register_interpreted_type(internal, "java/lang/Object", 0, NULL, NULL);
         ((nabu_object *)obj)->type = ti;
         /* invoke <init> */
-        nabu_interp_method_t *m = nabu_interp_find_method(internal, "<init>", info->desc);
+        nabu_interp_method_t *m = nabu_interp_find_method(info->init_cls != NULL ? info->init_cls : internal, "<init>", info->desc);
         if (m != NULL) {
             void **cargs = (void **)malloc(sizeof(void *) * (argc + 1));
             cargs[0] = obj;
@@ -1638,6 +1648,75 @@ static void native_constructor_newInstance(nabu_interp_frame_t *frame, void **ar
     }
     frame->result = obj;
     frame->has_result = 1;
+}
+
+/* ---- Serialization ---- */
+static int class_implements(const char *cls, const char *iface, int depth) {
+    if (cls == NULL || depth > 40) return 0;
+    if (strcmp(cls, iface) == 0) return 1;
+    int n = nabu_get_interface_count(cls);
+    if (n == 0 && nabu_class_super_name(cls) == NULL) { nabu_classfile_load_class(cls); n = nabu_get_interface_count(cls); }
+    char **ifs = n > 0 ? nabu_get_interfaces(cls) : NULL;
+    for (int i = 0; ifs != NULL && i < n; i++) if (class_implements(ifs[i], iface, depth + 1)) return 1;
+    return class_implements(nabu_class_super_name(cls), iface, depth + 1);
+}
+/* ReflectionFactory.newConstructorForSerialization: makes the object and runs the no-argument constructor of the first superclass that
+ * is not Serializable (the VM does this with a generated accessor). */
+static void native_serialization_constructor(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->result = NULL; frame->has_result = 1;
+    char b[300]; const char *cls = nargs > 1 ? internal_class_arg(args + 1, 1, b, sizeof b) : NULL;
+    if (cls == NULL) return;
+    const char *sup = cls;
+    while (sup != NULL && class_implements(sup, "java/io/Serializable", 0)) sup = nabu_class_super_name(sup);
+    if (sup == NULL) return;
+    nabu_interp_method_t *m = nabu_interp_find_method(sup, "<init>", "()V");
+    if (strcmp(sup, "java/lang/Object") != 0 && (m == NULL || (m->access & 0x0002) != 0)) return;
+    int fc = nabu_interp_field_count("java/lang/reflect/Constructor");
+    int fi_clazz = nabu_interp_field_index("java/lang/reflect/Constructor", "clazz");
+    void *obj = calloc(1, sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
+    if (obj == NULL) return;
+    ((nabu_object *)obj)->type = (nabu_type_info *)nabu_register_interpreted_type("java/lang/reflect/Constructor", "java/lang/Object", 0, NULL, NULL);
+    void **fields = (void **)((char *)obj + sizeof(nabu_object));
+    if (fi_clazz >= 0) fields[fi_clazz] = make_class_object(cls);
+    fill_executable(fields, "java/lang/reflect/Constructor", "()V", 0x0001, 0);
+    nabu_register_ctor_info(obj, cls, "()V");
+    nabu_lookup_ctor_info(obj)->init_cls = strdup(sup);
+    frame->result = obj;
+}
+/* The boxes that are raw values cannot be filled in field by field: the object that was read is replaced by the value
+ * (ObjectStreamClass's readResolve). */
+static int is_raw_box_class(const char *cls) {
+    return cls != NULL && (strcmp(cls, "java/lang/Integer") == 0 || strcmp(cls, "java/lang/Short") == 0 || strcmp(cls, "java/lang/Byte") == 0
+        || strcmp(cls, "java/lang/Boolean") == 0 || strcmp(cls, "java/lang/Character") == 0);
+}
+static void *osc_field(void *osc, const char *name) {
+    int fi = nabu_interp_field_index("java/io/ObjectStreamClass", name);
+    return osc != NULL && fi >= 0 ? ((void **)((char *)osc + sizeof(nabu_object)))[fi] : NULL;
+}
+static const char *osc_class(void *osc, char *buf, size_t n) {
+    void *a[1] = { osc_field(osc, "cl") };
+    return a[0] != NULL ? internal_class_arg(a, 1, buf, n) : NULL;
+}
+static void native_osc_hasReadResolveMethod(nabu_interp_frame_t *frame, void **args, int nargs) {
+    char b[300];
+    frame->result = (void *)(intptr_t)(nargs > 0 && (is_raw_box_class(osc_class(args[0], b, sizeof b)) || osc_field(args[0], "readResolveMethod") != NULL));
+    frame->has_result = 1;
+}
+static void native_osc_invokeReadResolve(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->result = nargs > 1 ? args[1] : NULL; frame->has_result = 1;
+    if (nargs < 2 || args[1] == NULL) return;
+    char b[300]; const char *cls = osc_class(args[0], b, sizeof b);
+    if (is_raw_box_class(cls)) {
+        int fi = nabu_interp_field_index(cls, "value");
+        int v = (int)(intptr_t)((void **)((char *)args[1] + sizeof(nabu_object)))[fi >= 0 ? fi : 0];
+        frame->result = strcmp(cls, "java/lang/Boolean") == 0 ? nabu_box_bool(v) : strcmp(cls, "java/lang/Character") == 0 ? nabu_box_char(v)
+            : strcmp(cls, "java/lang/Byte") == 0 ? nabu_box_byte(v) : strcmp(cls, "java/lang/Short") == 0 ? nabu_box_short(v)
+            : v != 0 ? (void *)(intptr_t)v : nabu_box_zero(0);
+        return;
+    }
+    nabu_method_info_t *mi = nabu_lookup_method_info(osc_field(args[0], "readResolveMethod"));
+    nabu_interp_method_t *m = mi != NULL ? nabu_interp_find_method(mi->cls, mi->name, mi->desc) : NULL;
+    if (m != NULL) { void *a[1] = { args[1] }; frame->result = nabu_interp_invoke(m, a, 1); }
 }
 
 /* ---- StringBuilder buffer side table ---- */
@@ -4815,6 +4894,8 @@ static void native_sb_deleteCharAt(nabu_interp_frame_t *frame, void **args, int 
  * An object is its header followed by one 8-byte slot per field; an array is its length (8 bytes) followed by the elements.
  * A field offset is therefore the byte offset in the object, and arrayBaseOffset is 8. */
 
+/* A boxed Integer, Short, Byte, Boolean or Character that is its raw value, not an object: its "value" field is the value itself. */
+static int raw_box(const void *p) { return p != NULL && (nabu_box_kind((void *)p) != 0 || (uintptr_t)p + 0x80000000u < 0x100000000ull); }
 #define UNSAFE_ADDR(args, nargs) ((char *)((nargs > 1) ? args[1] : NULL) + ((nargs > 2) ? (int64_t)(intptr_t)args[2] : 0))
 
 static int numbers_equal(void *a, void *b);
@@ -4861,17 +4942,22 @@ static void native_unsafe_arrayIndexScale(nabu_interp_frame_t *frame, void **arg
 
 static void native_unsafe_arrayBaseOffsetL(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)8; frame->has_result = 1; }
 static void native_unsafe_arrayIndexScaleL(nabu_interp_frame_t *frame, void **args, int nargs) { native_unsafe_arrayIndexScale(frame, args, nargs); }
-static void native_unsafe_getInt(nabu_interp_frame_t *frame, void **args, int nargs) { NATIVE_RET_INT(frame, *(int32_t *)UNSAFE_ADDR(args, nargs)); }
+static void native_unsafe_getInt(nabu_interp_frame_t *frame, void **args, int nargs) { if (nargs > 1 && raw_box(args[1])) { NATIVE_RET_INT(frame, (int32_t)(intptr_t)nabu_unbox(args[1])); return; } NATIVE_RET_INT(frame, *(int32_t *)UNSAFE_ADDR(args, nargs)); }
 static void native_unsafe_putInt(nabu_interp_frame_t *frame, void **args, int nargs) { *(int32_t *)UNSAFE_ADDR(args, nargs) = (nargs > 3) ? (int32_t)(intptr_t)args[3] : 0; frame->has_result = 0; }
 static void native_unsafe_getLong(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = (void *)(intptr_t)*(int64_t *)UNSAFE_ADDR(args, nargs); frame->has_result = 1; }
 static void native_unsafe_putLong(nabu_interp_frame_t *frame, void **args, int nargs) { *(int64_t *)UNSAFE_ADDR(args, nargs) = (nargs > 3) ? (int64_t)(intptr_t)args[3] : 0; frame->has_result = 0; }
 static void native_unsafe_getRef(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = *(void **)UNSAFE_ADDR(args, nargs); frame->has_result = 1; }
 static void native_unsafe_putRef(nabu_interp_frame_t *frame, void **args, int nargs) { *(void **)UNSAFE_ADDR(args, nargs) = (nargs > 3) ? args[3] : NULL; frame->has_result = 0; }
-static void native_unsafe_getByte(nabu_interp_frame_t *frame, void **args, int nargs) { NATIVE_RET_INT(frame, *(int8_t *)UNSAFE_ADDR(args, nargs)); }
-static void native_unsafe_getShort(nabu_interp_frame_t *frame, void **args, int nargs) { int16_t v; memcpy(&v, UNSAFE_ADDR(args, nargs), 2); NATIVE_RET_INT(frame, v); }
-static void native_unsafe_getChar(nabu_interp_frame_t *frame, void **args, int nargs) { uint16_t v; memcpy(&v, UNSAFE_ADDR(args, nargs), 2); NATIVE_RET_INT(frame, v); }
-static void native_unsafe_putShort(nabu_interp_frame_t *frame, void **args, int nargs) { int16_t v = (nargs > 3) ? (int16_t)(intptr_t)args[3] : 0; memcpy(UNSAFE_ADDR(args, nargs), &v, 2); frame->has_result = 0; }
-static void native_unsafe_putByte(nabu_interp_frame_t *frame, void **args, int nargs) { *(int8_t *)UNSAFE_ADDR(args, nargs) = (nargs > 3) ? (int8_t)(intptr_t)args[3] : 0; frame->has_result = 0; }
+static void native_unsafe_getByte(nabu_interp_frame_t *frame, void **args, int nargs) { if (nargs > 1 && raw_box(args[1])) { NATIVE_RET_INT(frame, (int32_t)(intptr_t)nabu_unbox(args[1])); return; } NATIVE_RET_INT(frame, *(int8_t *)UNSAFE_ADDR(args, nargs)); }
+static void native_unsafe_getShort(nabu_interp_frame_t *frame, void **args, int nargs) { if (nargs > 1 && raw_box(args[1])) { NATIVE_RET_INT(frame, (int32_t)(intptr_t)nabu_unbox(args[1])); return; } int16_t v; memcpy(&v, UNSAFE_ADDR(args, nargs), 2); NATIVE_RET_INT(frame, v); }
+static void native_unsafe_getChar(nabu_interp_frame_t *frame, void **args, int nargs) { if (nargs > 1 && raw_box(args[1])) { NATIVE_RET_INT(frame, (int32_t)(intptr_t)nabu_unbox(args[1])); return; } uint16_t v; memcpy(&v, UNSAFE_ADDR(args, nargs), 2); NATIVE_RET_INT(frame, v); }
+/* Whether the base of an Unsafe access is an object (not an array, not memory outside the heap): its fields are whole slots. */
+static int field_of_object(void **args, int nargs) {
+    return nargs > 1 && args[1] != NULL && !raw_box(args[1]) && nabu_interp_array_desc(args[1]) == NULL && nabu_compiled_type_name(args[1]) != NULL;
+}
+static void native_unsafe_putShort(nabu_interp_frame_t *frame, void **args, int nargs) { int16_t v = (nargs > 3) ? (int16_t)(intptr_t)args[3] : 0; if (field_of_object(args, nargs)) *(int64_t *)UNSAFE_ADDR(args, nargs) = v; else memcpy(UNSAFE_ADDR(args, nargs), &v, 2); frame->has_result = 0; }
+static void native_unsafe_putChar(nabu_interp_frame_t *frame, void **args, int nargs) { uint16_t v = (nargs > 3) ? (uint16_t)(intptr_t)args[3] : 0; if (field_of_object(args, nargs)) *(int64_t *)UNSAFE_ADDR(args, nargs) = v; else memcpy(UNSAFE_ADDR(args, nargs), &v, 2); frame->has_result = 0; }
+static void native_unsafe_putByte(nabu_interp_frame_t *frame, void **args, int nargs) { int8_t v = (nargs > 3) ? (int8_t)(intptr_t)args[3] : 0; if (field_of_object(args, nargs)) *(int64_t *)UNSAFE_ADDR(args, nargs) = v; else *(int8_t *)UNSAFE_ADDR(args, nargs) = v; frame->has_result = 0; }
 
 static void native_unsafe_copyMemory(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (this, src, srcOff, dst, dstOff, bytes) */
     frame->has_result = 0;
@@ -5002,13 +5088,13 @@ static void mt_descriptor(void *mt, char *buf, size_t cap) {
 }
 
 /* MethodType.methodType(...) of up to two parameters, from Class objects. */
+static void *class_array_of(void **cls, int n);
 static void *mt_make(void *r, void **p, int np) {
-    static const char *descs[3] = { "(Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", "(Ljava/lang/Class;Ljava/lang/Class;)Ljava/lang/invoke/MethodType;",
-                                    "(Ljava/lang/Class;Ljava/lang/Class;Ljava/lang/Class;)Ljava/lang/invoke/MethodType;" };
-    nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy("java/lang/invoke/MethodType", "methodType", descs[np], 0);
+    nabu_classfile_load_class("java/lang/invoke/MethodType");   /* a program may ask for a handle before it names a MethodType */
+    nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy("java/lang/invoke/MethodType", "methodType", "(Ljava/lang/Class;[Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", 0);
     if (t == NULL) return NULL;
-    void *a[3] = { r, np > 0 ? p[0] : NULL, np > 1 ? p[1] : NULL };
-    void *res = nabu_interp_invoke(t, a, 1 + np);
+    void *a[2] = { r, class_array_of(p, np) };
+    void *res = nabu_interp_invoke(t, a, 2);
     if (nabu_interp_uncaught_exception() != NULL) return NULL;
     return res;
 }
@@ -5035,6 +5121,7 @@ static void *class_of_desc(const char **p) {
 /* A MethodType from a method descriptor, through MethodType.methodType(Class, Class[]). */
 static void *mt_from_desc(const char *desc) {
     if (desc == NULL || desc[0] != '(') return NULL;
+    nabu_classfile_load_class("java/lang/invoke/MethodType");
     const char *p = desc + 1; void *cls[32]; int n = 0;
     while (*p && *p != ')' && n < 32) cls[n++] = class_of_desc(&p);
     if (*p == ')') p++;
@@ -6701,6 +6788,16 @@ static void native_jla_concat(nabu_interp_frame_t *frame, void **args, int nargs
     snprintf(r, n, "%s%s%s", pre, m, suf);
     frame->result = (void *)nabu_interp_intern(r); free(r); frame->has_result = 1;
 }
+/* StringConcatHelper, static: the same concatenations for the JDK code that calls it directly (Class.descriptorString) */
+static void native_sch_concat(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (prefix, value, suffix) */
+    void *a[4] = { NULL, nargs > 0 ? args[0] : NULL, nargs > 1 ? args[1] : NULL, nargs > 2 ? args[2] : NULL };
+    native_jla_concat(frame, a, 4);
+}
+static void native_sch_simpleConcat(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (first, second) */
+    void *a[4] = { NULL, nargs > 0 ? args[0] : NULL, nargs > 1 ? args[1] : NULL, (void *)"" };
+    if (a[1] != NULL) a[1] = (void *)nabu_interp_object_to_string(a[1]);
+    native_jla_concat(frame, a, 4);
+}
 /* String.CASE_INSENSITIVE_ORDER: compare(this, a, b) */
 static void native_string_cic_compare(nabu_interp_frame_t *frame, void **args, int nargs) {
     if (nargs < 3) { STR_RESULT(frame, (void *)(intptr_t)0); return; }
@@ -6970,6 +7067,7 @@ static void native_class_getModifiers(nabu_interp_frame_t *frame, void **args, i
     if (cn != NULL) { snprintf(internal, sizeof internal, "%s", cn); for (char *q = internal; *q; q++) if (*q == '.') *q = '/'; }
     nabu_hier_t *h = internal[0] ? hier_find(internal) : NULL;
     if (h == NULL && internal[0] && internal[0] != '[') { nabu_classfile_load_class(internal); h = hier_find(internal); }
+    if (internal[0] == '[') { NATIVE_RET_INT(frame, 0x0411); return; }   /* public abstract final */
     NATIVE_RET_INT(frame, h != NULL ? (h->access & 0x761F) : 0);   /* public private protected static final interface abstract, and synthetic annotation enum (Class.isEnum, isAnnotation) */
 }
 /* The descriptor of the array class with this component ("int" gives "[I", "java.lang.String" gives "[Ljava/lang/String;"). */
@@ -7506,6 +7604,18 @@ static void register_builtins(void) {
     register_native("jdk/internal/misc/Unsafe", "arrayIndexScale", "(Ljava/lang/Class;)J", native_unsafe_arrayIndexScaleL);
     register_native("jdk/internal/misc/Unsafe", "arrayIndexScale", "(Ljava/lang/Class;)I", native_unsafe_arrayIndexScale);
     register_native("jdk/internal/misc/Unsafe", "getInt", "(Ljava/lang/Object;J)I", native_unsafe_getInt);
+    register_native("jdk/internal/misc/Unsafe", "getBoolean", "(Ljava/lang/Object;J)Z", native_unsafe_getByte);
+    register_native("jdk/internal/misc/Unsafe", "putBoolean", "(Ljava/lang/Object;JZ)V", native_unsafe_putByte);
+    register_native("jdk/internal/misc/Unsafe", "getFloat", "(Ljava/lang/Object;J)F", native_unsafe_getInt);
+    register_native("jdk/internal/misc/Unsafe", "putFloat", "(Ljava/lang/Object;JF)V", native_unsafe_putInt);
+    register_native("jdk/internal/misc/Unsafe", "getDouble", "(Ljava/lang/Object;J)D", native_unsafe_getLong);
+    register_native("jdk/internal/misc/Unsafe", "putDouble", "(Ljava/lang/Object;JD)V", native_unsafe_putLong);
+    register_native("jdk/internal/misc/Unsafe", "getBooleanVolatile", "(Ljava/lang/Object;J)Z", native_unsafe_getByte);
+    register_native("jdk/internal/misc/Unsafe", "putBooleanVolatile", "(Ljava/lang/Object;JZ)V", native_unsafe_putByte);
+    register_native("jdk/internal/misc/Unsafe", "getFloatVolatile", "(Ljava/lang/Object;J)F", native_unsafe_getInt);
+    register_native("jdk/internal/misc/Unsafe", "putFloatVolatile", "(Ljava/lang/Object;JF)V", native_unsafe_putInt);
+    register_native("jdk/internal/misc/Unsafe", "getDoubleVolatile", "(Ljava/lang/Object;J)D", native_unsafe_getLong);
+    register_native("jdk/internal/misc/Unsafe", "putDoubleVolatile", "(Ljava/lang/Object;JD)V", native_unsafe_putLong);
     register_native("jdk/internal/misc/Unsafe", "getLong", "(Ljava/lang/Object;J)J", native_unsafe_getLong);
     register_native("jdk/internal/misc/Unsafe", "getReference", "(Ljava/lang/Object;J)Ljava/lang/Object;", native_unsafe_getRef);
     register_native("jdk/internal/misc/Unsafe", "getByte", "(Ljava/lang/Object;J)B", native_unsafe_getByte);
@@ -7518,13 +7628,13 @@ static void register_builtins(void) {
     register_native("jdk/internal/misc/Unsafe", "getShortOpaque", "(Ljava/lang/Object;J)S", native_unsafe_getShort);
     register_native("jdk/internal/misc/Unsafe", "getCharOpaque", "(Ljava/lang/Object;J)C", native_unsafe_getChar);
     register_native("jdk/internal/misc/Unsafe", "putShort", "(Ljava/lang/Object;JS)V", native_unsafe_putShort);
-    register_native("jdk/internal/misc/Unsafe", "putChar", "(Ljava/lang/Object;JC)V", native_unsafe_putShort);
+    register_native("jdk/internal/misc/Unsafe", "putChar", "(Ljava/lang/Object;JC)V", native_unsafe_putChar);
     register_native("jdk/internal/misc/Unsafe", "putShortVolatile", "(Ljava/lang/Object;JS)V", native_unsafe_putShort);
-    register_native("jdk/internal/misc/Unsafe", "putCharVolatile", "(Ljava/lang/Object;JC)V", native_unsafe_putShort);
+    register_native("jdk/internal/misc/Unsafe", "putCharVolatile", "(Ljava/lang/Object;JC)V", native_unsafe_putChar);
     register_native("jdk/internal/misc/Unsafe", "putShortRelease", "(Ljava/lang/Object;JS)V", native_unsafe_putShort);
-    register_native("jdk/internal/misc/Unsafe", "putCharRelease", "(Ljava/lang/Object;JC)V", native_unsafe_putShort);
+    register_native("jdk/internal/misc/Unsafe", "putCharRelease", "(Ljava/lang/Object;JC)V", native_unsafe_putChar);
     register_native("jdk/internal/misc/Unsafe", "putShortOpaque", "(Ljava/lang/Object;JS)V", native_unsafe_putShort);
-    register_native("jdk/internal/misc/Unsafe", "putCharOpaque", "(Ljava/lang/Object;JC)V", native_unsafe_putShort);
+    register_native("jdk/internal/misc/Unsafe", "putCharOpaque", "(Ljava/lang/Object;JC)V", native_unsafe_putChar);
     register_native("jdk/internal/misc/Unsafe", "getIntVolatile", "(Ljava/lang/Object;J)I", native_unsafe_getInt);
     register_native("jdk/internal/misc/Unsafe", "getLongVolatile", "(Ljava/lang/Object;J)J", native_unsafe_getLong);
     register_native("jdk/internal/misc/Unsafe", "getReferenceVolatile", "(Ljava/lang/Object;J)Ljava/lang/Object;", native_unsafe_getRef);
@@ -7892,6 +8002,9 @@ static void register_builtins(void) {
     register_native("java/lang/reflect/Field", "setBoolean", "(Ljava/lang/Object;Z)V", native_field_setBooleanW);
     register_native("java/lang/reflect/Field", "setDouble", "(Ljava/lang/Object;D)V", native_field_setDoubleW);
     register_native("java/lang/reflect/Field", "set", "(Ljava/lang/Object;Ljava/lang/Object;)V", native_field_set);
+    register_native("jdk/internal/reflect/ReflectionFactory", "newConstructorForSerialization", "(Ljava/lang/Class;)Ljava/lang/reflect/Constructor;", native_serialization_constructor);
+    register_native("java/io/ObjectStreamClass", "hasReadResolveMethod", "()Z", native_osc_hasReadResolveMethod);
+    register_native("java/io/ObjectStreamClass", "invokeReadResolve", "(Ljava/lang/Object;)Ljava/lang/Object;", native_osc_invokeReadResolve);
     register_native("java/lang/reflect/Constructor", "newInstance", "([Ljava/lang/Object;)Ljava/lang/Object;", native_constructor_newInstance);
     register_native("java/lang/reflect/Method", "equals", "(Ljava/lang/Object;)Z", native_member_equals);
     register_native("java/lang/reflect/Constructor", "equals", "(Ljava/lang/Object;)Z", native_member_equals);
@@ -7941,6 +8054,8 @@ static void register_builtins(void) {
     register_native("java/lang/String", "offsetByCodePoints", "(II)I", native_string_offsetByCodePoints);
     register_native("java/lang/String", "codePoints", "()Ljava/util/stream/IntStream;", native_string_chars);
     register_native("java/lang/String", "compareToIgnoreCase", "(Ljava/lang/String;)I", native_string_compareToIgnoreCase);
+    register_native("java/lang/StringConcatHelper", "concat", "(Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/String;", native_sch_concat);
+    register_native("java/lang/StringConcatHelper", "simpleConcat", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/String;", native_sch_simpleConcat);
     register_native("java/lang/System$1", "concat", "(Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/String;", native_jla_concat);
     register_native("java/lang/String$CaseInsensitiveComparator", "compare", "(Ljava/lang/String;Ljava/lang/String;)I", native_string_cic_compare);
     register_native("java/lang/String", "contentEquals", "(Ljava/lang/CharSequence;)Z", native_string_contentEquals);

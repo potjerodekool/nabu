@@ -4,6 +4,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * {@code Class.getMethods}, {@code getDeclaredMethods}, {@code getMethod},
@@ -85,22 +86,43 @@ public final class ReflectSupport {
         return null;
     }
 
+    private static final ConcurrentHashMap<String, Method[]> PUBLIC_METHODS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Method[]> DECLARED_METHODS = new ConcurrentHashMap<>();
+
+    /**
+     * The methods of a class, made once: the generated data builds the whole array again at every call, with a key and a
+     * lookup per method, and Spring asks for one method at a time (ClassUtils.getMostSpecificMethod). The array is shared,
+     * so callers that give it away copy it. Null when the class has no data (not kept).
+     */
+    private static Method[] methods(final Class<?> type, final boolean publicOnly) {
+        final ConcurrentHashMap<String, Method[]> cache = publicOnly ? PUBLIC_METHODS : DECLARED_METHODS;
+        final String name = type.getName();
+        Method[] methods = cache.get(name);
+        if (methods == null) {
+            methods = ReflectionData.methods(name, publicOnly);
+            if (methods != null) {
+                cache.put(name, methods);
+            }
+        }
+        return methods;
+    }
+
     public static Method[] getMethods(final Class<?> type) {
-        return copy(ReflectionData.methods(type.getName(), true));
+        return copy(methods(type, true));
     }
 
     public static Method[] getDeclaredMethods(final Class<?> type) {
-        return copy(ReflectionData.methods(type.getName(), false));
+        return copy(methods(type, false));
     }
 
     public static Method getMethod(final Class<?> type, final String name, final Class<?>[] parameterTypes)
             throws NoSuchMethodException {
-        return find(type, ReflectionData.methods(type.getName(), true), name, parameterTypes);
+        return find(type, methods(type, true), name, parameterTypes);
     }
 
     public static Method getDeclaredMethod(final Class<?> type, final String name, final Class<?>[] parameterTypes)
             throws NoSuchMethodException {
-        return find(type, ReflectionData.methods(type.getName(), false), name, parameterTypes);
+        return find(type, methods(type, false), name, parameterTypes);
     }
 
     /*

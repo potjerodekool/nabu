@@ -275,6 +275,8 @@ const char *nabu_interp_source_file(const char *class_name);
 void nabu_interp_pending_set_field(const char *cls, const char *field, void *value);
 /* Throw an exception of the given class (and its superclass) when the current native returns. */
 void nabu_interp_throw(const char *class_name, const char *super_class_name);
+/* Whether the frame of a native was called (through the argument checking helpers of java.util) by code of the program. */
+int nabu_interp_null_from_program(nabu_interp_frame_t *frame);
 /* The same with a message (the Throwable field detailMessage). */
 /* The one String of this content (a literal, String.intern): == works on literals like in Java. Never freed. */
 const char *nabu_interp_intern(const char *s);

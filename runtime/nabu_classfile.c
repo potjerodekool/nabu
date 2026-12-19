@@ -1796,7 +1796,7 @@ static void native_sb_init_str(nabu_interp_frame_t *frame, void **args, int narg
 static void native_sb_append_str(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     void *obj = (args != NULL) ? args[0] : NULL;
-    const char *s = (nargs > 1 && args[1]) ? (const char *)args[1] : "";
+    const char *s = (nargs > 1 && args[1]) ? (const char *)args[1] : "null";
     char *cur = sb_get(obj);
     if (cur == NULL) { sb_set(obj, s); cur = sb_get(obj); }
     else {
@@ -4065,7 +4065,7 @@ static void sb_insert_text(nabu_interp_frame_t *frame, void *obj, int idx, const
 static void native_sb_insert(nabu_interp_frame_t *frame, void **args, int nargs) {
     void *obj = (args != NULL) ? args[0] : NULL;
     int idx = (nargs > 1) ? (int)(intptr_t)args[1] : 0;
-    const char *s = (nargs > 2 && args[2]) ? (const char *)args[2] : "";
+    const char *s = (nargs > 2 && args[2]) ? (const char *)args[2] : "null";
     char *cur = sb_get(obj);
     if (cur == NULL) { sb_set(obj, s); frame->result = obj; frame->has_result = 1; return; }
     sb_insert_text(frame, obj, idx, s);
@@ -4237,17 +4237,11 @@ static void native_string_join(nabu_interp_frame_t *frame, void **args, int narg
             while (pos + dl + 1 > cap) { cap *= 2; buf = (char *)realloc(buf, cap); }
             memcpy(buf + pos, delim, dl); pos += dl; buf[pos] = 0;
         }
-        const char *s = arr ? (const char *)arr[i] : NULL;
-        int printable = (s != NULL) && ((uintptr_t)s >= (1 << 20));
-        if (printable) {
-            for (int k = 0; k < 8 && s[k]; k++) if ((unsigned char)s[k] < 32) { printable = 0; break; }
-        }
-        char tmp[256];
-        if (printable && s && s[0]) snprintf(tmp, sizeof(tmp), "%s", s);
-        else snprintf(tmp, sizeof(tmp), "%d", (int)(intptr_t)(arr ? arr[i] : NULL));
-        size_t tl = strlen(tmp);
+        char *text = nabu_interp_object_to_string(arr ? arr[i] : NULL);   /* a String, another CharSequence, or "null" */
+        size_t tl = strlen(text);
         while (pos + tl + 1 > cap) { cap *= 2; buf = (char *)realloc(buf, cap); }
-        memcpy(buf + pos, tmp, tl); pos += tl; buf[pos] = 0;
+        memcpy(buf + pos, text, tl); pos += tl; buf[pos] = 0;
+        free(text);
     }
     frame->result = (void *)buf;
     frame->has_result = 1;
@@ -5024,6 +5018,20 @@ static void native_unsafe_copyMemory(nabu_interp_frame_t *frame, void **args, in
     if (nargs < 6) return;
     memmove((char *)args[3] + (int64_t)(intptr_t)args[4], (char *)args[1] + (int64_t)(intptr_t)args[2], (size_t)(intptr_t)args[5]);
 }
+/* The bulk get/put of a view buffer in the other byte order (ICU data for Normalizer is big-endian): each element reversed. */
+static void native_unsafe_copySwapMemory(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (this, src, srcOff, dst, dstOff, bytes, elemSize) */
+    frame->has_result = 0;
+    if (nargs < 7) return;
+    const unsigned char *from = (const unsigned char *)args[1] + (int64_t)(intptr_t)args[2];
+    unsigned char *to = (unsigned char *)args[3] + (int64_t)(intptr_t)args[4];
+    size_t bytes = (size_t)(intptr_t)args[5], size = (size_t)(intptr_t)args[6];
+    if (size != 2 && size != 4 && size != 8) return;
+    for (size_t at = 0; at + size <= bytes; at += size) {
+        unsigned char e[8];
+        for (size_t k = 0; k < size; k++) e[k] = from[at + size - 1 - k];
+        memcpy(to + at, e, size);
+    }
+}
 /* UnsafeConstants.ADDRESS_SIZE0 is injected by the VM and is 0 in the interpreter, so alignToHeapWordSize (and allocateMemory) saw size 0. */
 static void native_unsafe_alignToHeapWordSize(nabu_interp_frame_t *frame, void **args, int nargs) {
     int64_t b = nargs > 1 ? (int64_t)(intptr_t)args[1] : 0;
@@ -5495,7 +5503,7 @@ static void native_mhs_loop(nabu_interp_frame_t *frame, void **args, int nargs) 
     int nc = ((int *)args[0])[0];
     void **cl = (void **)((char *)args[0] + 8);
     void **vals = (void **)calloc((size_t)(nc > 0 ? nc : 1) * 5, sizeof(void *));
-    int nv = 0; void *maxty = NULL; int maxp = -1; void *retty = NULL;
+    int nv = 0, preds = 0; void *retty = NULL;
     for (int c = 0; c < nc; c++) {
         void **h = cl[c] != NULL ? (void **)((char *)cl[c] + 8) : NULL;
         int len = cl[c] != NULL ? ((int *)cl[c])[0] : 0;
@@ -5504,15 +5512,25 @@ static void native_mhs_loop(nabu_interp_frame_t *frame, void **args, int nargs) 
         void *vty = init != NULL ? nabu_interp_mh_type(init) : step != NULL ? nabu_interp_mh_type(step) : NULL;
         int is_var = vty != NULL && !mt_is_void(vty);
         vals[c * 5 + 4] = (void *)(intptr_t)(is_var ? nv++ : -1);
+        if (vals[c * 5 + 2] != NULL) preds++;
         if (fini != NULL && retty == NULL) retty = nabu_interp_mh_type(fini);
-        for (int k = 1; k < 4; k++) {
-            void *x = vals[c * 5 + k]; if (x == NULL) continue;
-            void *t = nabu_interp_mh_type(x); int pc = mt_params(t);
-            if (pc > maxp) { maxp = pc; maxty = t; }
-        }
-        if (init != NULL) { void *t = nabu_interp_mh_type(init); int pc = mt_params(t) + 0; if (pc + nv > maxp && maxty == NULL) { maxp = pc + nv; maxty = t; } }
     }
-    void *ty = maxty != NULL ? (maxp >= nv ? mt_drop(maxty, 0, nv) : maxty) : mt_make(nabu_class_object_for_name("void"), NULL, 0);
+    if (preds == 0) {
+        char m[600] = "no predicate found: [";
+        for (int c = 0; c < nc && strlen(m) < sizeof m - 16; c++) strcat(m, c ? ", null" : "null");
+        strcat(m, "]");
+        free(vals);
+        nabu_interp_throw_msg("java/lang/IllegalArgumentException", "java/lang/RuntimeException", strdup(m));
+        frame->has_result = 0; return;
+    }
+    /* the parameters of the loop: those of the longest init, or of the longest step, pred or fini after the loop variables */
+    void *ty = NULL; int ext = 0;
+    for (int c = 0; c < nc; c++) for (int k = 0; k < 4; k++) {
+        void *x = vals[c * 5 + k]; if (x == NULL) continue;
+        void *t = nabu_interp_mh_type(x); int skip = k == 0 ? 0 : nv, pc = mt_params(t) - skip;
+        if (pc > ext) { ext = pc; ty = skip > 0 ? mt_drop(t, 0, skip) : t; }
+    }
+    if (ty == NULL) ty = mt_make(nabu_class_object_for_name("void"), NULL, 0);
     if (retty != NULL) { void *rt = nabu_interp_mt_derive(retty, "returnType", "()Ljava/lang/Class;", NULL, 0); ty = nabu_interp_mt_derive(ty, "changeReturnType", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", &rt, 1); }
     else ty = nabu_interp_mt_derive(ty, "changeReturnType", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", (void *[]){ nabu_class_object_for_name("void") }, 1);
     mh_result(frame, nabu_interp_mh_make(K_LOOP, NULL, NULL, NULL, nv, 4, 0, vals, nc * 5, ty, NULL, NULL));
@@ -7703,6 +7721,7 @@ static void register_builtins(void) {
     register_native("jdk/internal/misc/Unsafe", "freeMemory0", "(J)V", native_unsafe_freeMemory0);
     register_native("jdk/internal/misc/Unsafe", "copyMemoryChecks", "(Ljava/lang/Object;JLjava/lang/Object;JJ)V", native_unsafe_copyMemoryChecks);
     register_native("jdk/internal/misc/Unsafe", "setMemory", "(Ljava/lang/Object;JJB)V", native_unsafe_setMemory);
+    register_native("jdk/internal/misc/Unsafe", "copySwapMemory0", "(Ljava/lang/Object;JLjava/lang/Object;JJJ)V", native_unsafe_copySwapMemory);
     register_native("jdk/internal/misc/Unsafe", "arrayBaseOffset", "(Ljava/lang/Class;)I", native_unsafe_arrayBaseOffset);
     register_native("jdk/internal/misc/Unsafe", "arrayBaseOffset", "(Ljava/lang/Class;)J", native_unsafe_arrayBaseOffsetL);
     register_native("jdk/internal/misc/Unsafe", "arrayIndexScale", "(Ljava/lang/Class;)J", native_unsafe_arrayIndexScaleL);
@@ -7897,6 +7916,7 @@ static void register_builtins(void) {
     register_native("java/lang/StringBuilder", "append", "(F)Ljava/lang/StringBuilder;", native_sb_append_float);
     register_native("java/lang/StringBuilder", "append", "(Ljava/lang/CharSequence;)Ljava/lang/StringBuilder;", native_sb_append_obj);
     register_native("java/lang/StringBuilder", "append", "(Ljava/lang/Object;)Ljava/lang/StringBuilder;", native_sb_append_obj);
+    register_native("java/lang/StringBuilder", "append", "(Ljava/lang/StringBuffer;)Ljava/lang/StringBuilder;", native_sb_append_obj);
     register_native("java/lang/StringBuilder", "append", "(Ljava/lang/CharSequence;II)Ljava/lang/StringBuilder;", native_sb_append_seq_range);
     register_native("java/lang/StringBuilder", "toString", "()Ljava/lang/String;", native_sb_toString);
     register_native("java/lang/StringBuilder", "ensureCapacity", "(I)V", native_sb_ensureCapacity);

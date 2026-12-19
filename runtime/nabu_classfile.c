@@ -3739,7 +3739,7 @@ typedef struct {
     int idx;
     void **providers;
 } nabu_sl_state_t;
-/* The handle of a loader is the pointer to its state; a state is found by that pointer (a hash set: Hibernate and Spring load hundreds). */
+/* The handle of a loader is an object of java.util.ServiceLoader (so that a call through Iterable finds its iterator()); a state is found by that pointer (a hash set: Hibernate and Spring load hundreds). */
 static pmap_t nabu_sl_map;
 
 static nabu_sl_state_t *sl_find(void *h) {
@@ -3748,8 +3748,8 @@ static nabu_sl_state_t *sl_find(void *h) {
 
 static nabu_sl_state_t *sl_create(void) {
     nabu_sl_state_t *s = (nabu_sl_state_t *)calloc(1, sizeof(*s));
-    s->handle = s; /* handle = pointer to state */
-    pmap_put(&nabu_sl_map, s, s);
+    s->handle = nabu_interp_new_object("java/util/ServiceLoader");
+    pmap_put(&nabu_sl_map, s->handle, s);
     return s;
 }
 

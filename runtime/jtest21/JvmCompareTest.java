@@ -49,6 +49,9 @@ public class JvmCompareTest {
         System.out.println(box.poll(2, TimeUnit.SECONDS));
         timer.cancel();   // wakes the thread of the timer, through a Cleaner: the program ends
 
+        Iterable<Runnable> loader = ServiceLoader.load(Runnable.class, JvmCompareTest.class.getClassLoader());   // passed on as an Iterable
+        System.out.println(loader.iterator() != null && !loader.iterator().hasNext());
+
         // JDK classes with their static initializers: text and time formatting
         System.out.println(new DecimalFormat("#,##0.00").format(1234567.891) + " " + NumberFormat.getPercentInstance(Locale.US).format(0.25));
         System.out.println(MessageFormat.format("{0} has {1,number,integer} files", "x", 3.7));

@@ -444,11 +444,39 @@ static int32_t interp_array_id(const char *desc) {
     if (copy != NULL) { array_id_cache[h].id = id; array_id_cache[h].name = copy; }
     return id;
 }
+#ifdef NABU_GC_NONE
+/* The arrays that carry a type id. The header alone does not tell an array from a String: the bytes behind a short string are what was
+ * there before, often the header of an array. Without a collector memory is not reused for something else while an array lives, so
+ * the set is exact. (With a collector the header decides, as in the compiled runtime.) */
+static const void **tagged_tab; static size_t tagged_cap, tagged_n;
+static size_t tagged_hash(const void *p) { return (size_t)((((uintptr_t)p >> 4) * 11400714819323198485ull) >> 16); }
+static int tagged_has(const void *p) {
+    if (tagged_cap == 0) return 0;
+    for (size_t k = tagged_hash(p) & (tagged_cap - 1); tagged_tab[k] != NULL; k = (k + 1) & (tagged_cap - 1)) if (tagged_tab[k] == p) return 1;
+    return 0;
+}
+static void tagged_add(const void *p) {
+    if (tagged_has(p)) return;
+    if ((tagged_n + 1) * 2 > tagged_cap) {
+        size_t nc = tagged_cap ? tagged_cap * 2 : 65536; const void **nt = (const void **)calloc(nc, sizeof *nt);
+        if (nt == NULL) return;
+        for (size_t i = 0; i < tagged_cap; i++) if (tagged_tab[i] != NULL) { size_t k = tagged_hash(tagged_tab[i]) & (nc - 1); while (nt[k] != NULL) k = (k + 1) & (nc - 1); nt[k] = tagged_tab[i]; }
+        free((void *)tagged_tab); tagged_tab = nt; tagged_cap = nc;
+    }
+    size_t k = tagged_hash(p) & (tagged_cap - 1);
+    while (tagged_tab[k] != NULL) k = (k + 1) & (tagged_cap - 1);
+    tagged_tab[k] = p; tagged_n++;
+}
+#else
+static int tagged_has(const void *p) { (void)p; return 1; }
+static void tagged_add(const void *p) { (void)p; }
+#endif
 /* desc is the JVM descriptor of the array class ("[I", "[Ljava/lang/String;", "[[I"). */
 void nabu_interp_tag_array(void *arr, const char *desc) {
     if (arr == NULL || desc == NULL || desc[0] != '[') return;
     int32_t id = interp_array_id(desc);
     ((int32_t *)arr)[1] = (((int32_t *)arr)[1] & 0xff) | (int32_t)((uint32_t)id << 8);
+    tagged_add(arr);
 }
 /* The descriptor of the class of an array that carries a type id, else NULL (also for anything that is no array: the checks are the
  * ones the compiled runtime uses to tell an array from a String or an object). */
@@ -456,7 +484,7 @@ const char *nabu_interp_array_desc(const void *p) {
     if ((uintptr_t)p < 0x100000000ull || (uintptr_t)p >= 0x800000000000ull) return NULL;
     const int32_t *w = (const int32_t *)p;
     int32_t es = w[1] & 0xff;
-    if (w[0] < 0 || !(es == 1 || es == 2 || es == 4 || es == 8)) return NULL;
+    if (w[0] < 0 || !(es == 1 || es == 2 || es == 4 || es == 8) || !tagged_has(p)) return NULL;
     return nabu_array_type_name((int32_t)((uint32_t)w[1] >> 8));
 }
 /* "[" + the class name as the constant pool gives it ("java/lang/String" or "[I") */
@@ -801,6 +829,8 @@ static nabu_static_t *static_slot_inherited(const char *cls, const char *fname, 
     ensure_clinit(cls);
     nabu_static_t *sl = static_slot(cls, fname, 0);
     if (sl != NULL) return sl;
+    /* a declared field that nothing wrote yet (its own <clinit> is running) hides one of the same name of a superclass */
+    if (nabu_interp_declares_static(cls, fname)) return static_slot(cls, fname, 1);
     int ic = nabu_get_interface_count(cls);
     char **ifs = ic > 0 ? nabu_get_interfaces(cls) : NULL;
     for (int i = 0; ifs != NULL && i < ic && sl == NULL; i++) sl = static_slot_inherited(ifs[i], fname, depth + 1);
@@ -4102,6 +4132,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                             size_t bytes = 8 + (size_t)*(int *)arr * (size_t)esize;
                             copy = calloc(1, bytes);
                             memcpy(copy, arr, bytes);
+                            { const char *ad = nabu_interp_array_desc(arr); if (ad != NULL) nabu_interp_tag_array(copy, ad); }
                         } else if (strict_nulls(m)) { interp_array_dbg(NULL, -1, m, f->pc); interp_throw_array(1); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
                         push(f, copy);
                         break;

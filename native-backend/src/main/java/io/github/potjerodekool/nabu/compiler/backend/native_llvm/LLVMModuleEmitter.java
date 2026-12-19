@@ -548,12 +548,11 @@ public void setReflectionRegistry(
         memberTypes.put(0, ptrType);
         memberTypes.put(1, i32);
         final LLVMTypeRef entryType = LLVMStructTypeInContext(ctx, memberTypes, 2, 0);
-        final List<LLVMValueRef> entries = new java.util.ArrayList<>();
-        final java.util.Set<String> seen = new java.util.HashSet<>();
-        int index = 0;
+        // sorted by the bytes of the name: the runtime searches the table as it is
+        final TreeMap<byte[], Integer> classes = new TreeMap<>(Arrays::compareUnsigned);
         for (final IRModule module : modules) {
             final String internalName = ClassLayouts.normalizeInternalName(module.name);
-            if (internalName == null || !seen.add(internalName)) {
+            if (internalName == null || classes.containsKey(internalName.getBytes(StandardCharsets.UTF_8))) {
                 continue;
             }
             int flags = 0;
@@ -574,14 +573,18 @@ public void setReflectionRegistry(
             if ((flags & (0x4000 | 0x10000)) != 0 && (flags & 0x0400) == 0) {
                 flags |= 0x0010;
             }
-            final LLVMValueRef nameStr = LLVMConstStringInContext(ctx, new BytePointer(internalName),
-                    internalName.length(), 0);
+            classes.put(internalName.getBytes(StandardCharsets.UTF_8), flags);
+        }
+        final List<LLVMValueRef> entries = new java.util.ArrayList<>();
+        for (final var entry : classes.entrySet()) {
+            final LLVMValueRef nameStr = LLVMConstStringInContext(ctx, new BytePointer(entry.getKey()),
+                    entry.getKey().length, 0);
             final LLVMValueRef nameGlobal = LLVMAddGlobal(mod, LLVMTypeOf(nameStr),
-                    new BytePointer(".flags.name." + (index++)));
+                    new BytePointer(".flags.name." + entries.size()));
             LLVMSetLinkage(nameGlobal, LLVMPrivateLinkage);
             LLVMSetGlobalConstant(nameGlobal, 1);
             LLVMSetInitializer(nameGlobal, nameStr);
-            final LLVMValueRef[] fields = {nameGlobal, LLVMConstInt(i32, flags, 0)};
+            final LLVMValueRef[] fields = {nameGlobal, LLVMConstInt(i32, entry.getValue(), 0)};
             entries.add(LLVMConstNamedStruct(entryType, new PointerPointer<>(fields), fields.length));
         }
         final PointerPointer<Pointer> elems = new PointerPointer<>(Math.max(1, entries.size()));

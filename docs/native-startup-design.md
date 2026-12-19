@@ -99,6 +99,11 @@ additive with certainty.
 
    The same profile found an unrelated fault: timed waits spun (#162), so the idle petstore used two processor cores.
 
+4. **Class lookups in the C runtime.** Done, after a profile with the names of the runtime's static functions: the table
+   of class flags is written sorted by the backend (the runtime sorted it at the first use), `Class.getName` keeps its
+   String per class, and the cache of `Class.isAssignableFrom` has 16384 entries instead of 2048. Together with the radix
+   sort of the symbol table (#164, 633 to 614 ms): petstore, `-Opt NONE`, median of 15 runs, 610 ms before, 564 ms after.
+
 Target for the petstore: **at most 500 ms**, which is the Windows figure of GraalVM CE in `docs/perf-study`.
 
 The 100 ms criterion stays for a Spring Boot hello world. It has not been measured with Nabu; that needs a small demo

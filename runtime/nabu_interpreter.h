@@ -268,6 +268,9 @@ static inline const char *nabu_box_text(void *p, char *buf) {
 /* The Class object for a class or primitive name (implemented by the class file loader). */
 void *nabu_class_object_for_name(const char *name);
 void nabu_interp_throw_object(void *exc);
+void nabu_interp_wrap_invocation_target(void);
+int nabu_class_is_interface(const char *cls);
+void nabu_interp_run_runnable(void *runnable);
 /* Stack traces: the frames of the running thread are recorded when a Throwable is made (nabu_interp_trace_capture), asked with ..._get. */
 void nabu_interp_trace_capture(void *exc);
 int nabu_interp_trace_get(void *exc, int idx, const char **cls, const char **method, const char **file, int *line);   /* 0 when idx is past the end */

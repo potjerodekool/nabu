@@ -237,6 +237,10 @@ for jt in "" 2; do
   out_n=$(cd "$O" && NABU_JIT_THRESHOLD="$jt" timeout 120 ./test_run "$O/classes/OpenPointsTest.class" OpenPointsTest 2>&1)
   if [ "$out_n" == "$out_j" ]; then echo "PASS OpenPointsTest against java $jt"; else echo "FAIL OpenPointsTest against java $jt"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
 done
+# class names and reflection, records, sealed types, virtual thread executors, Timer, formatting, against java
+out_j=$(cd "$O" && java -Duser.language=en -Duser.country=US -cp classes JvmCompareTest 2>&1)
+out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/JvmCompareTest.class" JvmCompareTest 2>&1)
+if [ "$out_n" == "$out_j" ]; then echo "PASS JvmCompareTest against java"; else echo "FAIL JvmCompareTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
 # the class of an array (getClass, instanceof, Arrays.deepToString, copyOf, Array.newInstance, ArrayStoreException), against java
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/ArrayClassTest.class" ArrayClassTest 2>&1)
 out_j=$(cd "$O" && java -Duser.language=en -cp classes ArrayClassTest 2>&1)

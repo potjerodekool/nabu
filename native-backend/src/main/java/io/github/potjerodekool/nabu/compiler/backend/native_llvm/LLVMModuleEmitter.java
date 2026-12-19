@@ -6,12 +6,16 @@ import io.github.potjerodekool.nabu.compiler.backend.native_llvm.gc.GarbageColle
 import io.github.potjerodekool.nabu.backend.ir.IRFunction;
 import io.github.potjerodekool.nabu.backend.ir.types.IRType;
 import io.github.potjerodekool.nabu.backend.ir.IRModule;
+import io.github.potjerodekool.nabu.backend.ir.values.IRValue;
 import io.github.potjerodekool.nabu.backend.ir.instructions.IRInstruction;
 import org.bytedeco.javacpp.BytePointer;
 import org.bytedeco.javacpp.Pointer;
 import org.bytedeco.javacpp.PointerPointer;
 import org.bytedeco.llvm.LLVM.*;
 
+import java.util.TreeMap;
+import java.util.Arrays;
+import java.nio.charset.StandardCharsets;
 import java.lang.ref.Reference;
 import java.util.HashMap;
 import java.util.List;
@@ -252,6 +256,7 @@ public void setReflectionRegistry(
         emitEnumTable(modules);
         emitCtorTable(modules);
         emitClassFlagsTable(modules);
+        emitStaticFieldTable(modules);
         emitMainClassName();
         emitExceptionTable(modules);
 
@@ -589,6 +594,53 @@ public void setReflectionRegistry(
         LLVMSetGlobalConstant(table, 1);
         final LLVMValueRef count = LLVMAddGlobal(mod, i32, new BytePointer("nabu_class_flag_count"));
         LLVMSetInitializer(count, LLVMConstInt(i32, entries.size(), 0));
+        LLVMSetGlobalConstant(count, 1);
+    }
+
+    /**
+     * Emits {@code nabu_static_fields} ({@code { i8* symbol, ptr address }}, sorted by the bytes of the symbol
+     * {@code <class>_<field>}) and {@code nabu_static_field_count}: what {@code Class.getDeclaredField} needs for a
+     * static field without reflection data. Without it the runtime read and sorted the symbol table of the
+     * executable at the first such call, during the start of a server.
+     */
+    private void emitStaticFieldTable(final List<IRModule> modules) {
+        final TreeMap<byte[], LLVMValueRef> fields = new TreeMap<>(Arrays::compareUnsigned);
+        for (final IRModule module : modules) {
+            for (final var global : module.globals().values()) {
+                if (!global.isStatic() || global.initializer() instanceof IRValue.ConstString) {
+                    continue;
+                }
+                final LLVMValueRef value = globalValueMap.get("@" + global.name());
+                if (value != null && !value.isNull() && LLVMIsAGlobalVariable(value) != null) {
+                    fields.put(global.name().getBytes(StandardCharsets.UTF_8), value);
+                }
+            }
+        }
+        final LLVMTypeRef ptr = LLVMPointerTypeInContext(ctx, 0);
+        final LLVMTypeRef i32 = LLVMInt32TypeInContext(ctx);
+        final PointerPointer<Pointer> types = new PointerPointer<>(2);
+        types.put(0, ptr);
+        types.put(1, ptr);
+        final LLVMTypeRef entryType = LLVMStructTypeInContext(ctx, types, 2, 0);
+        final PointerPointer<Pointer> elems = new PointerPointer<>(Math.max(1, fields.size()));
+        int index = 0;
+        for (final var field : fields.entrySet()) {
+            final LLVMValueRef nameStr = LLVMConstStringInContext(ctx,
+                    new BytePointer(field.getKey()), field.getKey().length, 0);
+            final LLVMValueRef nameGlobal = LLVMAddGlobal(mod, LLVMTypeOf(nameStr),
+                    new BytePointer(".static.name." + index));
+            LLVMSetLinkage(nameGlobal, LLVMPrivateLinkage);
+            LLVMSetGlobalConstant(nameGlobal, 1);
+            LLVMSetInitializer(nameGlobal, nameStr);
+            final LLVMValueRef[] entry = {nameGlobal, field.getValue()};
+            elems.put(index++, LLVMConstNamedStruct(entryType, new PointerPointer<>(entry), entry.length));
+        }
+        final LLVMTypeRef arrayType = LLVMArrayType(entryType, fields.size());
+        final LLVMValueRef table = LLVMAddGlobal(mod, arrayType, new BytePointer("nabu_static_fields"));
+        LLVMSetInitializer(table, LLVMConstArray(entryType, elems, fields.size()));
+        LLVMSetGlobalConstant(table, 1);
+        final LLVMValueRef count = LLVMAddGlobal(mod, i32, new BytePointer("nabu_static_field_count"));
+        LLVMSetInitializer(count, LLVMConstInt(i32, fields.size(), 0));
         LLVMSetGlobalConstant(count, 1);
     }
 

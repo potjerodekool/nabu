@@ -77,6 +77,10 @@ additive with certainty.
    time and use it in `Class.getDeclaredField`. Issue #74 says this was tried without a measurable change; that start
    time was read by polling the port every 50 ms, which can hide a gain of this size. Measure again on the
    `Started` line.
+
+   **Done, and it gives about half of the estimate:** 1070 ms before, 1020 ms after (current sources, `-Opt NONE`,
+   no PGO, median of 15 runs until `Started Main`; smoke test passes). The profiler share of 17% was too high. With
+   an optimized build the share of the remaining start may differ; not measured.
 2. **No collections during the start (about 90 ms).** The profile shows collections started from the registration of
    weak references (`nabu_gc_weak_set`, `nabu_gc_ref_track`), probably the collector growing its table of
    disappearing links; a larger initial heap changes nothing. Find the trigger in bdwgc first. Then either size that

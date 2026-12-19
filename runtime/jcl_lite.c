@@ -3615,6 +3615,22 @@ void *jcl_java_lang_Class_getSuperclass(void *self) __asm__(JCL_SYM("java.lang.C
  * the class first). With reflection metadata generated for allPublicFields,
  * the superclasses have theirs too. Fields of a superclass without
  * metadata are not found. */
+/* The static fields of the compiled classes (nabu_static_fields, written by the backend): the address of the global
+ * named "<class>_<field>", sorted by the bytes of that name. */
+typedef struct { const char *name; void *address; } nabu_static_field;
+extern const nabu_static_field nabu_static_fields[];
+extern const int32_t nabu_static_field_count;
+static void *jcl_static_field_address(const char *symbol) {
+    int32_t lo = 0, hi = nabu_static_field_count;
+    while (lo < hi) {
+        const int32_t mid = lo + (hi - lo) / 2;
+        const int c = strcmp(nabu_static_fields[mid].name, symbol);
+        if (c == 0) return nabu_static_fields[mid].address;
+        if (c < 0) lo = mid + 1; else hi = mid;
+    }
+    return NULL;
+}
+
 /* Class.getDeclaredField: a field of the reflection registry, else an instance field of a
  * compiled class (the JDK uses it with Unsafe.objectFieldOffset, for example in Random). */
 BIND(void *, jcl_java_lang_Class_getDeclaredField, "java.lang.Class_getDeclaredField", (void *self, void *nm)) {
@@ -3640,12 +3656,12 @@ BIND(void *, jcl_java_lang_Class_getDeclaredField, "java.lang.Class_getDeclaredF
             }
         }
     }
-    /* A static field of a compiled class: its global is named "<class>_<field>" in the executable. */
+    /* A static field of a compiled class: its global is named "<class>_<field>". */
     if (n < sizeof internal) {
         char symbol[640];
         snprintf(symbol, sizeof symbol, "%s_%s", cls, name);
         for (char *q = symbol; *q; q++) if (*q == '/') *q = '.';
-        void *address = nabu_data_symbol(symbol);
+        void *address = jcl_static_field_address(symbol);
         if (address != NULL) {
             nabu_field_info *info = (nabu_field_info *)jcl_alloc(sizeof(nabu_field_info));
             info->name = jcl_dup(name);

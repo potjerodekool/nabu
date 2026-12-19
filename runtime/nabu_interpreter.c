@@ -1000,6 +1000,10 @@ NABU_TLS_VAR(uintptr_t, interp_stack_lo, 0)
 #define interp_stack_lo NABU_TLS(interp_stack_lo)
 NABU_TLS_VAR(int, interp_overflowing, 0)
 #define interp_overflowing NABU_TLS(interp_overflowing)
+#if defined(_WIN32)
+/* Windows 8: older MinGW headers declare it only with _WIN32_WINNT >= 0x0602 */
+WINBASEAPI VOID WINAPI GetCurrentThreadStackLimits(PULONG_PTR, PULONG_PTR);
+#endif
 static uintptr_t stack_bottom(void) {
 #if defined(_WIN32)
     ULONG_PTR lo = 0, hi = 0; GetCurrentThreadStackLimits(&lo, &hi); return (uintptr_t)lo;

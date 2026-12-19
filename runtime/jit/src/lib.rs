@@ -39,8 +39,9 @@ pub struct Host {
     /// A field named by a getfield/putfield (is_static = 0: out = byte offset in the object) or getstatic/putstatic
     /// (out = address of its 64-bit slot); `kind` gets the first character of the field descriptor. 0 when unknown.
     pub resolve_field: extern "C" fn(cp: *mut c_void, idx: c_int, is_static: c_int, out: *mut i64, kind: *mut c_char) -> c_int,
-    /// Makes an exception pending: 1 NullPointerException, 2 ArrayIndexOutOfBoundsException.
-    pub throw_exc: extern "C" fn(kind: c_int),
+    /// Makes an exception pending: 1 NullPointerException, 2 ArrayIndexOutOfBoundsException. `pc` is the bytecode that failed (the
+    /// message of a NullPointerException is made from it).
+    pub throw_exc: extern "C" fn(kind: c_int, pc: c_int),
     /// newarray: the array object (length at 0, elements from byte 8) of a primitive type code and a length.
     pub new_array: extern "C" fn(atype: c_int, count: c_int) -> *mut c_void,
     /// The method named by an invokestatic (0xb8), invokespecial (0xb7) or invokevirtual (0xb6) of a class of the program,
@@ -1012,10 +1013,12 @@ fn throw_if(b: &mut FunctionBuilder, fail: Value, kind: i64, ptr: Type, cc: Call
     b.switch_to_block(fail_blk);
     let mut s = Signature::new(cc);
     s.params.push(AbiParam::new(types::I32));
+    s.params.push(AbiParam::new(types::I32));
     let sigref = b.import_signature(s);
     let f = b.ins().iconst(ptr, throw_exc_fn);
     let k = b.ins().iconst(types::I32, kind);
-    b.ins().call_indirect(sigref, f, &[k]);
+    let at = b.ins().iconst(types::I32, ex.cur_pc.get() as i64);
+    b.ins().call_indirect(sigref, f, &[k, at]);
     exc_exit(b, ex, ptr, cc);
     b.switch_to_block(ok_blk);
 }
@@ -1823,6 +1826,9 @@ fn emit(
         }
         0xbf => {
             let obj = st.pop()?;
+            if !lenient() {
+                null_check(b, obj, ptr, cc, throw_exc_fn, ex);   // throw null
+            }
             let mut s = Signature::new(cc);
             s.params.push(AbiParam::new(ptr));
             let sigref = b.import_signature(s);
@@ -1856,6 +1862,10 @@ fn emit(
                 vals.push(st.pop()?);
             }
             vals.reverse();
+            if !lenient() && op != 0xb8 && op != 0xba {
+                // a null receiver: thrown here, where the instruction is known
+                null_check(b, *vals.first()?, ptr, cc, throw_exc_fn, ex);
+            }
             for (i, v) in vals.iter().enumerate() {
                 let t = tov(b, refs, *v);
                 let raw = to_slot(b, *v, t);

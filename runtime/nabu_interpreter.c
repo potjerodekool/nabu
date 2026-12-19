@@ -948,7 +948,7 @@ typedef struct {
     void (*throw_arith)(void);
     void **pending;
     int (*resolve_field)(void *cp, int idx, int is_static, int64_t *out, char *kind);
-    void (*throw_exc)(int kind);
+    void (*throw_exc)(int kind, int pc);
     void *(*new_array)(int atype, int count);
     int (*resolve_invoke)(void *cp, int idx, int op, void **method, char *desc, int cap);
     int (*call_virtual)(void *cp, int idx, const int64_t *args, int nargs, int64_t *result);
@@ -1115,7 +1115,12 @@ static int jit_resolve_field(void *cpv, int idx, int is_static, int64_t *out, ch
     return 1;
 }
 
-static void jit_host_throw_exc(int kind) { interp_pending_exc(kind == 1 ? "java/lang/NullPointerException" : "java/lang/ArrayIndexOutOfBoundsException", NULL); }
+static void jit_host_throw_exc(int kind, int pc) {
+    char *msg = NULL;
+    if (kind == 1 && pc >= 0 && interp_cur_frame != NULL) { interp_cur_frame->op_pc = pc; msg = interp_npe_text(); }   /* the frame of the compiled method */
+    interp_pending_exc(kind == 1 ? "java/lang/NullPointerException" : "java/lang/ArrayIndexOutOfBoundsException", msg);
+    free(msg);
+}
 
 static void *jit_new_array(int atype, int count) {
     int esize = 1;
@@ -1274,7 +1279,7 @@ static jit_vcache_t jit_vcache[1024];
 static int jit_call_dispatch(void *cpv, int idx, int op, const int64_t *args, int nargs, int64_t *result) {
     nabu_cp *cp = (nabu_cp *)cpv;
     void *recv = nargs > 0 ? (void *)(intptr_t)args[0] : NULL;
-    if (recv == NULL) { jit_host_throw_exc(1); return 1; }
+    if (recv == NULL) { jit_host_throw_exc(1, -1); return 1; }
     if (op == 0xb9 && (nabu_as_closure(recv) != NULL || nabu_is_proxy(recv)))
         return jit_call_synth(cpv, idx, op, args, nargs, result);
     const void *type = ((const void *const *)recv)[0];

@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * {@code Class.getDeclaredFields} of a compiled class without reflection metadata (Throwable): the instance fields are
  * still listed by name, as Spring's ReflectionUtils.findField needs. A class without fields gives an empty array.
+ * {@code getDeclaredField} finds a static field without metadata in the table that the backend emits.
  */
 class DeclaredFieldsFallbackE2eIT {
 
@@ -47,6 +48,14 @@ class DeclaredFieldsFallbackE2eIT {
                         }
                         System.out.println(java.lang.reflect.Modifier.isPrivate(cause.getModifiers()));
                         System.out.println(Object.class.getDeclaredFields().length);
+                        java.lang.reflect.Field digits = Integer.class.getDeclaredField("digits");
+                        System.out.println(digits.getName() + " "
+                                + java.lang.reflect.Modifier.isStatic(digits.getModifiers()));
+                        try {
+                            Integer.class.getDeclaredField("missing");
+                        } catch (NoSuchFieldException e) {
+                            System.out.println(e.getMessage());
+                        }
                     }
                 }
                 """, StandardCharsets.UTF_8);
@@ -98,7 +107,7 @@ class DeclaredFieldsFallbackE2eIT {
         }
         final String output = new String(Files.readAllBytes(log), StandardCharsets.UTF_8).replace("\r\n", "\n");
         final int exit = proc.exitValue();
-        assertEquals("true true true\ntrue\n0\n", output, "exit=" + exit);
+        assertEquals("true true true\ntrue\n0\ndigits true\nmissing\n", output, "exit=" + exit);
         assertEquals(0, exit, output);
     }
 }

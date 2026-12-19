@@ -1082,14 +1082,6 @@ static size_t nabu_sym_count = 0;
 static int nabu_syms_loaded = 0;
 static uintptr_t nabu_image_end = 0;
 
-/* The data symbols (globals, such as the static fields of compiled classes), by name. */
-static nabu_sym *nabu_dsyms = NULL;
-static size_t nabu_dsym_count = 0;
-
-static int nabu_dsym_cmp(const void *a, const void *b) {
-    return strcmp(((const nabu_sym *) a)->name, ((const nabu_sym *) b)->name);
-}
-
 static int nabu_sym_cmp(const void *a, const void *b) {
     uintptr_t x = ((const nabu_sym *) a)->addr, y = ((const nabu_sym *) b)->addr;
     return x < y ? -1 : x > y ? 1 : 0;
@@ -1554,8 +1546,8 @@ static void *nabu_va(size_t n) { return VirtualAlloc(NULL, n, MEM_COMMIT | MEM_R
 static void nabu_va_free(void *p) { if (p != NULL) VirtualFree(p, 0, MEM_RELEASE); }
 
 /* Reads the COFF symbol table of the running executable: the functions in code sections. */
-static void nabu_load_symbols(int data_only) {
-    if (!data_only) nabu_syms_loaded = 1;
+static void nabu_load_symbols(void) {
+    nabu_syms_loaded = 1;
     char path[MAX_PATH];
     if (GetModuleFileNameA(NULL, path, MAX_PATH) == 0) return;
     FILE *f = fopen(path, "rb");
@@ -1597,8 +1589,6 @@ static void nabu_load_symbols(int data_only) {
         if (strsize < 4) break;
         uintptr_t base = (uintptr_t) GetModuleHandleA(NULL);
         nabu_image_end = base + nt.OptionalHeader.SizeOfImage;
-        /* data_only: only the writable globals (the static fields), copied, for nabu_data_symbol, which a server asks
-         * at start-up; the code symbols and the debug information are read when a stack trace needs them. */
         nabu_sym *found = nabu_va((size_t) nsyms * sizeof *found);
         size_t found_count = 0;
         if (found == NULL) break;
@@ -1608,9 +1598,7 @@ static void nabu_load_symbols(int data_only) {
             memcpy(&value, e + 8, 4);
             memcpy(&secnum, e + 12, 2);
             if (secnum > 0 && secnum <= nsec
-                    && (data_only ? (sections[secnum - 1].Characteristics & IMAGE_SCN_MEM_WRITE) != 0
-                                  : (sections[secnum - 1].Characteristics & IMAGE_SCN_CNT_CODE) != 0)) {
-                int is_code = !data_only;
+                    && (sections[secnum - 1].Characteristics & IMAGE_SCN_CNT_CODE) != 0) {
                 const char *name = NULL;
                 char shortname[9];
                 uint32_t zero, off;
@@ -1623,12 +1611,12 @@ static void nabu_load_symbols(int data_only) {
                     shortname[8] = 0;
                     name = shortname;
                 }
-                if (name != NULL && (zero == 0 && !data_only ? 1 : name[0] != 0 && name[0] != '.')) {
+                if (name != NULL && (zero == 0 || (name[0] != 0 && name[0] != '.'))) {
                     nabu_sym *slot = &found[found_count++];
                     slot->addr = base + sections[secnum - 1].VirtualAddress + value;
                     /* A long name is read from the string table, which stays allocated: a copy of each of the 500 000
                      * names of a large executable was 40 MB of the resident memory of a server. */
-                    slot->name = data_only || name == shortname ? strdup(name) : name;
+                    slot->name = name == shortname ? strdup(name) : name;
                 }
             }
             i += 1 + aux;
@@ -1637,12 +1625,6 @@ static void nabu_load_symbols(int data_only) {
         if (exact == NULL) { nabu_va_free(found); break; }
         memcpy(exact, found, found_count * sizeof *exact);
         nabu_va_free(found);
-        if (data_only) {
-            nabu_dsyms = exact;
-            nabu_dsym_count = found_count;
-            qsort(nabu_dsyms, nabu_dsym_count, sizeof *nabu_dsyms, nabu_dsym_cmp);
-            break;
-        }
         keep_strings = 1;
         /* the pages of the symbol table that the scan touched leave the resident memory (unlocking a page that is not
          * locked takes it out of the working set) */
@@ -1689,40 +1671,19 @@ static void nabu_load_symbols(int data_only) {
 }
 
 static volatile int nabu_syms_ready = 0;
-static volatile int nabu_dsyms_ready = 0;
 
 /* The symbol tables are read once, by the first thread that needs them; the others wait for it. */
 static void nabu_ensure_symbols(void) {
     if (__atomic_load_n(&nabu_syms_ready, __ATOMIC_ACQUIRE)) return;
     nabu_rt_lock();
     if (!nabu_syms_loaded) {
-        nabu_load_symbols(0);
+        nabu_load_symbols();
         __atomic_store_n(&nabu_syms_ready, 1, __ATOMIC_RELEASE);
     }
     nabu_rt_unlock();
 }
 
 static void nabu_ensure_debug(void) { nabu_ensure_symbols(); }
-
-/* The address of a global by its symbol name (for example "java.util.concurrent.ForkJoinPool_poolIds"), or NULL. */
-void *nabu_data_symbol(const char *name) {
-    if (!__atomic_load_n(&nabu_dsyms_ready, __ATOMIC_ACQUIRE)) {
-        nabu_rt_lock();
-        if (!nabu_dsyms_ready) {
-            nabu_load_symbols(1);
-            __atomic_store_n(&nabu_dsyms_ready, 1, __ATOMIC_RELEASE);
-        }
-        nabu_rt_unlock();
-    }
-    size_t lo = 0, hi = nabu_dsym_count;
-    while (lo < hi) {
-        size_t mid = lo + (hi - lo) / 2;
-        int c = strcmp(nabu_dsyms[mid].name, name);
-        if (c == 0) return (void *) nabu_dsyms[mid].addr;
-        if (c < 0) lo = mid + 1; else hi = mid;
-    }
-    return NULL;
-}
 
 /* The symbol of the function that contains the address, or NULL. */
 const char *nabu_frame_name(uintptr_t addr) {
@@ -1993,12 +1954,6 @@ const char *nabu_frame_name(uintptr_t addr) {
 #endif
     return info.dli_sname;
 }
-/* A data symbol is found through the dynamic symbol table, which the link command fills with -rdynamic (this is
-   also what gives dladdr above the names of the functions). */
-void *nabu_data_symbol(const char *name) {
-    return dlsym(RTLD_DEFAULT, name);
-}
-
 #if defined(__linux__)
 #include <elf.h>
 static int nabu_lines_loaded = 0;

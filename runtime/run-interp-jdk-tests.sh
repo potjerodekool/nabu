@@ -230,6 +230,13 @@ check WideParamsTest '3.75|115|1.5'
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/OracleMixTest.class" OracleMixTest 2>&1)
 out_j=$(cd "$O" && java -cp classes OracleMixTest 2>&1)
 if [ "$out_n" == "$out_j" ]; then echo "PASS OracleMixTest against java"; else echo "FAIL OracleMixTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
+# nulls in code of the program (NullPointerException), casts of a String, equals of arrays, upper case that grows, UTF-32, "... n more",
+# MethodHandleProxies, against java, interpreted and compiled
+out_j=$(cd "$O" && java -Duser.language=en -cp classes OpenPointsTest 2>&1)
+for jt in "" 2; do
+  out_n=$(cd "$O" && NABU_JIT_THRESHOLD="$jt" timeout 120 ./test_run "$O/classes/OpenPointsTest.class" OpenPointsTest 2>&1)
+  if [ "$out_n" == "$out_j" ]; then echo "PASS OpenPointsTest against java $jt"; else echo "FAIL OpenPointsTest against java $jt"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
+done
 # the class of an array (getClass, instanceof, Arrays.deepToString, copyOf, Array.newInstance, ArrayStoreException), against java
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/ArrayClassTest.class" ArrayClassTest 2>&1)
 out_j=$(cd "$O" && java -Duser.language=en -cp classes ArrayClassTest 2>&1)

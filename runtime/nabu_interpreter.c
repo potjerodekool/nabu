@@ -817,6 +817,19 @@ static inline int strict_nulls(nabu_interp_method_t *m) {
     return m->null_mode == 2;
 }
 
+/* A null that the program gave to a JDK method that checks its argument (Objects.requireNonNull and the factories that use it,
+ * System.arraycopy) is a NullPointerException; the same call from the JDK itself stays lenient (its classes run without their state). */
+int nabu_interp_null_from_program(nabu_interp_frame_t *frame) {
+    for (nabu_interp_frame_t *f = frame != NULL ? frame->caller : NULL; f != NULL; f = f->caller) {
+        if (f->method == NULL) continue;
+        const char *c = f->method->class_name;
+        if (c != NULL && (strcmp(c, "java/util/Objects") == 0 || strcmp(c, "java/util/Optional") == 0 || strncmp(c, "java/util/ImmutableCollections", 30) == 0
+                || strcmp(c, "java/util/List") == 0 || strcmp(c, "java/util/Set") == 0 || strcmp(c, "java/util/Map") == 0)) continue;
+        return strict_nulls(f->method);
+    }
+    return 0;
+}
+
 
 /* JDK classes whose static initializer runs: the prefixes (separated by a colon, "-prefix" excludes) in NABU_JDK_CLINIT, by
  * default the packages that were found to work. The rest of the JDK runs without <clinit>: its statics read as null. */
@@ -1802,6 +1815,7 @@ int nabu_interp_hash_code(void *v) {
     if (nabu_box_kind(v)) { char bb[8]; const char *t = nabu_box_text(v, bb); return strcmp(t, "true") == 0 ? 1231 : strcmp(t, "false") == 0 ? 1237 : (int)(intptr_t)v; }
     if ((uintptr_t)v < 0x100000000ull || (uintptr_t)v >= 0x800000000000ull) return (int)(intptr_t)v;   /* an identity boxed int */
     { char k; int64_t b; if (nabu_interp_heap_box(v, &k, &b)) return k == 'F' ? (int)b : (int)(b ^ ((uint64_t)b >> 32)); }
+    if (nabu_interp_array_desc(v) != NULL) return (int)(((uintptr_t)v >> 4) & 0x7fffffff);   /* an array: its identity */
     const char *rt = interp_type_name(v);
     if (rt != NULL) {
         nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy(rt, "hashCode", "()I", 0);
@@ -1851,6 +1865,10 @@ static int array_desc_assignable(const char *from, const char *to) {
 }
 
 static void interp_throw_negsize(int n) { char m[24]; snprintf(m, sizeof m, "%d", n); nabu_interp_throw_msg("java/lang/NegativeArraySizeException", "java/lang/RuntimeException", m); }
+static int interp_is_box_class(const char *c) {
+    return strncmp(c, "java/lang/", 10) == 0 && (strcmp(c + 10, "Integer") == 0 || strcmp(c + 10, "Long") == 0 || strcmp(c + 10, "Double") == 0 || strcmp(c + 10, "Float") == 0
+        || strcmp(c + 10, "Short") == 0 || strcmp(c + 10, "Byte") == 0 || strcmp(c + 10, "Boolean") == 0 || strcmp(c + 10, "Character") == 0 || strcmp(c + 10, "Number") == 0);
+}
 static int interp_cast_check(void) { static int on = -1; if (on < 0) on = getenv("NABU_NO_CAST_CHECK") == NULL; return on; }
 /* The class of a value for checkcast, or NULL when it cannot be told for sure (null, arrays, lambdas, proxies, a raw number that could be a Short or Byte). */
 static const char *interp_cast_source(void *obj) {
@@ -4143,6 +4161,13 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                         if (nat_idx > 0) method_name = nabu_cp_utf8(m->const_pool, m->const_pool->entries[nat_idx].nat_name);
                     }
                 }
+                /* a null receiver in code of the program is a NullPointerException (JDK code stays lenient, see strict_nulls) */
+                if (strict_nulls(m) && m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) {
+                    nabu_cp_entry *ne = &m->const_pool->entries[idx];
+                    const char *nd = (ne->tag == 9 || ne->tag == 10 || ne->tag == 11) && ne->ref_nat > 0 ? nabu_cp_utf8(m->const_pool, m->const_pool->entries[ne->ref_nat].nat_desc) : NULL;
+                    int at = nd != NULL ? f->stack_top - 1 - count_params(nd) : -1;
+                    if (at >= 0 && f->stack[at] == NULL) { interp_throw_array(1); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
+                }
                 /* Lambda closure dispatch: scan top slots. */
                 if (f->stack_top > 0) {
                     nabu_closure_t *cl = NULL;
@@ -4761,6 +4786,8 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                     const char *cname = (m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) ? nabu_cp_class_name(m->const_pool, idx) : NULL;
                     const char *vt = cname != NULL && cname[0] != '[' ? interp_cast_source(obj) : NULL;
                     if (vt == NULL && cname != NULL && cname[0] != '[' && (uintptr_t)obj < 0x100000000ull && strcmp(cname, "java/lang/String") == 0) vt = "java/lang/Integer";   /* a raw number cast to String */
+                    if (vt == NULL && cname != NULL && strict_nulls(m) && interp_is_box_class(cname) && (uintptr_t)obj >= 0x100000000ull && !nabu_is_proxy(obj) && nabu_as_closure(obj) == NULL
+                            && interp_type_name(obj) == NULL && nabu_box_kind(obj) == 0) vt = "java/lang/String";   /* a plain C string */
                     if (vt != NULL && vt[0] == '[' && !interp_instanceof(obj, cname)) { interp_throw_cce(vt, cname); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
                     if (vt != NULL && vt[0] != '[' && strcmp(vt, "java/lang/String") == 0 && (strcmp(cname, "java/lang/CharSequence") == 0 || strcmp(cname, "java/lang/Comparable") == 0 || strcmp(cname, "java/io/Serializable") == 0
                             || strcmp(cname, "java/lang/constant/Constable") == 0 || strcmp(cname, "java/lang/constant/ConstantDesc") == 0)) vt = NULL;
@@ -4774,6 +4801,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
             }
             case 0xc2: case 0xc3: {   /* monitorenter / monitorexit */
                 void *mo = pop(f);
+                if (op == 0xc2 && mo == NULL && strict_nulls(m)) { interp_throw_array(1); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
                 if (op == 0xc2) { if (!nabu_interp_monitor_enter(mo)) { if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; } }
                 else nabu_interp_monitor_exit(mo);
                 break;

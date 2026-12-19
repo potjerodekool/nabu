@@ -650,6 +650,11 @@ static void native_identity(nabu_interp_frame_t *frame, void **args, int nargs) 
     frame->has_result = 1;
 }
 
+static void native_requireNonNull(nabu_interp_frame_t *frame, void **args, int nargs) {
+    native_identity(frame, args, nargs);
+    if (frame->result == NULL && nabu_interp_null_from_program(frame)) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); frame->has_result = 0; }
+}
+
 static void native_zero_long(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)args; (void)nargs;
     frame->result = (void *)(intptr_t)0;
@@ -2633,10 +2638,14 @@ static void native_string_toUpperCase(nabu_interp_frame_t *frame, void **args, i
     const char *s = (args != NULL) ? (const char *)args[0] : NULL;
     if (!s) { frame->result = (void *)strdup(""); frame->has_result = 1; return; }
     if (!u8_ascii(s)) {
-        int n, cp; uint16_t *u = u16_from(s, &n); char *r = (char *)malloc((size_t)n * 6 + 1); int w = 0;
+        int n, cp; uint16_t *u = u16_from(s, &n); char *r = (char *)malloc((size_t)n * 9 + 1); int w = 0;
         for (const unsigned char *p = (const unsigned char *)s; *p; ) {
             p += u8_decode(p, &cp);
-            if (1 && cp == 0xDF) { r[w++] = 'S'; r[w++] = 'S'; continue; }   /* sharp s */
+            {   /* one character that becomes more: sharp s, the ligatures, some Greek */
+                int lo = 0, hi = (int)(sizeof nu_upper_special / sizeof nu_upper_special[0]) - 1, at = -1;
+                while (lo <= hi) { int mid = (lo + hi) / 2; if (cp < nu_upper_special[mid].cp) hi = mid - 1; else if (cp > nu_upper_special[mid].cp) lo = mid + 1; else { at = mid; break; } }
+                if (at >= 0) { for (int k = 0; k < 3 && nu_upper_special[at].up[k] != 0; k++) w += u8_put(nu_upper_special[at].up[k], r + w); continue; }
+            }
             w += u8_put(cp_upper(cp), r + w);
         }
         r[w] = 0; free(u); frame->result = (void *)r; frame->has_result = 1; return;
@@ -2696,6 +2705,7 @@ static void native_system_arraycopy(nabu_interp_frame_t *frame, void **args, int
     void *dest = (nargs > 2) ? args[2] : NULL;
     int destPos = (nargs > 3) ? (int)(intptr_t)args[3] : 0;
     int length = (nargs > 4) ? (int)(intptr_t)args[4] : 0;
+    if ((src == NULL || dest == NULL) && nabu_interp_null_from_program(frame)) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); frame->has_result = 0; return; }
     if (src != NULL && dest != NULL) {   /* the checks and messages of System.arraycopy (a null stays lenient: JDK classes run without their state) */
         const char *sd = nabu_interp_array_desc(src), *dd = nabu_interp_array_desc(dest);
         const char *kinds = "ZCFDBSIJ"; const char *names[] = { "boolean", "char", "float", "double", "byte", "short", "int", "long" };
@@ -2746,7 +2756,7 @@ static void native_object_equals(nabu_interp_frame_t *frame, void **args, int na
     void *a = (args != NULL) ? args[0] : NULL;
     void *b = (nargs > 1) ? args[1] : NULL;
     int r = (a == b) ? 1 : 0;
-    if (!r && a && b) {
+    if (!r && a && b && nabu_interp_array_desc(a) == NULL) {   /* an array equals only itself */
         int de = nabu_interp_call_equals(a, b);   /* an object with its own equals() decides */
         if (de >= 0) r = de;
         else if (numbers_equal(a, b)) r = 1;
@@ -5254,9 +5264,31 @@ static void native_mhs_loop(nabu_interp_frame_t *frame, void **args, int nargs) 
     mh_result(frame, nabu_interp_mh_make(K_LOOP, NULL, NULL, NULL, nv, 4, 0, vals, nc * 5, ty, NULL, NULL));
     free(vals);
 }
-static void native_mhp_asInterfaceInstance(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (Class intf, MethodHandle target) */
-    mh_result(frame, nargs > 1 ? nabu_interp_mh_closure(args[1]) : NULL);
+/* The instances asInterfaceInstance made, for isWrapperInstance and its two companions. */
+typedef struct mhp_wrapper { void *instance, *type, *target; struct mhp_wrapper *next; } mhp_wrapper;
+static mhp_wrapper *mhp_wrappers;
+static mhp_wrapper *mhp_find(void *instance) {
+    for (mhp_wrapper *w = mhp_wrappers; w != NULL; w = w->next) if (w->instance == instance) return w;
+    return NULL;
 }
+static void native_mhp_asInterfaceInstance(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (Class intf, MethodHandle target) */
+    void *instance = nargs > 1 ? nabu_interp_mh_closure(args[1]) : NULL;
+    if (instance != NULL && mhp_find(instance) == NULL) {
+        mhp_wrapper *w = (mhp_wrapper *)malloc(sizeof *w);
+        w->instance = instance; w->type = args[0]; w->target = args[1]; w->next = mhp_wrappers; mhp_wrappers = w;
+    }
+    mh_result(frame, instance);
+}
+static void native_mhp_isWrapperInstance(nabu_interp_frame_t *frame, void **args, int nargs) {
+    NATIVE_RET_INT(frame, nargs > 0 && args[0] != NULL && mhp_find(args[0]) != NULL);
+}
+static void mhp_get(nabu_interp_frame_t *frame, void **args, int nargs, int want_target) {
+    mhp_wrapper *w = nargs > 0 && args[0] != NULL ? mhp_find(args[0]) : NULL;
+    if (w == NULL) { nabu_interp_throw_msg("java/lang/IllegalArgumentException", "java/lang/RuntimeException", "not a wrapper instance"); frame->has_result = 0; return; }
+    mh_result(frame, want_target ? w->target : w->type);
+}
+static void native_mhp_wrapperInstanceTarget(nabu_interp_frame_t *frame, void **args, int nargs) { mhp_get(frame, args, nargs, 1); }
+static void native_mhp_wrapperInstanceType(nabu_interp_frame_t *frame, void **args, int nargs) { mhp_get(frame, args, nargs, 0); }
 static void native_mhs_throwException(nabu_interp_frame_t *frame, void **args, int nargs) {   /* Class returnType, Class exceptionType */
     if (nargs < 2) { mh_result(frame, NULL); return; }
     void *p[1] = { args[1] };
@@ -6240,6 +6272,9 @@ static int charset_kind(void *cs) {
     if (!strcmp(u, "UTF-16") || !strcmp(u, "UTF16")) return 3;
     if (!strcmp(u, "UTF-16BE") || !strcmp(u, "UNICODEBIGUNMARKED")) return 4;
     if (!strcmp(u, "UTF-16LE") || !strcmp(u, "UNICODELITTLEUNMARKED")) return 5;
+    if (!strcmp(u, "UTF-32") || !strcmp(u, "UTF32") || !strcmp(u, "UTF_32")) return 6;
+    if (!strcmp(u, "UTF-32BE") || !strcmp(u, "UTF_32BE")) return 7;
+    if (!strcmp(u, "UTF-32LE") || !strcmp(u, "UTF_32LE")) return 8;
     return 0;
 }
 static char *str_from_bytes_cs(void *arr, int from, int count, int kind) {
@@ -6248,6 +6283,20 @@ static char *str_from_bytes_cs(void *arr, int from, int count, int kind) {
     if (count < 0 || from + count > len) count = len - from;
     if (count < 0) count = 0;
     const unsigned char *b = (const unsigned char *)arr + 8 + from;
+    if (kind >= 6) {   /* UTF-32: a code point per four bytes; "UTF-32" takes the order from a byte order mark (big endian without one) */
+        int le = kind == 8, start = 0;
+        if (kind == 6 && count >= 4) { if (!b[0] && !b[1] && b[2] == 0xFE && b[3] == 0xFF) start = 4; else if (b[0] == 0xFF && b[1] == 0xFE && !b[2] && !b[3]) { start = 4; le = 1; } }
+        char *t = (char *)malloc((size_t)count + 8);
+        int w = 0, i = start;
+        for (; i + 4 <= count; i += 4) {
+            uint32_t v = le ? (uint32_t)b[i] | (uint32_t)b[i + 1] << 8 | (uint32_t)b[i + 2] << 16 | (uint32_t)b[i + 3] << 24
+                            : (uint32_t)b[i] << 24 | (uint32_t)b[i + 1] << 16 | (uint32_t)b[i + 2] << 8 | (uint32_t)b[i + 3];
+            w += u8_put(v <= 0x10FFFF && (v < 0xD800 || v > 0xDFFF) ? (int)v : 0xFFFD, t + w);
+        }
+        if (i < count) w += u8_put(0xFFFD, t + w);
+        t[w] = 0;
+        return t;
+    }
     if (kind >= 3) {   /* UTF-16: the units, with a byte order mark deciding the order of "UTF-16" (big endian without one) */
         int le = kind == 5, start = 0;
         if (kind == 3 && count >= 2) { if (b[0] == 0xFE && b[1] == 0xFF) start = 2; else if (b[0] == 0xFF && b[1] == 0xFE) { start = 2; le = 1; } }
@@ -6420,6 +6469,20 @@ static void native_string_getBytes(nabu_interp_frame_t *frame, void **args, int 
         STR_RESULT(frame, arr); return;
     }
     int n; uint16_t *u = u16_from(s, &n);
+    if (kind >= 6) {
+        unsigned char *t = (unsigned char *)malloc((size_t)n * 4 + 1);
+        int w = 0, le = kind == 8;
+        for (int i = 0; i < n; i++) {
+            uint32_t v = u[i];
+            if (v >= 0xD800 && v < 0xDC00 && i + 1 < n && u[i + 1] >= 0xDC00 && u[i + 1] < 0xE000) { v = 0x10000 + ((v - 0xD800) << 10) + (u[i + 1] - 0xDC00); i++; }
+            else if (v >= 0xD800 && v < 0xE000) v = 0xFFFD;
+            for (int k = 0; k < 4; k++) t[w++] = (unsigned char)(v >> (le ? 8 * k : 24 - 8 * k));
+        }
+        void *a32 = str_new_array(w, 1);
+        memcpy((char *)a32 + 8, t, (size_t)w);
+        free(t); free(u);
+        STR_RESULT(frame, a32); return;
+    }
     if (kind >= 3) {
         int bom = kind == 3, le = kind == 5;
         void *a16 = str_new_array(2 * n + (bom ? 2 : 0), 1);
@@ -7944,6 +8007,9 @@ static void register_builtins(void) {
         register_native(MHS, "iteratedLoop", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_iteratedLoop);
         register_native(MHS, "loop", "([[Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_loop);
         register_native("java/lang/invoke/MethodHandleProxies", "asInterfaceInstance", "(Ljava/lang/Class;Ljava/lang/invoke/MethodHandle;)Ljava/lang/Object;", native_mhp_asInterfaceInstance);
+        register_native("java/lang/invoke/MethodHandleProxies", "isWrapperInstance", "(Ljava/lang/Object;)Z", native_mhp_isWrapperInstance);
+        register_native("java/lang/invoke/MethodHandleProxies", "wrapperInstanceTarget", "(Ljava/lang/Object;)Ljava/lang/invoke/MethodHandle;", native_mhp_wrapperInstanceTarget);
+        register_native("java/lang/invoke/MethodHandleProxies", "wrapperInstanceType", "(Ljava/lang/Object;)Ljava/lang/Class;", native_mhp_wrapperInstanceType);
         register_native(MHS, "zero", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mhs_zero);
         register_native(MHS, "empty", "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", native_mhs_empty);
         register_native(MHS, "publicLookup", "()Ljava/lang/invoke/MethodHandles$Lookup;", native_mh_lookup);
@@ -8059,7 +8125,7 @@ static void register_builtins(void) {
     register_native("jdk/internal/module/ServicesCatalog", "putServicesCatalog", "(Ljava/lang/ClassLoader;Ljdk/internal/module/ServicesCatalog;)V", native_noop);
     register_native("jdk/internal/module/ServicesCatalog", "findServices", "(Ljava/lang/String;)Ljava/util/List;", native_null_return);
     register_native("jdk/internal/module/ServicesCatalog", "register", "(Ljava/lang/Module;)V", native_noop);
-    register_native("java/util/Objects", "requireNonNull", "(Ljava/lang/Object;)Ljava/lang/Object;", native_identity);
+    register_native("java/util/Objects", "requireNonNull", "(Ljava/lang/Object;)Ljava/lang/Object;", native_requireNonNull);
     register_native("java/util/Objects", "checkIndex", "(II)I", native_objects_checkIndex);
     register_native("java/lang/System", "getSecurityManager", "()Ljava/lang/SecurityManager;", native_null_return);
     register_native("java/lang/ClassLoader", "getClassLoader", "(Ljava/lang/Class;)Ljava/lang/ClassLoader;", native_null_return);

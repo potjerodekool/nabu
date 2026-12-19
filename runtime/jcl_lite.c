@@ -70,6 +70,11 @@ extern char **environ;   /* the headers of macOS declare it only for code that l
 #endif
 #define BIND(ret, cname, sym, params) ret cname params __asm__(JCL_SYM(sym)); ret cname params
 
+/* A boolean argument of compiled code: only the lowest bit counts. The caller sets no more than the low byte of the
+ * register, so reading it as an int without this gives whatever was left in the rest (Unsafe.park(false, nanos) took
+ * false for true and returned at once). */
+#define JBOOL(v) ((v) & 1)
+
 enum {
     K_STR = 1, K_BOX, K_MAP, K_FIELD, K_ANN, K_THROW, K_CLASSOBJ, K_CTOR, K_METHOD, K_GTYPE, K_THREAD
 };
@@ -4203,7 +4208,7 @@ BIND(void, jcl_java_lang_reflect_Field_setLong, "java.lang.reflect.Field_setLong
 BIND(void, jcl_java_lang_reflect_Field_setShort, "java.lang.reflect.Field_setShort", (void *self, void *obj, int16_t v)) { jcl_field_store(self, obj, 'S', v, 0); }
 BIND(void, jcl_java_lang_reflect_Field_setByte, "java.lang.reflect.Field_setByte", (void *self, void *obj, int8_t v)) { jcl_field_store(self, obj, 'B', v, 0); }
 BIND(void, jcl_java_lang_reflect_Field_setChar, "java.lang.reflect.Field_setChar", (void *self, void *obj, uint16_t v)) { jcl_field_store(self, obj, 'C', v, 0); }
-BIND(void, jcl_java_lang_reflect_Field_setBoolean, "java.lang.reflect.Field_setBoolean", (void *self, void *obj, int v)) { jcl_field_store(self, obj, 'Z', v != 0, 0); }
+BIND(void, jcl_java_lang_reflect_Field_setBoolean, "java.lang.reflect.Field_setBoolean", (void *self, void *obj, int v)) { jcl_field_store(self, obj, 'Z', JBOOL(v), 0); }
 BIND(void, jcl_java_lang_reflect_Field_setDouble, "java.lang.reflect.Field_setDouble", (void *self, void *obj, double v)) { jcl_field_store(self, obj, 'D', (int64_t)v, v); }
 BIND(void, jcl_java_lang_reflect_Field_setFloat, "java.lang.reflect.Field_setFloat", (void *self, void *obj, float v)) { jcl_field_store(self, obj, 'F', (int64_t)v, v); }
 /* Field.set: a primitive field takes the value of its wrapper. */
@@ -5656,7 +5661,7 @@ BIND(void, jcl_Unsafe_putFloat, "jdk.internal.misc.Unsafe_putFloat", (void *self
 BIND(void, jcl_Unsafe_putDouble, "jdk.internal.misc.Unsafe_putDouble", (void *self, void *o, int64_t off, double v)) { (void)self; memcpy(UNSAFE_ADDR(o, off), &v, sizeof v); }
 BIND(void, jcl_Unsafe_putReference, "jdk.internal.misc.Unsafe_putReference", (void *self, void *o, int64_t off, void * v)) { (void)self; memcpy(UNSAFE_ADDR(o, off), &v, sizeof v); NABU_WRITE_BARRIER(1, UNSAFE_ADDR(o, off), v); }
 BIND(void, jcl_Unsafe_putReferenceVolatile, "jdk.internal.misc.Unsafe_putReferenceVolatile", (void *self, void *o, int64_t off, void * v)) { (void)self; __atomic_store_n((void **)UNSAFE_ADDR(o, off), v, __ATOMIC_SEQ_CST); NABU_WRITE_BARRIER(2, UNSAFE_ADDR(o, off), v); }
-BIND(void, jcl_Unsafe_putBoolean, "jdk.internal.misc.Unsafe_putBoolean", (void *self, void *o, int64_t off, int v)) { (void)self; *(int8_t *)UNSAFE_ADDR(o, off) = (int8_t)(v != 0); }
+BIND(void, jcl_Unsafe_putBoolean, "jdk.internal.misc.Unsafe_putBoolean", (void *self, void *o, int64_t off, int v)) { (void)self; *(int8_t *)UNSAFE_ADDR(o, off) = (int8_t)JBOOL(v); }
 BIND(void, jcl_Unsafe_putChar, "jdk.internal.misc.Unsafe_putChar$Pa86c5f3aP5f790d9cI64I16", (void *self, void *o, int64_t off, uint16_t v)) { (void)self; memcpy(UNSAFE_ADDR(o, off), &v, sizeof v); }
 
 
@@ -6023,6 +6028,7 @@ BIND(void, jcl_java_lang_Thread_sleep, "java.lang.Thread_sleep", (int64_t ms)) {
 
 BIND(void, jcl_Unsafe_park, "jdk.internal.misc.Unsafe_park", (void *self, int absolute, int64_t time)) {
     (void)self;
+    absolute = JBOOL(absolute);
     s_thread *cur = jcl_thread_of(jcl_carrier_thread());
     if (__atomic_exchange_n(&cur->permit, 0, __ATOMIC_ACQ_REL)) return;
     if (cur->interrupted) return;
@@ -6329,7 +6335,7 @@ BIND(void *, jcl_Thread_getThreadGroup, "java.lang.Thread_getThreadGroup", (void
 BIND(void, jcl_Thread_blockedOn, "java.lang.Thread_blockedOn", (void *self, void *interruptible)) {
     JCL_STORE_REF(jcl_thread_of(self)->nio_blocker, interruptible);
 }
-BIND(void, jcl_Thread_setDaemon, "java.lang.Thread_setDaemon", (void *self, int on)) { jcl_thread_of(self)->daemon = on; }
+BIND(void, jcl_Thread_setDaemon, "java.lang.Thread_setDaemon", (void *self, int on)) { jcl_thread_of(self)->daemon = JBOOL(on); }
 BIND(int, jcl_Thread_isDaemon, "java.lang.Thread_isDaemon", (void *self)) { return jcl_thread_of(self)->daemon; }
 BIND(int, jcl_Thread_getPriority, "java.lang.Thread_getPriority", (void *self)) { return jcl_thread_of(self)->priority; }
 BIND(int64_t, jcl_Thread_getId, "java.lang.Thread_getId", (void *self)) { return jcl_thread_of(self)->id; }
@@ -7174,7 +7180,7 @@ BIND(int32_t, jcl_CRC32_updateByteBuffer0, "java.util.zip.CRC32_updateByteBuffer
 
 #include "nabu_inflater.h"
 /* java.util.zip.Inflater natives: the state machine is in nabu_inflater.h */
-BIND(int64_t, jcl_Inflater_init, "java.util.zip.Inflater_init", (int32_t nowrap)) { return jcl_inf_init(nowrap); }
+BIND(int64_t, jcl_Inflater_init, "java.util.zip.Inflater_init", (int32_t nowrap)) { return jcl_inf_init(JBOOL(nowrap)); }
 BIND(void, jcl_Inflater_reset, "java.util.zip.Inflater_reset$I64", (int64_t addr)) { jcl_inf_reset(addr); }
 /* The static native end(long) is called through InflaterSupport (RuntimeCalls redirect): its own symbol "Inflater_end"
  * is the one of the Java method end() too, and a C definition of it replaced that method. */

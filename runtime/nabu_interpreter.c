@@ -4,6 +4,7 @@
 #include <time.h>
 
 #include <stdio.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <setjmp.h>
@@ -77,6 +78,7 @@ static void interp_throw_array_at(int is_null, int idx, int len) {
     else interp_pending_exc("java/lang/ArrayIndexOutOfBoundsException", msg);
 }
 static void interp_throw_array(int is_null) { interp_throw_array_at(is_null, 0, 0); }
+static void interp_throw_oom(void) { nabu_interp_throw_msg("java/lang/OutOfMemoryError", "java/lang/VirtualMachineError", "Java heap space"); }
 /* null and bounds check of an array access: the exception is pending and the instruction is left. A null array stays lenient
  * in JDK classes (reads give 0, stores are dropped): they run without their <clinit> and rely on it. */
 #define INTERP_ARRAY_CHECK(arr, idx) if (((arr) == NULL && strict_nulls(m)) || ((arr) != NULL && (unsigned)(idx) >= (unsigned)*(int *)(arr))) { interp_array_dbg((arr), (int)(idx), m, f->pc); interp_throw_array_at((arr) == NULL, (int)(idx), (arr) != NULL ? *(int *)(arr) : 0); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
@@ -442,11 +444,39 @@ static int32_t interp_array_id(const char *desc) {
     if (copy != NULL) { array_id_cache[h].id = id; array_id_cache[h].name = copy; }
     return id;
 }
+#ifdef NABU_GC_NONE
+/* The arrays that carry a type id. The header alone does not tell an array from a String: the bytes behind a short string are what was
+ * there before, often the header of an array. Without a collector memory is not reused for something else while an array lives, so
+ * the set is exact. (With a collector the header decides, as in the compiled runtime.) */
+static const void **tagged_tab; static size_t tagged_cap, tagged_n;
+static size_t tagged_hash(const void *p) { return (size_t)((((uintptr_t)p >> 4) * 11400714819323198485ull) >> 16); }
+static int tagged_has(const void *p) {
+    if (tagged_cap == 0) return 0;
+    for (size_t k = tagged_hash(p) & (tagged_cap - 1); tagged_tab[k] != NULL; k = (k + 1) & (tagged_cap - 1)) if (tagged_tab[k] == p) return 1;
+    return 0;
+}
+static void tagged_add(const void *p) {
+    if (tagged_has(p)) return;
+    if ((tagged_n + 1) * 2 > tagged_cap) {
+        size_t nc = tagged_cap ? tagged_cap * 2 : 65536; const void **nt = (const void **)calloc(nc, sizeof *nt);
+        if (nt == NULL) return;
+        for (size_t i = 0; i < tagged_cap; i++) if (tagged_tab[i] != NULL) { size_t k = tagged_hash(tagged_tab[i]) & (nc - 1); while (nt[k] != NULL) k = (k + 1) & (nc - 1); nt[k] = tagged_tab[i]; }
+        free((void *)tagged_tab); tagged_tab = nt; tagged_cap = nc;
+    }
+    size_t k = tagged_hash(p) & (tagged_cap - 1);
+    while (tagged_tab[k] != NULL) k = (k + 1) & (tagged_cap - 1);
+    tagged_tab[k] = p; tagged_n++;
+}
+#else
+static int tagged_has(const void *p) { (void)p; return 1; }
+static void tagged_add(const void *p) { (void)p; }
+#endif
 /* desc is the JVM descriptor of the array class ("[I", "[Ljava/lang/String;", "[[I"). */
 void nabu_interp_tag_array(void *arr, const char *desc) {
     if (arr == NULL || desc == NULL || desc[0] != '[') return;
     int32_t id = interp_array_id(desc);
     ((int32_t *)arr)[1] = (((int32_t *)arr)[1] & 0xff) | (int32_t)((uint32_t)id << 8);
+    tagged_add(arr);
 }
 /* The descriptor of the class of an array that carries a type id, else NULL (also for anything that is no array: the checks are the
  * ones the compiled runtime uses to tell an array from a String or an object). */
@@ -454,7 +484,7 @@ const char *nabu_interp_array_desc(const void *p) {
     if ((uintptr_t)p < 0x100000000ull || (uintptr_t)p >= 0x800000000000ull) return NULL;
     const int32_t *w = (const int32_t *)p;
     int32_t es = w[1] & 0xff;
-    if (w[0] < 0 || !(es == 1 || es == 2 || es == 4 || es == 8)) return NULL;
+    if (w[0] < 0 || !(es == 1 || es == 2 || es == 4 || es == 8) || !tagged_has(p)) return NULL;
     return nabu_array_type_name((int32_t)((uint32_t)w[1] >> 8));
 }
 /* "[" + the class name as the constant pool gives it ("java/lang/String" or "[I") */
@@ -707,6 +737,15 @@ void nabu_interp_pending_set_field(const char *cls, const char *field, void *val
 
 void nabu_interp_throw_object(void *exc) { if (exc != NULL) interp_pending_exception = exc; }
 
+/* Method.invoke: what the invoked method threw is the target of an InvocationTargetException. */
+void nabu_interp_wrap_invocation_target(void) {
+    void *target = interp_pending_exception;
+    if (target == NULL) return;
+    interp_pending_exception = NULL;
+    nabu_interp_throw_msg("java/lang/reflect/InvocationTargetException", "java/lang/ReflectiveOperationException", NULL);
+    nabu_interp_pending_set_field("java/lang/reflect/InvocationTargetException", "target", target);
+}
+
 void nabu_interp_deoptimize_all(void) {
     for (nabu_interp_method_t *m = method_head; m != NULL; m = m->next) {
         if (m->compiled_fn != NULL) {
@@ -790,6 +829,8 @@ static nabu_static_t *static_slot_inherited(const char *cls, const char *fname, 
     ensure_clinit(cls);
     nabu_static_t *sl = static_slot(cls, fname, 0);
     if (sl != NULL) return sl;
+    /* a declared field that nothing wrote yet (its own <clinit> is running) hides one of the same name of a superclass */
+    if (nabu_interp_declares_static(cls, fname)) return static_slot(cls, fname, 1);
     int ic = nabu_get_interface_count(cls);
     char **ifs = ic > 0 ? nabu_get_interfaces(cls) : NULL;
     for (int i = 0; ifs != NULL && i < ic && sl == NULL; i++) sl = static_slot_inherited(ifs[i], fname, depth + 1);
@@ -835,7 +876,7 @@ int nabu_interp_null_from_program(nabu_interp_frame_t *frame) {
  * default the packages that were found to work. The rest of the JDK runs without <clinit>: its statics read as null. */
 static int jdk_clinit_allowed(const char *cls) {
     const char *list = getenv("NABU_JDK_CLINIT");
-    if (list == NULL) list = "java/util/:java/math/:java/time/:java/lang/:jdk/internal/util/StaticProperty:java/nio/charset/StandardCharsets:sun/nio/cs/:-java/lang/reflect/:-java/lang/invoke/";   /* the default; NABU_JDK_CLINIT= switches it off */
+    if (list == NULL) list = "java/:javax/:jdk/:sun/:-java/lang/reflect/:-java/lang/invoke/";   /* the default; NABU_JDK_CLINIT= switches it off */
     int allowed = 0;
     while (*list) {
         const char *end = strchr(list, ':');
@@ -1588,7 +1629,7 @@ static void *call_closure(nabu_closure_t *cl, void **sam_args, int sam_params) {
             && !nabu_is_proxy(args[0]) && nabu_as_closure(args[0]) == NULL) {
         /* a method reference is a virtual call: the receiver's class can override the method (PropertyDescriptor::getReadMethod on a GenericTypeAwarePropertyDescriptor) */
         const char *rt0 = interp_type_name(args[0]);
-        if (rt0 != NULL && strcmp(rt0, cl->impl_class) != 0 && !is_jdk_class(rt0)) {
+        if (rt0 != NULL && strcmp(rt0, cl->impl_class) != 0 && (!is_jdk_class(rt0) || nabu_class_is_interface(cl->impl_class))) {   /* Type::getTypeName on a Class */
             nabu_interp_method_t *t3 = nabu_interp_resolve_in_hierarchy(rt0, cl->impl_name, cl->impl_desc, 0);
             if (t3 != NULL) target = t3;
         }
@@ -1648,6 +1689,16 @@ static void *call_closure(nabu_closure_t *cl, void **sam_args, int sam_params) {
     }
     free(args);
     return r;
+}
+
+/* run() of a Runnable object or lambda (the action of a Cleaner). */
+void nabu_interp_run_runnable(void *r) {
+    if (r == NULL) return;
+    nabu_closure_t *cl = nabu_as_closure(r);
+    if (cl != NULL) { call_closure(cl, NULL, 0); return; }
+    const char *rt = interp_type_name(r);
+    nabu_interp_method_t *m = rt != NULL ? nabu_interp_resolve_in_hierarchy(rt, "run", "()V", 0) : NULL;
+    if (m != NULL) { void *a[1] = { r }; nabu_interp_invoke(m, a, 1); }
 }
 
 /* The arguments of a call into the local variables of the frame. A long or double parameter takes two local variable slots
@@ -3080,7 +3131,7 @@ static void *record_object_method(const char *cls, nabu_bootstrap_method_t *bm, 
     int h = 0, same = 1;
     if (is_to_string) {
         const char *simple = strrchr(cls, '/'); simple = simple ? simple + 1 : cls;
-        const char *dollar = strrchr(simple, '$'); if (dollar) simple = dollar + 1;
+        const char *dollar = strrchr(simple, '$'); if (dollar) { simple = dollar + 1; while (*simple >= '0' && *simple <= '9') simple++; }
         tcap = 64 + strlen(simple); text = (char *)malloc(tcap); snprintf(text, tcap, "%s[", simple); tlen = strlen(text);
     }
     if (!is_to_string && !is_hash && (self == NULL || args[1] == NULL || strcmp(interp_type_name(self), interp_type_name(args[1])) != 0)) same = 0;
@@ -3108,7 +3159,8 @@ static void *record_object_method(const char *cls, nabu_bootstrap_method_t *bm, 
             tlen += strlen(text + tlen);   /* what was written (the buffer was sized for it above) */
             free(owned);
         } else if (is_hash) {
-            int fh = (kind == 'L' || kind == '[') ? nabu_interp_hash_code(v) : (kind == 'J' ? (int)((int64_t)(intptr_t)v ^ ((int64_t)(intptr_t)v >> 32)) : (kind == 'D' ? (int)(intptr_t)v : (int)(intptr_t)v));
+            int64_t bits = (int64_t)(intptr_t)v;
+            int fh = (kind == 'L' || kind == '[') ? nabu_interp_hash_code(v) : (kind == 'J' || kind == 'D') ? (int)(bits ^ (int64_t)((uint64_t)bits >> 32)) : kind == 'Z' ? ((int)bits ? 1231 : 1237) : (int)bits;   /* as Long, Double and Boolean hash */
             h = 31 * h + fh;
         } else if (!record_field_eq(kind, v, w)) same = 0;
         free(copy);
@@ -4080,6 +4132,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                             size_t bytes = 8 + (size_t)*(int *)arr * (size_t)esize;
                             copy = calloc(1, bytes);
                             memcpy(copy, arr, bytes);
+                            { const char *ad = nabu_interp_array_desc(arr); if (ad != NULL) nabu_interp_tag_array(copy, ad); }
                         } else if (strict_nulls(m)) { interp_array_dbg(NULL, -1, m, f->pc); interp_throw_array(1); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
                         push(f, copy);
                         break;
@@ -4754,8 +4807,9 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 if (count < 0) { interp_throw_negsize(count); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
                 int esize = 1;
                 switch (type) { case 4: case 8: esize=1; break; case 5: case 9: esize=2; break; case 6: case 10: esize=4; break; case 7: case 11: esize=8; break; default: esize=1; break; }
-                void *arr = calloc(1, 8 + (size_t)count * esize);
-                if (arr != NULL) {
+                void *arr = count > INT_MAX - 2 ? NULL /* the limit of the JVM */ : calloc(1, 8 + (size_t)count * esize);
+                if (arr == NULL) { interp_throw_oom(); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
+                {
                     *(int *)arr = count; ((int *)arr)[1] = esize;
                     static const char *const descs[] = { "[Z", "[C", "[F", "[D", "[B", "[S", "[I", "[J" };
                     if (type >= 4 && type <= 11) nabu_interp_tag_array(arr, descs[type - 4]);
@@ -4767,8 +4821,9 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 int idx = (m->code[f->pc] << 8) | m->code[f->pc+1]; f->pc += 2;
                 int count = (int)(intptr_t)pop(f);
                 if (count < 0) { interp_throw_negsize(count); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
-                void *arr = calloc(1, 8 + (size_t)count * sizeof(void *));
-                if (arr != NULL) {
+                void *arr = count > INT_MAX - 2 ? NULL /* the limit of the JVM */ : calloc(1, 8 + (size_t)count * sizeof(void *));
+                if (arr == NULL) { interp_throw_oom(); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
+                {
                     *(int *)arr = count; ((int *)arr)[1] = (int)sizeof(void *);
                     const char *cn = (m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) ? nabu_cp_class_name(m->const_pool, idx) : NULL;
                     if (cn != NULL) { char d[300]; interp_ref_array_desc(cn, d, sizeof d); nabu_interp_tag_array(arr, d); }
@@ -4791,7 +4846,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                     const char *cname = (m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) ? nabu_cp_class_name(m->const_pool, idx) : NULL;
                     const char *vt = cname != NULL && cname[0] != '[' ? interp_cast_source(obj) : NULL;
                     if (vt == NULL && cname != NULL && cname[0] != '[' && (uintptr_t)obj < 0x100000000ull && strcmp(cname, "java/lang/String") == 0) vt = "java/lang/Integer";   /* a raw number cast to String */
-                    if (vt == NULL && cname != NULL && strict_nulls(m) && interp_is_box_class(cname) && (uintptr_t)obj >= 0x100000000ull && !nabu_is_proxy(obj) && nabu_as_closure(obj) == NULL
+                    if (vt == NULL && cname != NULL && strict_nulls(m) && interp_is_box_class(cname) && (uintptr_t)obj >= 0x100000000ull && (uintptr_t)obj < 0x800000000000ull /* not a negative raw number */ && !nabu_is_proxy(obj) && nabu_as_closure(obj) == NULL
                             && interp_type_name(obj) == NULL && nabu_box_kind(obj) == 0) vt = "java/lang/String";   /* a plain C string */
                     if (vt != NULL && vt[0] == '[' && !interp_instanceof(obj, cname)) { interp_throw_cce(vt, cname); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
                     if (vt != NULL && vt[0] != '[' && strcmp(vt, "java/lang/String") == 0 && (strcmp(cname, "java/lang/CharSequence") == 0 || strcmp(cname, "java/lang/Comparable") == 0 || strcmp(cname, "java/io/Serializable") == 0
@@ -5081,9 +5136,9 @@ void nabu_interp_thread_sleep(nabu_interp_frame_t *frame, void **args, int nargs
     (void)frame;
     int64_t ms = nargs > 0 ? (int64_t)(intptr_t)args[0] : 0;
     jthread *self = jt_self();
-    if (self->interrupted) { jt_check_interrupt(self); return; }
+    if (self->interrupted) { self->interrupted = 0; nabu_interp_throw_msg("java/lang/InterruptedException", "java/lang/Exception", "sleep interrupted"); return; }
     if (ms <= 0) return;
-    if (jt_wait(self, JT_TIMED_WAITING, NULL, NULL, ms, 1) == -1) jt_throw_interrupted();
+    if (jt_wait(self, JT_TIMED_WAITING, NULL, NULL, ms, 1) == -1) nabu_interp_throw_msg("java/lang/InterruptedException", "java/lang/Exception", "sleep interrupted");
 }
 
 void nabu_interp_thread_isAlive(nabu_interp_frame_t *frame, void **args, int nargs) {

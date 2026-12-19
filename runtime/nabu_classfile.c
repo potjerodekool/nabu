@@ -5,6 +5,7 @@
 #endif
 #include "nabu_unicode.h"
 #include "nabu_inflater.h"
+#include "nabu_deflater.h"
 #include "nabu_interpreter.h"
 #include "nabu_runtime.h"
 
@@ -963,6 +964,51 @@ static void native_inflater_bytesBytes(nabu_interp_frame_t *frame, void **args, 
                              (unsigned char *)args[5] + 8 + (int32_t)(intptr_t)args[6], (int32_t)(intptr_t)args[7], &err);
     if (err != NULL) { nabu_interp_throw_msg("java/util/zip/DataFormatException", "java/lang/Exception", err); return; }
     frame->result = (void *)(intptr_t)r;
+}
+
+/* ---- java.util.zip.Deflater (nabu_deflater.h) ---- */
+#define DEF_INT(i) ((int32_t)(intptr_t)args[i])
+#define DEF_BYTES(a, off) ((unsigned char *)args[a] + 8 + DEF_INT(off))
+static void native_deflater_init(nabu_interp_frame_t *frame, void **args, int nargs) {   /* static (IIZ)J */
+    frame->has_result = 1;
+    frame->result = nargs > 2 ? (void *)nabu_deflate_init(DEF_INT(0), DEF_INT(1), DEF_INT(2)) : NULL;
+    if (frame->result == NULL) nabu_interp_throw_msg("java/lang/InternalError", "java/lang/Error", "Deflater: no zlib on this system");
+}
+static void native_deflater_reset(nabu_interp_frame_t *frame, void **args, int nargs) { if (nargs > 0 && args[0] != NULL) nabu_z.reset((nabu_zstream *)args[0]); frame->has_result = 0; }
+static void native_deflater_end(nabu_interp_frame_t *frame, void **args, int nargs) { if (nargs > 0 && args[0] != NULL) { nabu_z.end((nabu_zstream *)args[0]); free(args[0]); } frame->has_result = 0; }
+static void native_deflater_getAdler(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->result = (void *)(intptr_t)(nargs > 0 && args[0] != NULL ? (int32_t)((nabu_zstream *)args[0])->adler : 1); frame->has_result = 1;
+}
+static void deflater_dictionary(void **args, const unsigned char *dict, int len) {
+    if (nabu_z.set_dictionary((nabu_zstream *)args[0], dict, (unsigned)len) != 0) nabu_interp_throw_msg("java/lang/IllegalArgumentException", "java/lang/RuntimeException", NULL);
+}
+static void native_deflater_setDictionary(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (J[BII)V */
+    frame->has_result = 0; if (nargs > 3 && args[0] != NULL && args[1] != NULL) deflater_dictionary(args, DEF_BYTES(1, 2), DEF_INT(3));
+}
+static void native_deflater_setDictionaryBuffer(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (JJI)V */
+    frame->has_result = 0; if (nargs > 2 && args[0] != NULL && args[1] != NULL) deflater_dictionary(args, (const unsigned char *)args[1], DEF_INT(2));
+}
+static void deflater_run(nabu_interp_frame_t *frame, void *zs, const unsigned char *in, int in_len, unsigned char *out, int out_len, int flush, int params) {
+    int64_t r = zs != NULL ? nabu_deflate_call((nabu_zstream *)zs, in, in_len, out, out_len, flush, params) : -1;
+    if (r == -1) { nabu_interp_throw_msg("java/lang/InternalError", "java/lang/Error", "deflate failed"); return; }
+    frame->result = (void *)(intptr_t)r;
+}
+/* the four natives: input and output are each an array with offset and length, or an address with length; this is args[0], the state args[1] */
+static void native_deflater_bytesBytes(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->has_result = 1; frame->result = 0;
+    if (nargs > 9 && args[2] != NULL && args[5] != NULL) deflater_run(frame, args[1], DEF_BYTES(2, 3), DEF_INT(4), DEF_BYTES(5, 6), DEF_INT(7), DEF_INT(8), DEF_INT(9));
+}
+static void native_deflater_bytesBuffer(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->has_result = 1; frame->result = 0;
+    if (nargs > 8 && args[2] != NULL) deflater_run(frame, args[1], DEF_BYTES(2, 3), DEF_INT(4), (unsigned char *)args[5], DEF_INT(6), DEF_INT(7), DEF_INT(8));
+}
+static void native_deflater_bufferBytes(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->has_result = 1; frame->result = 0;
+    if (nargs > 8 && args[4] != NULL) deflater_run(frame, args[1], (const unsigned char *)args[2], DEF_INT(3), DEF_BYTES(4, 5), DEF_INT(6), DEF_INT(7), DEF_INT(8));
+}
+static void native_deflater_bufferBuffer(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->has_result = 1; frame->result = 0;
+    if (nargs > 7) deflater_run(frame, args[1], (const unsigned char *)args[2], DEF_INT(3), (unsigned char *)args[4], DEF_INT(5), DEF_INT(6), DEF_INT(7));
 }
 
 static void native_lookup_class_accessible(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)1; frame->has_result = 1; }
@@ -7784,6 +7830,16 @@ static void register_builtins(void) {
     register_native("java/util/zip/Adler32", "update", "(II)I", native_adler32_update);
     register_native("java/util/zip/Adler32", "updateBytes", "(I[BII)I", native_adler32_updateBytes);
     register_native("java/util/zip/Adler32", "updateByteBuffer", "(IJII)I", native_adler32_updateByteBuffer);
+    register_native("java/util/zip/Deflater", "init", "(IIZ)J", native_deflater_init);
+    register_native("java/util/zip/Deflater", "reset", "(J)V", native_deflater_reset);
+    register_native("java/util/zip/Deflater", "end", "(J)V", native_deflater_end);
+    register_native("java/util/zip/Deflater", "getAdler", "(J)I", native_deflater_getAdler);
+    register_native("java/util/zip/Deflater", "setDictionary", "(J[BII)V", native_deflater_setDictionary);
+    register_native("java/util/zip/Deflater", "setDictionaryBuffer", "(JJI)V", native_deflater_setDictionaryBuffer);
+    register_native("java/util/zip/Deflater", "deflateBytesBytes", "(J[BII[BIIII)J", native_deflater_bytesBytes);
+    register_native("java/util/zip/Deflater", "deflateBytesBuffer", "(J[BIIJIII)J", native_deflater_bytesBuffer);
+    register_native("java/util/zip/Deflater", "deflateBufferBytes", "(JJI[BIIII)J", native_deflater_bufferBytes);
+    register_native("java/util/zip/Deflater", "deflateBufferBuffer", "(JJIJIII)J", native_deflater_bufferBuffer);
     register_native("java/util/zip/Inflater", "init", "(Z)J", native_inflater_init);
     register_native("java/util/zip/Inflater", "reset", "(J)V", native_inflater_reset);
     register_native("java/util/zip/Inflater", "end", "(J)V", native_inflater_end);

@@ -241,6 +241,11 @@ done
 out_j=$(cd "$O" && java -Duser.language=en -Duser.country=US -cp classes JvmCompareTest 2>&1)
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/JvmCompareTest.class" JvmCompareTest 2>&1)
 if [ "$out_n" == "$out_j" ]; then echo "PASS JvmCompareTest against java"; else echo "FAIL JvmCompareTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
+# compression (the zlib of the system) and reading it back, against java; a zip entry needs the time zones of the JDK
+jh=$(dirname $(dirname $(readlink -f $(which java))))
+out_j=$(cd "$O" && java -cp classes DeflaterTest 2>&1)
+out_n=$(cd "$O" && NABU_JAVA_HOME="$jh" timeout 120 ./test_run "$O/classes/DeflaterTest.class" DeflaterTest 2>&1)
+if [ "$out_n" == "$out_j" ]; then echo "PASS DeflaterTest against java"; else echo "FAIL DeflaterTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
 # the class of an array (getClass, instanceof, Arrays.deepToString, copyOf, Array.newInstance, ArrayStoreException), against java
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/ArrayClassTest.class" ArrayClassTest 2>&1)
 out_j=$(cd "$O" && java -Duser.language=en -cp classes ArrayClassTest 2>&1)

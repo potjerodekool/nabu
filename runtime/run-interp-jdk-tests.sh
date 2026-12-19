@@ -255,6 +255,10 @@ if [ "$out_n" == "$out_j" ]; then echo "PASS SerializationTest against java"; el
 out_j=$(cd "$O" && java -Duser.language=en -Duser.country=US -cp classes LocaleTest 2>&1)
 out_n=$(cd "$O" && timeout 300 ./test_run "$O/classes/LocaleTest.class" LocaleTest 2>&1)
 if [ "$out_n" == "$out_j" ]; then echo "PASS LocaleTest against java"; else echo "FAIL LocaleTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
+# MethodHandles.loop, Normalizer and view buffers, null texts, against java
+out_j=$(cd "$O" && java -Duser.language=en -Duser.country=US -cp classes LeftoversTest 2>&1)
+out_n=$(cd "$O" && timeout 300 ./test_run "$O/classes/LeftoversTest.class" LeftoversTest 2>&1)
+if [ "$out_n" == "$out_j" ]; then echo "PASS LeftoversTest against java"; else echo "FAIL LeftoversTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
 # the class of an array (getClass, instanceof, Arrays.deepToString, copyOf, Array.newInstance, ArrayStoreException), against java
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/ArrayClassTest.class" ArrayClassTest 2>&1)
 out_j=$(cd "$O" && java -Duser.language=en -cp classes ArrayClassTest 2>&1)

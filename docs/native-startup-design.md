@@ -92,6 +92,13 @@ additive with certainty.
 3. **Cheaper reflection lookups (size unknown).** Give a type direct pointers to its superclass and interfaces instead
    of looking them up by name, and cache `Class.getName`. Profile again after 1 and 2.
 
+   **Done, differently:** those lookups were cached already. A new profile showed that `Class.getMethod` built the whole
+   method array of the class at every call (about a fifth of the main thread, mostly from
+   `ClassUtils.getMostSpecificMethod`). `ReflectSupport` now keeps the array per class. Petstore, `-Opt NONE`, median of
+   15 runs: 908 ms before, 635 ms after.
+
+   The same profile found an unrelated fault: timed waits spun (#162), so the idle petstore used two processor cores.
+
 Target for the petstore: **at most 500 ms**, which is the Windows figure of GraalVM CE in `docs/perf-study`.
 
 The 100 ms criterion stays for a Spring Boot hello world. It has not been measured with Nabu; that needs a small demo

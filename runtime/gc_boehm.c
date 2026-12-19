@@ -70,6 +70,24 @@ static void (*nabu_soft_old_roots)(void);
 /* The collector starts before the constructors of the compiled program (default priority) and before main. */
 extern int GC_expand_hp(size_t bytes);
 
+/* The collector keeps the weak pointers (disappearing links) in a hash table, and before it doubles that table it does a
+ * full collection, to see whether enough entries go away to keep the size (GC_grow_table of bdwgc). A program that makes many
+ * weak references while it starts gets one collection after the other from this: the petstore 5 before "Started", on a
+ * heap that is far from full. So the table is grown here, while there is nothing to collect: registering links and
+ * removing them again leaves the table at its size, it never shrinks. A program only pays for collections from this
+ * table again beyond NABU_WEAK_TABLE weak pointers (128 KiB of table). */
+#define NABU_WEAK_TABLE 16384
+static void nabu_gc_presize_weak_table(void) {
+    static void *slots[NABU_WEAK_TABLE];
+    GC_disable();                 /* the collections of the growing steps themselves */
+    void *obj = GC_malloc_atomic(1);
+    if (obj != NULL) {
+        for (int i = 0; i < NABU_WEAK_TABLE; i++) GC_general_register_disappearing_link(&slots[i], obj);
+        for (int i = 0; i < NABU_WEAK_TABLE; i++) GC_unregister_disappearing_link(&slots[i]);
+    }
+    GC_enable();
+}
+
 void nabu_gc_init(void) {
     static volatile int started = 0;
     if (!started) {
@@ -113,6 +131,7 @@ void nabu_gc_init(void) {
             size_t have = GC_get_heap_size(), want = (size_t) 128 << 20;
             if (have < want) GC_expand_hp(want - have);
         }
+        nabu_gc_presize_weak_table();
         {
             const char *every = getenv("NABU_SOFT_REF_EVERY");
             if (every != NULL && atol(every) > 0) nabu_soft_every = (unsigned long) atol(every);

@@ -82,9 +82,13 @@ additive with certainty.
    no PGO, median of 15 runs until `Started Main`; smoke test passes). The profiler share of 17% was too high. With
    an optimized build the share of the remaining start may differ; not measured.
 2. **No collections during the start (about 90 ms).** The profile shows collections started from the registration of
-   weak references (`nabu_gc_weak_set`, `nabu_gc_ref_track`), probably the collector growing its table of
-   disappearing links; a larger initial heap changes nothing. Find the trigger in bdwgc first. Then either size that
-   table up front, or keep the collector off until a fixed amount has been allocated (about 200 MB covers this start).
+   weak references (`nabu_gc_weak_set`, `nabu_gc_ref_track`); a larger initial heap changes nothing.
+
+   **Done:** the trigger is `GC_grow_table` of bdwgc, which does a full collection before it doubles the table of
+   disappearing links (the petstore: 5 collections before `Started Main`, 6500 links at that moment). `gc_boehm.c` now
+   grows the table to 16384 entries at start, while the heap is empty (under 1 ms on Linux, 128 KiB). Petstore,
+   `-Opt NONE`, median of 15 runs: 1010 ms before, 905 ms after; 1 collection is left (the heap of 128 MB is full);
+   peak working set unchanged (318 MB).
 3. **Cheaper reflection lookups (size unknown).** Give a type direct pointers to its superclass and interfaces instead
    of looking them up by name, and cache `Class.getName`. Profile again after 1 and 2.
 
@@ -97,4 +101,3 @@ project.
 
 - A build of the current sources: all figures come from the executable of 27 November.
 - Linux and macOS.
-- That the disappearing link table is what starts the collections.

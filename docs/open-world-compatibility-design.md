@@ -51,9 +51,12 @@ memory of its own (frames, statics, monitors, threads, JIT code) are known to th
 friends follow the collector. Done when the allocation probe stays within a small multiple of the JVM's memory and the
 reference probe matches. This is the step with the most risk: a missed root gives a crash far from its cause.
 
-Partly done: objects and arrays are collected and references follow the collector (the allocation probe went from
-1414 MB to 142 MB; `java` uses 79 MB). Still never freed: strings, `StringBuilder`s and lambdas, which are held by
-tables of the interpreter (4 million short-lived ones of each: 269, 597 and 863 MB).
+Done: objects and arrays are collected and references follow the collector (the allocation probe went from
+1414 MB to 142 MB; `java` uses 79 MB). Strings, `StringBuilder`s and lambdas are collected too (4 million short-lived ones
+of each stayed at 142 MB, where they took 269, 597 and 863 MB before): a native that returns a `String` runs in "string
+mode", where its allocations come from the collector; the text of a `StringBuilder` is in a slot of the object; the set of
+lambdas holds them weakly. Found by forcing a collection every 200 allocations: arrays of references made by reflection and
+for stack traces were not scanned.
 
 **Step 3. Class loaders.** A class belongs to the loader that defined it; `defineClass` and hidden classes work. This is
 what libraries that generate classes (proxies of frameworks, mocks, expression compilers) need.

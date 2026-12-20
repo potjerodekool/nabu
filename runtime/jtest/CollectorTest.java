@@ -19,6 +19,25 @@ public class CollectorTest {
         return sum;
     }
 
+    static final List<String> keptStrings = new ArrayList<>();
+    static final List<StringBuilder> keptBuilders = new ArrayList<>();
+    static final List<Supplier<Integer>> keptLambdas = new ArrayList<>();
+
+    /* strings, builders and lambdas: most are garbage at once, every 1000th is kept */
+    static long text(int n) {
+        long sum = 0;
+        for (int i = 0; i < n; i++) {
+            String s = "item" + i;
+            var sb = new StringBuilder();
+            sb.append(i).append('-').append(s).append(i * 0.5).append(true);
+            int k = i;
+            Supplier<Integer> sup = () -> s.length() + k;
+            sum += sb.length() + sup.get() + String.valueOf(i).length();
+            if (i % 1000 == 0) { keptStrings.add(s); keptBuilders.add(sb); keptLambdas.add(sup); }
+        }
+        return sum;
+    }
+
     static WeakReference<Object> weak() { return new WeakReference<>(new byte[1 << 16]); }
     static void fill(List<PhantomReference<Object>> phantoms, Map<Object, String> map, ReferenceQueue<Object> queue) {
         for (int i = 0; i < 20; i++) {
@@ -53,6 +72,23 @@ public class CollectorTest {
         long check = 0;
         for (int[] pair : kept) check += pair[1] - pair[0] * pair[0] + pair[0];
         System.out.println(check + " " + captured.get() + " " + map.get("k42"));
+
+        System.out.println(text(200_000));
+        System.gc();
+        System.out.println(text(5_000));
+        long kept = 0;
+        for (int i = 0; i < keptStrings.size(); i++) kept += keptStrings.get(i).length() + keptBuilders.get(i).toString().length() + keptLambdas.get(i).get();
+        System.out.println(keptStrings.size() + " " + kept + " " + keptBuilders.get(3) + " " + keptStrings.get(7));
+
+        // arrays of references made by reflection and stack traces keep what they hold
+        Object[] made = (Object[]) java.lang.reflect.Array.newInstance(String.class, 50);
+        for (int i = 0; i < made.length; i++) made[i] = "value" + i;
+        churn(50_000);
+        System.gc();
+        StackTraceElement[] trace = new Throwable().getStackTrace();
+        churn(50_000);
+        System.gc();
+        System.out.println(made[49] + " " + made.length + " " + trace[0].getMethodName() + " " + new Throwable().getStackTrace()[0].equals(trace[0]));
 
         var w = weak();
         var queue = new ReferenceQueue<Object>();

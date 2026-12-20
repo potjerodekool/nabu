@@ -5886,6 +5886,18 @@ STATIC_PROP(native_sp_userLanguageDisplay, "user.language.display") STATIC_PROP(
 static void native_system_setOut0(nabu_interp_frame_t *frame, void **args, int nargs) { nabu_interp_set_system_stream(0, nargs > 0 ? args[0] : NULL); frame->has_result = 0; }
 static void native_system_setErr0(nabu_interp_frame_t *frame, void **args, int nargs) { nabu_interp_set_system_stream(1, nargs > 0 ? args[0] : NULL); frame->has_result = 0; }
 
+/* System.out and System.err have no object: close() and checkError() of them (a StreamHandler closes its stream at the end) */
+static void native_std_close(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; fflush(stdout); frame->has_result = 0; }
+static void native_std_checkError(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = NULL; frame->has_result = 1; }
+/* FileSystemPreferences: the lock of the preference files, granted without locking ([file, errno]) */
+static void native_prefs_lockFile0(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+    int *a = (int *)calloc(1, 8 + 2 * sizeof(int));
+    a[0] = 2; a[1] = 4; a[2] = 1; a[3] = 0;
+    frame->result = a; frame->has_result = 1;
+}
+static void native_prefs_unlockFile0(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = NULL; frame->has_result = 1; }
+
 static void native_find_builtin_lib(nabu_interp_frame_t *frame, void **args, int nargs) {
     static const char *const names[] = {"extnet", "management", "management_ext", "net", "nio", "prefs", "verify", "zip", NULL};
     const char *file = nargs > 0 ? (const char *)args[0] : NULL;
@@ -8688,6 +8700,10 @@ static void register_builtins(void) {
     register_native("jdk/internal/loader/BootLoader", "hasClassPath", "()Z", native_true);
     register_native("sun/management/MemoryImpl", "getMemoryUsage0", "(Z)Ljava/lang/management/MemoryUsage;", native_memoryImpl_getMemoryUsage0);
     register_native("sun/management/VMManagementImpl", "getLiveThreadCount", "()I", native_live_thread_count);
+    register_native("java/io/PrintStream", "close", "()V", native_std_close);
+    register_native("java/io/PrintStream", "checkError", "()Z", native_std_checkError);
+    register_native("java/util/prefs/FileSystemPreferences", "lockFile0", "(Ljava/lang/String;IZ)[I", native_prefs_lockFile0);
+    register_native("java/util/prefs/FileSystemPreferences", "unlockFile0", "(I)I", native_prefs_unlockFile0);
     register_native("java/lang/System", "setOut0", "(Ljava/io/PrintStream;)V", native_system_setOut0);
     register_native("java/lang/System", "setErr0", "(Ljava/io/PrintStream;)V", native_system_setErr0);
     register_native("jdk/internal/loader/NativeLibraries", "findBuiltinLib", "(Ljava/lang/String;)Ljava/lang/String;", native_find_builtin_lib);

@@ -15,7 +15,12 @@ public class MissingPiecesTest {
         callSites();
         http();
         System.out.println(Integer.class.getField("TYPE").get(null));
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> System.out.println("shutdown hook")));
+        var buffered = new ByteArrayOutputStream();
+        var closing = new PrintStream(buffered);
+        closing.print("closed");
+        closing.close();
+        System.out.println(buffered + " " + closing.checkError() + " " + System.out.checkError());
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> { System.out.println("shutdown hook"); System.out.close(); }));
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> System.out.println("default handler " + e.getMessage()));
         Thread thread = new Thread(() -> { throw new RuntimeException("in a thread"); });
         thread.start();

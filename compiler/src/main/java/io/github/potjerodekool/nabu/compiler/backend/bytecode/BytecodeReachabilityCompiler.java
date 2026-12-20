@@ -181,6 +181,12 @@ public final class BytecodeReachabilityCompiler {
             "java/security/Signature", List.of(
                     "sun/security/rsa/RSASignature$SHA1withRSA", "sun/security/rsa/RSASignature$SHA256withRSA",
                     "sun/security/rsa/RSASignature$SHA384withRSA", "sun/security/rsa/RSASignature$SHA512withRSA"),
+            // The message texts of javac: resource bundle classes that only a string names.
+            "com/sun/tools/javac/util/JavacMessages", List.of(
+                    "com/sun/tools/javac/resources/compiler", "com/sun/tools/javac/resources/javac",
+                    "com/sun/tools/javac/resources/ct", "com/sun/tools/javac/resources/version"),
+            // The rules of Collator, which javac uses to sort the options of -help.
+            "sun/util/locale/provider/CollatorProviderImpl", List.of("sun/text/resources/CollationData"),
             "sun/util/locale/provider/LocaleProviderAdapter", List.of(
                     "sun/util/locale/provider/JRELocaleProviderAdapter",
                     "sun/util/locale/provider/FallbackLocaleProviderAdapter"),
@@ -321,6 +327,7 @@ public final class BytecodeReachabilityCompiler {
                 }
             }
         }
+        substituteForJavac(classNode);
         if ("java/util/ServiceLoader".equals(classNode.name)) {
             for (final MethodNode m : classNode.methods) {
                 if ("newLookupIterator".equals(m.name) && "()Ljava/util/Iterator;".equals(m.desc)) {
@@ -830,6 +837,41 @@ public final class BytecodeReachabilityCompiler {
                     insns.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ICONST_0));
                     insns.add(new org.objectweb.asm.tree.InsnNode(Opcodes.IRETURN));
                 });
+            }
+        }
+    }
+
+    /** What javac needs to read jars: the zip file system, and the counters that opening a jar updates. */
+    private static void substituteForJavac(final ClassNode classNode) {
+        if ("com/sun/tools/javac/file/FSInfo".equals(classNode.name)) {
+            // javac looks the provider up among the installed ones; a native executable only installs those that a
+            // META-INF/services file of the class path names.
+            for (final MethodNode m : classNode.methods) {
+                if ("getJarFSProvider".equals(m.name)) {
+                    replaceBody(m, insns -> {
+                        insns.add(new org.objectweb.asm.tree.TypeInsnNode(Opcodes.NEW,
+                                "jdk/nio/zipfs/ZipFileSystemProvider"));
+                        insns.add(new org.objectweb.asm.tree.InsnNode(Opcodes.DUP));
+                        insns.add(new org.objectweb.asm.tree.MethodInsnNode(Opcodes.INVOKESPECIAL,
+                                "jdk/nio/zipfs/ZipFileSystemProvider", "<init>", "()V", false));
+                        insns.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ARETURN));
+                    });
+                }
+            }
+        }
+        if ("jdk/internal/perf/Perf".equals(classNode.name)) {
+            // There is no performance data memory to share with monitoring tools: a counter gets its own buffer.
+            for (final MethodNode m : classNode.methods) {
+                if ("createLong".equals(m.name) && (m.access & Opcodes.ACC_NATIVE) != 0) {
+                    m.access &= ~Opcodes.ACC_NATIVE;
+                    replaceBody(m, insns -> {
+                        insns.add(new org.objectweb.asm.tree.IntInsnNode(Opcodes.BIPUSH, 8));
+                        insns.add(new org.objectweb.asm.tree.MethodInsnNode(Opcodes.INVOKESTATIC,
+                                "java/nio/ByteBuffer", "allocateDirect", "(I)Ljava/nio/ByteBuffer;", false));
+                        insns.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ARETURN));
+                    });
+                    m.maxLocals = 6;
+                }
             }
         }
     }

@@ -1,6 +1,6 @@
 # javac in a native executable
 
-Status: proposal (issue #74). Measured 2026-12-20.
+Status: step 1 done, steps 2 and 3 open (issue #74). Measured 2026-12-20.
 
 ## Summary
 
@@ -32,7 +32,7 @@ This is one file, and it needed four workarounds in the program:
 3. The message bundles of javac were listed in `reflect-config.json` and `resource-config.json`.
 4. `-source 8 -target 8 -bootclasspath <java.base classes extracted with jimage>`, and `-proc:none`.
 
-## What fails without them
+## What failed without them (before step 1)
 
 | Problem | Where it stops | Size |
 |---|---|---|
@@ -47,6 +47,17 @@ This is one file, and it needed four workarounds in the program:
 **Step 1. javac runs with its normal file manager.** The bundles, `Unsafe.putChar` and what follows it, and a class
 loader constructor that works and finds nothing. Done when `nabu-javac Hello.java -bootclasspath ... -source 8` works
 without workarounds, with an integration test that compares the class files with those of the JDK.
+
+What step 1 took, found while doing it (`JavacNativeImageIT` compiles with a jar on the class path and compares class
+files and diagnostics with the JDK):
+
+- The message bundles, `Unsafe.putChar` and `copySwapMemory0`, `GetFileAttributesEx0` and the `ClassLoader`
+  constructor, as listed above. The ICU normalization data, which `-help` needs through `Collator`.
+- Jars: javac reads them with the zip file system. That needed its provider, `Perf.createLong`, a `checkAccess`
+  without Windows natives, and `Files` methods that hand paths of another file system to its provider.
+- The `Inflater` natives of the runtime lacked their receiver: no native executable could decompress.
+
+Known difference: `-help` prints the options in another order, because `Collator` does not ignore the hyphen.
 
 **Step 2. javac finds the JDK by itself.** `--release` through `ct.sym` and the default `--system`, both reading from an
 installed JDK (`JAVA_HOME`). The executable needs a JDK on disk, not a running JVM. Done when

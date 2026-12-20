@@ -49,7 +49,10 @@ final class EmbeddedResources {
             "sun/text/resources/LineBreakIteratorData",
             "sun/text/resources/WordBreakIteratorData",
             "sun/text/resources/SentenceBreakIteratorData",
-            "sun/text/resources/CharacterBreakIteratorData");
+            "sun/text/resources/CharacterBreakIteratorData",
+            // java.text.Normalizer and, through it, Collator. The directory has the ICU version of the JDK.
+            "jdk/internal/icu/impl/data/icudt76b/nfc.nrm",
+            "jdk/internal/icu/impl/data/icudt76b/nfkc.nrm");
 
     /** Keeps each constant well below the class-file limit of 65535 UTF-8 bytes; a Latin-1 char takes up to 2. */
     private static final int CHUNK = 16_000;

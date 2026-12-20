@@ -1,6 +1,6 @@
 # javac in a native executable
 
-Status: step 1 done, steps 2 and 3 open (issue #74). Measured 2026-12-20.
+Status: steps 1 and 2 done, step 3 open (issue #74). Measured 2026-12-20.
 
 ## Summary
 
@@ -63,6 +63,15 @@ Known difference: `-help` prints the options in another order, because `Collator
 installed JDK (`JAVA_HOME`). The executable needs a JDK on disk, not a running JVM. Done when
 `nabu-javac Hello.java` works and a larger set of sources (for example the modules of this project) gives the same
 class files as the JDK.
+
+What step 2 took: javac and the `jrt` file system take the JDK from `JAVA_HOME` (`java.home` of a native executable
+is its own directory); `lib/modules` is read through a read-only memory mapping, which the runtime did not have;
+`ct.sym` is opened with the zip provider; and the platform provider behind `--release`, which the module `jdk.compiler`
+declares, is given to javac directly. With no options, `--release 8`, `17` and `25` the class files are those of the
+JDK. The sources of the modules `compiler-api` and `compiler` of this project give the same classes and diagnostics;
+with the `-O0` build, `compiler` (370 sources) took 7.2 s native and 6.2 s with the JDK.
+
+Not covered: `--system` with another JDK than `JAVA_HOME`.
 
 **Step 3. Annotation processors, built in.** The processors and compiler plugins are named when the executable is built
 and are compiled into it; `ServiceLoader` finds them there. One executable then fits one set of processors.

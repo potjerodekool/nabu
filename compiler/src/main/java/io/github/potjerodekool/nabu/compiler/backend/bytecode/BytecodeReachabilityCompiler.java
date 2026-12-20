@@ -841,8 +841,13 @@ public final class BytecodeReachabilityCompiler {
         }
     }
 
-    /** What javac needs to read jars: the zip file system, and the counters that opening a jar updates. */
+    /** What javac needs: the zip file system for jars and the JDK of JAVA_HOME with its classes. */
     private static void substituteForJavac(final ClassNode classNode) {
+        if (classNode.name.startsWith("com/sun/tools/javac/file/Locations")
+                || classNode.name.startsWith("com/sun/tools/javac/platform/JDKPlatformProvider")
+                || "jdk/internal/jrtfs/SystemImage".equals(classNode.name)) {
+            useJdkHome(classNode);
+        }
         if ("com/sun/tools/javac/file/FSInfo".equals(classNode.name)) {
             // javac looks the provider up among the installed ones; a native executable only installs those that a
             // META-INF/services file of the class path names.
@@ -859,6 +864,57 @@ public final class BytecodeReachabilityCompiler {
                 }
             }
         }
+        if ("sun/nio/ch/Util".equals(classNode.name)) {
+            // The read-only mapped buffer (of the JDK's modules file) is made through reflection, which a native
+            // executable only has for registered constructors: call it directly.
+            for (final MethodNode m : classNode.methods) {
+                if ("newMappedByteBufferR".equals(m.name)) {
+                    final var parameters = org.objectweb.asm.Type.getArgumentTypes(m.desc);
+                    replaceBody(m, insns -> {
+                        final String buffer = "java/nio/DirectByteBufferR";
+                        insns.add(new org.objectweb.asm.tree.TypeInsnNode(Opcodes.NEW, buffer));
+                        insns.add(new org.objectweb.asm.tree.InsnNode(Opcodes.DUP));
+                        int slot = 0;
+                        for (final var parameter : parameters) {
+                            insns.add(new org.objectweb.asm.tree.VarInsnNode(parameter.getOpcode(Opcodes.ILOAD), slot));
+                            slot += parameter.getSize();
+                        }
+                        // the constructor also takes the memory segment, none here
+                        insns.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ACONST_NULL));
+                        insns.add(new org.objectweb.asm.tree.MethodInsnNode(Opcodes.INVOKESPECIAL, buffer, "<init>",
+                                "(IJLjava/io/FileDescriptor;Ljava/lang/Runnable;ZLjava/lang/foreign/MemorySegment;)V",
+                                false));
+                        insns.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ARETURN));
+                    });
+                    m.maxStack = 10;
+                }
+            }
+        }
+        if ("com/sun/tools/javac/platform/PlatformUtils".equals(classNode.name)) {
+            // --release: the provider of ct.sym is declared by the module jdk.compiler, which a native executable does
+            // not have; ServiceLoader.load(PlatformProvider.class, loader) becomes a list with that one provider.
+            final String platform = "com/sun/tools/javac/platform/JDKPlatformProvider";
+            for (final MethodNode m : classNode.methods) {
+                for (final var insn : m.instructions.toArray()) {
+                    if (insn instanceof org.objectweb.asm.tree.MethodInsnNode call
+                            && "java/util/ServiceLoader".equals(call.owner) && "load".equals(call.name)) {
+                        final var provider = new org.objectweb.asm.tree.InsnList();
+                        provider.add(new org.objectweb.asm.tree.InsnNode(Opcodes.POP2));
+                        provider.add(new org.objectweb.asm.tree.TypeInsnNode(Opcodes.NEW, platform));
+                        provider.add(new org.objectweb.asm.tree.InsnNode(Opcodes.DUP));
+                        provider.add(new org.objectweb.asm.tree.MethodInsnNode(Opcodes.INVOKESPECIAL, platform, "<init>",
+                                "()V", false));
+                        m.instructions.insertBefore(call, provider);
+                        m.instructions.set(call, new org.objectweb.asm.tree.MethodInsnNode(Opcodes.INVOKESTATIC,
+                                "java/util/List", "of", "(Ljava/lang/Object;)Ljava/util/List;", true));
+                        m.maxStack += 2;
+                    }
+                }
+            }
+        }
+        if (classNode.name.startsWith("com/sun/tools/javac/platform/JDKPlatformProvider")) {
+            openCtSymAsZip(classNode);
+        }
         if ("jdk/internal/perf/Perf".equals(classNode.name)) {
             // There is no performance data memory to share with monitoring tools: a counter gets its own buffer.
             for (final MethodNode m : classNode.methods) {
@@ -871,6 +927,68 @@ public final class BytecodeReachabilityCompiler {
                         insns.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ARETURN));
                     });
                     m.maxLocals = 6;
+                }
+            }
+        }
+    }
+
+    /**
+     * ct.sym (the API of older releases, for {@code --release}) is a zip file without the extension of one:
+     * {@code FileSystems.newFileSystem(path, null)} looks for its provider among the installed ones.
+     */
+    private static void openCtSymAsZip(final ClassNode classNode) {
+        final String zip = "jdk/nio/zipfs/ZipFileSystemProvider";
+        for (final MethodNode m : classNode.methods) {
+            for (final var insn : m.instructions.toArray()) {
+                if (insn instanceof org.objectweb.asm.tree.MethodInsnNode call
+                        && "java/nio/file/FileSystems".equals(call.owner) && "newFileSystem".equals(call.name)
+                        && "(Ljava/nio/file/Path;Ljava/lang/ClassLoader;)Ljava/nio/file/FileSystem;".equals(call.desc)) {
+                    // [path, loader] -> drop the loader -> [provider, path, empty map]
+                    final var provider = new org.objectweb.asm.tree.InsnList();
+                    provider.add(new org.objectweb.asm.tree.InsnNode(Opcodes.POP));
+                    provider.add(new org.objectweb.asm.tree.TypeInsnNode(Opcodes.NEW, zip));
+                    provider.add(new org.objectweb.asm.tree.InsnNode(Opcodes.DUP_X1));
+                    provider.add(new org.objectweb.asm.tree.MethodInsnNode(Opcodes.INVOKESPECIAL, zip, "<init>",
+                            "()V", false));
+                    provider.add(new org.objectweb.asm.tree.MethodInsnNode(Opcodes.INVOKESTATIC,
+                            "java/util/Collections", "emptyMap", "()Ljava/util/Map;", false));
+                    m.instructions.insertBefore(call, provider);
+                    m.instructions.set(call, new org.objectweb.asm.tree.MethodInsnNode(Opcodes.INVOKEVIRTUAL, zip,
+                            "newFileSystem", "(Ljava/nio/file/Path;Ljava/util/Map;)Ljava/nio/file/FileSystem;", false));
+                    m.maxStack += 3;
+                }
+            }
+        }
+    }
+
+    /**
+     * {@code System.getProperty("java.home")} becomes {@code JdkHome.get()}, and {@code FileSystems.getFileSystem}
+     * (javac asks it for {@code jrt:/}) asks the {@code jrt} provider of java.base, which no services file names.
+     */
+    private static void useJdkHome(final ClassNode classNode) {
+        final String jrt = "jdk/internal/jrtfs/JrtFileSystemProvider";
+        for (final MethodNode m : classNode.methods) {
+            for (final var insn : m.instructions.toArray()) {
+                if (!(insn instanceof org.objectweb.asm.tree.MethodInsnNode call)) {
+                    continue;
+                }
+                if ("java/lang/System".equals(call.owner) && "getProperty".equals(call.name)
+                        && call.getPrevious() instanceof org.objectweb.asm.tree.LdcInsnNode ldc
+                        && "java.home".equals(ldc.cst)) {
+                    m.instructions.remove(ldc);
+                    m.instructions.set(call, new org.objectweb.asm.tree.MethodInsnNode(Opcodes.INVOKESTATIC,
+                            RuntimeCalls.RUNTIME_PACKAGE + "JdkHome", "get", "()Ljava/lang/String;", false));
+                } else if ("java/nio/file/FileSystems".equals(call.owner) && "getFileSystem".equals(call.name)) {
+                    // [uri] -> NEW: [uri, p] -> DUP_X1: [p, uri, p] -> <init>: [p, uri], receiver and argument
+                    final var provider = new org.objectweb.asm.tree.InsnList();
+                    provider.add(new org.objectweb.asm.tree.TypeInsnNode(Opcodes.NEW, jrt));
+                    provider.add(new org.objectweb.asm.tree.InsnNode(Opcodes.DUP_X1));
+                    provider.add(new org.objectweb.asm.tree.MethodInsnNode(Opcodes.INVOKESPECIAL, jrt, "<init>",
+                            "()V", false));
+                    m.instructions.insertBefore(call, provider);
+                    m.instructions.set(call, new org.objectweb.asm.tree.MethodInsnNode(Opcodes.INVOKEVIRTUAL, jrt,
+                            "getFileSystem", "(Ljava/net/URI;)Ljava/nio/file/FileSystem;", false));
+                    m.maxStack += 2;
                 }
             }
         }

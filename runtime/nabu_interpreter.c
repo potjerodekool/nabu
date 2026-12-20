@@ -5650,7 +5650,13 @@ void nabu_interp_managed_block(nabu_interp_frame_t *frame, void **args, int narg
 int nabu_interp_continuations(void) {
 #if IC_ON
     const char *flag = getenv("NABU_CONTINUATIONS");
+#ifdef __APPLE__
+    /* A continuation that another carrier thread runs again crashed on macOS (CI, clang): the interpreter's thread-local variables are
+     * read through addresses that the compiler may keep across the switch. Off there unless asked for with NABU_CONTINUATIONS=1. */
+    return flag != NULL && flag[0] == '1';
+#else
     return flag == NULL || flag[0] != '0';
+#endif
 #else
     return 0;
 #endif

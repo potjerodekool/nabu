@@ -106,6 +106,7 @@ typedef struct {
     int8_t params_known; void **type_params; int32_t type_param_count;
     void *enum_values;          /* the shared array of getEnumConstantsShared */
     void *component;            /* getComponentType of an array class, found on first use (NULL until then) */
+    void *name_string;          /* getName, so that asking again does not hash the name */
 } s_class;
 typedef struct { int kind; int t; union { int32_t i; int64_t j; double d; float f; int16_t c; } v; } s_box;
 typedef struct { int kind; void **ks, **vs; int32_t size, cap; } s_map;
@@ -3424,7 +3425,14 @@ static void *jcl_class_name_object(void *self) {
 }
 
 BIND(void *, jcl_java_lang_Class_getName_jstr, "java.lang.Class_getName", (void *self)) {
-    return jcl_cached_name(jcl_str(self), jcl_class_name_object, self);
+    s_class *cs = jcl_class_state(self);
+    if (cs != NULL) {
+        void *known = __atomic_load_n(&cs->name_string, __ATOMIC_ACQUIRE);
+        if (known != NULL) return known;
+    }
+    void *name = jcl_cached_name(jcl_str(self), jcl_class_name_object, self);
+    if (cs != NULL) __atomic_store_n(&cs->name_string, name, __ATOMIC_RELEASE);
+    return name;
 }
 static void * jcl_java_lang_Class_getCanonicalName (void *self) { return (void *)jcl_source_name(jcl_str(self), 1); }
 BIND(void *, jcl_java_lang_Class_getCanonicalName_jstr, "java.lang.Class_getCanonicalName", (void *self)) {
@@ -3817,11 +3825,11 @@ static int jcl_class_isAssignableFrom_compute(void *self, void *o);
 /* Answers per pair of Class objects (they are made once and live for the whole run), in a table where an entry is written
  * under a sequence number: a reader that sees the number change retries. */
 typedef struct { volatile uint32_t seq; void *target; void *from; int answer; } jcl_assignable_entry;
-static jcl_assignable_entry jcl_assignable_cache[2048];
+static jcl_assignable_entry jcl_assignable_cache[16384];
 
 BIND(int, jcl_java_lang_Class_isAssignableFrom, "java.lang.Class_isAssignableFrom", (void *self, void *o)) {
     if (self == o) return 1;
-    jcl_assignable_entry *e = &jcl_assignable_cache[(((uintptr_t)self >> 4) * 31u + ((uintptr_t)o >> 4)) & 2047];
+    jcl_assignable_entry *e = &jcl_assignable_cache[(((uintptr_t)self >> 4) * 31u + ((uintptr_t)o >> 4)) & 16383];
     uint32_t before = __atomic_load_n(&e->seq, __ATOMIC_ACQUIRE);
     if (before != 0 && (before & 1) == 0 && e->target == self && e->from == o) {
         int answer = e->answer;
@@ -3868,28 +3876,16 @@ BIND(int, jcl_java_lang_Class_isEnum, "java.lang.Class_isEnum", (void *self)) { 
 typedef struct { const char *name; int32_t flags; } nabu_class_flag;
 extern const nabu_class_flag nabu_class_flags[];
 extern const int32_t nabu_class_flag_count;
-static const nabu_class_flag **jcl_flags_sorted = NULL;
-static int jcl_flag_cmp(const void *a, const void *b) {
-    return strcmp((*(const nabu_class_flag *const *)a)->name, (*(const nabu_class_flag *const *)b)->name);
+static int jcl_flag_cmp(const void *key, const void *entry) {
+    return strcmp((const char *)key, ((const nabu_class_flag *)entry)->name);
 }
 static int32_t jcl_class_flags(void *self) {
-    if (jcl_flags_sorted == NULL) {
-        nabu_rt_lock();
-        if (jcl_flags_sorted == NULL) {
-            const nabu_class_flag **sorted = (const nabu_class_flag **)malloc(sizeof *sorted * (size_t)(nabu_class_flag_count + 1));
-            for (int32_t i = 0; i < nabu_class_flag_count; i++) sorted[i] = &nabu_class_flags[i];
-            qsort(sorted, (size_t)nabu_class_flag_count, sizeof *sorted, jcl_flag_cmp);
-            jcl_flags_sorted = sorted;
-        }
-        nabu_rt_unlock();
-    }
     s_class *cs = jcl_class_state(self);
     if (cs != NULL && cs->flags_known) return cs->flags;
-    nabu_class_flag key = { jcl_str(self), 0 };
-    const nabu_class_flag *k = &key;
-    const nabu_class_flag **hit = (const nabu_class_flag **)bsearch(&k, jcl_flags_sorted,
-            (size_t)nabu_class_flag_count, sizeof *jcl_flags_sorted, jcl_flag_cmp);
-    const int32_t flags = hit != NULL ? (*hit)->flags : -1;
+    /* the backend writes the table sorted by name: sorting it here took place during the start of a server */
+    const nabu_class_flag *hit = (const nabu_class_flag *)bsearch(jcl_str(self), nabu_class_flags,
+            (size_t)nabu_class_flag_count, sizeof *nabu_class_flags, jcl_flag_cmp);
+    const int32_t flags = hit != NULL ? hit->flags : -1;
     if (cs != NULL) { cs->flags = flags; __atomic_store_n(&cs->flags_known, 1, __ATOMIC_RELEASE); }
     return flags;
 }

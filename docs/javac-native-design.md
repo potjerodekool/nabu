@@ -1,6 +1,6 @@
 # javac in a native executable
 
-Status: steps 1 and 2 done, step 3 open (issue #74). Measured 2026-12-20.
+Status: steps 1 to 3 done (issue #74). Measured 2026-12-20.
 
 ## Summary
 
@@ -76,6 +76,29 @@ Not covered: `--system` with another JDK than `JAVA_HOME`.
 **Step 3. Annotation processors, built in.** The processors and compiler plugins are named when the executable is built
 and are compiled into it; `ServiceLoader` finds them there. One executable then fits one set of processors.
 
+What step 3 took, and how to use it:
+
+```
+nabu-native-image -cp "launcher-classes;processor.jar;library.jar" -o javac Javac
+javac -proc:full -cp library.jar Source.java
+```
+
+- The processor or plugin and its dependencies go on the class path of the build. `-processorpath` of the native javac
+  has no effect. `-processor` and `-Xplugin` choose among the built-in ones.
+- When a class-path entry declares a processor or a plugin, the resources of that entry are embedded (templates) and
+  every annotation type on the class path gets a proxy class and reflection data, for `Element.getAnnotation`.
+- `Trees.instance` finds javac without reflection; the annotations on a processor class (`@SupportedAnnotationTypes`)
+  are kept; `super.init` of an inherited `init` links; `Class.forName(Module, String)` no longer binds to
+  `forName(String)`, which broke `Collator` and other locale bundles in any native program.
+- A processor that uses reflection needs the usual native-image configuration, as any native program. The tracing agent
+  of GraalVM writes it: run the launcher on a GraalVM JVM with `-agentlib:native-image-agent=config-output-dir=...`
+  and put the result under `META-INF/native-image` on the class path.
+
+Tried (Windows): a test processor and plugin (`JavacNativeImageIT`); picocli-codegen 4.7.7, with one reflection entry
+for `picocli.CommandLine$AutoHelpMixin`, generates the output of the JDK; MapStruct 1.6.3, with the agent's
+configuration, generates the same classes. Known difference: MapStruct's version comment in the generated source has an
+empty version (no jar manifest) and reports Java 17.0.0, the `java.version` of every native program.
+
 **Test runners** need the same as step 3: the tests are compiled into the executable. Loading test classes at run time
 is not part of this proposal.
 
@@ -89,6 +112,6 @@ is not part of this proposal.
 
 ## Open points
 
-- Only Windows was tried, with `-O0`.
-- Only one small source file. Larger inputs can reach methods without implementation that this case did not.
+- Built with `-O0` only. macOS was not tried. Picocli and MapStruct were only tried on Windows.
+- Larger inputs can reach methods without implementation that these did not.
 - Peak memory of the native javac was not measured.

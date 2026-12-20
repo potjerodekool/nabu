@@ -76,32 +76,109 @@ class JavacNativeImageIT {
             }
             """;
 
+    private static final String INFO = """
+            package proc;
+
+            public @interface Info {
+                String suffix() default "Info";
+            }
+            """;
+
+    /** {@code init} is inherited through this class. */
+    private static final String BASE = """
+            package proc;
+
+            public abstract class Base extends javax.annotation.processing.AbstractProcessor { }
+            """;
+
+    private static final String PROCESSOR = """
+            package proc;
+
+            import java.io.*;
+            import java.text.Collator;
+            import java.util.*;
+            import javax.annotation.processing.*;
+            import javax.lang.model.SourceVersion;
+            import javax.lang.model.element.*;
+            import javax.tools.Diagnostic;
+            import com.sun.source.util.Trees;
+
+            @SupportedAnnotationTypes("proc.Info")
+            @SupportedSourceVersion(SourceVersion.RELEASE_25)
+            public class InfoProcessor extends Base {
+                private Trees trees;
+
+                @Override public synchronized void init(ProcessingEnvironment env) {
+                    super.init(env);
+                    trees = Trees.instance(env);
+                }
+
+                @Override public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment round) {
+                    for (Element type : round.getElementsAnnotatedWith(Info.class)) {
+                        String name = type.getSimpleName() + type.getAnnotation(Info.class).suffix();
+                        List<String> fields = new ArrayList<>();
+                        for (Element member : type.getEnclosedElements()) {
+                            if (member.getKind() == ElementKind.FIELD) fields.add(member.getSimpleName().toString());
+                        }
+                        fields.sort(Collator.getInstance(Locale.ENGLISH));
+                        try (InputStream template = InfoProcessor.class.getResourceAsStream("/proc/template.txt");
+                             Writer out = processingEnv.getFiler().createSourceFile(name).openWriter()) {
+                            out.write(String.format(new String(template.readAllBytes()), name, String.join(",", fields)));
+                        } catch (IOException e) {
+                            throw new UncheckedIOException(e);
+                        }
+                        processingEnv.getMessager().printMessage(Diagnostic.Kind.NOTE,
+                                "generated " + name + " at " + trees.getPath(type).getCompilationUnit()
+                                        .getLineMap().getLineNumber(trees.getSourcePositions()
+                                        .getStartPosition(trees.getPath(type).getCompilationUnit(),
+                                                trees.getTree(type))), type);
+                    }
+                    return true;
+                }
+            }
+            """;
+
+    private static final String PLUGIN = """
+            package proc;
+
+            import com.sun.source.tree.MethodTree;
+            import com.sun.source.util.*;
+
+            public class Methods implements Plugin {
+                @Override public String getName() { return "Methods"; }
+
+                @Override public void init(JavacTask task, String... args) {
+                    Trees trees = Trees.instance(task);
+                    task.addTaskListener(new TaskListener() {
+                        @Override public void finished(TaskEvent event) {
+                            if (event.getKind() != TaskEvent.Kind.ANALYZE) return;
+                            new TreePathScanner<Void, Void>() {
+                                @Override public Void visitMethod(MethodTree method, Void v) {
+                                    System.out.println(trees.getElement(getCurrentPath()));
+                                    return super.visitMethod(method, v);
+                                }
+                            }.scan(trees.getPath(event.getTypeElement()), null);
+                        }
+                    });
+                }
+            }
+            """;
+
+    private static final String PERSON = """
+            @proc.Info
+            public class Person {
+                String name; int age;
+                static String describe() { return PersonInfo.FIELDS; }
+            }
+            """;
+
     @TempDir
     Path temp;
 
     @Test
     void javacWritesTheSameClassFilesAsTheJdk() throws Exception {
-        final String gcc = Linker.resolveCompiler("gcc");
-        Assumptions.assumeTrue(!gcc.equals("gcc") && Files.isExecutable(Path.of(gcc)),
-                "no gcc: set -Dnabu.gcc=<path> or -Dnabu.toolchain.bin=<dir>");
-        final var javac = ToolProvider.getSystemJavaCompiler();
-        Assumptions.assumeTrue(javac != null, "needs a JDK");
-
-        final Path launcher = write("launcher/Javac.java", """
-                public class Javac {
-                    public static void main(String[] args) {
-                        System.exit(com.sun.tools.javac.Main.compile(args));
-                    }
-                }
-                """);
-        final Path launcherClasses = temp.resolve("launcher-classes");
-        assertEquals(0, javac.run(null, null, null, "-d", launcherClasses.toString(), launcher.toString()));
-        final var buildOut = new ByteArrayOutputStream();
-        final int built = NativeImage.run(
-                List.of("-O0", "-cp", launcherClasses.toString(), "-o", "javac", "-d", temp.resolve("bin").toString(), "Javac"),
-                new PrintStream(buildOut, true, StandardCharsets.UTF_8), new PrintStream(buildOut, true, StandardCharsets.UTF_8));
-        assertEquals(0, built, buildOut.toString(StandardCharsets.UTF_8));
-        final Path exe = temp.resolve("bin").resolve("javac" + NativeImage.executableSuffix());
+        final var javac = assumeToolchain();
+        final Path exe = buildJavac(javac, "");
 
         // the library, in a jar on the class path
         final Path library = write("library/lib/Greeting.java", GREETING);
@@ -148,6 +225,82 @@ class JavacNativeImageIT {
 
         final String version = run(new ArrayList<>(List.of(exe.toString(), "-version")));
         assertTrue(version.startsWith("javac " + Runtime.version().feature()), version);
+    }
+
+    /** A processor and a compiler plugin on the build class path are part of the native javac. */
+    @Test
+    void processorsAndPluginsAreBuiltIn() throws Exception {
+        final var javac = assumeToolchain();
+        final Path processor = temp.resolve("processor-classes");
+        final var sources = new ArrayList<>(List.of("-d", processor.toString()));
+        for (final var source : List.of(write("processor/proc/Info.java", INFO),
+                write("processor/proc/Base.java", BASE),
+                write("processor/proc/InfoProcessor.java", PROCESSOR),
+                write("processor/proc/Methods.java", PLUGIN))) {
+            sources.add(source.toString());
+        }
+        assertEquals(0, javac.run(null, null, null, sources.toArray(String[]::new)));
+        write("processor-classes/proc/template.txt",
+                "public class %s { static final String FIELDS = \"%s\"; }\n");
+        write("processor-classes/META-INF/services/javax.annotation.processing.Processor", "proc.InfoProcessor\n");
+        write("processor-classes/META-INF/services/com.sun.source.util.Plugin", "proc.Methods\n");
+        final Path exe = buildJavac(javac, File.pathSeparator + processor);
+
+        final Path person = write("source/Person.java", PERSON);
+        final Path jdkOutput = Files.createDirectories(temp.resolve("jdk"));
+        final Path nativeOutput = Files.createDirectories(temp.resolve("native"));
+        final var common = List.of("-proc:full", "-Xplugin:Methods", "-classpath", processor.toString());
+        // the plugin prints to System.out, which the in-process javac does not redirect: run the JDK's javac too
+        final var jdkCommand = new ArrayList<>(List.of(
+                Path.of(System.getProperty("java.home"), "bin", "javac" + NativeImage.executableSuffix()).toString(),
+                "-processorpath", processor.toString()));
+        jdkCommand.addAll(common);
+        jdkCommand.addAll(List.of("-d", jdkOutput.toString(), person.toString()));
+        final var nativeCommand = new ArrayList<>(List.of(exe.toString()));
+        nativeCommand.addAll(common);
+        nativeCommand.addAll(List.of("-d", nativeOutput.toString(), person.toString()));
+
+        final String expectedOutput = run(jdkCommand);
+        assertTrue(expectedOutput.contains("generated PersonInfo at 1") && expectedOutput.contains("describe()")
+                && expectedOutput.endsWith("\n0\n"), expectedOutput);
+        assertEquals(expectedOutput, run(nativeCommand));
+        final List<Path> expected = classFiles(jdkOutput);
+        assertEquals(expected, classFiles(nativeOutput));
+        assertEquals(3, expected.size(), expected.toString()); // two classes and the generated source
+        for (final Path file : expected) {
+            assertArrayEquals(Files.readAllBytes(jdkOutput.resolve(file)),
+                    Files.readAllBytes(nativeOutput.resolve(file)), file.toString());
+        }
+    }
+
+    private static javax.tools.JavaCompiler assumeToolchain() {
+        final String gcc = Linker.resolveCompiler("gcc");
+        Assumptions.assumeTrue(!gcc.equals("gcc") && Files.isExecutable(Path.of(gcc)),
+                "no gcc: set -Dnabu.gcc=<path> or -Dnabu.toolchain.bin=<dir>");
+        final var javac = ToolProvider.getSystemJavaCompiler();
+        Assumptions.assumeTrue(javac != null, "needs a JDK");
+        return javac;
+    }
+
+    /** A native javac, with {@code moreClassPath} on the class path of the build. */
+    private Path buildJavac(final javax.tools.JavaCompiler javac, final String moreClassPath) throws Exception {
+        final Path launcher = write("launcher/Javac.java", """
+                public class Javac {
+                    public static void main(String[] args) {
+                        System.exit(com.sun.tools.javac.Main.compile(args));
+                    }
+                }
+                """);
+        final Path launcherClasses = temp.resolve("launcher-classes");
+        assertEquals(0, javac.run(null, null, null, "-d", launcherClasses.toString(), launcher.toString()));
+        final var buildOut = new ByteArrayOutputStream();
+        final int built = NativeImage.run(
+                List.of("-O0", "-cp", launcherClasses + moreClassPath, "-o", "javac", "-d",
+                        temp.resolve("bin").toString(), "Javac"),
+                new PrintStream(buildOut, true, StandardCharsets.UTF_8),
+                new PrintStream(buildOut, true, StandardCharsets.UTF_8));
+        assertEquals(0, built, buildOut.toString(StandardCharsets.UTF_8));
+        return temp.resolve("bin").resolve("javac" + NativeImage.executableSuffix());
     }
 
     /** {@code run} puts the exit code on the last line; the expected text has it first. */

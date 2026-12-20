@@ -292,6 +292,14 @@ public class NabuCompiler implements Compiler {
                 final var reflectionRoots = new ArrayList<>(nativeImageConfigs.stream()
                         .flatMap(config -> config.reflectEntries().stream())
                         .toList());
+                // A configuration that only names such a class (as the tracing agent writes it) would otherwise leave
+                // its constructor out of the reflection data.
+                for (final var entry : List.copyOf(reflectionRoots)) {
+                    if (BytecodeReachabilityCompiler.isReflectivelyInstantiated(entry.name())) {
+                        reflectionRoots.add(new io.github.potjerodekool.nabu.backend.nativeimage.GraalVMNativeImageConfig
+                                .ReflectEntry(entry.name(), true, false, false, false, List.of(), List.of()));
+                    }
+                }
                 // ServiceLoader: the services files of the class path are resources, their providers are created
                 // through reflection.
                 final var applicationResources = new java.util.TreeMap<>(resources.resources());
@@ -301,6 +309,14 @@ public class NabuCompiler implements Compiler {
                 for (final String provider : serviceFiles.providers()) {
                     reflectionRoots.add(new io.github.potjerodekool.nabu.backend.nativeimage.GraalVMNativeImageConfig
                             .ReflectEntry(provider, true, false, false, false, List.of(), List.of()));
+                }
+                final var builtIn = io.github.potjerodekool.nabu.compiler.backend.bytecode.BuiltInProcessors
+                        .scan(classPath);
+                builtIn.resources().forEach(applicationResources::putIfAbsent);
+                // Their elements and the defaults of those are read through reflection.
+                for (final String annotation : builtIn.annotations()) {
+                    reflectionRoots.add(new io.github.potjerodekool.nabu.backend.nativeimage.GraalVMNativeImageConfig
+                            .ReflectEntry(annotation, false, false, true, false, List.of(), List.of()));
                 }
                 // Class-based resource bundles: ResourceBundle instantiates
                 // them reflectively.
@@ -331,10 +347,12 @@ public class NabuCompiler implements Compiler {
                 reachabilityCompiler.setApplicationResources(applicationResources);
                 reachabilityCompiler.setDynamicAccess(
                         io.github.potjerodekool.nabu.compiler.backend.bytecode.ProxySpecs.resolve(
-                                nativeImageConfigs.stream()
-                                        .flatMap(config -> config.proxyEntries().stream())
-                                        .map(io.github.potjerodekool.nabu.backend.nativeimage.GraalVMNativeImageConfig
-                                                .ProxyEntry::interfaceNames)
+                                java.util.stream.Stream.concat(
+                                        nativeImageConfigs.stream()
+                                                .flatMap(config -> config.proxyEntries().stream())
+                                                .map(io.github.potjerodekool.nabu.backend.nativeimage
+                                                        .GraalVMNativeImageConfig.ProxyEntry::interfaceNames),
+                                        builtIn.annotations().stream().map(List::of))
                                         .toList(),
                                 compilerContext),
                         io.github.potjerodekool.nabu.compiler.backend.bytecode.ReflectionMethods.resolve(

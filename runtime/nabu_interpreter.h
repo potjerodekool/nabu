@@ -146,6 +146,11 @@ const char *nabu_class_super_name(const char *class_name);
 const char *nabu_interp_uncaught_exception(void);
 /* Waits for the non-daemon threads that still run (call it before main returns). */
 void nabu_interp_await_threads(void);
+int nabu_interp_handle_uncaught(void);
+void nabu_interp_run_shutdown_hooks(void);
+void nabu_interp_set_system_stream(int err, void *stream);
+int nabu_interp_live_threads(void);
+const char *primitive_of_wrapper(const char *cls);
 const char *nabu_interp_main_class(void);
 const char *nabu_interp_closure_class(void *p);   /* the synthetic class of a lambda, NULL for anything else */   /* the class main() started with, or NULL */
 const char *nabu_interp_uncaught_message(void);   /* getMessage() of it, or NULL */

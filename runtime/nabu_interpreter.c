@@ -47,6 +47,10 @@ static inline const char *interp_type_name(const void *p) {
     return nabu_compiled_type_name(p);
 }
 
+/* System.out and System.err: the sentinels of the process streams until System.setOut/setErr replaces them. */
+static void *interp_system_out = (void *)0x570D007, *interp_system_err = (void *)0x570D008;
+void nabu_interp_set_system_stream(int err, void *stream) { *(err ? &interp_system_err : &interp_system_out) = stream; }
+
 /* Exception state. */
 /* Per thread: a thread runs its own invocations, and only blocking natives hand the global lock over. */
 NABU_TLS_VAR(jmp_buf, interp_jmp_buf, {0})
@@ -903,6 +907,7 @@ int nabu_interp_null_from_program(nabu_interp_frame_t *frame) {
 /* JDK classes whose static initializer runs: the prefixes (separated by a colon, "-prefix" excludes) in NABU_JDK_CLINIT, by
  * default the packages that were found to work. The rest of the JDK runs without <clinit>: its statics read as null. */
 static int jdk_clinit_allowed(const char *cls) {
+    if (strcmp(cls, "java/lang/invoke/SwitchPoint") == 0) return 1;   /* its two constant handles, made by natives */
     const char *list = getenv("NABU_JDK_CLINIT");
     if (list == NULL) list = "java/:javax/:jdk/:sun/:-java/lang/reflect/:-java/lang/invoke/";   /* the default; NABU_JDK_CLINIT= switches it off */
     int allowed = 0;
@@ -1600,7 +1605,7 @@ static void *jit_invoke(nabu_interp_method_t *m, void **args, int nargs) {
 #endif
 
 /* The Class object of a primitive type, for getstatic Integer.TYPE and its siblings (int.class). */
-static const char *primitive_of_wrapper(const char *cls) {
+const char *primitive_of_wrapper(const char *cls) {
     if (strcmp(cls, "java/lang/Integer") == 0) return "int";
     if (strcmp(cls, "java/lang/Long") == 0) return "long";
     if (strcmp(cls, "java/lang/Boolean") == 0) return "boolean";
@@ -2489,7 +2494,7 @@ static void varhandle_call(nabu_interp_frame_t *f, const char *name, int nparams
  * widening between the call site and the target: an int is an Integer here, and asType only changes the type). */
 enum { MH_STATIC = 0, MH_VIRTUAL, MH_CONSTRUCTOR, MH_GETTER, MH_SETTER, MH_STATIC_GETTER, MH_STATIC_SETTER, MH_BOUND, MH_INSERT, MH_DROP,
        MH_FILTER_RETURN, MH_FILTER_ARGS, MH_CONSTANT, MH_IDENTITY, MH_GUARD, MH_SAME,
-       MH_PERMUTE, MH_FOLD, MH_COLLECT_ARGS, MH_CATCH, MH_SPREAD, MH_COLLECT_ARRAY, MH_AS_TYPE, MH_ARRAY_GET, MH_ARRAY_SET, MH_ARRAY_LEN, MH_THROW, MH_LOOP };
+       MH_PERMUTE, MH_FOLD, MH_COLLECT_ARGS, MH_CATCH, MH_SPREAD, MH_COLLECT_ARRAY, MH_AS_TYPE, MH_ARRAY_GET, MH_ARRAY_SET, MH_ARRAY_LEN, MH_THROW, MH_LOOP, MH_INVOKER, MH_CALLSITE };
 typedef struct mh_s { void *obj; int kind; char *cls; char *name; char *desc; int fi; nabu_static_t *slot;
                       void *inner; void *inner2; void *inner3; int pos; void **vals; int nvals; int aux; char *sdesc; char *tdesc; } mh_t;
 static mh_t **mhandles = NULL; static int mh_count = 0, mh_cap = 0;
@@ -2897,8 +2902,42 @@ static void *mh_run(void *h, void **args, int n) {
         return has_v ? result : NULL;
     }
     case MH_THROW: if (n > 0) { interp_pending_exception = args[0]; } return NULL;
+    case MH_INVOKER: return n > 0 ? mh_run(args[0], args + 1, n - 1) : NULL;   /* exactInvoker, invoker: the first argument is the handle */
+    case MH_CALLSITE: {   /* dynamicInvoker: whatever the target of the call site is now */
+        int fi = nabu_interp_field_index("java/lang/invoke/CallSite", "target");
+        return fi >= 0 ? mh_run(((void **)((char *)e->vals[0] + sizeof(nabu_object)))[fi], args, n) : NULL;
+    }
     }
     return NULL;
+}
+
+/* A handle on a method with variable arguments (its last parameter in `hd`): invoke collects the trailing arguments into the
+ * array, unless the call site passes an array of that kind itself. Returns 0 when this is not such a call. */
+static int mh_invoke_varargs(void *self, const char *site, const char *hd, void **args, int n, void **result) {
+    mh_t *e = mh_find(self);
+    if (e == NULL || (e->kind != MH_STATIC && e->kind != MH_VIRTUAL && e->kind != MH_CONSTRUCTOR)) return 0;
+    nabu_classfile_load_class(e->cls);
+    nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy(e->cls, e->kind == MH_CONSTRUCTOR ? "<init>" : e->name, e->desc, 0);
+    if (t == NULL || !(t->access & 0x0080)) return 0;
+    const char *hp = strchr(hd, '('), *sp = strchr(site, '(');
+    if (hp == NULL || sp == NULL) return 0;
+    hp++; sp++;
+    char hk[32], sk[32]; const char *hs[32], *ss[32]; int np = 0, ns = 0;
+    while (*hp && *hp != ')' && np < 32) { hs[np] = hp; hk[np++] = mh_next_param(&hp); }
+    while (*sp && *sp != ')' && ns < 32) { ss[ns] = sp; sk[ns++] = mh_next_param(&sp); }
+    if (np == 0 || hs[np - 1][0] != '[' || ns != n || n < np - 1 || (n == np && ss[n - 1][0] == '[')) return 0;
+    int fixed = np - 1, count = n - fixed;
+    char comp = hs[fixed][1], ck = comp == '[' ? 'L' : comp;
+    void *arr = calloc(1, 8 + (size_t)(count > 0 ? count : 1) * 8);
+    ((int *)arr)[0] = count; ((int *)arr)[1] = mh_comp_size(ck);
+    for (int i = 0; i < count; i++) mh_array_set(arr, i, ck, mh_convert(args[fixed + i], sk[fixed + i], ck));
+    void *all[33];
+    for (int i = 0; i < fixed; i++) all[i] = mh_convert(args[i], sk[i], hk[i]);
+    all[fixed] = arr;
+    void *r = mh_run(self, all, np);
+    const char *sr = strchr(site, ')'), *hr = strchr(hd, ')');
+    *result = interp_pending_exception != NULL || sr == NULL || hr == NULL ? r : mh_convert(r, hr[1], sr[1]);
+    return 1;
 }
 
 /* A call of invoke / invokeExact: the arguments are on the stack of `f`. */
@@ -2910,7 +2949,8 @@ static void methodhandle_call(nabu_interp_frame_t *f, int nparams, int returns_v
     char hd[512]; hd[0] = 0;
     if (site_desc != NULL && mh_find(self) != NULL && mh_type_of(self) != NULL) nabu_mt_descriptor(mh_type_of(self), hd, sizeof hd);
     /* invoke (not invokeExact) adapts the arguments to the type of the handle: boxing, unboxing and widening */
-    if (hd[0] != 0 && strcmp(hd, site_desc) != 0) r = mh_run_converted(self, site_desc, hd, a, n);
+    if (hd[0] != 0 && strcmp(hd, site_desc) != 0 && mh_invoke_varargs(self, site_desc, hd, a, n, &r)) { }
+    else if (hd[0] != 0 && strcmp(hd, site_desc) != 0) r = mh_run_converted(self, site_desc, hd, a, n);
     else r = mh_run(self, a, n);
     if (!returns_void) push(f, r);
 }
@@ -3378,6 +3418,11 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
             return jit_invoke(m, args, nargs);   /* this call too */
 #endif
         }
+    }
+    /* The natives of PrintStream are those of System.out and System.err; a stream the program made writes where it was told to */
+    if (m->is_native && nargs > 0 && (uintptr_t)args[0] >= 0x100000000ull && (uintptr_t)args[0] < 0x800000000000ull && strcmp(m->class_name, "java/io/PrintStream") == 0) {
+        nabu_interp_method_t *own = nabu_interp_find_method(m->class_name, m->name, m->desc);
+        if (own != NULL && own != m && own->code != NULL) return nabu_interp_invoke(own, args, nargs);
     }
     if (m->is_native) {
         nabu_interp_frame_t *f = frame_new(m);
@@ -3942,9 +3987,9 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                         if (fname && strcmp(fname, "$assertionsDisabled") == 0) {
                             val = (void *)(intptr_t)1; resolved = 1;   /* assertions are off, as in a JVM without -ea */
                         } else if (cname && fname && strcmp(cname, "java/lang/System") == 0 && strcmp(fname, "out") == 0) {
-                            val = (void *)0x570D007; resolved = 1;
+                            val = interp_system_out; resolved = 1;
                         } else if (cname && fname && strcmp(cname, "java/lang/System") == 0 && strcmp(fname, "err") == 0) {
-                            val = (void *)0x570D008; resolved = 1;
+                            val = interp_system_err; resolved = 1;
                         } else if (cname && fname && strcmp(cname, "java/lang/Boolean") == 0 && (strcmp(fname, "TRUE") == 0 || strcmp(fname, "FALSE") == 0)) {
                             val = nabu_box_bool(fname[0] == 'T'); resolved = 1;
                         } else if (cname && fname && strcmp(fname, "TYPE") == 0 && primitive_of_wrapper(cname) != NULL) {
@@ -5117,9 +5162,17 @@ static void *call_functional(void *obj, const char *name, const char *desc, void
 
 void *nabu_interp_call_functional(void *obj, const char *name, const char *desc, void **args, int n) { return call_functional(obj, name, desc, args, n); }
 
-static void jthread_uncaught(void *thread, void *exc) {
+/* The handler of the thread, else the one of all threads (Thread.setDefaultUncaughtExceptionHandler), else NULL. */
+static void *jthread_handler(void *thread) {
     int fi = nabu_interp_field_index("java/lang/Thread", "uncaughtExceptionHandler");
-    void *handler = fi >= 0 ? ((void **)((char *)thread + sizeof(nabu_object)))[fi] : NULL;
+    void *handler = fi >= 0 && thread != NULL ? ((void **)((char *)thread + sizeof(nabu_object)))[fi] : NULL;
+    if (handler != NULL) return handler;
+    void **all = (void **)nabu_interp_static_address("java/lang/Thread", "defaultUncaughtExceptionHandler");
+    return all != NULL ? *all : NULL;
+}
+
+static void jthread_uncaught(void *thread, void *exc) {
+    void *handler = jthread_handler(thread);
     if (handler != NULL) {
         void *a[2] = { thread, exc };
         call_functional(handler, "uncaughtException", "(Ljava/lang/Thread;Ljava/lang/Throwable;)V", a, 2);
@@ -5171,6 +5224,29 @@ static void jthread_await_all(void) {
 /* The same, asked for by the program's main before it returns: the atexit handler would run Java code on a thread whose thread locals
  * are gone already (the JIT library's panics then abort the process). */
 void nabu_interp_await_threads(void) { if (nabu_threads_active) jthread_await_all(); }
+
+/* The threads that run, main among them (ThreadMXBean.getThreadCount). */
+int nabu_interp_live_threads(void) {
+    int n = 1;
+    for (jthread *t = jthreads; t != NULL; t = t->next) if (t != &jt_main_rec && t->state != JT_TERMINATED) n++;
+    return n;
+}
+
+/* The exception main did not catch goes to a handler of the program, when it set one: 1 then. */
+int nabu_interp_handle_uncaught(void) {
+    if (interp_pending_exception == NULL) return 0;
+    void *exc = interp_pending_exception; interp_pending_exception = NULL;
+    void *thread = jt_self()->obj;
+    if (jthread_handler(thread) == NULL) { interp_pending_exception = exc; return 0; }
+    jthread_uncaught(thread, exc);
+    return 1;
+}
+
+/* The end of the program without System.exit: the shutdown hooks run, as they do when the JVM goes down. */
+void nabu_interp_run_shutdown_hooks(void) {
+    if (nabu_interp_find_method("java/lang/ApplicationShutdownHooks", "runHooks", "()V") == NULL) return;   /* no hook was ever added */
+    nabu_interp_invoke_by_name("java/lang/Shutdown", "shutdown", "()V", NULL, 0);
+}
 
 /* The first thread start: from here on the threads take turns under the lock. */
 static void jthread_activate(void) {

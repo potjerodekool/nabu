@@ -43,6 +43,8 @@ A probe stops at its first failure, so there can be more behind each of these.
 **Step 1. The missing pieces.** The libraries `extnet` and `prefs`, shutdown hooks, the uncaught exception handler,
 `CloneNotSupportedException`, the platform MBean server, and the rest of `MethodHandle`. Independent of each other.
 Done when those probes give the output of `java`.
+Done: `runtime/jtest/MissingPiecesTest.java` and `ModulePiecesTest.java`. The causes were partly other than the table
+says: most of `MethodHandle` was there; what was missing were variable arguments, invokers and call sites.
 
 **Step 2. Memory.** The interpreter allocates its objects from the collector of the runtime, and the roots it keeps in
 memory of its own (frames, statics, monitors, threads, JIT code) are known to the collector. Then `WeakReference` and

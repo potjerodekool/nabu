@@ -106,6 +106,11 @@ additive with certainty.
 
 Target for the petstore: **at most 500 ms**, which is the Windows figure of GraalVM CE in `docs/perf-study`.
 
+**Reached with an optimized build** (2026-12-20, `-Opt DEFAULT`, no PGO, current sources): **405 ms** until
+`Started Main`, median of 15 runs, against 564 ms for the same sources with `-Opt NONE`. The smoke test passes. The
+build takes about 13 minutes (`-Opt NONE`: about 5); the executable is 175 MB instead of 241 MB. All step figures
+above are `-Opt NONE`.
+
 The 100 ms criterion stays for a Spring Boot hello world. It has not been measured with Nabu; that needs a small demo
 project.
 

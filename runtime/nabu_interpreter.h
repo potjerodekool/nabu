@@ -163,6 +163,19 @@ void nabu_interp_thread_join(nabu_interp_frame_t *frame, void **args, int nargs)
 void nabu_interp_thread_sleep(nabu_interp_frame_t *frame, void **args, int nargs);
 void nabu_interp_thread_isAlive(nabu_interp_frame_t *frame, void **args, int nargs);
 void nabu_interp_thread_currentThread(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_thread_currentCarrierThread(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_thread_setCurrentThread(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_thread_scopedValueCache(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_thread_setScopedValueCache(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_thread_yield0(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_thread_sleepNanos(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_vthread_takeToUnblock(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_cont_enterSpecial(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_cont_doYield(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_cont_pin(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_cont_unpin(nabu_interp_frame_t *frame, void **args, int nargs);
+void nabu_interp_cont_isPinned0(nabu_interp_frame_t *frame, void **args, int nargs);
+int nabu_interp_continuations(void);   /* 1 when virtual threads run on continuations (Boehm collector) */
 void nabu_interp_thread_getState(nabu_interp_frame_t *frame, void **args, int nargs);
 void nabu_interp_thread_interrupt(nabu_interp_frame_t *frame, void **args, int nargs);
 void nabu_interp_thread_isInterrupted(nabu_interp_frame_t *frame, void **args, int nargs);

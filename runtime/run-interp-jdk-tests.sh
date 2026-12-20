@@ -290,7 +290,7 @@ out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/FieldWidenTest.class" Fiel
 out_j=$(cd "$O" && java -Duser.language=en -cp classes FieldWidenTest 2>&1)
 if [ "$out_n" == "$out_j" ]; then echo "PASS FieldWidenTest against java"; else echo "FAIL FieldWidenTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
 # more of the JDK API (collections, streams, text, numbers, java.time, the language and reflection, concurrency, I/O), against java
-for t in ApiCollectionsTest ApiTextTest ApiLanguageTest ApiConcurrencyTest ApiGapsTest StackWalkerTest ProcessTest ClassLoaderTest; do
+for t in ApiCollectionsTest ApiTextTest ApiLanguageTest ApiConcurrencyTest ApiGapsTest StackWalkerTest ProcessTest ClassLoaderTest VirtualThreadsTest; do
   [ -f "$O/classes/$t.class" ] || continue
   out_j=$(cd "$O" && java -Duser.language=en -Duser.country=US -cp classes $t 2>&1 | sed 's/@[0-9a-f]*/@/g')
   out_n=$(cd "$O" && timeout 300 ./test_run "$O/classes/$t.class" $t 2>&1 | sed 's/@[0-9a-f]*/@/g')
@@ -300,7 +300,7 @@ done
 gc_flags=$(pkg-config --cflags --libs bdw-gc 2>/dev/null || echo -lgc)
 if printf '#include <gc.h>\nint main(void) { GC_init(); return 0; }\n' | gcc -x c - -o "$O/has_gc" $gc_flags 2>/dev/null; then
   gcc -w ${NABU_TEST_CFLAGS:--O2 -fno-strict-aliasing} -DNABU_GC_BOEHM -I"$R" -o "$O/test_run_gc" "$R/test_run.c" "$R"/nabu_runtime.c "$R"/gc_boehm.c "$R"/nabu_interpreter.c "$R"/nabu_classfile.c "$R"/test_stubs.c $gc_flags -lpthread -ldl -lm || exit 1
-  for t in CollectorTest ThreadsTest StreamsTest JdkCollectionsTest; do
+  for t in CollectorTest ThreadsTest StreamsTest JdkCollectionsTest VirtualThreadsTest; do
     out_j=$(cd "$O" && java -cp classes $t 2>&1 | sed 's/@[0-9a-f]*/@/g')
     out_n=$(cd "$O" && timeout 300 ./test_run_gc "$O/classes/$t.class" $t 2>&1 | sed 's/@[0-9a-f]*/@/g')
     if [ "$out_n" == "$out_j" ]; then echo "PASS $t with the collector"; else echo "FAIL $t with the collector"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi

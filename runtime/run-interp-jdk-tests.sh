@@ -282,7 +282,7 @@ out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/FieldWidenTest.class" Fiel
 out_j=$(cd "$O" && java -Duser.language=en -cp classes FieldWidenTest 2>&1)
 if [ "$out_n" == "$out_j" ]; then echo "PASS FieldWidenTest against java"; else echo "FAIL FieldWidenTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
 # more of the JDK API (collections, streams, text, numbers, java.time, the language and reflection, concurrency, I/O), against java
-for t in ApiCollectionsTest ApiTextTest ApiLanguageTest ApiConcurrencyTest ApiGapsTest; do
+for t in ApiCollectionsTest ApiTextTest ApiLanguageTest ApiConcurrencyTest ApiGapsTest StackWalkerTest ProcessTest; do
   [ -f "$O/classes/$t.class" ] || continue
   out_j=$(cd "$O" && java -Duser.language=en -Duser.country=US -cp classes $t 2>&1 | sed 's/@[0-9a-f]*/@/g')
   out_n=$(cd "$O" && timeout 300 ./test_run "$O/classes/$t.class" $t 2>&1 | sed 's/@[0-9a-f]*/@/g')

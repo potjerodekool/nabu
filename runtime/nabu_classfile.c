@@ -3879,16 +3879,66 @@ static void native_class_getInterfaces(nabu_interp_frame_t *frame, void **args, 
     for (int i = 0; names != NULL && i < cnt; i++) { nabu_classfile_load_class(names[i]); ((void **)((char *)arr + 8))[i] = make_class_object(names[i]); }
     frame->result = arr; frame->has_result = 1;
 }
-/* StackWalker: the interpreter keeps no stack of frames that a program could walk, so a walk sees an empty stream of frames
- * (Spring's main class deduction, log4j's caller lookup and the like then find nothing and carry on). */
+/* StackWalker: the frames are those of the running bytecode (nabu_interp_stack_at). A StackFrame is an object with five slots:
+ * class name, method name, file, line, descriptor. */
+static void *nio_new(const char *cls, const char *desc, void **extra, int n);
+#define SF_CLASS "java/lang/StackWalker$StackFrame"
+static void *stack_frame_array(void) {
+    const char *c, *m, *d, *f; int l, n = 0;
+    while (nabu_interp_stack_at(n, &c, &m, &d, &f, &l)) n++;
+    void *arr = str_new_array(n, (int)sizeof(void *));
+    nabu_classfile_load_class(SF_CLASS);
+    for (int i = 0; i < n; i++) {
+        nabu_interp_stack_at(i, &c, &m, &d, &f, &l);
+        void *o = calloc(1, sizeof(nabu_object) + 5 * sizeof(void *));
+        nabu_init_object_ex(o, SF_CLASS, "java/lang/Object");
+        void **slot = (void **)((char *)o + sizeof(nabu_object));
+        slot[0] = strdup(c); slot[1] = strdup(m); slot[2] = f != NULL ? strdup(f) : NULL; slot[3] = (void *)(intptr_t)l; slot[4] = strdup(d);
+        ((void **)((char *)arr + 8))[i] = o;
+    }
+    return arr;
+}
+#define SF_SLOT(args, i) (((void **)((char *)(args)[0] + sizeof(nabu_object)))[i])
+static char *sf_dotted(const char *internal) { char *d = strdup(internal); for (char *q = d; *q; q++) if (*q == '/') *q = '.'; return d; }
+static void native_sf_className(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; frame->result = sf_dotted(SF_SLOT(args, 0)); frame->has_result = 1; }
+static void native_sf_methodName(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; frame->result = SF_SLOT(args, 1); frame->has_result = 1; }
+static void native_sf_fileName(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; frame->result = SF_SLOT(args, 2); frame->has_result = 1; }
+static void native_sf_lineNumber(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; frame->result = SF_SLOT(args, 3); frame->has_result = 1; }
+static void native_sf_descriptor(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; frame->result = SF_SLOT(args, 4); frame->has_result = 1; }
+static void native_sf_isNative(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; frame->result = (void *)(intptr_t)((int)(intptr_t)SF_SLOT(args, 3) == -2); frame->has_result = 1; }
+static void native_sf_declaringClass(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; frame->result = make_class_object(SF_SLOT(args, 0)); frame->has_result = 1; }
+static void native_sf_toElement(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs;
+    void *a[4] = { sf_dotted(SF_SLOT(args, 0)), SF_SLOT(args, 1), SF_SLOT(args, 2), SF_SLOT(args, 3) };
+    frame->result = nio_new("java/lang/StackTraceElement", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)V", a, 4); frame->has_result = 1;
+}
+static void native_sf_toString(nabu_interp_frame_t *frame, void **args, int nargs) {
+    native_sf_toElement(frame, args, nargs);
+    frame->result = (void *)nabu_interp_object_to_string(frame->result);
+}
 static void native_stackwalker_walk(nabu_interp_frame_t *frame, void **args, int nargs) {
     frame->has_result = 1; frame->result = NULL;
     if (nargs < 2 || args[1] == NULL) return;
-    nabu_classfile_load_class("java/util/stream/Stream");
-    nabu_interp_method_t *em = nabu_interp_resolve_in_hierarchy("java/util/stream/Stream", "empty", "()Ljava/util/stream/Stream;", 0);
-    void *st = em != NULL ? nabu_interp_invoke(em, NULL, 0) : NULL;
-    void *a[1] = { st };
-    frame->result = nabu_interp_call_functional(args[1], "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", a, 1);
+    void *a[1] = { stack_frame_array() };
+    nabu_classfile_load_class("java/util/Arrays");
+    void *st = nabu_interp_invoke_by_name("java/util/Arrays", "stream", "([Ljava/lang/Object;)Ljava/util/stream/Stream;", a, 1);
+    void *fa[1] = { st };
+    frame->result = nabu_interp_call_functional(args[1], "apply", "(Ljava/lang/Object;)Ljava/lang/Object;", fa, 1);
+}
+static void native_stackwalker_forEach(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->has_result = 0;
+    if (nargs < 2 || args[1] == NULL) return;
+    void *arr = stack_frame_array();
+    for (int i = 0; i < *(int *)arr; i++) {
+        void *fa[1] = { ((void **)((char *)arr + 8))[i] };
+        nabu_interp_call_functional(args[1], "accept", "(Ljava/lang/Object;)V", fa, 1);
+    }
+}
+/* the class of the method that called the one that asks */
+static void native_stackwalker_getCallerClass(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+    const char *c, *m, *d, *f; int l;
+    frame->result = nabu_interp_stack_at(1, &c, &m, &d, &f, &l) ? make_class_object(c) : NULL; frame->has_result = 1;
 }
 /* SpringApplication.deduceMainApplicationClass walks the stack for the frame of main(): the interpreter knows that class. */
 static void native_spring_deduceMain(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -3896,7 +3946,6 @@ static void native_spring_deduceMain(nabu_interp_frame_t *frame, void **args, in
     const char *mc = nabu_interp_main_class();
     frame->result = mc != NULL ? make_class_object(mc) : NULL; frame->has_result = 1;
 }
-static void native_stackwalker_forEach(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->has_result = 0; }
 static void native_math_sqrt(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     int64_t bits = (args != NULL) ? (int64_t)(intptr_t)args[0] : 0;
@@ -7700,6 +7749,7 @@ static void native_ctor_getParameterAnnotations(nabu_interp_frame_t *frame, void
 #include "nabu_fileio.h"
 #include "nabu_nio.h"
 #include "nabu_net.h"
+#include "nabu_process.h"
 #include "nabu_unixfs.h"
 static void register_builtins(void) {
     static int done = 0;
@@ -8306,6 +8356,7 @@ static void register_builtins(void) {
     register_fileio_natives();
     register_nio_natives();
     register_net_natives();
+    register_process_natives();
     register_trace_natives();
 #ifndef _WIN32
     if (getenv("NABU_NIO_STRING") == NULL) register_unixfs_natives();
@@ -8562,6 +8613,16 @@ static void register_builtins(void) {
     register_native("org/springframework/boot/SpringApplication", "deduceMainApplicationClass", "()Ljava/lang/Class;", native_spring_deduceMain);
     register_native("java/lang/StackWalker", "walk", "(Ljava/util/function/Function;)Ljava/lang/Object;", native_stackwalker_walk);
     register_native("java/lang/StackWalker", "forEach", "(Ljava/util/function/Consumer;)V", native_stackwalker_forEach);
+    register_native("java/lang/StackWalker", "getCallerClass", "()Ljava/lang/Class;", native_stackwalker_getCallerClass);
+    register_native(SF_CLASS, "getClassName", "()Ljava/lang/String;", native_sf_className);
+    register_native(SF_CLASS, "getMethodName", "()Ljava/lang/String;", native_sf_methodName);
+    register_native(SF_CLASS, "getFileName", "()Ljava/lang/String;", native_sf_fileName);
+    register_native(SF_CLASS, "getLineNumber", "()I", native_sf_lineNumber);
+    register_native(SF_CLASS, "getDescriptor", "()Ljava/lang/String;", native_sf_descriptor);
+    register_native(SF_CLASS, "isNativeMethod", "()Z", native_sf_isNative);
+    register_native(SF_CLASS, "getDeclaringClass", "()Ljava/lang/Class;", native_sf_declaringClass);
+    register_native(SF_CLASS, "toStackTraceElement", "()Ljava/lang/StackTraceElement;", native_sf_toElement);
+    register_native(SF_CLASS, "toString", "()Ljava/lang/String;", native_sf_toString);
     /* ClassLoaders */
     register_native("jdk/internal/loader/ClassLoaders", "bootLoader", "()Ljava/lang/ClassLoader;", native_null_return);
     register_native("jdk/internal/loader/ClassLoaders", "platformClassLoader", "()Ljava/lang/ClassLoader;", native_null_return);

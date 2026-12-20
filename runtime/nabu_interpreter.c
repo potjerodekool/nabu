@@ -1869,6 +1869,15 @@ char *nabu_interp_object_to_string(void *av) {
         if (lv >= -2147483648L && lv <= 2147483647L) snprintf(num, sizeof num, "%d", (int)lv); else snprintf(num, sizeof num, "%lld", lv);
         return strdup(num);
     }
+    {   /* an array: its class and identity */
+        const char *ad = nabu_interp_array_desc(av);
+        if (ad != NULL) {
+            char buf[256];
+            snprintf(buf, sizeof buf, "%s@%x", ad, (unsigned)(((uintptr_t)av >> 4) & 0xffffff));
+            for (char *q = buf; *q && *q != '@'; q++) if (*q == '/') *q = '.';
+            return strdup(buf);
+        }
+    }
     if (nabu_as_closure(av) == NULL) {
         char *sb = nabu_interp_sb_text(av);
         if (sb != NULL) return strdup(sb);   /* a StringBuilder of the natives */
@@ -5356,16 +5365,18 @@ void nabu_interp_thread_holdsLock(nabu_interp_frame_t *frame, void **args, int n
 
 static int jt_notified(void *arg) { return ((jwaiter *)arg)->notified; }
 
+static int jmon_check_owner(void *obj);
 void nabu_interp_object_wait(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)frame;
     void *obj = nargs > 0 ? args[0] : NULL;
     int64_t ms = nargs > 1 ? (int64_t)(intptr_t)args[1] : 0;   /* 0: for ever */
     if (obj == NULL) { nabu_interp_throw("java/lang/NullPointerException", "java/lang/RuntimeException"); return; }
+    if (!jmon_check_owner(obj)) return;
     jthread *self = jt_id();
     if (self->interrupted) { self->interrupted = 0; jt_throw_interrupted(); return; }
     if (!nabu_threads_active && ms <= 0) return;   /* nobody could notify */
     jmon *m = jmon_find(obj, 1);
-    int saved = m->owner == self ? m->count : 0;   /* a program that waits without the monitor is let through */
+    int saved = m->owner == self ? m->count : 0;
     if (saved) { m->owner = NULL; m->count = 0; if (nabu_threads_active) nabu_gil_signal(); }
     jwaiter w = { self, 0, NULL };
     { jwaiter **pp = &m->waiters; while (*pp != NULL) pp = &(*pp)->next; *pp = &w; }   /* in order of arrival */
@@ -5386,8 +5397,16 @@ static void jmon_notify(void *obj, int all) {
     }
     if (nabu_threads_active) nabu_gil_signal();
 }
-void nabu_interp_object_notify(nabu_interp_frame_t *frame, void **args, int nargs) { (void)frame; jmon_notify(nargs > 0 ? args[0] : NULL, 0); }
-void nabu_interp_object_notifyAll(nabu_interp_frame_t *frame, void **args, int nargs) { (void)frame; jmon_notify(nargs > 0 ? args[0] : NULL, 1); }
+/* notify and wait without the monitor: IllegalMonitorStateException (a null is let through, as monitorenter does) */
+static int jmon_check_owner(void *obj) {
+    if (obj == NULL) return 1;
+    jmon *m = jmon_find(obj, 0);
+    if (m != NULL && m->owner == jt_id()) return 1;
+    nabu_interp_throw_msg("java/lang/IllegalMonitorStateException", "java/lang/RuntimeException", "current thread is not owner");
+    return 0;
+}
+void nabu_interp_object_notify(nabu_interp_frame_t *frame, void **args, int nargs) { (void)frame; void *o = nargs > 0 ? args[0] : NULL; if (jmon_check_owner(o)) jmon_notify(o, 0); }
+void nabu_interp_object_notifyAll(nabu_interp_frame_t *frame, void **args, int nargs) { (void)frame; void *o = nargs > 0 ? args[0] : NULL; if (jmon_check_owner(o)) jmon_notify(o, 1); }
 
 /* ForkJoinPool.managedBlock(ManagedBlocker): for a thread that is no ForkJoinWorkerThread this is just: block until the blocker is released
  * (the pool itself is not used). The blockers of the locks (AQS conditions) and queues call this. */

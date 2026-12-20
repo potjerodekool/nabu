@@ -8,10 +8,12 @@ public class ModulePiecesTest {
     public static void main(String[] args) throws Exception {
         var node = Preferences.userRoot().node("nabu-test");
         System.out.println(node.get("missing", "default"));
-        node.put("key", "value");
-        node.flush();
-        System.out.println(node.get("key", "default"));
-        node.remove("key");
+        if (!System.getProperty("os.name").startsWith("Mac")) {   // macOS stores preferences through native code
+            node.put("key", "value");
+            node.flush();
+            System.out.println(node.get("key", "default"));
+            node.remove("key");
+        }
         var log = java.util.logging.Logger.getLogger("nabu");
         log.setUseParentHandlers(false);
         log.addHandler(new java.util.logging.StreamHandler(System.out, new java.util.logging.SimpleFormatter() {

@@ -37,6 +37,7 @@
 #define NABU_DLSYM(h, n) dlsym((h), (n))
 #endif
 #include <math.h>
+#include "nabu_interp_mem.h"
 
 /* The class of an object of the interpreter. A value that cannot be a heap pointer (an identity boxed int, a tagged box) has none:
  * nabu_compiled_type_name reads the first word of whatever it gets. */
@@ -519,7 +520,7 @@ static void *alloc_multi(const char *desc, int *counts, int n) {
     void *arr;
     if (comp[0] == '[' || comp[0] == 'L') {
         /* reference array (of arrays or objects) */
-        arr = calloc(1, 8 + (size_t)size * sizeof(void *));
+        arr = interp_array_alloc(8 + (size_t)size * sizeof(void *), 1);
         if (arr != NULL) {
             *(int *)arr = size; ((int *)arr)[1] = (int)sizeof(void *);
             nabu_interp_tag_array(arr, desc);
@@ -532,7 +533,7 @@ static void *alloc_multi(const char *desc, int *counts, int n) {
         }
     } else {
         int esize = elem_size_for(comp[0]);
-        arr = calloc(1, 8 + (size_t)size * esize);
+        arr = interp_array_alloc(8 + (size_t)size * esize, 0);
         if (arr != NULL) { *(int *)arr = size; ((int *)arr)[1] = esize; nabu_interp_tag_array(arr, desc); }   /* the element size sits next to the length */
     }
     return arr;
@@ -752,7 +753,7 @@ void nabu_interp_throw_msg(const char *cls, const char *super_cls, const char *m
     nabu_classfile_load_class(cls);   /* the layout of the fields (a class thrown by a native may not be loaded yet) */
     int fc = nabu_interp_field_count(cls), tc = nabu_interp_field_count("java/lang/Throwable");
     if (tc > fc) fc = tc;
-    void *exc = calloc(1, sizeof(nabu_object) + (size_t)(fc > 2 ? fc : 2) * sizeof(void *));
+    void *exc = interp_object_alloc(sizeof(nabu_object) + (size_t)(fc > 2 ? fc : 2) * sizeof(void *));
     if (exc == NULL) return;
     nabu_init_object_ex(exc, cls, super_cls);
     int fi = nabu_interp_field_index("java/lang/Throwable", "detailMessage");
@@ -1239,7 +1240,7 @@ static void jit_host_throw_exc(int kind, int pc) {
 static void *jit_new_array(int atype, int count) {
     int esize = 1;
     switch (atype) { case 5: case 9: esize = 2; break; case 6: case 10: esize = 4; break; case 7: case 11: case 12: esize = 8; break; default: esize = 1; break; }
-    void *arr = calloc(1, 8 + (size_t)(count > 0 ? count : 0) * esize);
+    void *arr = interp_array_alloc(8 + (size_t)(count > 0 ? count : 0) * esize, 0);
     if (arr != NULL) {
         *(int *)arr = count; ((int *)arr)[1] = esize;
         static const char *const descs[] = { "[Z", "[C", "[F", "[D", "[B", "[S", "[I", "[J" };   /* newarray types 4..11; 12 (anewarray) is untyped here */
@@ -1255,7 +1256,7 @@ static void *jit_new_multi(void *cp_v, int idx, int dims, const int *counts) {
     if (idx & 0x10000) {   /* anewarray of the class at idx: a typed array of references (the JDK asks for its class: toArray, copyOf) */
         int count = counts[0];
         const char *en = nabu_cp_class_name(cp, idx & 0xffff);
-        void *arr = calloc(1, 8 + (size_t)(count > 0 ? count : 0) * sizeof(void *));
+        void *arr = interp_array_alloc(8 + (size_t)(count > 0 ? count : 0) * sizeof(void *), 1);
         if (arr != NULL) {
             *(int *)arr = count; ((int *)arr)[1] = (int)sizeof(void *);
             if (en != NULL) { char d[300]; interp_ref_array_desc(en, d, sizeof d); nabu_interp_tag_array(arr, d); }
@@ -1712,7 +1713,7 @@ static void *call_closure(nabu_closure_t *cl, void **sam_args, int sam_params) {
             void *handler = nabu_proxy_handler(args[0]);
             void *methodObj = nabu_reflect_method_object(cl->impl_class, cl->impl_name, cl->impl_desc);
             int na = total - 1;
-            void *argsArr = calloc(1, 8 + (size_t)(na > 0 ? na : 1) * sizeof(void *));
+            void *argsArr = interp_array_alloc(8 + (size_t)(na > 0 ? na : 1) * sizeof(void *), 1);
             *(int *)argsArr = na;
             for (int i = 0; i < na; i++) ((void **)((char *)argsArr + 8))[i] = args[i + 1];
             const char *idesc = "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;";
@@ -2812,7 +2813,7 @@ static void *mh_run(void *h, void **args, int n) {
     case MH_COLLECT_ARRAY: {   /* asCollector(pos, arrayType, count): `aux` arguments from pos go into an array */
         char comp = (char)e->nvals;
         int esz = mh_comp_size(comp);
-        void *arr = calloc(1, 8 + (size_t)e->aux * (size_t)esz);
+        void *arr = interp_array_alloc(8 + (size_t)e->aux * (size_t)esz, 1);
         ((int *)arr)[0] = e->aux; ((int *)arr)[1] = esz;
         for (int i = 0; i < e->aux; i++) mh_array_set(arr, i, comp, e->pos + i < n ? args[e->pos + i] : NULL);
         void **all = (void **)malloc(sizeof(void *) * (size_t)(n + 1));
@@ -2928,7 +2929,7 @@ static int mh_invoke_varargs(void *self, const char *site, const char *hd, void 
     if (np == 0 || hs[np - 1][0] != '[' || ns != n || n < np - 1 || (n == np && ss[n - 1][0] == '[')) return 0;
     int fixed = np - 1, count = n - fixed;
     char comp = hs[fixed][1], ck = comp == '[' ? 'L' : comp;
-    void *arr = calloc(1, 8 + (size_t)(count > 0 ? count : 1) * 8);
+    void *arr = interp_array_alloc(8 + (size_t)(count > 0 ? count : 1) * 8, 1);
     ((int *)arr)[0] = count; ((int *)arr)[1] = mh_comp_size(ck);
     for (int i = 0; i < count; i++) mh_array_set(arr, i, ck, mh_convert(args[fixed + i], sk[fixed + i], ck));
     void *all[33];
@@ -3017,7 +3018,7 @@ char *nabu_interp_number_text(void *v) {
 static void *interp_new_object(const char *cname) {
     if (cname != NULL) nabu_classfile_load_class(cname);
     int fc = cname ? nabu_interp_field_count(cname) : 0;
-    void *obj = calloc(1, sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
+    void *obj = interp_object_alloc(sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
     if (obj != NULL && cname != NULL) {
         nabu_type_info *ti = (nabu_type_info *)nabu_register_interpreted_type(cname, "java/lang/Object", 0, NULL, NULL);
         ((nabu_object *)obj)->type = ti;
@@ -4403,7 +4404,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                          /* Create a Method object for the invoked method. */
                          nabu_classfile_load_class("java/lang/reflect/Method");
                          int mfc = nabu_interp_field_count("java/lang/reflect/Method");
-                         void *methodObj = real_method != NULL ? real_method : calloc(1, sizeof(nabu_object) + (size_t)(mfc > 0 ? mfc : 1) * sizeof(void *));
+                         void *methodObj = real_method != NULL ? real_method : interp_object_alloc(sizeof(nabu_object) + (size_t)(mfc > 0 ? mfc : 1) * sizeof(void *));
                          if (methodObj != NULL && real_method == NULL) {
                              nabu_type_info *mti = (nabu_type_info *)nabu_register_interpreted_type("java/lang/reflect/Method", "java/lang/Object", 0, NULL, NULL);
                              ((nabu_object *)methodObj)->type = mti;
@@ -4431,7 +4432,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                              }
                          }
                          /* Create Object[] args array. */
-                         void *argsArr = calloc(1, 8 + (size_t)(proxy_sam > 0 ? proxy_sam : 1) * sizeof(void *));
+                         void *argsArr = interp_array_alloc(8 + (size_t)(proxy_sam > 0 ? proxy_sam : 1) * sizeof(void *), 1);
                          if (argsArr != NULL) *(int *)argsArr = proxy_sam;
                          void **argElems = (void **)((char *)argsArr + 8);
                          for (int i = 0; i < proxy_sam; i++) argElems[i] = sam_args[i];
@@ -4930,7 +4931,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 if (count < 0) { interp_throw_negsize(count); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
                 int esize = 1;
                 switch (type) { case 4: case 8: esize=1; break; case 5: case 9: esize=2; break; case 6: case 10: esize=4; break; case 7: case 11: esize=8; break; default: esize=1; break; }
-                void *arr = count > INT_MAX - 2 ? NULL /* the limit of the JVM */ : calloc(1, 8 + (size_t)count * esize);
+                void *arr = count > INT_MAX - 2 ? NULL /* the limit of the JVM */ : interp_array_alloc(8 + (size_t)count * esize, 0);
                 if (arr == NULL) { interp_throw_oom(); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
                 {
                     *(int *)arr = count; ((int *)arr)[1] = esize;
@@ -4944,7 +4945,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                 int idx = (m->code[f->pc] << 8) | m->code[f->pc+1]; f->pc += 2;
                 int count = (int)(intptr_t)pop(f);
                 if (count < 0) { interp_throw_negsize(count); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
-                void *arr = count > INT_MAX - 2 ? NULL /* the limit of the JVM */ : calloc(1, 8 + (size_t)count * sizeof(void *));
+                void *arr = count > INT_MAX - 2 ? NULL /* the limit of the JVM */ : interp_array_alloc(8 + (size_t)count * sizeof(void *), 1);
                 if (arr == NULL) { interp_throw_oom(); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
                 {
                     *(int *)arr = count; ((int *)arr)[1] = (int)sizeof(void *);

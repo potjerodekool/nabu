@@ -730,6 +730,20 @@ int nabu_interp_trace_get(void *exc, int idx, const char **cls, const char **met
     return 1;
 }
 
+/* StackWalker: the idx-th frame of the running thread as a program sees it (0 is the method that walks). 0 past the end. */
+int nabu_interp_stack_at(int idx, const char **cls, const char **method, const char **desc, const char **file, int *line) {
+    for (nabu_interp_frame_t *f = interp_cur_frame; f != NULL; f = f->caller) {
+        nabu_interp_method_t *m = f->method;
+        if (m == NULL || m->name == NULL || m->class_name == NULL || strcmp(m->name, "$jit$synth") == 0) continue;
+        if (m->is_native && !trace_is_jvm_native(m)) continue;
+        if (strncmp(m->class_name, "java/lang/StackWalker", 21) == 0) continue;
+        if (idx-- > 0) continue;
+        *cls = m->class_name; *method = m->name; *desc = m->desc; *file = nabu_interp_source_file(m->class_name); *line = trace_line(m, f->pc);
+        return 1;
+    }
+    return 0;
+}
+
 void nabu_interp_throw_msg(const char *cls, const char *super_cls, const char *msg) {
     nabu_classfile_load_class(cls);   /* the layout of the fields (a class thrown by a native may not be loaded yet) */
     int fc = nabu_interp_field_count(cls), tc = nabu_interp_field_count("java/lang/Throwable");

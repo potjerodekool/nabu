@@ -224,13 +224,34 @@ static void fio_RandomAccessFile_open0(nabu_interp_frame_t *frame, void **args, 
     int mode = nargs > 2 ? (int)(intptr_t)args[2] : 1;   /* 1 read, 2 read and write */
     fio_open_checked(args[0], "java/io/RandomAccessFile", nargs > 1 ? (const char *)args[1] : NULL, (mode & 2) ? (O_RDWR | O_CREAT) : O_RDONLY, 0666); frame->has_result = 0;
 }
+/* reading or writing a pipe (a process) can block: the other threads run meanwhile */
+static int fio_wait_begin(int fd) {
+#ifndef _WIN32
+    struct stat st;
+    if (nabu_threads_active && fstat(fd, &st) == 0 && (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode))) { nabu_gil_release(); return 1; }
+#else
+    (void)fd;
+#endif
+    return 0;
+}
+static void fio_wait_end(int released) {
+#ifndef _WIN32
+    if (released) nabu_gil_acquire();
+#else
+    (void)released;
+#endif
+}
 static int fio_read_bytes(nabu_interp_frame_t *frame, int fd, void *arr, int off, int len) {
     if (fd < 0) { nabu_interp_throw_msg("java/io/IOException", "java/lang/Exception", "Stream Closed"); frame->has_result = 0; return 0; }
     int alen = arr != NULL ? *(int *)arr : 0;
     if (arr == NULL || off < 0 || len < 0 || off + len > alen) { nabu_interp_throw_msg("java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException", NULL); frame->has_result = 0; return 0; }
     if (len == 0) { FIO_RET_INT(frame, 0); return 0; }
     if (fd == 0) fflush(stdout);
+    int released = fio_wait_begin(fd);
     int n = (int)read(fd, (char *)arr + 8 + off, (unsigned)len);
+    int err = errno;
+    fio_wait_end(released);
+    errno = err;
     if (n < 0) { fio_throw_errno("java/io/IOException", NULL, errno); frame->has_result = 0; return 0; }
     FIO_RET_INT(frame, n == 0 ? -1 : n);
     return n;
@@ -281,7 +302,10 @@ static void fio_write_bytes(nabu_interp_frame_t *frame, int fd, void *arr, int o
     if (arr == NULL || off < 0 || len < 0 || off + len > alen) { nabu_interp_throw_msg("java/lang/IndexOutOfBoundsException", "java/lang/RuntimeException", NULL); return; }
     if (fd == 1) fflush(stdout); else if (fd == 2) fflush(stderr);
     const char *p = (const char *)arr + 8 + off; int left = len;
-    while (left > 0) { int n = (int)write(fd, p, (unsigned)left); if (n < 0) { fio_throw_errno("java/io/IOException", NULL, errno); return; } p += n; left -= n; }
+    int released = fio_wait_begin(fd), err = 0;
+    while (left > 0) { int n = (int)write(fd, p, (unsigned)left); if (n < 0) { err = errno; break; } p += n; left -= n; }
+    fio_wait_end(released);
+    if (err != 0) fio_throw_errno("java/io/IOException", NULL, err);
 }
 static void fio_FileOutputStream_writeBytes(nabu_interp_frame_t *frame, void **args, int nargs) {
     fio_write_bytes(frame, fio_fd(args[0], "java/io/FileOutputStream"), nargs > 1 ? args[1] : NULL, nargs > 2 ? (int)(intptr_t)args[2] : 0, nargs > 3 ? (int)(intptr_t)args[3] : 0);

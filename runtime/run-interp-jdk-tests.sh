@@ -28,6 +28,8 @@ mkdir -p "$O/dev/jdkclasses/classes"; cp -r "$O"/x/java.base/* "$O/dev/jdkclasse
 jimage extract --dir "$O/xd" --include 'regex:/java.desktop/(java/beans|com/sun/beans)/.*' "$JH/lib/modules" && cp -r "$O"/xd/java.desktop/* "$O/dev/jdkclasses/classes/"
 # the locale data of other languages than English (LocaleTest)
 jimage extract --dir "$O/xl" --include 'regex:/jdk.localedata/sun/.*' "$JH/lib/modules" && cp -r "$O"/xl/jdk.localedata/sun "$O/dev/jdkclasses/classes/"
+# the platform MBeans and Preferences, which reads its files as XML (ModulePiecesTest)
+for m in java.management java.prefs java.xml; do jimage extract --dir "$O/xm" --include "regex:/$m/.*" "$JH/lib/modules" && cp -r "$O/xm/$m"/* "$O/dev/jdkclasses/classes/"; done
 printf 'ServiceTest$Greeter=ServiceTest$En\n' > "$O/dev/services.txt"
 export NABU_DEV_DIR="$O/dev" NABU_CLASSPATH="$O/classes:$O/lib.jar"
 gcc -w ${NABU_TEST_CFLAGS:--O2 -fno-strict-aliasing} -DNABU_GC_NONE -I"$R" -o "$O/test_run" "$R/test_run.c" "$R"/nabu_runtime.c "$R"/gc_none.c "$R"/nabu_interpreter.c "$R"/nabu_classfile.c "$R"/test_stubs.c -lpthread -ldl -lm || exit 1
@@ -64,6 +66,12 @@ if [ "$java_out" == "$bx_out" ]; then echo "PASS BoxedValuesTest"; else echo "FA
 java_out=$(cd "$O" && java -cp classes SpringSupportTest 2>&1)
 sp_out=$(cd "$O" && NABU_JDK_CLINIT='java/io/:java/nio/:java/text/:java/net/:java/security/:jdk/:sun/:java/util/:java/math/:java/time/:java/lang/:-java/lang/reflect/:-java/lang/invoke/' timeout 60 ./test_run "$O/classes/SpringSupportTest.class" SpringSupportTest 2>&1)
 if [ "$java_out" == "$sp_out" ]; then echo "PASS SpringSupportTest"; else echo "FAIL SpringSupportTest"; diff <(echo "$java_out") <(echo "$sp_out"); fail=1; fi
+java_out=$(cd "$O" && java -cp classes MissingPiecesTest 2>/dev/null)
+mp_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/MissingPiecesTest.class" MissingPiecesTest 2>/dev/null)
+if [ "$java_out" == "$mp_out" ]; then echo "PASS MissingPiecesTest"; else echo "FAIL MissingPiecesTest"; diff <(echo "$java_out") <(echo "$mp_out"); fail=1; fi
+java_out=$(cd "$O" && java -cp classes ModulePiecesTest 2>/dev/null)
+md_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/ModulePiecesTest.class" ModulePiecesTest 2>/dev/null)
+if [ "$java_out" == "$md_out" ]; then echo "PASS ModulePiecesTest"; else echo "FAIL ModulePiecesTest"; diff <(echo "$java_out") <(echo "$md_out"); fail=1; fi
 java_out=$(cd "$O" && java -cp classes StreamsTest 2>&1)
 st_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/StreamsTest.class" StreamsTest 2>&1)
 if [ "$java_out" == "$st_out" ]; then echo "PASS StreamsTest"; else echo "FAIL StreamsTest"; diff <(echo "$java_out") <(echo "$st_out"); fail=1; fi

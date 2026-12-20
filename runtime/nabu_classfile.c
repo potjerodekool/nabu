@@ -653,6 +653,12 @@ static void native_object_clone(nabu_interp_frame_t *frame, void **args, int nar
     void *obj = args != NULL ? args[0] : NULL;
     const char *tn = obj != NULL ? nabu_compiled_type_name(obj) : NULL;
     if (tn == NULL) { frame->result = obj; frame->has_result = 1; return; }
+    if (tn[0] != '[' && !interp_instanceof(obj, "java/lang/Cloneable")) {
+        char *name = strdup(tn);
+        for (char *p = name; *p; p++) if (*p == '/') *p = '.';
+        nabu_interp_throw_msg("java/lang/CloneNotSupportedException", "java/lang/Exception", name);
+        frame->has_result = 0; return;
+    }
     void *c = nabu_interp_new_object(tn);
     int fc = nabu_interp_field_count(tn);
     if (c != NULL && fc > 0) memcpy((char *)c + sizeof(nabu_object), (char *)obj + sizeof(nabu_object), (size_t)fc * sizeof(void *));
@@ -2399,6 +2405,8 @@ static void native_field_get(nabu_interp_frame_t *frame, void **args, int nargs)
     void *val = NULL;
     void **slot = field_slot(info, target);
     if (slot != NULL) val = *slot;
+    /* Integer.TYPE and its like come from a native of their static initializer, which getstatic answers itself */
+    if (val == NULL && strcmp(info->name, "TYPE") == 0 && primitive_of_wrapper(info->cls) != NULL) val = nabu_class_object_for_name(primitive_of_wrapper(info->cls));
     frame->result = box_by_desc(field_desc_char(info->cls, info->name), val);
     frame->has_result = 1;
 }
@@ -5172,7 +5180,7 @@ static void native_null(nabu_interp_frame_t *frame, void **args, int nargs) { (v
  * Lookup.find* and unreflect* make handles that the interpreter runs itself (see nabu_interpreter.c). */
 enum { K_STATIC = 0, K_VIRTUAL, K_CONSTRUCTOR, K_GETTER, K_SETTER, K_STATIC_GETTER, K_STATIC_SETTER, K_BOUND, K_INSERT, K_DROP,
        K_FILTER_RETURN, K_FILTER_ARGS, K_CONSTANT, K_IDENTITY, K_GUARD, K_SAME,
-       K_PERMUTE, K_FOLD, K_COLLECT_ARGS, K_CATCH, K_SPREAD, K_COLLECT_ARRAY, K_AS_TYPE, K_ARRAY_GET, K_ARRAY_SET, K_ARRAY_LEN, K_THROW, K_LOOP };
+       K_PERMUTE, K_FOLD, K_COLLECT_ARGS, K_CATCH, K_SPREAD, K_COLLECT_ARRAY, K_AS_TYPE, K_ARRAY_GET, K_ARRAY_SET, K_ARRAY_LEN, K_THROW, K_LOOP, K_INVOKER, K_CALLSITE };
 
 static void append_type_desc(char *buf, size_t cap, const char *name) {
     size_t l = strlen(buf);
@@ -5505,6 +5513,37 @@ static void native_mh_asCollector(nabu_interp_frame_t *frame, void **args, int n
     else if (nargs >= 4) collector(frame, args[0], (int)(intptr_t)args[1], args[2], (int)(intptr_t)args[3]);
     else mh_result(frame, NULL);
 }
+/* exactInvoker(type) and invoker(type): a handle that takes the handle to call in front of its arguments */
+static void native_mhs_invoker(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs < 1) { mh_result(frame, NULL); return; }
+    void *one[1] = { nabu_class_object_for_name("java/lang/invoke/MethodHandle") };
+    mh_result(frame, nabu_interp_mh_make(K_INVOKER, NULL, NULL, NULL, 0, 0, 0, NULL, 0, mt_insert(args[0], 0, class_array_of(one, 1)), NULL, NULL));
+}
+/* MutableCallSite and VolatileCallSite: the target is a field; dynamicInvoker reads it at every call */
+static void **callsite_target(void *site) {
+    int fi = site != NULL ? nabu_interp_field_index("java/lang/invoke/CallSite", "target") : -1;
+    return fi >= 0 ? &((void **)((char *)site + sizeof(nabu_object)))[fi] : NULL;
+}
+static void native_callsite_dynamicInvoker(nabu_interp_frame_t *frame, void **args, int nargs) {
+    void **target = nargs > 0 ? callsite_target(args[0]) : NULL;
+    if (target == NULL) { mh_result(frame, NULL); return; }
+    mh_result(frame, nabu_interp_mh_make(K_CALLSITE, NULL, NULL, NULL, 0, 0, 0, args, 1, nabu_interp_mh_type(*target), NULL, NULL));
+}
+static void native_callsite_setTarget(nabu_interp_frame_t *frame, void **args, int nargs) {
+    void **target = nargs > 1 ? callsite_target(args[0]) : NULL;
+    if (target != NULL) *target = args[1];
+    frame->has_result = 0;
+}
+
+/* dropReturn: the handle seen as one that returns void (asType drops the result) */
+static void native_mhs_dropReturn(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs < 1) { mh_result(frame, NULL); return; }
+    if (mt_is_void(nabu_interp_mh_type(args[0]))) { mh_result(frame, args[0]); return; }
+    void *v = nabu_class_object_for_name("void");
+    void *a[2] = { args[0], nabu_interp_mt_derive(nabu_interp_mh_type(args[0]), "changeReturnType", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", &v, 1) };
+    native_mh_asType(frame, a, 2);
+}
+
 static void native_mhs_arrayElementGetter(nabu_interp_frame_t *frame, void **args, int nargs) {
     if (nargs < 1) { mh_result(frame, NULL); return; }
     void *p[2] = { args[0], nabu_class_object_for_name("int") };
@@ -5677,6 +5716,16 @@ static void native_availableProcessors(nabu_interp_frame_t *frame, void **args, 
 /* The sizes the compiled runtime answers too (jcl_lite.c). */
 static void native_runtime_freeMemory(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)(64 * 1024 * 1024); frame->has_result = 1; }
 static void native_runtime_totalMemory(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)(256 * 1024 * 1024); frame->has_result = 1; }
+/* MemoryMXBean: the same fixed figures as Runtime.totalMemory and freeMemory (the interpreter does not measure its heap) */
+static void native_memoryImpl_getMemoryUsage0(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs; frame->result = NULL; frame->has_result = 1;
+    if (nabu_classfile_load_class("java/lang/management/MemoryUsage") != 0) return;
+    void *usage = nabu_interp_new_object("java/lang/management/MemoryUsage");
+    void *a[5] = { usage, (void *)0, (void *)(intptr_t)(192 * 1024 * 1024), (void *)(intptr_t)(256 * 1024 * 1024), (void *)(intptr_t)(256 * 1024 * 1024) };
+    nabu_interp_invoke_by_name("java/lang/management/MemoryUsage", "<init>", "(JJJJ)V", a, 5);
+    frame->result = usage;
+}
+static void native_live_thread_count(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)nabu_interp_live_threads(); frame->has_result = 1; }
 static void native_cleaner(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = nabu_interp_new_object("java/lang/ref/Cleaner"); frame->has_result = 1; }
 /* Cleaner.register keeps the action for an explicit clean() (Timer.cancel wakes its thread that way); nothing runs on collection. */
 typedef struct cleanable { void *obj, *action; struct cleanable *next; } cleanable_t;
@@ -5832,6 +5881,24 @@ STATIC_PROP(native_sp_osName, "os.name") STATIC_PROP(native_sp_osArch, "os.arch"
 STATIC_PROP(native_sp_javaLibraryPath, "java.library.path") STATIC_PROP(native_sp_bootLibraryPath, "sun.boot.library.path")
 STATIC_PROP(native_sp_userLanguageDisplay, "user.language.display") STATIC_PROP(native_sp_userCountryDisplay, "user.country.display")
 
+/* NativeLibraries.findBuiltinLib: the JDK's own libraries count as built in (their natives are in this runtime, or are
+ * not there at all), so System.loadLibrary of one does not look for a file */
+static void native_system_setOut0(nabu_interp_frame_t *frame, void **args, int nargs) { nabu_interp_set_system_stream(0, nargs > 0 ? args[0] : NULL); frame->has_result = 0; }
+static void native_system_setErr0(nabu_interp_frame_t *frame, void **args, int nargs) { nabu_interp_set_system_stream(1, nargs > 0 ? args[0] : NULL); frame->has_result = 0; }
+
+static void native_find_builtin_lib(nabu_interp_frame_t *frame, void **args, int nargs) {
+    static const char *const names[] = {"extnet", "management", "management_ext", "net", "nio", "prefs", "verify", "zip", NULL};
+    const char *file = nargs > 0 ? (const char *)args[0] : NULL;
+    frame->result = NULL;
+    frame->has_result = 1;
+    if (file == NULL) return;
+    if (strncmp(file, "lib", 3) == 0) file += 3;
+    size_t len = strcspn(file, ".");
+    for (int i = 0; names[i] != NULL; i++) {
+        if (strlen(names[i]) == len && strncmp(names[i], file, len) == 0) { frame->result = args[0]; return; }
+    }
+}
+
 static void native_system_mapLibraryName(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *nm = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
     char *r = (char *)malloc(strlen(nm) + 16);
@@ -5884,6 +5951,7 @@ static void native_secproploader_loadMaster(nabu_interp_frame_t *frame, void **a
         sec_set(props, "security.provider.3", "SunEC"); sec_set(props, "security.provider.4", "SunJSSE");
         sec_set(props, "security.provider.5", "SunJCE");
         sec_set(props, "securerandom.source", "file:/dev/random"); sec_set(props, "keystore.type", "pkcs12");
+        sec_set(props, "keystore.type.compat", "true");   /* a cacerts in the old JKS format still loads */
     }
 }
 /* x.isAssignableFrom(y) for array classes: descriptors "[Ljava/lang/Object;" (array covariance: Parameter[] is an Object[]). */
@@ -8491,6 +8559,15 @@ static void register_builtins(void) {
         register_native(MHS, "foldArguments", "(Ljava/lang/invoke/MethodHandle;ILjava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_foldArguments);
         register_native(MHS, "collectArguments", "(Ljava/lang/invoke/MethodHandle;ILjava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_collectArguments);
         register_native(MHS, "catchException", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/Class;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_catchException);
+        register_native(MHS, "exactInvoker", "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", native_mhs_invoker);
+        register_native(MHS, "invoker", "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", native_mhs_invoker);
+        register_native("java/lang/invoke/MutableCallSite", "dynamicInvoker", "()Ljava/lang/invoke/MethodHandle;", native_callsite_dynamicInvoker);
+        register_native("java/lang/invoke/VolatileCallSite", "dynamicInvoker", "()Ljava/lang/invoke/MethodHandle;", native_callsite_dynamicInvoker);
+        /* setTarget checks the type by identity, and the types of handles made here are not interned */
+        register_native("java/lang/invoke/MutableCallSite", "setTarget", "(Ljava/lang/invoke/MethodHandle;)V", native_callsite_setTarget);
+        register_native("java/lang/invoke/VolatileCallSite", "setTarget", "(Ljava/lang/invoke/MethodHandle;)V", native_callsite_setTarget);
+        register_native(MHS, "dropReturn", "(Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_dropReturn);
+        register_native(MH, "asVarargsCollector", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mh_self);
         register_native(MHS, "arrayElementGetter", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mhs_arrayElementGetter);
         register_native(MHS, "arrayElementSetter", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mhs_arrayElementSetter);
         register_native(MHS, "arrayLength", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mhs_arrayLength);
@@ -8609,6 +8686,12 @@ static void register_builtins(void) {
     register_native("jdk/internal/loader/BootLoader", "loadClass", "(Ljava/lang/Module;Ljava/lang/String;)Ljava/lang/Class;", native_bootloader_loadClass);
     register_native("jdk/internal/loader/BootLoader", "getUnnamedModule", "()Ljava/lang/Module;", native_null_return);
     register_native("jdk/internal/loader/BootLoader", "hasClassPath", "()Z", native_true);
+    register_native("sun/management/MemoryImpl", "getMemoryUsage0", "(Z)Ljava/lang/management/MemoryUsage;", native_memoryImpl_getMemoryUsage0);
+    register_native("sun/management/VMManagementImpl", "getLiveThreadCount", "()I", native_live_thread_count);
+    register_native("java/lang/System", "setOut0", "(Ljava/io/PrintStream;)V", native_system_setOut0);
+    register_native("java/lang/System", "setErr0", "(Ljava/io/PrintStream;)V", native_system_setErr0);
+    register_native("jdk/internal/loader/NativeLibraries", "findBuiltinLib", "(Ljava/lang/String;)Ljava/lang/String;", native_find_builtin_lib);
+    register_native("jdk/internal/loader/NativeLibraries", "load", "(Ljdk/internal/loader/NativeLibraries$NativeLibraryImpl;Ljava/lang/String;ZZ)Z", native_true);   /* no JNI: a library that was found counts as loaded */
     register_native("java/lang/StackStreamFactory", "checkStackWalkModes", "()Z", native_true);
     register_native("org/springframework/boot/SpringApplication", "deduceMainApplicationClass", "()Ljava/lang/Class;", native_spring_deduceMain);
     register_native("java/lang/StackWalker", "walk", "(Ljava/util/function/Function;)Ljava/lang/Object;", native_stackwalker_walk);

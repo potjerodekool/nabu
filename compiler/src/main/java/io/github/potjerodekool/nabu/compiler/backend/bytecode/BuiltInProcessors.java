@@ -18,19 +18,20 @@ import java.util.stream.Stream;
 import java.util.zip.ZipFile;
 
 /**
- * Annotation processors and compiler plugins on the class path are built into the executable (a javac). No
- * configuration describes what they need, so two things are taken as a whole: the resources of their class-path
+ * Annotation processors and compiler plugins on the class path are built into the executable (a javac), and so are
+ * the test engines of a test runner (see {@link TestClasses}). No configuration describes what they need, so two things are taken as a whole: the resources of their class-path
  * entry (templates, version files) and a proxy per annotation type of the class path, which
  * {@code Element.getAnnotation} returns.
  *
  * @param resources   resource path → contents per class-path entry
- * @param annotations binary names of the annotation types; empty without processors and plugins
+ * @param annotations binary names of the annotation types; empty without processors, plugins and engines
  */
 public record BuiltInProcessors(Map<String, List<byte[]>> resources, Set<String> annotations) {
 
     private static final List<String> SERVICES = List.of(
             "META-INF/services/javax.annotation.processing.Processor",
-            "META-INF/services/com.sun.source.util.Plugin");
+            "META-INF/services/com.sun.source.util.Plugin",
+            "META-INF/services/org.junit.platform.engine.TestEngine");
 
     /** JDK annotations a processor can ask an element for. */
     private static final List<String> JDK_ANNOTATIONS = List.of(

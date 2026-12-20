@@ -42,6 +42,13 @@
             <artifactId>native-backend</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!-- TestRunnerNativeImageIT builds a test runner that uses it (jupiter comes from the parent) -->
+        <dependency>
+            <groupId>org.junit.platform</groupId>
+            <artifactId>junit-platform-launcher</artifactId>
+            <version>${junit.version}</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>

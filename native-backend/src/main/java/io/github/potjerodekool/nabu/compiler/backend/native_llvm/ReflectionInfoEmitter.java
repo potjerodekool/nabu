@@ -572,7 +572,7 @@ public class ReflectionInfoEmitter {
                 if (!sb.isEmpty()) {
                     sb.append(',');
                 }
-                sb.append(text);
+                sb.append(arrayItem(text));
             }
             return sb.toString();
         }
@@ -604,6 +604,11 @@ public class ReflectionInfoEmitter {
             return te.getQualifiedName().replace('.', '/');
         }
         return null;
+    }
+
+    /** The items of an array are one text, separated by commas; a comma of an item is U+0001 in it. */
+    private static String arrayItem(final String item) {
+        return item.replace(',', '\u0001');
     }
 
     /** An array element as text: an enum constant's name, a class's internal name, else the value. */
@@ -644,7 +649,7 @@ public class ReflectionInfoEmitter {
                 if (sb.length() > 0) {
                     sb.append(',');
                 }
-                sb.append(elementText(elem));
+                sb.append(arrayItem(elementText(elem)));
             }
             return new ValueData(name, sb.toString(), true, 0.0);
         }

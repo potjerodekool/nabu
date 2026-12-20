@@ -1,6 +1,6 @@
 # javac in a native executable
 
-Status: steps 1 to 3 done (issue #74). Measured 2026-12-20.
+Status: steps 1 to 3 and test runners done (issue #74). Measured 2026-12-20.
 
 ## Summary
 
@@ -101,6 +101,30 @@ empty version (no jar manifest) and reports Java 17.0.0, the `java.version` of e
 
 **Test runners** need the same as step 3: the tests are compiled into the executable. Loading test classes at run time
 is not part of this proposal.
+
+## Test runners (JUnit Platform)
+
+A runner is an ordinary program that uses the JUnit `Launcher`. The test classes, JUnit and the engine go on the class
+path of the build:
+
+```
+nabu-native-image -cp "test-classes:junit-jars..." -o runtests RunTests
+```
+
+- A class path with a test engine makes the compiler register what JUnit reads through reflection: the classes that use
+  its annotations (also composed ones) with their superclasses, and the classes those annotations name (extensions,
+  argument providers). No `reflect-config.json` is needed for that.
+- A native executable has no class path to scan, so `selectPackage` and classpath roots find nothing. The names of the
+  top-level test classes are the resource `META-INF/nabu/test-classes`, one per line: read it and use `selectClass`.
+- Test classes in the default package are not found: reflection does not list their members.
+- Mocking libraries generate classes at run time and do not work.
+
+What it took (`TestRunnerNativeImageIT` compares the output with that of the JVM): `java.util.logging` with the
+`Logger` constructor of current JDKs, the serial form JUnit asks for at class initialization,
+`Executable.isAccessible`, `Array.get` on primitive arrays, one object per annotation in the metadata, and annotation
+array values that contain a comma. The last four were wrong or missing in any native program.
+
+Tried: JUnit 6.1.3 (the test) and 5.12.2, on Windows.
 
 ## Not proposed
 

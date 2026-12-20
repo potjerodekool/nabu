@@ -234,7 +234,8 @@ public class NabuCompiler implements Compiler {
             if (codeBackend.compilesLibraryBytecode()) {
                 // The closure and everything it needs (class nodes, shapes) lives in this method only: its
                 // frame is gone before the backend runs, so the memory can be reclaimed for the code generation.
-                addLibraryClosure(allModules, compileOptions, compilerOptions, compilerContext, classPath);
+                codeBackend.registerReflection(
+                        addLibraryClosure(allModules, compileOptions, compilerOptions, compilerContext, classPath));
             }
 
             // Everything the backend needs is in allModules now. The trees and the symbols of the source and of the
@@ -268,7 +269,8 @@ public class NabuCompiler implements Compiler {
         }
     }
 
-    private void addLibraryClosure(final ArrayList<io.github.potjerodekool.nabu.backend.ir.IRModule> allModules,
+    /** @return what has to be readable through reflection without a configuration naming it */
+    private List<io.github.potjerodekool.nabu.backend.nativeimage.GraalVMNativeImageConfig.ReflectEntry> addLibraryClosure(final ArrayList<io.github.potjerodekool.nabu.backend.ir.IRModule> allModules,
                                    final CompileOptions compileOptions,
                                    final CompilerOptions compilerOptions,
                                    final CompilerContextImpl compilerContext,
@@ -317,6 +319,16 @@ public class NabuCompiler implements Compiler {
                 for (final String annotation : builtIn.annotations()) {
                     reflectionRoots.add(new io.github.potjerodekool.nabu.backend.nativeimage.GraalVMNativeImageConfig
                             .ReflectEntry(annotation, false, false, true, false, List.of(), List.of()));
+                }
+                // Tests of a test runner: JUnit reads them through reflection.
+                final var tests = io.github.potjerodekool.nabu.compiler.backend.bytecode.TestClasses
+                        .scan(classPath);
+                final var testEntries = tests.reflectEntries();
+                reflectionRoots.addAll(testEntries);
+                if (!tests.topLevel().isEmpty()) {
+                    applicationResources.putIfAbsent(
+                            io.github.potjerodekool.nabu.compiler.backend.bytecode.TestClasses.RESOURCE,
+                            List.of(tests.resource()));
                 }
                 // Class-based resource bundles: ResourceBundle instantiates
                 // them reflectively.
@@ -376,6 +388,7 @@ public class NabuCompiler implements Compiler {
                 if (Boolean.getBoolean("nabu.closureStats")) {
                     printClosureStats(allModules);
                 }
+                return testEntries;
     }
 
     /** -Dnabu.closureStats=true: modules, functions and instructions of the closure per package (three segments). */

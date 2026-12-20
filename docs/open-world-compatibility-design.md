@@ -1,0 +1,67 @@
+# JVM compatibility of the open-world runtime
+
+Status: proposal (issue #74). Measured 2026-12-20.
+
+## Summary
+
+- "Run arbitrary bytecode like a JVM" has no end. This proposes a bounded goal: **a plugin that is an ordinary Java
+  library, long-running, behaves as on the JVM**, in four steps.
+- The largest gap is not an API but memory: **the interpreter never frees an object**.
+- JNI, JVMTI and agents, the module system and a sandbox for plugin jars stay out, as the issue already says.
+
+## The measurement
+
+23 small programs, each on an area the tests of the interpreter did not aim at, run with `java` (JDK 25) and with the
+interpreter alone (`runtime/test_run.c`) on Linux (WSL), with the classes of all JDK modules available. The interpreter
+was not tested inside a native executable, nor on Windows or macOS, and the JIT was off.
+
+Same output (10): ciphers, MACs, RSA signatures; `java.util.logging`; serialization; XML parsing and writing; text
+formats, time zones, collation; strings with non-ASCII text; annotations and generic signatures; reflection on arrays,
+fields, methods and proxies; loading a missing native library; a loop that allocates (the output, not the memory).
+
+## What differs
+
+| Area | What happens | Cause |
+|---|---|---|
+| `HttpClient`, `HttpURLConnection`, `ServerSocketChannel` with a `Selector` | `UnsatisfiedLinkError: no extnet` | the JDK loads a library of its own that the runtime does not stand in for |
+| `Preferences` | `UnsatisfiedLinkError: no prefs` | the same |
+| Shutdown hooks; `Thread.setDefaultUncaughtExceptionHandler` | the hook does not run; the handler is not called | not wired up |
+| `clone()` of a class that is not `Cloneable` | no `CloneNotSupportedException` | no check |
+| `registerMBean` on the platform `MBeanServer` | `NotCompliantMBeanException` for a JDK bean | not looked into |
+| `MethodHandle.asSpreader`, `asVarargsCollector`, `SwitchPoint`, call sites | `ArrayIndexOutOfBoundsException` at the first of them | method handles are done by the interpreter itself, for a part of the API |
+| A `ClassLoader` of the program with `defineClass` | the class is `java.lang.Object` | classes are not per loader |
+| `defineHiddenClass` | `lookupClass()` is null | the same |
+| `java.lang.foreign` (`Arena`, downcalls) | `IllegalArgumentException`, unknown method | not implemented |
+| `WeakReference`, `PhantomReference`, `WeakHashMap` | never cleared | nothing is collected |
+| Memory: 3 million short-lived lists | 1414 MB peak against 79 MB (12.7 s against 0.1 s) | objects come from `calloc` and are never freed |
+| 1000 virtual threads | same output, but 22 s, and `cannot create a thread` under a limit of 12 GB of address space | each thread of the program reserves a 32 MB stack; a virtual thread is such a thread |
+
+A probe stops at its first failure, so there can be more behind each of these.
+
+## Proposal
+
+**Step 1. The missing pieces.** The libraries `extnet` and `prefs`, shutdown hooks, the uncaught exception handler,
+`CloneNotSupportedException`, the platform MBean server, and the rest of `MethodHandle`. Independent of each other.
+Done when those probes give the output of `java`.
+
+**Step 2. Memory.** The interpreter allocates its objects from the collector of the runtime, and the roots it keeps in
+memory of its own (frames, statics, monitors, threads, JIT code) are known to the collector. Then `WeakReference` and
+friends follow the collector. Done when the allocation probe stays within a small multiple of the JVM's memory and the
+reference probe matches. This is the step with the most risk: a missed root gives a crash far from its cause.
+
+**Step 3. Class loaders.** A class belongs to the loader that defined it; `defineClass` and hidden classes work. This is
+what libraries that generate classes (proxies of frameworks, mocks, expression compilers) need.
+
+**Step 4. Virtual threads as continuations**, as the compiled runtime has them, instead of one native thread each.
+
+Order: 1, 2, 3, 4. Step 1 is many small gains; step 2 is what stands between the interpreter and a program that runs
+for more than a short time.
+
+## Not proposed
+
+- **`java.lang.foreign`.** Downcalls need a way to call any C signature at run time (libffi or generated code). Worth it
+  only with a plugin that needs it.
+- **Objects that cross the border** between compiled and interpreted code as more than handles (#109 keeps the two
+  object models apart).
+- **Speed.** The interpreter is far slower than the JVM; the JIT is the lever there and has its own open ends.
+- JNI, JVMTI and agents, the module system, a sandbox for plugin jars.

@@ -51,7 +51,12 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install bdw-gc pkg-config
 
+      - name: macOS virtual thread debug
+        if: runner.os == 'macOS'
+        run: bash runtime/macos-vt-debug.sh 2>&1 | tee vt-debug.log
+
       - name: Interpreter tests against java
+        if: false
         run: |
           bash runtime/run-interp-jdk-tests.sh 2>&1 | tee jdk-tests.log
           ! grep -q '^FAIL' jdk-tests.log

@@ -1577,15 +1577,6 @@ static int32_t jcl_fs_attributes(const char *path) {
 #define JCL_FS(name) "java.io.UnixFileSystem_" name
 #endif
 
-#ifdef _WIN32
-static void jcl_throw_new(const char *cls, const char *super, const char *msg);
-/* The attributes of a path for java.nio (WindowsPath.toUri): the caller passes native memory for both. */
-BIND(void, jcl_GetFileAttributesEx0, "sun.nio.fs.WindowsNativeDispatcher_GetFileAttributesEx0", (int64_t path, int64_t data)) {
-    if (!GetFileAttributesExW((const wchar_t *)(intptr_t)path, GetFileExInfoStandard, (void *)(intptr_t)data))
-        jcl_throw_new("sun/nio/fs/WindowsException", "java/lang/Exception", NULL);
-}
-#endif
-
 BIND(int32_t, jcl_fs_getBooleanAttributes0, JCL_FS("getBooleanAttributes0"), (void *self, void *f)) {
     return jcl_fs_attributes(jcl_file_path_of(f));
 }

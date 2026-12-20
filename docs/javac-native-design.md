@@ -51,7 +51,7 @@ without workarounds, with an integration test that compares the class files with
 What step 1 took, found while doing it (`JavacNativeImageIT` compiles with a jar on the class path and compares class
 files and diagnostics with the JDK):
 
-- The message bundles, `Unsafe.putChar` and `copySwapMemory0`, `GetFileAttributesEx0` and the `ClassLoader`
+- The message bundles, `Unsafe.putChar` and `copySwapMemory0`, `Path.toUri` without natives and the `ClassLoader`
   constructor, as listed above. The ICU normalization data, which `-help` needs through `Collator`.
 - Jars: javac reads them with the zip file system. That needed its provider, `Perf.createLong`, a `checkAccess`
   without Windows natives, and `Files` methods that hand paths of another file system to its provider.

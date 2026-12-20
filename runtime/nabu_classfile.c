@@ -3890,6 +3890,7 @@ static void native_loader_getResource(nabu_interp_frame_t *frame, void **args, i
     frame->result = nabu_interp_invoke(at, ea, 2);
 }
 static void native_cl_handle(nabu_interp_frame_t *frame, void **args, int nargs);
+static void native_continuations_supported(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)nabu_interp_continuations(); frame->has_result = 1; }
 /* Class.getClassLoader: the classes of the JDK have none (the bootstrap loader), all other classes the one loader of the classpath. */
 static void native_class_getClassLoader(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *cn = nargs > 0 ? class_handle_name(args[0]) : NULL;
@@ -8828,14 +8829,36 @@ static void register_builtins(void) {
     register_native("java/lang/reflect/Array", "set", "(Ljava/lang/Object;ILjava/lang/Object;)V", native_array_set);
     register_native("jdk/internal/reflect/Reflection", "verifyMemberAccess", "(Ljava/lang/Class;Ljava/lang/Class;Ljava/lang/Class;I)Z", native_one);
     register_native("java/lang/Thread", "currentThread", "()Ljava/lang/Thread;", nabu_interp_thread_currentThread);
-    register_native("java/lang/Thread", "currentCarrierThread", "()Ljava/lang/Thread;", nabu_interp_thread_currentThread);   /* no virtual threads on this path: the thread is its own carrier */
+    register_native("java/lang/Thread", "currentCarrierThread", "()Ljava/lang/Thread;", nabu_interp_thread_currentCarrierThread);
+    register_native("java/lang/Thread", "setCurrentThread", "(Ljava/lang/Thread;)V", nabu_interp_thread_setCurrentThread);
+    register_native("java/lang/Thread", "scopedValueCache", "()[Ljava/lang/Object;", nabu_interp_thread_scopedValueCache);
+    register_native("java/lang/Thread", "setScopedValueCache", "([Ljava/lang/Object;)V", nabu_interp_thread_setScopedValueCache);
+    register_native("java/lang/Thread", "ensureMaterializedForStackWalk", "(Ljava/lang/Object;)V", native_null_return);
+    register_native("java/lang/Thread", "yield0", "()V", nabu_interp_thread_yield0);
+    register_native("java/lang/Thread", "sleep0", "(J)V", nabu_interp_thread_sleepNanos);
+    register_native("java/lang/Thread", "sleepNanos0", "(J)V", nabu_interp_thread_sleepNanos);
+    register_native("java/lang/VirtualThread", "registerNatives", "()V", native_null_return);
+    register_native("java/lang/VirtualThread", "notifyJvmtiStart", "()V", native_null_return);
+    register_native("java/lang/VirtualThread", "notifyJvmtiEnd", "()V", native_null_return);
+    register_native("java/lang/VirtualThread", "notifyJvmtiMount", "(Z)V", native_null_return);
+    register_native("java/lang/VirtualThread", "notifyJvmtiUnmount", "(Z)V", native_null_return);
+    register_native("java/lang/VirtualThread", "notifyJvmtiDisableSuspend", "(Z)V", native_null_return);
+    register_native("java/lang/VirtualThread", "postPinnedEvent", "(Ljava/lang/String;)V", native_null_return);
+    register_native("java/lang/VirtualThread", "takeVirtualThreadListToUnblock", "()Ljava/lang/VirtualThread;", nabu_interp_vthread_takeToUnblock);
+    register_native("jdk/internal/vm/Continuation", "registerNatives", "()V", native_null_return);
+    register_native("jdk/internal/vm/Continuation", "enterSpecial", "(Ljdk/internal/vm/Continuation;ZZ)V", nabu_interp_cont_enterSpecial);
+    register_native("jdk/internal/vm/Continuation", "doYield", "()I", nabu_interp_cont_doYield);
+    register_native("jdk/internal/vm/Continuation", "pin", "()V", nabu_interp_cont_pin);
+    register_native("jdk/internal/vm/Continuation", "unpin", "()V", nabu_interp_cont_unpin);
+    register_native("jdk/internal/vm/Continuation", "isPinned0", "(Ljdk/internal/vm/ContinuationScope;)I", nabu_interp_cont_isPinned0);
+    register_native("jdk/internal/vm/ContinuationSupport", "isSupported0", "()Z", native_continuations_supported);
     register_native("java/lang/Thread", "start", "()V", nabu_interp_thread_start);
     /* an executor with a thread per task starts its threads with their container, which is not kept here */
     register_native("java/lang/Thread", "start", "(Ljdk/internal/vm/ThreadContainer;)V", nabu_interp_thread_start);
     register_native("java/lang/ThreadBuilders$BoundVirtualThread", "start", "(Ljdk/internal/vm/ThreadContainer;)V", nabu_interp_thread_start);
     register_native("java/lang/Thread", "join", "()V", nabu_interp_thread_join);
     register_native("java/lang/Thread", "join", "(J)V", nabu_interp_thread_join);
-    register_native("java/lang/Thread", "sleep", "(J)V", nabu_interp_thread_sleep);
+    if (!nabu_interp_continuations()) register_native("java/lang/Thread", "sleep", "(J)V", nabu_interp_thread_sleep);   /* with continuations the JDK's own sleep runs: a virtual thread parks instead */
     register_native("java/lang/Thread", "isAlive", "()Z", nabu_interp_thread_isAlive);
     register_native("java/lang/ref/Reference", "refersToImpl", "(Ljava/lang/Object;)Z", native_reference_refersTo);
     register_native("java/lang/ref/PhantomReference", "refersToImpl", "(Ljava/lang/Object;)Z", native_reference_refersTo);

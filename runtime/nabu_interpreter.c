@@ -1,6 +1,11 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE   /* pthread_getattr_np */
 #endif
+#ifdef __APPLE__
+/* as in nabu_runtime.c: ucontext_t of macOS has room for the machine context only with _XOPEN_SOURCE (continuations of virtual threads) */
+#define _XOPEN_SOURCE 600
+#define _DARWIN_C_SOURCE
+#endif
 #include "nabu_interpreter.h"
 #include "nabu_runtime.h"
 #include "nabu_gc.h"
@@ -5148,7 +5153,7 @@ void *nabu_interp_invoke_by_name(const char *class_name, const char *name,
  * per thread; the pending exception stays global (compiled code stores into that address) and is taken before any hand-over.
  * Every thread has a record: the interrupt flag, the permit of park/unpark and what it is doing (for Thread.getState). */
 enum { JT_NEW = 0, JT_RUNNABLE, JT_TIMED_WAITING, JT_WAITING, JT_TERMINATED, JT_BLOCKED };
-typedef struct jthread { void *obj; int state; int interrupted; int permit; struct jthread *next; } jthread;
+typedef struct jthread { void *obj; int state; int interrupted; int permit; struct jthread *next; int held; void *cur; void *svcache; } jthread;   /* held: the monitors it holds; cur: the virtual thread mounted on it */
 static jthread *jthreads = NULL;
 static jthread jt_main_rec;            /* the main thread: its Thread object is made when it is first asked for */
 NABU_TLS_VAR(jthread *, jt_current, NULL)
@@ -5184,7 +5189,7 @@ static jthread *jt_self(void) {
 }
 
 /* The Thread object that runs this code. */
-void *nabu_interp_current_thread(void) { return jt_self()->obj; }
+void *nabu_interp_current_thread(void) { jthread *t = jt_self(); return t->cur != NULL ? t->cur : t->obj; }
 
 /* The thread that runs this code, without making its Thread object (monitors need only an identity). */
 static jthread *jt_id(void) { return jt_current != NULL ? jt_current : &jt_main_rec; }
@@ -5359,10 +5364,23 @@ void nabu_interp_thread_start(nabu_interp_frame_t *frame, void **args, int nargs
 
 static int jt_is_done(void *arg) { return ((jthread *)arg)->state == JT_TERMINATED; }
 
+/* A virtual thread of the JDK (not a bound one: that has a thread of its own and a record). Its methods run in the JDK's bytecode. */
+static int jt_is_virtual(void *obj) { return obj != NULL && interp_instanceof(obj, "java/lang/VirtualThread"); }
+static void *jt_call_virtual(void *obj, const char *name, const char *desc, void *arg, int nargs) {
+    nabu_interp_method_t *m = nabu_interp_resolve_in_hierarchy("java/lang/VirtualThread", name, desc, 0);
+    if (m == NULL) return NULL;
+    void *a[2] = { obj, arg };
+    return nabu_interp_invoke(m, a, nargs + 1);
+}
+
 void nabu_interp_thread_join(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)frame;
     jthread *t = nargs > 0 ? jthread_find(args[0]) : NULL;
     int64_t ms = nargs > 1 ? (int64_t)(intptr_t)args[1] : 0;   /* join(long millis): 0 is for ever */
+    if (t == NULL && jt_is_virtual(nargs > 0 ? args[0] : NULL)) {
+        if ((int)(intptr_t)jt_call_virtual(args[0], "alive", "()Z", NULL, 0)) jt_call_virtual(args[0], "joinNanos", "(J)Z", (void *)(intptr_t)(ms * 1000000), 1);
+        return;
+    }
     if (t == NULL || t == &jt_main_rec) return;
     jthread *self = jt_self();
     if (self->interrupted) { jt_check_interrupt(self); return; }
@@ -5378,8 +5396,15 @@ void nabu_interp_thread_sleep(nabu_interp_frame_t *frame, void **args, int nargs
     if (jt_wait(self, JT_TIMED_WAITING, NULL, NULL, ms, 1) == -1) nabu_interp_throw_msg("java/lang/InterruptedException", "java/lang/Exception", "sleep interrupted");
 }
 
+/* Thread.sleep0(nanos) / sleepNanos0(nanos): the JDK's Thread.sleep runs a virtual thread's sleep itself */
+void nabu_interp_thread_sleepNanos(nabu_interp_frame_t *frame, void **args, int nargs) {
+    void *a[1] = { (void *)(intptr_t)(nargs > 0 ? ((int64_t)(intptr_t)args[0] + 999999) / 1000000 : 0) };
+    nabu_interp_thread_sleep(frame, a, 1);
+}
+
 void nabu_interp_thread_isAlive(nabu_interp_frame_t *frame, void **args, int nargs) {
     jthread *t = nargs > 0 ? jthread_find(args[0]) : NULL;
+    if (t == NULL && jt_is_virtual(nargs > 0 ? args[0] : NULL)) { frame->result = jt_call_virtual(args[0], "alive", "()Z", NULL, 0); frame->has_result = 1; return; }
     frame->result = (void *)(intptr_t)(t != NULL && t->state != JT_TERMINATED);
     frame->has_result = 1;
 }
@@ -5387,6 +5412,7 @@ void nabu_interp_thread_isAlive(nabu_interp_frame_t *frame, void **args, int nar
 /* Thread.getState: NEW before start, TERMINATED after the end, RUNNABLE, TIMED_WAITING (sleep, a timed join or wait) or WAITING. */
 void nabu_interp_thread_getState(nabu_interp_frame_t *frame, void **args, int nargs) {
     jthread *t = nargs > 0 ? jthread_find(args[0]) : NULL;
+    if (t == NULL && jt_is_virtual(nargs > 0 ? args[0] : NULL)) { frame->result = jt_call_virtual(args[0], "threadState", "()Ljava/lang/Thread$State;", NULL, 0); frame->has_result = 1; return; }
     const char *name = t == NULL ? "NEW" : t->state == JT_TERMINATED ? "TERMINATED" : t->state == JT_TIMED_WAITING ? "TIMED_WAITING" : t->state == JT_WAITING ? "WAITING" : t->state == JT_BLOCKED ? "BLOCKED" : "RUNNABLE";
     ensure_clinit("java/lang/Thread$State");
     nabu_static_t *sl = static_slot("java/lang/Thread$State", name, 0);
@@ -5408,6 +5434,13 @@ void nabu_interp_thread_isInterrupted(nabu_interp_frame_t *frame, void **args, i
     void *obj = nargs > 0 ? args[0] : NULL;
     jthread *t = obj == jt_self()->obj ? jt_self() : jthread_find(obj);
     int clear = nargs > 1 && (int)(intptr_t)args[1] != 0;   /* isInterrupted(boolean ClearInterrupted) */
+    if (t == NULL && jt_is_virtual(obj)) {   /* a virtual thread keeps the flag in its object */
+        int fi = nabu_interp_field_index("java/lang/Thread", "interrupted");
+        void **slot = fi >= 0 ? &((void **)((char *)obj + sizeof(nabu_object)))[fi] : NULL;
+        int was = slot != NULL && ((intptr_t)*slot & 0xff) != 0;
+        if (slot != NULL && clear) *slot = NULL;
+        frame->result = (void *)(intptr_t)was; frame->has_result = 1; return;
+    }
     int was = t != NULL && t->interrupted;
     if (t != NULL && clear) t->interrupted = 0;
     frame->result = (void *)(intptr_t)was; frame->has_result = 1;
@@ -5417,6 +5450,10 @@ void nabu_interp_thread_isInterrupted(nabu_interp_frame_t *frame, void **args, i
 void nabu_interp_thread_interrupted(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)args; (void)nargs;
     jthread *self = jt_self();
+    if (self->cur != NULL) {   /* a virtual thread is mounted: its own flag */
+        void *a[1] = { self->cur };
+        frame->result = call_functional(self->cur, "getAndClearInterrupt", "()Z", a, 0); frame->has_result = 1; return;
+    }
     int was = self->interrupted;
     self->interrupted = 0;
     frame->result = (void *)(intptr_t)was; frame->has_result = 1;
@@ -5507,7 +5544,7 @@ static void jmon_acquire(jmon *m, jthread *self, int count) {
         jt_wait(self, JT_BLOCKED, jmon_is_free, m, -1, 0);
         m->blocked--;
     }
-    m->owner = self; m->count = count;
+    m->owner = self; m->count = count; self->held++;
 }
 
 /* monitorenter. A null is let through (the statics of JDK classes without <clinit> read as null where Java has an object). */
@@ -5525,6 +5562,7 @@ void nabu_interp_monitor_exit(void *obj) {
     jmon *m = jmon_find(obj, 0);
     if (m == NULL || m->owner != jt_id()) return;   /* not ours: a program that is wrong in Java throws; here it is let go */
     if (--m->count > 0) return;
+    m->owner->held--;
     m->owner = NULL;
     if (m->blocked > 0 && nabu_threads_active) nabu_gil_signal();
     jmon_release_if_idle(m);
@@ -5550,7 +5588,7 @@ void nabu_interp_object_wait(nabu_interp_frame_t *frame, void **args, int nargs)
     if (!nabu_threads_active && ms <= 0) return;   /* nobody could notify */
     jmon *m = jmon_find(obj, 1);
     int saved = m->owner == self ? m->count : 0;
-    if (saved) { m->owner = NULL; m->count = 0; if (nabu_threads_active) nabu_gil_signal(); }
+    if (saved) { self->held--; m->owner = NULL; m->count = 0; if (nabu_threads_active) nabu_gil_signal(); }
     jwaiter w = { self, 0, NULL };
     { jwaiter **pp = &m->waiters; while (*pp != NULL) pp = &(*pp)->next; *pp = &w; }   /* in order of arrival */
     int r = jt_wait(self, ms > 0 ? JT_TIMED_WAITING : JT_WAITING, jt_notified, &w, ms > 0 ? ms : -1, 1);
@@ -5596,7 +5634,423 @@ void nabu_interp_managed_block(nabu_interp_frame_t *frame, void **args, int narg
     }
 }
 
+/* ---- Virtual threads: continuations ----
+ * A virtual thread of the JDK (java.lang.VirtualThread) runs on a Continuation that a carrier thread (a thread of a ForkJoinPool)
+ * mounts: Continuation.run -> enterSpecial runs the body on a stack of its own (a fiber on Windows, ucontext elsewhere), and a yield
+ * (Continuation.doYield, called when the virtual thread parks or sleeps) goes back to the carrier. A parked continuation can be run
+ * again by any carrier. As in the compiled runtime (jcl_lite.c) the collector scans a parked stack as a region, and a running fiber
+ * is the stack of its thread. The state that the interpreter keeps per thread (the frame chain for stack traces, the depth counters,
+ * the stack limit and the jump buffer of the invocation) goes with the continuation. Only with the Boehm collector. */
+#if NABU_GC_CONTINUATIONS && (defined(_WIN32) || ((defined(__linux__) || defined(__APPLE__)) && (defined(__x86_64__) || defined(__aarch64__))))
+#define IC_ON 1
+#else
+#define IC_ON 0
+#endif
+
+int nabu_interp_continuations(void) {
+#if IC_ON
+    const char *flag = getenv("NABU_CONTINUATIONS");
+#ifdef __APPLE__
+    /* A continuation that another carrier thread runs again crashed on macOS (CI, clang): the interpreter's thread-local variables are
+     * read through addresses that the compiler may keep across the switch. Off there unless asked for with NABU_CONTINUATIONS=1. */
+    return flag != NULL && flag[0] == '1';
+#else
+    return flag == NULL || flag[0] != '0';
+#endif
+#else
+    return 0;
+#endif
+}
+
+#if IC_ON
+#include <pthread.h>
+#include <sched.h>
+#ifndef _WIN32
+#include <ucontext.h>
+#include <sys/mman.h>
+#ifndef MAP_STACK
+#define MAP_STACK 0
+#endif
+#ifndef MAP_NORESERVE
+#define MAP_NORESERVE 0
+#endif
+#endif
+#define IC_STACK ((size_t)8 << 20)
+
+typedef struct ic_region { void *volatile sp; void *hi; struct ic_region *next_free; int owned; } ic_region;
+typedef struct ic_state {
+    struct nabu_interp_frame *frame; int native_depth, clinit_depth; uintptr_t stack_lo; int overflowing; int jmp_active; jmp_buf jb;
+} ic_state;
+typedef struct ic_cont {
+#ifdef _WIN32
+    LPVOID fiber;
+    LPVOID back;
+#else
+    ucontext_t uc;
+    ucontext_t *back;
+    void *stack_map;
+    size_t stack_map_size;
+#endif
+    ic_region *region;      /* the stack of this fiber while it is parked */
+    void *obj;              /* the Continuation */
+    void *failure;          /* a Throwable that ended the body */
+    void *hi;               /* the base of the fiber stack */
+    int state;              /* 0 new, 1 running, 2 suspended, 3 done, 5 yielding */
+    int pins;
+    int held_base;          /* the monitors that the carrier held when this continuation was run: more than that pins it */
+    ic_state mine, outer;   /* the state of the fiber while it is parked, of the carrier while the fiber runs */
+} ic_cont;
+
+#ifdef _WIN32
+#define IC_SWITCH_BEGIN() ((void)0)
+#define IC_SWITCH_END() ((void)0)
+#else
+#define IC_SWITCH_BEGIN() nabu_gc_pause()
+#define IC_SWITCH_END() nabu_gc_resume()
+#endif
+
+static ic_region *volatile *volatile ic_regions = NULL;
+static volatile long ic_region_count = 0;
+static long ic_region_cap = 0;
+static ic_region *ic_region_free = NULL;
+static pthread_mutex_t ic_region_lock = PTHREAD_MUTEX_INITIALIZER;
+static volatile int ic_roots_hooked = 0;
+
+static void ic_push_regions(void (*scan)(void *lo, void *hi)) {
+    ic_region *volatile *table = ic_regions;
+    const long n = ic_region_count;
+    for (long i = 0; i < n; i++) {
+        ic_region *r = table[i];
+        void *sp = r->sp;
+        if (sp != NULL && !r->owned && r->hi != NULL && sp < r->hi) scan(sp, r->hi);
+    }
+}
+static ic_region *ic_region_new(void *hi) {
+    pthread_mutex_lock(&ic_region_lock);
+    if (!ic_roots_hooked) { nabu_gc_add_root_scanner(ic_push_regions); ic_roots_hooked = 1; }
+    ic_region *r = ic_region_free;
+    if (r != NULL) { ic_region_free = r->next_free; r->hi = hi; }
+    else {
+        r = (ic_region *)calloc(1, sizeof *r);
+        r->hi = hi;
+        if (ic_region_count == ic_region_cap) {   /* a bigger table is published whole; the old one stays for a collection that reads it */
+            long cap = ic_region_cap == 0 ? 256 : ic_region_cap * 2;
+            ic_region **bigger = (ic_region **)calloc((size_t)cap, sizeof(ic_region *));
+            for (long i = 0; i < ic_region_count; i++) bigger[i] = ic_regions[i];
+            ic_region_cap = cap;
+            __atomic_store_n(&ic_regions, (ic_region *volatile *)bigger, __ATOMIC_RELEASE);
+        }
+        ic_regions[ic_region_count] = r;
+        __atomic_add_fetch(&ic_region_count, 1, __ATOMIC_RELEASE);
+    }
+    pthread_mutex_unlock(&ic_region_lock);
+    return r;
+}
+static void ic_region_release(ic_region *r) {
+    r->sp = NULL; r->hi = NULL; r->owned = 0;
+    pthread_mutex_lock(&ic_region_lock);
+    r->next_free = ic_region_free; ic_region_free = r;
+    pthread_mutex_unlock(&ic_region_lock);
+}
+
+#if defined(__x86_64__)
+#define IC_CURRENT_SP() ({ void *sp_; __asm__ volatile("movq %%rsp, %0" : "=r"(sp_)); sp_; })
+#else
+#define IC_CURRENT_SP() ({ void *sp_; __asm__ volatile("mov %0, sp" : "=r"(sp_)); sp_; })
+#endif
+#ifdef _WIN32
+static void *ic_stack_hi(void) { void *base; __asm__ volatile("movq %%gs:0x8, %0" : "=r"(base)); return base; }
+#endif
+
+NABU_TLS_VAR(void *, ic_gc_thread, NULL)
+#define ic_gc_thread NABU_TLS(ic_gc_thread)
+NABU_TLS_VAR(ic_region *, ic_carrier_region, NULL)
+#define ic_carrier_region NABU_TLS(ic_carrier_region)
+NABU_TLS_VAR(ic_cont *, ic_running, NULL)
+#define ic_running NABU_TLS(ic_running)
+
+static __attribute__((noinline)) void ic_save(ic_state *st) {
+    st->frame = interp_cur_frame; st->native_depth = interp_native_depth; st->clinit_depth = interp_clinit_depth;
+    st->stack_lo = interp_stack_lo; st->overflowing = interp_overflowing; st->jmp_active = interp_jmp_active;
+    memcpy(st->jb, interp_jmp_buf, sizeof(jmp_buf));
+}
+static __attribute__((noinline)) void ic_load(const ic_state *st) {
+    interp_cur_frame = st->frame; interp_native_depth = st->native_depth; interp_clinit_depth = st->clinit_depth;
+    interp_stack_lo = st->stack_lo; interp_overflowing = st->overflowing; interp_jmp_active = st->jmp_active;
+    memcpy(interp_jmp_buf, st->jb, sizeof(jmp_buf));
+}
+
+static void ic_main_body(ic_cont *k) {
+    nabu_interp_method_t *m = nabu_interp_resolve_in_hierarchy("jdk/internal/vm/Continuation", "enter", "(Ljdk/internal/vm/Continuation;Z)V", 0);
+    if (m != NULL) { void *a[2] = { k->obj, (void *)(intptr_t)0 }; nabu_interp_invoke(m, a, 2); }
+    if (interp_pending_exception != NULL) { k->failure = interp_pending_exception; interp_pending_exception = NULL; }
+}
+
+#ifdef _WIN32
+static void WINAPI ic_fiber_main(LPVOID param) {
+    ic_cont *k = (ic_cont *)param;
+    k->hi = ic_stack_hi();
+#else
+static void ic_fiber_main(unsigned int lo, unsigned int hi) {
+    ic_cont *k = (ic_cont *)(((uintptr_t)hi << 32) | (uintptr_t)lo);
+    k->hi = (char *)k->stack_map + k->stack_map_size;
+#endif
+    k->region->hi = k->hi;
+    nabu_gc_set_stack_base(ic_gc_thread, k->hi);
+    IC_SWITCH_END();
+    ic_main_body(k);
+    k->state = 3;
+    k->region->sp = NULL;
+    ic_load(&k->outer);
+    IC_SWITCH_BEGIN();
+#ifdef _WIN32
+    SwitchToFiber(k->back);
+#else
+    setcontext(k->back);
+#endif
+}
+
+static void ic_claim(ic_cont *k) {
+    for (;;) {
+        int expected = k->state == 0 ? 0 : 2;
+        if (__atomic_compare_exchange_n(&k->state, &expected, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
+        sched_yield();
+    }
+}
+
+/* Runs the continuation until it yields or ends. Noinline: the registers are spilled into this frame, which is then parked as a region. */
+static __attribute__((noinline)) void ic_switch_in(ic_cont *k) {
+    __builtin_unwind_init();
+    if (ic_gc_thread == NULL) ic_gc_thread = nabu_gc_thread_handle();
+#ifdef _WIN32
+    if (!IsThreadAFiber()) ConvertThreadToFiber(NULL);
+#endif
+    ic_cont *outer = ic_running;
+    const void *prev_hi = nabu_gc_stack_base();
+    ic_region *mine = outer != NULL ? outer->region : ic_carrier_region;
+    if (mine == NULL) mine = ic_carrier_region = ic_region_new((void *)prev_hi);
+    mine->hi = (void *)prev_hi;
+    mine->sp = IC_CURRENT_SP();
+#ifdef _WIN32
+    k->back = GetCurrentFiber();
+#else
+    ucontext_t back_context;
+    k->back = &back_context;
+#endif
+    k->held_base = jt_id()->held;
+    k->region->sp = NULL;
+    ic_save(&k->outer);
+    ic_load(&k->mine);
+    IC_SWITCH_BEGIN();
+    if (k->hi != NULL) nabu_gc_set_stack_base(ic_gc_thread, k->hi);
+    ic_running = k;
+#ifdef _WIN32
+    SwitchToFiber(k->fiber);
+#else
+    swapcontext(&back_context, &k->uc);
+#endif
+    /* back on the stack of this thread (yield or end) */
+    if (__atomic_load_n(&k->state, __ATOMIC_ACQUIRE) == 5) __atomic_store_n(&k->state, 2, __ATOMIC_RELEASE);
+    ic_running = outer;
+    nabu_gc_set_stack_base(ic_gc_thread, (void *)prev_hi);
+    IC_SWITCH_END();
+    mine->sp = NULL;
+}
+
+/* Leaves the running continuation; returns when it is run again, possibly by another thread. */
+static __attribute__((noinline)) void ic_switch_out(ic_cont *k) {
+    __builtin_unwind_init();
+    __atomic_store_n(&k->state, 5, __ATOMIC_RELEASE);
+    k->region->sp = IC_CURRENT_SP();
+    ic_save(&k->mine);
+    ic_load(&k->outer);
+    IC_SWITCH_BEGIN();
+#ifdef _WIN32
+    SwitchToFiber(k->back);
+#else
+    swapcontext(&k->uc, k->back);
+#endif
+    IC_SWITCH_END();
+}
+
+static void ic_cont_trace(void *obj, void (*mark)(void *candidate)) {
+    ic_cont *k = (ic_cont *)obj;
+    uintptr_t *w = (uintptr_t *)obj;
+    for (uintptr_t *end = w + sizeof(ic_cont) / sizeof(uintptr_t); w < end; w++) mark((void *)*w);
+    ic_region *r = k->region;
+    if (r != NULL && r->sp != NULL && r->hi != NULL) {
+        uintptr_t *hi = (uintptr_t *)r->hi;
+        for (w = (uintptr_t *)(((uintptr_t)r->sp + 7) & ~(uintptr_t)7); w < hi; w++) mark((void *)*w);
+    }
+}
+
+static long ic_stack_count = 0, ic_stack_limit = 0;
+static int ic_stack_reserve(void) {
+#ifdef _WIN32
+    return 1;
+#else
+    if (ic_stack_limit == 0) {
+        long maps = 65530;
+#ifndef __APPLE__
+        FILE *f = fopen("/proc/sys/vm/max_map_count", "r");
+        if (f != NULL) { long v = 0; if (fscanf(f, "%ld", &v) == 1 && v > 0) maps = v; fclose(f); }
+#endif
+        const long room = maps - (maps / 16 > 2048 ? maps / 16 : 2048);
+        ic_stack_limit = room > 2 ? room / 2 : 1;
+    }
+    if (__atomic_add_fetch(&ic_stack_count, 1, __ATOMIC_SEQ_CST) > ic_stack_limit) {
+        __atomic_sub_fetch(&ic_stack_count, 1, __ATOMIC_SEQ_CST);
+        for (int cycle = 0; cycle < 4; cycle++) {   /* abandoned parked stacks wait for a collection */
+            nabu_gc_collect();
+            if (__atomic_add_fetch(&ic_stack_count, 1, __ATOMIC_SEQ_CST) <= ic_stack_limit) return 1;
+            __atomic_sub_fetch(&ic_stack_count, 1, __ATOMIC_SEQ_CST);
+        }
+        return 0;
+    }
+    return 1;
+#endif
+}
+
+static void ic_dispose(ic_cont *k) {
+    ic_region *r = k->region;
+    if (r == NULL) return;
+    __atomic_store_n(&r->sp, NULL, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&k->region, NULL, __ATOMIC_SEQ_CST);
+#ifdef _WIN32
+    DeleteFiber(k->fiber);
+#else
+    munmap(k->stack_map, k->stack_map_size);
+    __atomic_sub_fetch(&ic_stack_count, 1, __ATOMIC_SEQ_CST);
+#endif
+    ic_region_release(r);
+}
+static void ic_finalize(void *k, void *data) { (void)data; ic_dispose((ic_cont *)k); }
+
+static void **ic_slot(void *c) {
+    int fi = nabu_interp_field_index("jdk/internal/vm/Continuation", "tail");
+    return fi >= 0 ? &((void **)((char *)c + sizeof(nabu_object)))[fi] : NULL;
+}
+
+/* Continuation.enterSpecial(Continuation c, boolean isContinue, boolean isVirtualThread) */
+void nabu_interp_cont_enterSpecial(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)frame; (void)nargs;
+    void *c = args[0];
+    int isContinue = ((intptr_t)args[1] & 0xff) != 0;
+    void **slot = ic_slot(c);
+    if (slot == NULL) return;
+    ic_cont *k;
+    if (isContinue) {
+        k = (ic_cont *)*slot;
+    } else {
+        k = (ic_cont *)nabu_gc_alloc_traced(sizeof(ic_cont), ic_cont_trace);
+        memset(k, 0, sizeof *k);
+        k->obj = c;
+        k->region = ic_region_new(NULL);
+        k->region->owned = 1;
+#ifdef _WIN32
+        k->fiber = CreateFiberEx(16 * 1024, IC_STACK, 0, ic_fiber_main, k);
+        const int created = k->fiber != NULL;
+        k->mine.stack_lo = 0;   /* taken from the fiber when it starts */
+#else
+        const size_t page = (size_t)sysconf(_SC_PAGESIZE);
+        k->stack_map_size = IC_STACK;
+        int created = ic_stack_reserve();
+        if (created) {
+            k->stack_map = mmap(NULL, k->stack_map_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0);
+            created = k->stack_map != MAP_FAILED;
+            if (created && mprotect(k->stack_map, page, PROT_NONE) != 0) { munmap(k->stack_map, k->stack_map_size); created = 0; }
+            if (!created) __atomic_sub_fetch(&ic_stack_count, 1, __ATOMIC_SEQ_CST);
+        }
+        if (created) {
+            k->hi = (char *)k->stack_map + k->stack_map_size;
+            getcontext(&k->uc);
+#ifdef __APPLE__
+            k->uc.uc_stack.ss_sp = (char *)k->stack_map + k->stack_map_size - 2 * page;
+            k->uc.uc_stack.ss_size = 2 * page;
+#else
+            k->uc.uc_stack.ss_sp = (char *)k->stack_map + page;
+            k->uc.uc_stack.ss_size = k->stack_map_size - page;
+#endif
+            k->uc.uc_link = NULL;
+            makecontext(&k->uc, (void (*)(void))ic_fiber_main, 2, (unsigned int)((uintptr_t)k & 0xffffffffu), (unsigned int)((uintptr_t)k >> 32));
+            k->mine.stack_lo = (uintptr_t)k->stack_map + page;
+        }
+#endif
+        if (!created) {
+            ic_region_release(k->region); k->region = NULL;
+            nabu_gc_free(k);
+            nabu_interp_throw_msg("java/lang/OutOfMemoryError", "java/lang/VirtualMachineError", "Cannot create a stack for a continuation");
+            return;
+        }
+        *slot = k;
+        nabu_gc_set_finalizer(k, ic_finalize);
+    }
+    ic_claim(k);
+    ic_switch_in(k);
+    if (k->state == 3) {
+        void *failure = k->failure;
+        *slot = NULL;
+        nabu_gc_set_finalizer(k, NULL);
+        ic_dispose(k);
+        nabu_gc_free(k);
+        if (failure != NULL) nabu_interp_throw_object(failure);
+    }
+}
+
+/* Continuation.doYield(): 0 when it went and came back, else why it cannot (2 critical section, 3 native frame, 4 monitor) */
+void nabu_interp_cont_doYield(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+    ic_cont *k = ic_running;
+    frame->has_result = 1;
+    if (k == NULL) { frame->result = (void *)(intptr_t)3; return; }
+    if (k->pins > 0) { frame->result = (void *)(intptr_t)2; return; }
+    if (jt_id()->held > k->held_base) { frame->result = (void *)(intptr_t)4; return; }
+    ic_switch_out(k);
+    frame->result = (void *)(intptr_t)0;
+}
+void nabu_interp_cont_pin(nabu_interp_frame_t *frame, void **args, int nargs) { (void)frame; (void)args; (void)nargs; if (ic_running != NULL) ic_running->pins++; }
+void nabu_interp_cont_unpin(nabu_interp_frame_t *frame, void **args, int nargs) { (void)frame; (void)args; (void)nargs; if (ic_running != NULL && ic_running->pins > 0) ic_running->pins--; }
+void nabu_interp_cont_isPinned0(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+    ic_cont *k = ic_running;
+    frame->result = (void *)(intptr_t)(k == NULL ? 3 : k->pins > 0 ? 2 : jt_id()->held > k->held_base ? 4 : 0);
+    frame->has_result = 1;
+}
+#else
+void nabu_interp_cont_enterSpecial(nabu_interp_frame_t *frame, void **args, int nargs) { (void)frame; (void)args; (void)nargs; }
+void nabu_interp_cont_doYield(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)3; frame->has_result = 1; }
+void nabu_interp_cont_pin(nabu_interp_frame_t *frame, void **args, int nargs) { (void)frame; (void)args; (void)nargs; }
+void nabu_interp_cont_unpin(nabu_interp_frame_t *frame, void **args, int nargs) { (void)frame; (void)args; (void)nargs; }
+void nabu_interp_cont_isPinned0(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)3; frame->has_result = 1; }
+#endif
+
+/* Thread.setCurrentThread(Thread) of the carrier: the virtual thread that is mounted on it (or the carrier itself again) */
+void nabu_interp_thread_setCurrentThread(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)frame;
+    jthread *t = jt_self();
+    void *v = nargs > 1 ? args[1] : NULL;
+    t->cur = v == t->obj ? NULL : v;
+}
+void nabu_interp_thread_scopedValueCache(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = jt_self()->svcache; frame->has_result = 1; }
+void nabu_interp_thread_setScopedValueCache(nabu_interp_frame_t *frame, void **args, int nargs) { (void)frame; jt_self()->svcache = nargs > 0 ? args[0] : NULL; }
+void nabu_interp_thread_yield0(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)frame; (void)args; (void)nargs;
+    if (nabu_threads_active) { nabu_gil_release(); sched_yield(); nabu_gil_acquire(); }
+}
+/* the virtual thread that waits for a monitor that others hold (JDK 24+): nothing unblocks it here, the thread blocks for good */
+void nabu_interp_vthread_takeToUnblock(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+    jt_wait(jt_self(), JT_WAITING, NULL, NULL, -1, 0);
+    frame->result = NULL; frame->has_result = 1;
+}
+
 void nabu_interp_thread_currentThread(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+    jthread *t = jt_self();
+    frame->result = t->cur != NULL ? t->cur : t->obj;   /* a virtual thread that is mounted on this carrier */
+    frame->has_result = 1;
+}
+void nabu_interp_thread_currentCarrierThread(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)args; (void)nargs;
     frame->result = jt_self()->obj;
     frame->has_result = 1;

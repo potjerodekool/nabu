@@ -243,7 +243,8 @@ final class AnnotationAccessors {
             if (!sb.isEmpty()) {
                 sb.append(',');
             }
-            sb.append(element.apply(item));
+            // a comma of an item is U+0001, as in the reflection metadata
+            sb.append(String.valueOf(element.apply(item)).replace(',', '\u0001'));
         }
         return sb.toString();
     }

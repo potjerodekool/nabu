@@ -597,6 +597,8 @@ static void *jcl_strs(const char *comma_text, int32_t count_hint) {
             char *s = (char *)jcl_alloc(len + 1);
             memcpy(s, start, len);
             s[len] = 0;
+            /* a comma that belongs to the item (see ReflectionInfoEmitter.arrayItem) */
+            for (char *c = s; *c; c++) if (*c == '\001') *c = ',';
             jcl_arr_set(arr, i++, s);
             start = p + 1;
             if (*p == 0) break;
@@ -821,6 +823,7 @@ BIND(void *, jcl_ann_primitives, "nabu.runtime.Annotations_primitives", (void *a
         if (len >= sizeof buf) len = sizeof buf - 1;
         memcpy(buf, item, len);
         buf[len] = 0;
+        if (t == 'C' && buf[0] == '\001') buf[0] = ',';
         switch (t) {
             case 'Z': ((uint8_t *)data)[i] = strcmp(buf, "true") == 0 || strcmp(buf, "1") == 0; break;
             case 'B': ((int8_t *)data)[i] = (int8_t)strtol(buf, NULL, 10); break;
@@ -3087,18 +3090,37 @@ static const char *jcl_desc_name(const char *desc) {
     }
 }
 
-static void *jcl_ann_obj(const nabu_annotation_entry *e) {
+static void *jcl_ann_new(const nabu_annotation_entry *e) {
     s_ann *st = (s_ann *)jcl_alloc(sizeof(s_ann));
     st->kind = K_ANN;
     st->e = e;
     return jcl_new_obj(e->type_name, st);
 }
 
+/* The object of an annotation in the metadata. The same one every time: equals and hashCode of a call with the static
+ * type Object are those of Object, and a set of annotations (JUnit collects repeatable ones in one) has to hold each
+ * once. An entry that does not find a free slot gets an object of its own. */
+#define JCL_ANN_CACHE 8192
+static struct { const nabu_annotation_entry *e; void *obj; } jcl_ann_cache[JCL_ANN_CACHE];
+static void *jcl_ann_obj(const nabu_annotation_entry *e) {
+    size_t h = ((uintptr_t)e >> 4) % JCL_ANN_CACHE;
+    for (size_t probe = 0; probe < 16; probe++) {
+        size_t i = (h + probe) % JCL_ANN_CACHE;
+        if (jcl_ann_cache[i].e == e) return jcl_ann_cache[i].obj;
+        if (jcl_ann_cache[i].e == NULL) {
+            jcl_ann_cache[i].obj = jcl_ann_new(e);
+            jcl_ann_cache[i].e = e;
+            return jcl_ann_cache[i].obj;
+        }
+    }
+    return jcl_ann_new(e);
+}
+
 /* AnnotationSupport.blank0(Class): an annotation object of that type with no values (Method.getDefaultValue). */
 BIND(void *, jcl_AnnotationSupport_blank0, "io.github.potjerodekool.nabu.compiler.backend.bytecode.runtime.AnnotationSupport_blank0", (void *cls)) {
     nabu_annotation_entry *e = (nabu_annotation_entry *)jcl_alloc(sizeof *e);
     e->type_name = jcl_dup(jcl_str(cls));
-    return jcl_ann_obj(e);
+    return jcl_ann_new(e);
 }
 
 /* Annotation.equals/hashCode/toString: every getAnnotation builds a new object, so the same annotation is
@@ -4036,7 +4058,24 @@ BIND(void *, jcl_java_lang_reflect_AnnotatedElement_getAnnotation, "java.lang.re
     if (jcl_field_of(self) != NULL || jcl_is_executable(self)) return jcl_java_lang_reflect_AccessibleObject_getAnnotation(self, ann);
     return jcl_java_lang_Class_getAnnotation(self, ann);
 }
-BIND(void *, jcl_java_lang_reflect_Array_get, "java.lang.reflect.Array_get", (void *a, int32_t i)) { return jcl_arr_elem(a, i); }
+/* Array.get: an element of a primitive array comes boxed. Before, its bytes were returned as a reference. */
+BIND(void *, jcl_java_lang_reflect_Array_get, "java.lang.reflect.Array_get", (void *a, int32_t i)) {
+    const char *type = jcl_typed_array_name(a);
+    if (type == NULL || type[0] != '[' || type[1] == 'L' || type[1] == '[' || i < 0 || i >= *(int32_t *)a)
+        return jcl_arr_elem(a, i);
+    const char *data = (const char *)a + 8;
+    switch (type[1]) {
+        case 'Z': return jcl_box(B_BOOL, ((const uint8_t *)data)[i] != 0, 0);
+        case 'B': return jcl_box(B_I8, ((const int8_t *)data)[i], 0);
+        case 'C': return jcl_box(B_CHAR, ((const uint16_t *)data)[i], 0);
+        case 'S': return jcl_box(B_I16, ((const int16_t *)data)[i], 0);
+        case 'I': return jcl_box(B_I32, ((const int32_t *)data)[i], 0);
+        case 'J': return jcl_box(B_I64, ((const int64_t *)data)[i], 0);
+        case 'F': return jcl_box(B_F32, 0, ((const float *)data)[i]);
+        case 'D': return jcl_box(B_F64, 0, ((const double *)data)[i]);
+        default: return jcl_arr_elem(a, i);
+    }
+}
 BIND(int32_t, jcl_java_lang_reflect_Array_getLength, "java.lang.reflect.Array_getLength", (void *a)) { return jcl_arr_len(a); }
 /* Array.newInstance(component, n): an array with the component's element
  * size and class. Before, every array was one of references (8-byte
@@ -5113,6 +5152,9 @@ BIND(void *, jcl_java_lang_reflect_Constructor_getDeclaringClass, "java.lang.ref
     return jcl_class(st != NULL ? st->e->name : "");
 }
 /* Access checks do not exist here: everything is accessible. */
+/* a Method or Constructor seen as an Executable (JUnit makes its test methods accessible through that type) */
+BIND(int, jcl_executable_isAccessible, "java.lang.reflect.Executable_isAccessible", (void *self)) { (void)self; return 1; }
+BIND(void, jcl_executable_setAccessible, "java.lang.reflect.Executable_setAccessible", (void *self, int v)) { (void)self; (void)v; }
 BIND(int, jcl_ctor_isAccessible, "java.lang.reflect.Constructor_isAccessible", (void *self)) { (void)self; return 1; }
 BIND(int, jcl_field_isAccessible, "java.lang.reflect.Field_isAccessible", (void *self)) { (void)self; return 1; }
 BIND(void, jcl_field_setAccessible, "java.lang.reflect.Field_setAccessible", (void *self, int v)) { (void)self; (void)v; }

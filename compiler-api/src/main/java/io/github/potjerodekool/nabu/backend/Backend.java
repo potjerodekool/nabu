@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.backend;
 
+import io.github.potjerodekool.nabu.backend.nativeimage.GraalVMNativeImageConfig;
 import io.github.potjerodekool.nabu.backend.ir.IRModule;
 import io.github.potjerodekool.nabu.util.CompileException;
 
@@ -27,6 +28,13 @@ public interface Backend {
      */
     default boolean compilesLibraryBytecode() {
         return false;
+    }
+
+    /**
+     * What has to be readable through reflection although no configuration names it (the tests of a test runner).
+     * Called before {@link #compileAll}.
+     */
+    default void registerReflection(List<GraalVMNativeImageConfig.ReflectEntry> entries) {
     }
 
     default void compileAll(List<IRModule> modules, CompileOptions opts, Path output)

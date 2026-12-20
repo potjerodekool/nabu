@@ -283,8 +283,13 @@ public final class BytecodeReachabilityCompiler {
             // java.util.logging without a LogManager (its initialization reads configuration files and starts the
             // reference queue machinery): a logger is a plain object without a manager, that logs to no handler.
             // Logback's LevelChangePropagator mirrors every level change of Spring Boot's logging to it.
+            // The constructor takes the Module of the caller in current JDKs, its Class in older ones.
+            final String constructor = classNode.methods.stream()
+                    .filter(m -> "<init>".equals(m.name) && m.desc.endsWith("Ljava/util/logging/LogManager;Z)V"))
+                    .map(m -> m.desc)
+                    .findFirst().orElse(null);
             for (final MethodNode m : classNode.methods) {
-                if ("demandLogger".equals(m.name)
+                if (constructor != null && "demandLogger".equals(m.name)
                         && "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Class;)Ljava/util/logging/Logger;"
                         .equals(m.desc)) {
                     replaceBody(m, insns -> {
@@ -296,9 +301,7 @@ public final class BytecodeReachabilityCompiler {
                         insns.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ACONST_NULL));
                         insns.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ICONST_0));
                         insns.add(new org.objectweb.asm.tree.MethodInsnNode(Opcodes.INVOKESPECIAL,
-                                "java/util/logging/Logger", "<init>",
-                                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Class;Ljava/util/logging/LogManager;Z)V",
-                                false));
+                                "java/util/logging/Logger", "<init>", constructor, false));
                         insns.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ARETURN));
                     });
                     m.maxStack = 8;
@@ -329,6 +332,7 @@ public final class BytecodeReachabilityCompiler {
             }
         }
         substituteForJavac(classNode);
+        skipJUnitSerialForm(classNode);
         if ("java/util/ServiceLoader".equals(classNode.name)) {
             for (final MethodNode m : classNode.methods) {
                 if ("newLookupIterator".equals(m.name) && "()Ljava/util/Iterator;".equals(m.desc)) {
@@ -860,6 +864,37 @@ public final class BytecodeReachabilityCompiler {
                             break;
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /**
+     * Classes of the JUnit Platform ({@code UniqueId}, {@code TestIdentifier}, ...) ask {@code ObjectStreamClass} for
+     * the serial form of a helper class when they are initialized, and a native executable has no serialization:
+     * without this no test can run. They get an empty list of fields.
+     */
+    private static void skipJUnitSerialForm(final ClassNode classNode) {
+        if (!classNode.name.startsWith("org/junit/")) {
+            return;
+        }
+        final String type = "java/io/ObjectStreamClass";
+        for (final MethodNode m : classNode.methods) {
+            if (!"<clinit>".equals(m.name)) {
+                continue;
+            }
+            for (final var insn : m.instructions.toArray()) {
+                if (insn instanceof org.objectweb.asm.tree.MethodInsnNode lookup && type.equals(lookup.owner)
+                        && "lookup".equals(lookup.name)
+                        && lookup.getNext() instanceof org.objectweb.asm.tree.MethodInsnNode fields
+                        && "getFields".equals(fields.name)) {
+                    final var empty = new org.objectweb.asm.tree.InsnList();
+                    empty.add(new org.objectweb.asm.tree.InsnNode(Opcodes.POP));
+                    empty.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ICONST_0));
+                    empty.add(new org.objectweb.asm.tree.TypeInsnNode(Opcodes.ANEWARRAY, "java/io/ObjectStreamField"));
+                    m.instructions.insert(fields, empty);
+                    m.instructions.remove(lookup);
+                    m.instructions.remove(fields);
                 }
             }
         }

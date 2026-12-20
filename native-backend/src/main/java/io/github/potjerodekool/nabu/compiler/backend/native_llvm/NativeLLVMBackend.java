@@ -42,6 +42,15 @@ public class NativeLLVMBackend implements Backend {
             reflectionRegistry =
             new io.github.potjerodekool.nabu.backend.nativeimage.ReflectionRegistry();
 
+    private final List<io.github.potjerodekool.nabu.backend.nativeimage.GraalVMNativeImageConfig.ReflectEntry>
+            compilerReflection = new java.util.ArrayList<>();
+
+    @Override
+    public void registerReflection(
+            final List<io.github.potjerodekool.nabu.backend.nativeimage.GraalVMNativeImageConfig.ReflectEntry> entries) {
+        compilerReflection.addAll(entries);
+    }
+
     static {
         // The runtime sources are resources of this jar; when it is loaded as a plugin (the Maven plugin does)
         // the optimizer cannot see them through its own class loader.
@@ -205,14 +214,13 @@ public class NativeLLVMBackend implements Backend {
             roots.add(abs.getParent());
         }
         roots.addAll(classPath);
-        if (roots.isEmpty()) {
-            return;
-        }
         final var configs = io.github.potjerodekool.nabu.backend.nativeimage
                 .NativeImageConfigScanner.scan(roots);
         for (final var config : configs) {
             reflectionRegistry.register(config);
         }
+        // after the configurations: an entry of those that names such a class may ask for less
+        compilerReflection.forEach(reflectionRegistry::replace);
     }
 
     /** @return the module with the entry method, or null */

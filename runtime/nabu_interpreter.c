@@ -731,7 +731,20 @@ static int trace_is_jvm_native(nabu_interp_method_t *m) {
     nabu_interp_method_t *d = nabu_interp_find_method(m->class_name, m->name, m->desc);
     return d != NULL && (d->access & 0x0100) != 0;
 }
-static size_t trace_slot(void *exc) { return (((uintptr_t)exc >> 4) * 2654435761u) & (TRACE_SLOTS - 1); }
+/* An exception has TRACE_WAYS slots to choose from: with one, two exceptions that are alive together (a wrapper and its cause) could hash to
+ * the same slot, and the older one lost its trace. */
+#define TRACE_WAYS 4
+static size_t trace_slot0(void *exc) { return (((uintptr_t)exc >> 4) * 2654435761u) & (TRACE_SLOTS - 1); }
+/* the slot that holds the trace of exc, or the one to put a new trace in (an empty one, else the first) */
+static size_t trace_slot(void *exc) {
+    size_t k0 = trace_slot0(exc), empty = (size_t)-1;
+    for (int w = 0; w < TRACE_WAYS; w++) {
+        size_t k = (k0 + (size_t)w) & (TRACE_SLOTS - 1);
+        if (trace_tab[k] != NULL && trace_tab[k]->exc == exc) return k;
+        if (trace_tab[k] == NULL && empty == (size_t)-1) empty = k;
+    }
+    return empty != (size_t)-1 ? empty : k0;
+}
 void nabu_interp_trace_capture(void *exc) {
     if (exc == NULL) return;
     trace_rec_t *r = (trace_rec_t *)malloc(sizeof *r);

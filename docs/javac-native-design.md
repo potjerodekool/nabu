@@ -1,0 +1,74 @@
+# javac in a native executable
+
+Status: proposal (issue #74). Measured 2026-12-20.
+
+## Summary
+
+- **javac itself can be built with `nabu-native-image` and it works** for a first small case: a native executable that
+  compiles a Java file and writes a class file identical to that of javac on a JVM.
+- What is missing is mostly around it: finding the classes of the JDK, a few natives, and loading annotation
+  processors.
+- Proposal: first make plain `javac` work (steps 1 and 2). Put annotation processors into the executable at build time
+  (step 3). Do not try to load them at run time.
+
+## The experiment
+
+A small program calls javac through `JavacTool.create()`. Built on Windows with `-O0`:
+
+| | |
+|---|---|
+| Build time | 23 s |
+| Executable | 34 MB |
+| Reached | 3892 classes, 27897 methods |
+| JDK functions without implementation that are called somewhere | 1057 (371 classes) |
+
+Compiling one small file with lambdas and streams, median of 7 runs of the whole process: **416 ms** native, **727 ms**
+`javac` of the JDK. The class files are identical byte for byte, and the result runs.
+
+This is one file, and it needed four workarounds in the program:
+
+1. The source and the output were own `JavaFileObject`s, so javac never asked a `Path` for its URI.
+2. `JavaFileManager.getClassLoader` returned null.
+3. The message bundles of javac were listed in `reflect-config.json` and `resource-config.json`.
+4. `-source 8 -target 8 -bootclasspath <java.base classes extracted with jimage>`, and `-proc:none`.
+
+## What fails without them
+
+| Problem | Where it stops | Size |
+|---|---|---|
+| The message bundles (`com.sun.tools.javac.resources.*`) are only named by a string | `MissingResourceException` at start | small: known list, built into `nabu-native-image` |
+| `Unsafe.putChar` has no native | `WindowsPath.toUri`, when a class file is written | small; the next missing native on that path is not known |
+| `new URLClassLoader(...)` calls a `ClassLoader` constructor without implementation | javac sets up the plugin and processor class loader, also with `-proc:none` | small for a loader that finds nothing |
+| `--system <jdk>` (the default way to find `java.lang`) | the `jrt` file system over `lib/modules`; on Windows it stops at `Unsafe.putChar` | not known |
+| `--release N` | `release version N not supported`: javac reads `lib/ct.sym`, which is a zip file. The likely cause is that the zip file system provider is not in the executable; not checked | not known |
+
+## Proposal
+
+**Step 1. javac runs with its normal file manager.** The bundles, `Unsafe.putChar` and what follows it, and a class
+loader constructor that works and finds nothing. Done when `nabu-javac Hello.java -bootclasspath ... -source 8` works
+without workarounds, with an integration test that compares the class files with those of the JDK.
+
+**Step 2. javac finds the JDK by itself.** `--release` through `ct.sym` and the default `--system`, both reading from an
+installed JDK (`JAVA_HOME`). The executable needs a JDK on disk, not a running JVM. Done when
+`nabu-javac Hello.java` works and a larger set of sources (for example the modules of this project) gives the same
+class files as the JDK.
+
+**Step 3. Annotation processors, built in.** The processors and compiler plugins are named when the executable is built
+and are compiled into it; `ServiceLoader` finds them there. One executable then fits one set of processors.
+
+**Test runners** need the same as step 3: the tests are compiled into the executable. Loading test classes at run time
+is not part of this proposal.
+
+## Not proposed
+
+- **Loading processors at run time through the interpreter.** The interpreter keeps its own object model (#109), so
+  only handles cross the bridge. A processor uses the whole `javax.lang.model` API on live javac objects.
+- **Running javac in the interpreter.** It starts and gets as far as type checking, then fails with a
+  `StackOverflowError`: `Type.hashCode` calls `super.hashCode()` and ends up in itself. That is a bug of the interpreter
+  worth fixing on its own. The speed of javac in the interpreter was not measured.
+
+## Open points
+
+- Only Windows was tried, with `-O0`.
+- Only one small source file. Larger inputs can reach methods without implementation that this case did not.
+- Peak memory of the native javac was not measured.

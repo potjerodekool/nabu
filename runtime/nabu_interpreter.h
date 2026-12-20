@@ -36,6 +36,7 @@ typedef struct {
     void *site_target;          /* the method that the names give (natives made into a method once) */
     const void *site_rt;        /* the class of the receiver that site_rt_target was found for */
     void *site_rt_target;
+    char *rname;                /* a class entry: the internal name once resolved through the loader of the class (see nabu_classfile.c) */
 } nabu_cp_entry;
 
 typedef struct {
@@ -43,6 +44,7 @@ typedef struct {
     int count;
     nabu_bootstrap_methods_t *bootstrap_methods;
     const char *owner;   /* the class whose constant pool this is (set where its methods are compiled to machine code) */
+    int loader;          /* the class loader of the program that defined the class (see nabu_classfile.c), 0 for the classpath */
 } nabu_cp;
 typedef struct nabu_interp_method {
     char *class_name;   /* interne naam (pkg/Cls), eigendom */

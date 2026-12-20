@@ -52,10 +52,27 @@ char *nabu_cp_utf8(nabu_cp *cp, int idx) {
     return cp->entries[idx].utf8;
 }
 
+static const char *loader_resolve(int loader, const char *raw);
+static int pending_define_k = 0;   /* the loader that defines the class that nabu_classfile_load_bytes reads now */
+static void loader_define_register(int k, const char *raw);
+static void *system_loader_handle(void);
+static int loader_id(void *obj);
+static void *loader_object_of_class(const char *internal);
+static char *display_class_name(const char *internal);
+static void loader_define_class_native(nabu_interp_frame_t *frame, void **args, int nargs);
+static void loader_load_class(nabu_interp_frame_t *frame, void **args, int nargs);
+static int loader_for_name(nabu_interp_frame_t *frame, void **args, int nargs);
+/* The name of a class entry. A class that a ClassLoader object of the program defined has its names resolved through that loader: the
+ * class it asks for may be one that this loader (or its parent) knows under another internal name (see "Class loaders of the program"). */
 char *nabu_cp_class_name(nabu_cp *cp, int idx) {
     if (idx <= 0 || idx >= cp->count) return NULL;
     if (cp->entries[idx].tag != 7) return NULL;
-    return nabu_cp_utf8(cp, cp->entries[idx].name_index);
+    if (cp->entries[idx].rname != NULL) return cp->entries[idx].rname;
+    char *raw = nabu_cp_utf8(cp, cp->entries[idx].name_index);
+    if (cp->loader == 0 || raw == NULL) return raw;
+    char *r = (char *)loader_resolve(cp->loader, raw);
+    cp->entries[idx].rname = r;
+    return r;
 }
 
 static void cp_free(nabu_cp *cp) {
@@ -505,6 +522,7 @@ static void native_class_getGenericSignature0(nabu_interp_frame_t *frame, void *
 static void native_class_forName0(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *name = (const char *)(args != NULL ? args[0] : NULL);
     if (name == NULL) { frame->result = NULL; frame->has_result = 1; return; }
+    if (nargs > 2 && args[2] != NULL && loader_for_name(frame, args, nargs)) return;
     /* Class.forName loads the class (from a directory or a jar of NABU_CLASSPATH); one that cannot be found still gets its
      * Class object, as the natives of the JDK classes have no class file. */
     char internal[256];
@@ -554,8 +572,7 @@ static void native_class_getName(nabu_interp_frame_t *frame, void **args, int na
     (void)nargs;
     const char *handle = class_handle_name(args != NULL ? args[0] : NULL);
     if (handle == NULL) { frame->result = NULL; frame->has_result = 1; return; }
-    char *r = strdup(handle);
-    for (char *p = r; *p; p++) if (*p == '/') *p = '.';
+    char *r = display_class_name(handle);
     frame->result = (void *)r;
     frame->has_result = 1;
 }
@@ -677,8 +694,7 @@ static void native_class_getName0(nabu_interp_frame_t *frame, void **args, int n
     (void)nargs;
     const char *handle = class_handle_name(args != NULL ? args[0] : NULL);
     if (handle == NULL) { frame->result = NULL; frame->has_result = 1; return; }
-    char *r = strdup(handle);
-    for (char *p = r; *p; p++) if (*p == '/') *p = '.';
+    char *r = display_class_name(handle);
     frame->result = (void *)r;
     frame->has_result = 1;
 }
@@ -3158,6 +3174,7 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
 /* ClassLoader.defineClass(name, bytes, off, len[, pd]): a class made at run time (ByteBuddy, Proxy generators) is loaded from the bytes */
 static void native_classloader_defineClass(nabu_interp_frame_t *frame, void **args, int nargs) {
     frame->has_result = 1; frame->result = NULL;
+    if (nargs > 0 && loader_id(args[0]) > 0) { loader_define_class_native(frame, args, nargs); return; }
     const char *name = nargs > 1 ? (const char *)args[1] : NULL;
     void *arr = nargs > 2 ? args[2] : NULL;
     int off = nargs > 3 ? (int)(intptr_t)args[3] : 0, len = nargs > 4 ? (int)(intptr_t)args[4] : 0;
@@ -3213,6 +3230,11 @@ static void native_lookup_defineClass(nabu_interp_frame_t *frame, void **args, i
     frame->result = make_class_object(name);
 }
 static void native_classloader_loadClass(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs > 1 && args != NULL && args[0] != NULL && loader_id(args[0]) > 0) {   /* loadClass(String) calls loadClass(String, boolean), which a loader may override */
+        void *a[2] = { args[1], (void *)(intptr_t)0 };
+        frame->result = nabu_interp_call_functional(args[0], "loadClass", "(Ljava/lang/String;Z)Ljava/lang/Class;", a, 2);
+        frame->has_result = 1; return;
+    }
     const char *name = NULL;
     if (nargs > 1 && args != NULL && args[1] != NULL) name = (const char *)args[1];
     else if (args != NULL && args[0] != NULL) name = (const char *)args[0];
@@ -3871,6 +3893,7 @@ static void native_cl_handle(nabu_interp_frame_t *frame, void **args, int nargs)
 /* Class.getClassLoader: the classes of the JDK have none (the bootstrap loader), all other classes the one loader of the classpath. */
 static void native_class_getClassLoader(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *cn = nargs > 0 ? class_handle_name(args[0]) : NULL;
+    if (cn != NULL) { void *lo = loader_object_of_class(cn); if (lo != NULL) { frame->result = lo; frame->has_result = 1; return; } }
     int jdk = cn == NULL || strncmp(cn, "java/", 5) == 0 || strncmp(cn, "javax/", 6) == 0 || strncmp(cn, "jdk/", 4) == 0 || strncmp(cn, "sun/", 4) == 0 || cn[0] == '[';
     if (jdk) { frame->result = NULL; frame->has_result = 1; return; }
     native_cl_handle(frame, args, nargs);
@@ -4151,14 +4174,18 @@ static void native_sb_delete(nabu_interp_frame_t *frame, void **args, int nargs)
     frame->has_result = 1;
 }
 
+static void *loader_find_loaded(void *loader, const char *name);
 static void native_classloader_findLoadedClass(nabu_interp_frame_t *frame, void **args, int nargs) {
-    (void)nargs;
-    /* Return null (not tracked separately; auto-load handles it). */
-    frame->result = NULL;
+    /* A loader of the program knows the classes it defined; for the loader of the classpath: null (auto-load handles it). */
+    frame->result = nargs > 1 && args[0] != NULL && args[1] != NULL ? loader_find_loaded(args[0], (const char *)args[1]) : NULL;
     frame->has_result = 1;
 }
 
 static void native_classloader_findClass(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs > 1 && args != NULL && args[0] != NULL && args[1] != NULL && loader_id(args[0]) > 0) {   /* ClassLoader.findClass of a subclass that did not override it */
+        nabu_interp_throw_msg("java/lang/ClassNotFoundException", "java/lang/ReflectiveOperationException", (const char *)args[1]);
+        frame->result = NULL; frame->has_result = 1; return;
+    }
     const char *name = NULL;
     if (nargs > 1 && args != NULL && args[1] != NULL) name = (const char *)args[1];
     else if (args != NULL && args[0] != NULL) name = (const char *)args[0];
@@ -4174,11 +4201,14 @@ static void native_classloader_findClass(nabu_interp_frame_t *frame, void **args
     frame->has_result = 1;
 }
 
+static char *system_loader_obj = NULL;   /* one object: code compares loaders */
+static void *system_loader_handle(void) {
+    if (system_loader_obj == NULL) system_loader_obj = strdup("system");
+    return system_loader_obj;
+}
 static void native_cl_handle(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)args; (void)nargs;
-    static char *system_loader = NULL;   /* one object: code compares loaders */
-    if (system_loader == NULL) system_loader = strdup("system");
-    frame->result = (void *)system_loader;
+    frame->result = system_loader_handle();
     frame->has_result = 1;
 }
 
@@ -4501,8 +4531,7 @@ static void native_reflect_getName(nabu_interp_frame_t *frame, void **args, int 
     (void)nargs;
     const char *handle = class_handle_name(args != NULL ? args[0] : NULL);
     if (handle == NULL) { frame->result = NULL; frame->has_result = 1; return; }
-    char *r = strdup(handle);
-    for (char *p = r; *p; p++) if (*p == '/') *p = '.';
+    char *r = display_class_name(handle);
     frame->result = (void *)r;
     frame->has_result = 1;
 }
@@ -5793,6 +5822,224 @@ static void native_mhutil_findVarHandle4(nabu_interp_frame_t *frame, void **args
 static void native_mhutil_findStaticVarHandle(nabu_interp_frame_t *frame, void **args, int nargs) {
     frame->result = nargs > 3 ? nabu_interp_varhandle_new(1, class_handle_name(args[1]), (const char *)args[2]) : NULL; frame->has_result = 1;
 }
+
+/* ---- Class loaders of the program ----
+ * A class belongs to the loader that defined it. A ClassLoader object of the program (not the loader of the classpath, which is one object for
+ * all classes of the classpath and of the JDK) gets an id the first time that it defines a class or is asked for one. A class that it defines
+ * gets the internal name "<name>\x01<id>" (the registry of classes, statics, methods and fields go by that name, so two loaders have two
+ * classes of one name, each with its own statics). The class names in the constant pool of such a class are looked at through the loader:
+ * loader.loadClass(name) gives the class (and so the internal name) that this class means. Class.getName shows the name without the suffix.
+ * A hidden class (Lookup.defineHiddenClass) is the same with a loader of its own that delegates to the loader of the lookup class. */
+typedef struct { char *raw; char *res; } nmap_t;
+typedef struct { nmap_t *a; int n, cap; } nlist_t;
+typedef struct { void *obj; int hidden; nlist_t own, cache; } ploader_t;
+static ploader_t *ploaders = NULL;
+static int ploader_n = 0, ploader_cap = 0;
+
+static int ploader_new(void *obj, int hidden) {
+    if (ploader_n == ploader_cap) {
+        int nc = ploader_cap ? ploader_cap * 2 : 16;
+        ploader_t *np = (ploader_t *)calloc((size_t)nc, sizeof(ploader_t));
+        if (ploaders != NULL) memcpy(np, ploaders, (size_t)ploader_n * sizeof(ploader_t));
+        ploaders = np; ploader_cap = nc;
+    }
+    ploaders[ploader_n].obj = obj; ploaders[ploader_n].hidden = hidden;
+    return ++ploader_n;
+}
+static const char *nlist_get(nlist_t *l, const char *raw) {
+    for (int i = 0; i < l->n; i++) if (strcmp(l->a[i].raw, raw) == 0) return l->a[i].res;
+    return NULL;
+}
+static void nlist_put(nlist_t *l, const char *raw, const char *res) {
+    if (l->n == l->cap) {
+        int nc = l->cap ? l->cap * 2 : 8;
+        nmap_t *na = (nmap_t *)calloc((size_t)nc, sizeof(nmap_t));
+        if (l->a != NULL) memcpy(na, l->a, (size_t)l->n * sizeof(nmap_t));
+        l->a = na; l->cap = nc;
+    }
+    l->a[l->n].raw = strdup(raw); l->a[l->n].res = strdup(res); l->n++;
+}
+static void *pl_field(void *obj, const char *cls, const char *f) {
+    int fi = nabu_interp_field_index(cls, f);
+    return obj != NULL && fi >= 0 ? ((void **)((char *)obj + sizeof(nabu_object)))[fi] : NULL;
+}
+/* the id of a loader of the program (0: the loader of the classpath) */
+static int loader_id(void *obj) {
+    if (obj == NULL || obj == system_loader_handle()) return 0;
+    for (int i = 0; i < ploader_n; i++) if (ploaders[i].obj == obj && !ploaders[i].hidden) return i + 1;
+    const char *tn = nabu_compiled_type_name(obj);
+    if (tn == NULL || !interp_instanceof(obj, "java/lang/ClassLoader")) return 0;
+    return ploader_new(obj, 0);
+}
+static int mangled_id(const char *internal) {
+    const char *m = internal != NULL ? strchr(internal, '\x01') : NULL;
+    int id = m != NULL ? atoi(m + 1) : 0;
+    return id > 0 && id <= ploader_n ? id : 0;
+}
+static void loader_define_register(int k, const char *raw) {
+    char res[600];
+    snprintf(res, sizeof res, "%s\x01%d", raw, k);
+    nlist_put(&ploaders[k - 1].own, raw, res);
+}
+static const char *loader_resolve(int k, const char *raw) {
+    ploader_t *L = &ploaders[k - 1];
+    const char *r = nlist_get(&L->own, raw);
+    if (r != NULL) return r;
+    r = nlist_get(&L->cache, raw);
+    if (r != NULL) return r;
+    char out[700];
+    snprintf(out, sizeof out, "%s", raw);
+    if (raw[0] == '[') {   /* an array: the class of its elements */
+        const char *e = raw; while (*e == '[') e++;
+        if (*e == 'L') {
+            char el[600]; snprintf(el, sizeof el, "%s", e + 1); size_t l = strlen(el); if (l > 0 && el[l - 1] == ';') el[l - 1] = 0;
+            const char *re = loader_resolve(k, el);
+            snprintf(out, sizeof out, "%.*sL%s;", (int)(e - raw), raw, re);
+        }
+    } else if (L->obj != NULL) {
+        char dotted[600]; snprintf(dotted, sizeof dotted, "%s", raw);
+        for (char *q = dotted; *q; q++) if (*q == '/') *q = '.';
+        void *a[1] = { strdup(dotted) };
+        void *cls = nabu_interp_call_functional(L->obj, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", a, 1);
+        char ec[200], em[200];
+        nabu_interp_take_exception(ec, sizeof ec, em, sizeof em);   /* not found: the class of the classpath of that name, if there is one */
+        const char *cn = cls != NULL ? class_handle_name(cls) : NULL;
+        if (cn != NULL) snprintf(out, sizeof out, "%s", cn);
+    }
+    nlist_put(&L->cache, raw, out);
+    return nlist_get(&L->cache, raw);
+}
+static char *display_class_name(const char *internal) {   /* the name as Class.getName shows it: dots, without the suffix of a class of a loader of the program */
+    char *r = strdup(internal);
+    char *m = strchr(r, '\x01');
+    for (char *q = r; *q && q != m; q++) if (*q == '/') *q = '.';
+    if (m != NULL) {
+        int id = mangled_id(internal);
+        *m = 0;
+        if (id > 0 && ploaders[id - 1].hidden) {
+            char *h = (char *)malloc(strlen(r) + 32);
+            sprintf(h, "%s/0x%016llx", r, (unsigned long long)id * 0x1000ull + 0x800000000ull);
+            free(r); r = h;
+        }
+    }
+    return r;
+}
+static void *loader_object_of_class(const char *internal) {
+    int id = mangled_id(internal);
+    return id > 0 ? ploaders[id - 1].obj : NULL;
+}
+static void *loader_find_loaded(void *loader, const char *name) {
+    int k = loader_id(loader);
+    if (k == 0 || name == NULL) return NULL;
+    char internal[600]; snprintf(internal, sizeof internal, "%s", name);
+    for (char *q = internal; *q; q++) if (*q == '.') *q = '/';
+    const char *r = nlist_get(&ploaders[k - 1].own, internal);
+    return r != NULL ? make_class_object(r) : NULL;
+}
+static int is_jdk_name(const char *n) {
+    return strncmp(n, "java/", 5) == 0 || strncmp(n, "javax/", 6) == 0 || strncmp(n, "jdk/", 4) == 0 || strncmp(n, "sun/", 4) == 0;
+}
+/* ClassLoader.loadClass(name, resolve) of a loader of the program: the classes it defined, then the parent, then findClass */
+static void loader_load_class(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->has_result = 1; frame->result = NULL;
+    int k = loader_id(args[0]);
+    const char *name = (const char *)args[1];
+    if (name == NULL) { nabu_interp_throw_msg("java/lang/NullPointerException", "java/lang/RuntimeException", NULL); return; }
+    char internal[600]; snprintf(internal, sizeof internal, "%s", name);
+    for (char *q = internal; *q; q++) if (*q == '.') *q = '/';
+    const char *own = nlist_get(&ploaders[k - 1].own, internal);
+    if (own != NULL) { frame->result = make_class_object(own); return; }
+    void *parent = pl_field(args[0], "java/lang/ClassLoader", "parent");
+    if (parent == NULL) {   /* the bootstrap loader: the classes of the JDK */
+        if (is_jdk_name(internal) && nabu_classfile_load_class(internal) == 0) { frame->result = make_class_object(internal); return; }
+    } else if (parent == system_loader_handle()) {
+        if (internal[0] != '[' && nabu_classfile_load_class(internal) == 0 && nabu_interp_find_method(internal, NULL, NULL) != NULL) { frame->result = make_class_object(internal); return; }
+        if (is_jdk_name(internal)) { frame->result = make_class_object(internal); return; }
+    } else {
+        void *a[2] = { (void *)name, (void *)(intptr_t)0 };
+        void *r = nabu_interp_call_functional(parent, "loadClass", "(Ljava/lang/String;Z)Ljava/lang/Class;", a, 2);
+        char ec[200], em[200];
+        int failed = nabu_interp_take_exception(ec, sizeof ec, em, sizeof em);
+        if (r != NULL && !failed) { frame->result = r; return; }
+    }
+    void *a[1] = { (void *)name };
+    frame->result = nabu_interp_call_functional(args[0], "findClass", "(Ljava/lang/String;)Ljava/lang/Class;", a, 1);
+}
+static void native_classloader_loadClass2(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs > 1 && args != NULL && args[0] != NULL && loader_id(args[0]) > 0) { loader_load_class(frame, args, nargs); return; }
+    native_classloader_loadClass(frame, args, nargs);
+}
+/* ClassLoader.defineClass of a loader of the program */
+static void loader_define_class_native(nabu_interp_frame_t *frame, void **args, int nargs) {
+    int k = loader_id(args[0]);
+    const char *given = nargs > 1 ? (const char *)args[1] : NULL;
+    void *arr = nargs > 2 ? args[2] : NULL;
+    int off = nargs > 3 ? (int)(intptr_t)args[3] : 0, len = nargs > 4 ? (int)(intptr_t)args[4] : 0;
+    if (arr == NULL || len <= 0 || off < 0 || off + len > *(int *)arr) { nabu_interp_throw_msg("java/lang/ClassFormatError", "java/lang/LinkageError", given); return; }
+    char raw[300];
+    if (!classfile_this_name((unsigned char *)arr + 8 + off, len, raw, sizeof raw)) { nabu_interp_throw_msg("java/lang/ClassFormatError", "java/lang/LinkageError", given); return; }
+    if (nlist_get(&ploaders[k - 1].own, raw) != NULL) {
+        char msg[400]; snprintf(msg, sizeof msg, "loader attempted duplicate class definition for name: \"%s\"", raw);
+        nabu_interp_throw_msg("java/lang/LinkageError", "java/lang/Error", msg); return;
+    }
+    unsigned char *copy = (unsigned char *)malloc((size_t)len);
+    memcpy(copy, (char *)arr + 8 + off, (size_t)len);
+    pending_define_k = k;
+    int rc = nabu_classfile_load_bytes(copy, len, "defineClass");
+    pending_define_k = 0;
+    if (rc != 0) { nabu_interp_throw_msg("java/lang/ClassFormatError", "java/lang/LinkageError", given); return; }
+    frame->result = make_class_object(nlist_get(&ploaders[k - 1].own, raw));
+}
+/* Class.forName(name, initialize, loader) with a loader of the program: the loader gives the class */
+static int loader_for_name(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs;
+    if (loader_id(args[2]) == 0) return 0;
+    void *a[1] = { args[0] };
+    void *cls = nabu_interp_call_functional(args[2], "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", a, 1);
+    if (cls != NULL && args[1] != NULL) { const char *cn = class_handle_name(cls); if (cn != NULL) nabu_interp_ensure_clinit(cn); }
+    frame->result = cls; frame->has_result = 1;
+    return 1;
+}
+static void native_cl_getParent(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs;
+    frame->result = args[0] == system_loader_handle() ? NULL : pl_field(args[0], "java/lang/ClassLoader", "parent");
+    frame->has_result = 1;
+}
+static void native_cl_getName(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs;
+    frame->result = args[0] == system_loader_handle() ? (void *)"app" : pl_field(args[0], "java/lang/ClassLoader", "name");
+    frame->has_result = 1;
+}
+static void native_thread_getContextClassLoader(nabu_interp_frame_t *frame, void **args, int nargs) {
+    void *v = nargs > 0 ? pl_field(args[0], "java/lang/Thread", "contextClassLoader") : NULL;
+    frame->result = v != NULL && loader_id(v) > 0 ? v : system_loader_handle();
+    frame->has_result = 1;
+}
+static void native_class_isHidden(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs;
+    int id = mangled_id(class_handle_name(args[0]));
+    frame->result = (void *)(intptr_t)(id > 0 && ploaders[id - 1].hidden);
+    frame->has_result = 1;
+}
+/* Lookup.defineHiddenClass(bytes, initialize, options...): a class of its own, in the loader of the lookup class, that no name finds */
+static void native_lookup_defineHiddenClass(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->has_result = 1; frame->result = NULL;
+    void *arr = nargs > 1 ? args[1] : NULL;
+    char raw[300];
+    if (arr == NULL || *(int *)arr <= 0 || !classfile_this_name((unsigned char *)arr + 8, *(int *)arr, raw, sizeof raw)) { nabu_interp_throw_msg("java/lang/ClassFormatError", "java/lang/LinkageError", NULL); return; }
+    const char *lc = lookup_class_name(args[0]);
+    int k = ploader_new(lc != NULL ? loader_object_of_class(lc) : NULL, 1);
+    int len = *(int *)arr;
+    unsigned char *copy = (unsigned char *)malloc((size_t)len); memcpy(copy, (char *)arr + 8, (size_t)len);
+    pending_define_k = k;
+    int rc = nabu_classfile_load_bytes(copy, len, "defineHiddenClass");
+    pending_define_k = 0;
+    if (rc != 0) { nabu_interp_throw_msg("java/lang/ClassFormatError", "java/lang/LinkageError", raw); return; }
+    const char *res = nlist_get(&ploaders[k - 1].own, raw);
+    if (nargs > 2 && ((intptr_t)args[2] & 0xff) != 0) nabu_interp_ensure_clinit(res);
+    frame->result = new_lookup(res);
+}
+
 static void native_mh_privateLookupIn(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = new_lookup(nargs > 0 ? class_handle_name(args[0]) : NULL); frame->has_result = 1; }
 static void native_lookup_findVarHandle(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (this, Class recv, String name, Class type) */
     frame->result = nargs > 3 ? nabu_interp_varhandle_new(0, class_handle_name(args[1]), (const char *)args[2]) : NULL; frame->has_result = 1;
@@ -8755,17 +9002,19 @@ static void register_builtins(void) {
     register_native("java/lang/Object", "notifyAll", "()V", nabu_interp_object_notifyAll);
     register_native("java/lang/Thread", "holdsLock", "(Ljava/lang/Object;)Z", nabu_interp_thread_holdsLock);
     register_native("java/lang/Class", "getClassLoader", "()Ljava/lang/ClassLoader;", native_class_getClassLoader);
-    register_native("java/lang/Thread", "getContextClassLoader", "()Ljava/lang/ClassLoader;", native_cl_handle);
+    register_native("java/lang/Thread", "getContextClassLoader", "()Ljava/lang/ClassLoader;", native_thread_getContextClassLoader);
     register_native("java/lang/ClassLoader", "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", native_classloader_loadClass);
     register_native("java/lang/ClassLoader", "defineClass", "(Ljava/lang/String;[BII)Ljava/lang/Class;", native_classloader_defineClass);
     register_native("java/lang/ClassLoader", "defineClass", "(Ljava/lang/String;[BIILjava/security/ProtectionDomain;)Ljava/lang/Class;", native_classloader_defineClass);
     register_native("java/lang/ClassLoader", "findLoadedClass", "(Ljava/lang/String;)Ljava/lang/Class;", native_classloader_findLoadedClass);
     register_native("java/lang/ClassLoader", "findClass", "(Ljava/lang/String;)Ljava/lang/Class;", native_classloader_findClass);
     register_native("java/lang/ClassLoader", "findBootstrapClassOrNull", "(Ljava/lang/String;)Ljava/lang/Class;", native_classloader_findClass);
-    register_native("java/lang/ClassLoader", "getParent", "()Ljava/lang/ClassLoader;", native_null_return);
     register_native("java/lang/ClassLoader", "findClass", "(Ljava/lang/String;)Ljava/lang/Class;", native_classloader_findClass);
-    register_native("java/lang/ClassLoader", "getParent", "()Ljava/lang/ClassLoader;", native_null_return);
-    register_native("java/lang/ClassLoader", "getName", "()Ljava/lang/String;", native_null_return);
+    register_native("java/lang/ClassLoader", "getParent", "()Ljava/lang/ClassLoader;", native_cl_getParent);
+    register_native("java/lang/ClassLoader", "getName", "()Ljava/lang/String;", native_cl_getName);
+    register_native("java/lang/ClassLoader", "loadClass", "(Ljava/lang/String;Z)Ljava/lang/Class;", native_classloader_loadClass2);
+    register_native("java/lang/Class", "isHidden", "()Z", native_class_isHidden);
+    register_native("java/lang/invoke/MethodHandles$Lookup", "defineHiddenClass", "([BZ[Ljava/lang/invoke/MethodHandles$Lookup$ClassOption;)Ljava/lang/invoke/MethodHandles$Lookup;", native_lookup_defineHiddenClass);
     register_native("java/lang/Class", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", native_class_getResourceAsStream);
     register_native("java/lang/Module", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", native_loader_getResourceAsStream);
     register_native("java/lang/Class", "getPackage", "()Ljava/lang/Package;", native_class_getPackage);
@@ -9322,6 +9571,12 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
     /* access flags, this_class, super_class, interfaces */
     int class_access = rd_u2(p); p += 2;   /* access_flags */
     int this_class = rd_u2(p); p += 2;
+    if (pending_define_k > 0 && this_class > 0 && this_class < cp->count && cp->entries[this_class].tag == 7) {
+        /* defined by a loader of the program: from here on all class names of this class are looked at through that loader */
+        loader_define_register(pending_define_k, nabu_cp_utf8(cp, cp->entries[this_class].name_index));
+        cp->loader = pending_define_k;
+        pending_define_k = 0;
+    }
     char *this_class_name = nabu_cp_class_name(cp, this_class);
     if (this_class_name == NULL) this_class_name = strdup("Unknown");
     else this_class_name = strdup(this_class_name);

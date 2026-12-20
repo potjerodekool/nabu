@@ -8,6 +8,8 @@ R="$(cd "$(dirname "$0")" && pwd)"
 O="${TMPDIR:-/tmp}/nabu-interp-jdk-tests"; rm -rf "$O"; mkdir -p "$O/classes" "$O/dev/jdkclasses"
 javac --release 17 -d "$O/classes" "$R"/jtest/*.java || exit 1
 javac --release 21 -d "$O/classes" "$R"/jtest21/*.java || exit 1   # pattern switch needs Java 21
+jdk_release=$(java -version 2>&1 | sed -n '1s/[^0-9]*\([0-9]*\).*/\1/p')
+if [ "${jdk_release:-0}" -ge 25 ]; then javac -nowarn --release 25 -d "$O/classes" "$R"/jtest25/*.java || exit 1; fi   # gatherers, scoped values
 # a class with dynamic constants (ldc of a CONSTANT_Dynamic), written with the ClassFile API of JDK 24 or later
 jdk_major=$(java -version 2>&1 | sed -n '1s/[^0-9]*\([0-9]*\).*/\1/p')
 if [ "${jdk_major:-0}" -ge 24 ]; then java "$R/jtest-gen/GenCondy.java" "$O/classes" || exit 1; fi
@@ -279,4 +281,11 @@ if [ "$out_n" == "$out_j" ]; then echo "PASS FormatTest against java"; else echo
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/FieldWidenTest.class" FieldWidenTest 2>&1)
 out_j=$(cd "$O" && java -Duser.language=en -cp classes FieldWidenTest 2>&1)
 if [ "$out_n" == "$out_j" ]; then echo "PASS FieldWidenTest against java"; else echo "FAIL FieldWidenTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
+# more of the JDK API (collections, streams, text, numbers, java.time, the language and reflection, concurrency, I/O), against java
+for t in ApiCollectionsTest ApiTextTest ApiLanguageTest ApiConcurrencyTest ApiGapsTest; do
+  [ -f "$O/classes/$t.class" ] || continue
+  out_j=$(cd "$O" && java -Duser.language=en -Duser.country=US -cp classes $t 2>&1 | sed 's/@[0-9a-f]*/@/g')
+  out_n=$(cd "$O" && timeout 300 ./test_run "$O/classes/$t.class" $t 2>&1 | sed 's/@[0-9a-f]*/@/g')
+  if [ "$out_n" == "$out_j" ]; then echo "PASS $t against java"; else echo "FAIL $t against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
+done
 exit $fail

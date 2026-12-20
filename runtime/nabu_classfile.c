@@ -1672,6 +1672,7 @@ static void native_constructor_newInstance(nabu_interp_frame_t *frame, void **ar
             for (int i = 0; i < argc; i++) cargs[i + 1] = argArray ? unbox_by_desc(desc_param_char(info->desc, i), argArray[i]) : NULL;
             nabu_interp_invoke(m, cargs, argc + 1);
             free(cargs);
+            nabu_interp_wrap_invocation_target();
         }
     }
     frame->result = obj;
@@ -4855,6 +4856,7 @@ static void native_string_substring_from(nabu_interp_frame_t *frame, void **args
 /* String.split for a literal separator ("," or a single escaped character), "\\s+" and "\s*,\s*" are not handled: the JDK's regex is not run here. */
 /* Whether a split pattern needs the regular expression engine (the cases of the code below are the simple ones). */
 static int split_needs_regex(const char *re) {
+    if (!re[0]) return 1;   /* split("") cuts between the characters */
     if (strcmp(re, "\\s+") == 0 || strcmp(re, "\\s") == 0 || strcmp(re, " +") == 0) return 0;
     if (re[0] == '\\' && re[1] && !re[2]) return 0;
     return strpbrk(re, "[](){}.*+?^$|\\") != NULL;
@@ -5623,6 +5625,9 @@ static void native_availableProcessors(nabu_interp_frame_t *frame, void **args, 
 #endif
     frame->result = (void *)(intptr_t)(n > 0 ? n : 1); frame->has_result = 1;
 }
+/* The sizes the compiled runtime answers too (jcl_lite.c). */
+static void native_runtime_freeMemory(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)(64 * 1024 * 1024); frame->has_result = 1; }
+static void native_runtime_totalMemory(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)(256 * 1024 * 1024); frame->has_result = 1; }
 static void native_cleaner(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = nabu_interp_new_object("java/lang/ref/Cleaner"); frame->has_result = 1; }
 /* Cleaner.register keeps the action for an explicit clean() (Timer.cancel wakes its thread that way); nothing runs on collection. */
 typedef struct cleanable { void *obj, *action; struct cleanable *next; } cleanable_t;
@@ -5934,6 +5939,33 @@ static void native_system_getenv(nabu_interp_frame_t *frame, void **args, int na
     const char *k = nargs > 0 ? (const char *)args[0] : NULL;
     const char *v = k != NULL ? getenv(k) : NULL;
     frame->result = v != NULL ? (void *)strdup(v) : NULL; frame->has_result = 1;
+}
+#ifdef _WIN32
+#define environ _environ
+#else
+extern char **environ;
+#endif
+/* System.getenv(): an unmodifiable map of the environment */
+static void native_system_getenv_all(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)args; (void)nargs;
+    void *map = nabu_interp_new_object("java/util/HashMap");
+    nabu_interp_method_t *init = nabu_interp_resolve_in_hierarchy("java/util/HashMap", "<init>", "()V", 0);
+    nabu_interp_method_t *put = nabu_interp_resolve_in_hierarchy("java/util/HashMap", "put", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", 0);
+    frame->has_result = 1; frame->result = map;
+    if (map == NULL || init == NULL || put == NULL) return;
+    void *self[1] = { map };
+    nabu_interp_invoke(init, self, 1);
+    for (char **e = environ; e != NULL && *e != NULL; e++) {
+        const char *eq = strchr(*e + 1, '=');   /* Windows has entries like "=C:=..." */
+        if (eq == NULL || **e == '=') continue;
+        size_t len = (size_t)(eq - *e);
+        char *k = (char *)malloc(len + 1); memcpy(k, *e, len); k[len] = 0;
+        void *kv[3] = { map, k, strdup(eq + 1) };
+        nabu_interp_invoke(put, kv, 3);
+    }
+    void *a[1] = { map };
+    nabu_classfile_load_class("java/util/Collections");
+    frame->result = nabu_interp_invoke_by_name("java/util/Collections", "unmodifiableMap", "(Ljava/util/Map;)Ljava/util/Map;", a, 1);
 }
 
 static void native_nothing(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->has_result = 0; }
@@ -7077,6 +7109,24 @@ static void native_string_chars(nabu_interp_frame_t *frame, void **args, int nar
     nabu_classfile_load_class("java/util/Arrays");
     STR_RESULT(frame, nabu_interp_invoke_by_name("java/util/Arrays", "stream", "([I)Ljava/util/stream/IntStream;", a, 1));
 }
+/* codePoints(): a surrogate pair is one element */
+static void native_string_codePoints(nabu_interp_frame_t *frame, void **args, int nargs) {
+    const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
+    int n = (int)strlen(s), ascii = u8_ascii(s), count = 0;
+    uint16_t *u = ascii ? NULL : u16_from(s, &n);
+    int *cps = (int *)malloc(sizeof(int) * (size_t)(n > 0 ? n : 1));
+    for (int i = 0; i < n; i++) {
+        int c = ascii ? (unsigned char)s[i] : u[i];
+        if (!ascii && c >= 0xD800 && c < 0xDC00 && i + 1 < n && u[i + 1] >= 0xDC00 && u[i + 1] < 0xE000) c = 0x10000 + ((c - 0xD800) << 10) + (u[++i] - 0xDC00);
+        cps[count++] = c;
+    }
+    void *arr = str_new_array(count, 4);
+    memcpy((char *)arr + 8, cps, sizeof(int) * (size_t)count);
+    free(cps); free(u);
+    void *a[1] = { arr };
+    nabu_classfile_load_class("java/util/Arrays");
+    STR_RESULT(frame, nabu_interp_invoke_by_name("java/util/Arrays", "stream", "([I)Ljava/util/stream/IntStream;", a, 1));
+}
 /* lines(): a Stream of the lines (separated by \n, \r or \r\n), built with Arrays.stream(Object[]) */
 static void native_string_lines(nabu_interp_frame_t *frame, void **args, int nargs) {
     const char *s = nargs > 0 && args[0] != NULL ? (const char *)args[0] : "";
@@ -8178,7 +8228,7 @@ static void register_builtins(void) {
     register_native("java/lang/String", "codePointBefore", "(I)I", native_string_codePointBefore);
     register_native("java/lang/String", "codePointCount", "(II)I", native_string_codePointCount);
     register_native("java/lang/String", "offsetByCodePoints", "(II)I", native_string_offsetByCodePoints);
-    register_native("java/lang/String", "codePoints", "()Ljava/util/stream/IntStream;", native_string_chars);
+    register_native("java/lang/String", "codePoints", "()Ljava/util/stream/IntStream;", native_string_codePoints);
     register_native("java/lang/String", "compareToIgnoreCase", "(Ljava/lang/String;)I", native_string_compareToIgnoreCase);
     register_native("java/lang/StringConcatHelper", "concat", "(Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/String;", native_sch_concat);
     register_native("java/lang/StringConcatHelper", "simpleConcat", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/String;", native_sch_simpleConcat);
@@ -8418,6 +8468,10 @@ static void register_builtins(void) {
     register_native("java/util/concurrent/ForkJoinPool", "managedBlock", "(Ljava/util/concurrent/ForkJoinPool$ManagedBlocker;)V", nabu_interp_managed_block);
     register_native("java/lang/String", "join", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;I)Ljava/lang/String;", native_string_join5);
     register_native("java/lang/Runtime", "availableProcessors", "()I", native_availableProcessors);
+    register_native("java/lang/Runtime", "freeMemory", "()J", native_runtime_freeMemory);
+    register_native("java/lang/Runtime", "totalMemory", "()J", native_runtime_totalMemory);
+    register_native("java/lang/Runtime", "maxMemory", "()J", native_runtime_totalMemory);
+    register_native("java/lang/System", "getenv", "()Ljava/util/Map;", native_system_getenv_all);
     register_native("jdk/internal/access/SharedSecrets", "getJavaLangAccess", "()Ljdk/internal/access/JavaLangAccess;", native_getJavaLangAccess);
     register_native("jdk/internal/ref/CleanerFactory", "cleaner", "()Ljava/lang/ref/Cleaner;", native_cleaner);
     register_native("java/lang/ref/Cleaner$Cleanable", "clean", "()V", native_cleanable_clean);
@@ -8463,6 +8517,7 @@ static void register_builtins(void) {
     register_native("java/lang/ClassLoader", "getParent", "()Ljava/lang/ClassLoader;", native_null_return);
     register_native("java/lang/ClassLoader", "getName", "()Ljava/lang/String;", native_null_return);
     register_native("java/lang/Class", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", native_class_getResourceAsStream);
+    register_native("java/lang/Module", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", native_loader_getResourceAsStream);
     register_native("java/lang/Class", "getPackage", "()Ljava/lang/Package;", native_class_getPackage);
     register_native("java/lang/ModuleLayer", "boot", "()Ljava/lang/ModuleLayer;", native_modulelayer_boot);
     register_native("java/lang/management/ManagementFactory", "loadNativeLib", "()V", native_noop_void);

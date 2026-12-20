@@ -185,6 +185,16 @@ public final class FilesSubstitution {
     }
 
     public static java.util.stream.Stream<Path> list(final Path dir) throws IOException {
+        if (dir.getFileSystem() != java.nio.file.FileSystems.getDefault()) {
+            final DirectoryStream<Path> stream = dir.getFileSystem().provider().newDirectoryStream(dir,
+                    new io.github.potjerodekool.nabu.compiler.backend.bytecode.runtime.AcceptAllPaths());
+            final List<Path> entries = new ArrayList<Path>();
+            for (final Path entry : stream) {
+                entries.add(entry);
+            }
+            stream.close();
+            return entries.stream();
+        }
         final File file = dir.toFile();
         if (!file.isDirectory()) {
             throw new NoSuchFileException(dir.toString());
@@ -213,6 +223,28 @@ public final class FilesSubstitution {
         if (names != null) {
             for (final String name : names) {
                 entries.add(dir.resolve(name));
+            }
+        }
+        return new ListDirectoryStream(entries);
+    }
+
+    public static DirectoryStream<Path> newDirectoryStream(final Path dir,
+            final DirectoryStream.Filter<? super Path> filter) throws IOException {
+        if (dir.getFileSystem() != java.nio.file.FileSystems.getDefault()) {
+            return dir.getFileSystem().provider().newDirectoryStream(dir, filter);
+        }
+        final File file = dir.toFile();
+        if (!file.isDirectory()) {
+            throw new NoSuchFileException(dir.toString());
+        }
+        final List<Path> entries = new ArrayList<Path>();
+        final String[] names = file.list();
+        if (names != null) {
+            for (final String name : names) {
+                final Path entry = dir.resolve(name);
+                if (filter.accept(entry)) {
+                    entries.add(entry);
+                }
             }
         }
         return new ListDirectoryStream(entries);

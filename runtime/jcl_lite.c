@@ -2071,6 +2071,9 @@ static int jcl_pwrite(int fd, const void *buffer, int len, int64_t position) {
 #endif
 }
 
+/* The JDK's modules file is read through a FileChannel: there is no native mapping of it. */
+BIND(void *, jcl_NativeImageBuffer_getNativeMap, "jdk.internal.jimage.NativeImageBuffer_getNativeMap", (void *path)) { (void)path; return NULL; }
+
 BIND(int32_t, jcl_FileDispatcherImpl_read0, JCL_FDI("read0"), (void *fdObj, int64_t address, int32_t len)) {
     int fd = jcl_chan_fd(fdObj);
     if (fd < 0) { nabu_throw(jcl_throw("java/io/IOException", "java/lang/Exception", "Stream Closed")); return -1; }
@@ -2209,15 +2212,39 @@ BIND(int64_t, jcl_FileDispatcherImpl_transferTo0, "sun.nio.ch.FileDispatcherImpl
 BIND(int64_t, jcl_FileDispatcherImpl_allocationGranularity0, JCL_FDI("allocationGranularity0"), (void)) {
     return 65536;
 }
+/* FileChannel.map, read-only (the JDK's modules file is read this way). A writable or private mapping is not supported.
+ * The position is a multiple of allocationGranularity0. */
 BIND(int64_t, jcl_FileDispatcherImpl_map0, JCL_FDI("map0"),
      (void *fdObj, int32_t prot, int64_t position, int64_t length, uint8_t isSync)) {
-    (void)fdObj; (void)prot; (void)position; (void)length; (void)isSync;
-    nabu_throw(jcl_throw("java/io/IOException", "java/lang/Exception",
-            "Memory-mapped files are not supported in a native executable"));
-    return 0;
+    (void)isSync;
+    if (prot != 0) { /* FileChannelImpl.MAP_RO */
+        nabu_throw(jcl_throw("java/io/IOException", "java/lang/Exception",
+                "Only read-only memory-mapped files are supported in a native executable"));
+        return 0;
+    }
+    int fd = jcl_chan_fd(fdObj);
+    if (fd < 0) { nabu_throw(jcl_throw("java/io/IOException", "java/lang/Exception", "Stream Closed")); return 0; }
+    void *address = NULL;
+#ifdef _WIN32
+    HANDLE mapping = CreateFileMappingW((HANDLE)_get_osfhandle(fd), NULL, PAGE_READONLY, 0, 0, NULL);
+    if (mapping != NULL) {
+        address = MapViewOfFile(mapping, FILE_MAP_READ, (DWORD)((uint64_t)position >> 32), (DWORD)position, (SIZE_T)length);
+        CloseHandle(mapping); /* the view keeps the mapping alive */
+    }
+#else
+    address = mmap(NULL, (size_t)length, PROT_READ, MAP_SHARED, fd, (off_t)position);
+    if (address == MAP_FAILED) address = NULL;
+#endif
+    if (address == NULL) { nabu_throw(jcl_throw("java/io/IOException", "java/lang/Exception", "Map failed")); return 0; }
+    return (int64_t)(intptr_t)address;
 }
 BIND(int32_t, jcl_FileDispatcherImpl_unmap0, JCL_FDI("unmap0"), (int64_t address, int64_t length)) {
-    (void)address; (void)length;
+#ifdef _WIN32
+    (void)length;
+    UnmapViewOfFile((void *)(intptr_t)address);
+#else
+    munmap((void *)(intptr_t)address, (size_t)length);
+#endif
     return 0;
 }
 BIND(int64_t, jcl_FileDispatcherImpl_duplicateHandle, "sun.nio.ch.FileDispatcherImpl_duplicateHandle", (int64_t handle)) {

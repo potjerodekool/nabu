@@ -10,14 +10,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -117,30 +114,32 @@ class JavacNativeImageIT {
             out.closeEntry();
         }
 
-        // The executable does not find the classes of the JDK by itself yet: they are given as class files.
-        final Path platform = extractJavaBase();
+        // without options for the platform (the classes of JAVA_HOME), and with --release (from its ct.sym)
         final Path shapes = write("source/demo/Shapes.java", SHAPES);
-        final Map<String, Path> outputs = Map.of("native", temp.resolve("out-native"), "jdk", temp.resolve("out-jdk"));
-        for (final var output : outputs.values()) {
-            Files.createDirectories(output);
-        }
-        assertEquals(0, javac.run(null, null, null, arguments(platform, jar, outputs.get("jdk"), shapes).toArray(String[]::new)));
-        final var command = new ArrayList<>(List.of(exe.toString()));
-        command.addAll(arguments(platform, jar, outputs.get("native"), shapes));
-        assertEquals("0\n", run(command), "the native javac");
+        for (final List<String> platform : List.of(List.<String>of(),
+                List.of("--release", "8", "-Xlint:-options"), List.of("--release", "17"))) {
+            final String name = platform.isEmpty() ? "default" : "release-" + platform.get(1);
+            final Path jdkOutput = Files.createDirectories(temp.resolve(name + "-jdk"));
+            final Path nativeOutput = Files.createDirectories(temp.resolve(name + "-native"));
+            assertEquals(0, javac.run(null, null, null,
+                    arguments(platform, jar, jdkOutput, shapes).toArray(String[]::new)));
+            final var command = new ArrayList<>(List.of(exe.toString()));
+            command.addAll(arguments(platform, jar, nativeOutput, shapes));
+            assertEquals("0\n", run(command), "the native javac, " + name);
 
-        final List<Path> expected = classFiles(outputs.get("jdk"));
-        assertEquals(expected, classFiles(outputs.get("native")));
-        assertTrue(expected.size() > 3, expected.toString());
-        for (final Path file : expected) {
-            assertArrayEquals(Files.readAllBytes(outputs.get("jdk").resolve(file)),
-                    Files.readAllBytes(outputs.get("native").resolve(file)), file.toString());
+            final List<Path> expected = classFiles(jdkOutput);
+            assertEquals(expected, classFiles(nativeOutput), name);
+            assertTrue(expected.size() > 3, expected.toString());
+            for (final Path file : expected) {
+                assertArrayEquals(Files.readAllBytes(jdkOutput.resolve(file)),
+                        Files.readAllBytes(nativeOutput.resolve(file)), name + " " + file);
+            }
         }
 
         // and the same diagnostics for a program with errors
         final Path bad = write("bad/Bad.java", "class Bad {\n  int f() { return \"x\"; }\n}\n");
         final var jdkDiagnostics = new ByteArrayOutputStream();
-        final var badArguments = arguments(platform, jar, temp.resolve("out-bad"), bad);
+        final var badArguments = arguments(List.of(), jar, temp.resolve("out-bad"), bad);
         final int jdkExit = javac.run(null, null, jdkDiagnostics, badArguments.toArray(String[]::new));
         final var badCommand = new ArrayList<>(List.of(exe.toString()));
         badCommand.addAll(badArguments);
@@ -157,29 +156,18 @@ class JavacNativeImageIT {
         return output.substring(last) + output.substring(0, last);
     }
 
-    private static List<String> arguments(final Path platform, final Path jar, final Path output, final Path source) {
-        return List.of("-source", "8", "-target", "8", "-Xlint:-options", "-encoding", "utf8",
-                "-bootclasspath", platform.toString(), "-classpath", jar.toString(),
-                "-d", output.toString(), source.toString());
+    private static List<String> arguments(final List<String> platform, final Path jar, final Path output,
+                                          final Path source) {
+        final var arguments = new ArrayList<>(platform);
+        arguments.addAll(List.of("-encoding", "utf8", "-classpath", jar.toString(), "-d", output.toString(),
+                source.toString()));
+        return arguments;
     }
 
     private Path write(final String name, final String content) throws IOException {
         final Path file = temp.resolve(name);
         Files.createDirectories(file.getParent());
         return Files.writeString(file, content);
-    }
-
-    private Path extractJavaBase() throws IOException {
-        final Path base = FileSystems.getFileSystem(URI.create("jrt:/")).getPath("modules", "java.base");
-        final Path target = temp.resolve("java.base");
-        try (Stream<Path> walk = Files.walk(base.resolve("java"))) {
-            for (final Path file : walk.filter(Files::isRegularFile).toList()) {
-                final Path copy = target.resolve(base.relativize(file).toString());
-                Files.createDirectories(copy.getParent());
-                Files.copy(file, copy);
-            }
-        }
-        return target;
     }
 
     private static List<Path> classFiles(final Path root) throws IOException {
@@ -194,6 +182,7 @@ class JavacNativeImageIT {
         final Path bin = Path.of(Linker.resolveCompiler("gcc")).toAbsolutePath().getParent();
         builder.environment().keySet().stream().filter(k -> k.equalsIgnoreCase("PATH")).findFirst()
                 .ifPresent(k -> builder.environment().compute(k, (key, v) -> bin + File.pathSeparator + v));
+        builder.environment().put("JAVA_HOME", System.getProperty("java.home"));
         final Path log = temp.resolve("run.log");
         final Process process = builder.redirectOutput(log.toFile()).start();
         if (!process.waitFor(120, TimeUnit.SECONDS)) {

@@ -61,6 +61,8 @@ for stack traces were not scanned.
 **Step 3. Class loaders.** A class belongs to the loader that defined it; `defineClass` and hidden classes work. This is
 what libraries that generate classes (proxies of frameworks, mocks, expression compilers) need.
 
+Done: a `ClassLoader` object of the program (not the loader of the classpath) gets an id when it defines or is asked for a class. A class it defines gets the internal name `<name>\x01<id>`, so statics, methods and fields are per loader, and `Class.getName` shows the name without the suffix. The class names in the constant pool of such a class are looked at through its loader (`loader.loadClass`, which a loader may override: parent first, then `findClass`). `getClassLoader`, `getParent`, `getName`, `findLoadedClass`, `Class.forName(name, init, loader)`, the context class loader of a thread, the `LinkageError` for a second definition of a name, and `Lookup.defineHiddenClass` with `Class.isHidden` work. Tested by `runtime/jtest/ClassLoaderTest.java`. Not done: descriptors of methods and fields still use the plain names, so reflection on a method with a parameter of a class of a loader sees the class of the classpath.
+
 **Step 4. Virtual threads as continuations**, as the compiled runtime has them, instead of one native thread each.
 
 Order: 1, 2, 3, 4. Step 1 is many small gains; step 2 is what stands between the interpreter and a program that runs

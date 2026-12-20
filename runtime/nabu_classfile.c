@@ -262,13 +262,20 @@ static int own_field_count_scan(const char *class_name) {
 }
 
 /* The slots of an object of the class: its own fields come after those of its superclasses. */
-int nabu_interp_field_count(const char *class_name) {
+static int field_count_plain(const char *class_name) {
     for (int depth = 0; class_name != NULL && depth < 64; depth++) {
         int own = own_field_count(class_name);
         if (own > 0) return own;
         class_name = nabu_class_super_name(class_name);
     }
     return 0;
+}
+int nabu_interp_field_count(const char *class_name) {
+    int n = field_count_plain(class_name);
+    /* A StringBuilder or StringBuffer has one more slot than its fields: the buffer of the natives (see sb_slot). It is in the object,
+     * so it goes with it when the collector frees the builder. */
+    if (class_name != NULL && class_name[10] == 'S' && (strcmp(class_name, "java/lang/StringBuilder") == 0 || strcmp(class_name, "java/lang/StringBuffer") == 0)) return n + 1;
+    return n;
 }
 
 static void native_println_int(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -1755,35 +1762,29 @@ static void native_osc_invokeReadResolve(nabu_interp_frame_t *frame, void **args
     if (m != NULL) { void *a[1] = { args[1] }; frame->result = nabu_interp_invoke(m, a, 1); }
 }
 
-/* ---- StringBuilder buffer side table ---- */
-/* Open addressing hash on the object pointer; it grows (a program such as Spring makes many more than a thousand builders). */
-static void **sb_objs = NULL;
-static char **sb_bufs = NULL;
-static size_t sb_cap = 0, sb_count = 0;
-
-static size_t sb_slot(void *obj, void **objs, size_t cap) {
-    size_t i = (size_t)(((uintptr_t)obj >> 4) * 0x9E3779B97F4A7C15ull >> 20) & (cap - 1);
-    while (objs[i] != NULL && objs[i] != obj) i = (i + 1) & (cap - 1);
-    return i;
+/* ---- StringBuilder buffer ---- */
+/* The natives of StringBuilder keep the text as a C string in the extra slot of the object (see nabu_interp_field_count), a
+ * collected string that the next change replaces. */
+/* the slot of a StringBuilder or StringBuffer, NULL for any other value (a string, a number, another object) */
+static void **sb_slot(void *obj) {
+    static const char *builder_name, *buffer_name;
+    static int builder_idx = -1, buffer_idx = -1;
+    if (obj == NULL || (uintptr_t)obj < 0x100000000ull || (uintptr_t)obj >= 0x800000000000ull) return NULL;
+    const char *tn = nabu_compiled_type_name(obj);
+    if (tn == NULL) return NULL;
+    if (tn == builder_name) return &((void **)((char *)obj + sizeof(nabu_object)))[builder_idx];
+    if (tn == buffer_name) return &((void **)((char *)obj + sizeof(nabu_object)))[buffer_idx];
+    if (strcmp(tn, "java/lang/StringBuilder") == 0) { builder_idx = field_count_plain(tn); builder_name = tn; return sb_slot(obj); }
+    if (strcmp(tn, "java/lang/StringBuffer") == 0) { buffer_idx = field_count_plain(tn); buffer_name = tn; return sb_slot(obj); }
+    return NULL;
 }
 static char *sb_get(void *obj) {
-    if (sb_cap == 0 || obj == NULL) return NULL;
-    size_t i = sb_slot(obj, sb_objs, sb_cap);
-    return sb_objs[i] == obj ? sb_bufs[i] : NULL;
+    void **slot = sb_slot(obj);
+    return slot != NULL ? (char *)*slot : NULL;
 }
 static void sb_set(void *obj, const char *s) {
-    if (obj == NULL) return;
-    if (sb_count * 2 >= sb_cap) {
-        size_t ncap = sb_cap ? sb_cap * 2 : 4096;
-        void **no = (void **)calloc(ncap, sizeof(void *));
-        char **nbf = (char **)calloc(ncap, sizeof(char *));
-        for (size_t i = 0; i < sb_cap; i++) if (sb_objs[i] != NULL) { size_t j = sb_slot(sb_objs[i], no, ncap); no[j] = sb_objs[i]; nbf[j] = sb_bufs[i]; }
-        free(sb_objs); free(sb_bufs);
-        sb_objs = no; sb_bufs = nbf; sb_cap = ncap;
-    }
-    size_t i = sb_slot(obj, sb_objs, sb_cap);
-    if (sb_objs[i] == obj) { free(sb_bufs[i]); sb_bufs[i] = strdup(s ? s : ""); return; }
-    sb_objs[i] = obj; sb_bufs[i] = strdup(s ? s : ""); sb_count++;
+    void **slot = sb_slot(obj);
+    if (slot != NULL) *slot = interp_string_dup(s ? s : "");
 }
 
 static void native_sb_init(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -1824,7 +1825,7 @@ static void native_sb_append_int(nabu_interp_frame_t *frame, void **args, int na
     int v = (nargs > 1) ? (int)(intptr_t)args[1] : 0;
     char tmp[64]; snprintf(tmp, sizeof(tmp), "%d", v);
     /* reuse append_str logic */
-    void *a[2] = { obj, (void *)strdup(tmp) };
+    void *a[2] = { obj, (void *)tmp };
     native_sb_append_str(frame, a, 2);
 }
 
@@ -4735,9 +4736,15 @@ static void native_string_hashCode(nabu_interp_frame_t *frame, void **args, int 
 
 /* ---- StringBuilder.append of the other types, Character, Math on doubles and more String methods ---- */
 
-static void sb_append_text(nabu_interp_frame_t *frame, void *obj, char *text) {
+/* appends a text that the caller keeps (a buffer on the stack) */
+static void sb_append_copy(nabu_interp_frame_t *frame, void *obj, const char *text) {
     void *a[2] = { obj, (void *)text };
     native_sb_append_str(frame, a, 2);
+}
+/* appends a text that was allocated for it and frees it */
+static void sb_append_text(nabu_interp_frame_t *frame, void *obj, char *text) {
+    sb_append_copy(frame, obj, text);
+    free(text);
 }
 
 static void native_sb_append_char(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -4748,7 +4755,7 @@ static void native_sb_append_char(nabu_interp_frame_t *frame, void **args, int n
     else if (c < 0x80) { tmp[0] = (char)c; tmp[1] = 0; }
     else if (c < 0x800) { tmp[0] = (char)(0xC0 | (c >> 6)); tmp[1] = (char)(0x80 | (c & 0x3F)); tmp[2] = 0; }
     else { tmp[0] = (char)(0xE0 | (c >> 12)); tmp[1] = (char)(0x80 | ((c >> 6) & 0x3F)); tmp[2] = (char)(0x80 | (c & 0x3F)); tmp[3] = 0; }
-    sb_append_text(frame, obj, strdup(tmp));
+    sb_append_copy(frame, obj, tmp);
     if (c >= 0xDC00 && c < 0xE000) { char *cur = sb_get(obj); if (cur != NULL) { u8_fix_cesu(cur); } }   /* a low surrogate after a high one: one character */
 }
 
@@ -4756,13 +4763,13 @@ static void native_sb_append_long(nabu_interp_frame_t *frame, void **args, int n
     void *obj = (args != NULL) ? args[0] : NULL;
     int64_t v = (nargs > 1) ? (int64_t)(intptr_t)args[1] : 0;
     char tmp[32]; snprintf(tmp, sizeof tmp, "%lld", v);
-    sb_append_text(frame, obj, strdup(tmp));
+    sb_append_copy(frame, obj, tmp);
 }
 
 static void native_sb_append_bool(nabu_interp_frame_t *frame, void **args, int nargs) {
     void *obj = (args != NULL) ? args[0] : NULL;
     int v = (nargs > 1) ? (int)(intptr_t)args[1] : 0;
-    sb_append_text(frame, obj, strdup(v ? "true" : "false"));
+    sb_append_copy(frame, obj, v ? "true" : "false");
 }
 
 static void native_sb_append_double(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -4798,7 +4805,7 @@ static void native_sb_append_seq_range(nabu_interp_frame_t *frame, void **args, 
     memcpy(part, text ? text + start : "", (size_t)(end - start));
     part[end - start] = 0;
     sb_append_text(frame, obj, part);
-    free(part);
+    free((char *)text);
 }
 
 /* The text of a StringBuilder (NULL when the pointer is none). */
@@ -6498,7 +6505,7 @@ static void native_sb_append_chars(nabu_interp_frame_t *frame, void **args, int 
 }
 static void native_sb_append_codepoint(nabu_interp_frame_t *frame, void **args, int nargs) {
     char tmp[8]; int w = u8_put(nargs > 1 ? (int)(intptr_t)args[1] : 0, tmp); tmp[w] = 0;
-    sb_append_text(frame, args[0], strdup(tmp));
+    sb_append_copy(frame, args[0], tmp);
 }
 /* StringBuilder.repeat(int codePoint, int count) and repeat(CharSequence, int count) (Java 21) */
 static void sb_repeat_text(nabu_interp_frame_t *frame, void *sb, const char *t, int count) {
@@ -6851,7 +6858,7 @@ static void native_string_lastChars(nabu_interp_frame_t *frame, void **args, int
 
 /* ---- Strings and arrays: a String is a C string (a byte per char), a char[] has a 2 byte element, a byte[] one ---- */
 static void *str_new_array(int n, int esize) {
-    void *arr = interp_array_alloc(8 + (size_t)(n > 0 ? n : 0) * (size_t)esize + 1, 0);
+    void *arr = interp_array_alloc(8 + (size_t)(n > 0 ? n : 0) * (size_t)esize + 1, esize >= 8);   /* 8 bytes: references (or long, double) */
     *(int *)arr = n; ((int *)arr)[1] = esize;
     nabu_interp_tag_array(arr, esize == 1 ? "[B" : esize == 2 ? "[C" : esize == 4 ? "[I" : "[Ljava/lang/String;");   /* its callers: bytes, chars, int codes, lines */
     return arr;
@@ -7481,7 +7488,7 @@ static const char *array_desc_of_component(const char *comp) {
 static void native_array_newInstance(nabu_interp_frame_t *frame, void **args, int nargs) {
     int n = nargs > 1 ? (int)(intptr_t)args[1] : 0;
     int esize = array_esize_for(class_handle_name(nargs > 0 ? args[0] : NULL));
-    void *arr = interp_array_alloc(8 + (size_t)(n > 0 ? n : 0) * (size_t)esize + 1, 0);
+    void *arr = interp_array_alloc(8 + (size_t)(n > 0 ? n : 0) * (size_t)esize + 1, esize >= 8);   /* 8 bytes: references (or long, double) */
     *(int *)arr = n; ((int *)arr)[1] = esize;
     nabu_interp_tag_array(arr, array_desc_of_component(class_handle_name(nargs > 0 ? args[0] : NULL)));
     frame->result = arr; frame->has_result = 1;
@@ -7639,7 +7646,7 @@ static void *annot_decode_value(nabu_cp *cp, const unsigned char **pp, const cha
                 default: snprintf(cname, sizeof cname, "%s", comp);
             }
             int esize = array_esize_for(cname);
-            void *arr = interp_array_alloc(8 + (size_t)(n > 0 ? n : 0) * (size_t)esize + 1, 0);
+            void *arr = interp_array_alloc(8 + (size_t)(n > 0 ? n : 0) * (size_t)esize + 1, esize >= 8);   /* 8 bytes: references (or long, double) */
             *(int *)arr = n; ((int *)arr)[1] = esize;
             nabu_interp_tag_array(arr, array_desc_of_component(cname));
             for (int i = 0; i < n; i++) {

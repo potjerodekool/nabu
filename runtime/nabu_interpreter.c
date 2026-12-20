@@ -181,24 +181,54 @@ typedef struct {
 } nabu_closure_t;
 
 /* The closures are the objects that are no heap object of a class: a set of their addresses (open addressing, grows), so that asking
- * "is this a closure" costs the same for the first and the millionth lambda. */
-static void **nabu_closure_tab = NULL;
+ * "is this a closure" costs the same for the first and the millionth lambda. The keys are hidden (complemented) pointers in memory
+ * that the collector does not scan, and a key is a weak pointer: the collector clears it when its closure is unreachable, so the set
+ * does not keep the closures alive. A slot that was used stays marked as used (the probe goes on past it) and is taken again by the
+ * next closure that hashes to it. */
+static uintptr_t *nabu_closure_tab = NULL;
+static unsigned char *nabu_closure_used = NULL;
 static size_t nabu_closure_cap = 0, nabu_closure_n = 0;
 static inline size_t closure_hash(const void *p) { uintptr_t x = (uintptr_t)p; x ^= x >> 33; x *= 0xff51afd7ed558ccdULL; x ^= x >> 29; return (size_t)x; }
+static void closure_insert(uintptr_t *tab, unsigned char *used, size_t cap, void *cl) {
+    size_t k = closure_hash(cl) & (cap - 1);
+    while (used[k] && tab[k] != 0) k = (k + 1) & (cap - 1);   /* a cleared slot is free again */
+    used[k] = 1;
+    tab[k] = ~(uintptr_t)cl;
+    nabu_gc_weak_set((void **)&tab[k], cl);
+}
 static void nabu_closure_register(nabu_closure_t *cl) {
     if (nabu_closure_n * 2 >= nabu_closure_cap) {
-        size_t nc = nabu_closure_cap ? nabu_closure_cap * 2 : 4096; void **nt = (void **)calloc(nc, sizeof(void *));
-        for (size_t i = 0; i < nabu_closure_cap; i++) if (nabu_closure_tab[i] != NULL) { size_t k = closure_hash(nabu_closure_tab[i]) & (nc - 1); while (nt[k] != NULL) k = (k + 1) & (nc - 1); nt[k] = nabu_closure_tab[i]; }
-        free(nabu_closure_tab); nabu_closure_tab = nt; nabu_closure_cap = nc;
+        /* count the closures that are still there: the table only grows when it is half full of them */
+        size_t live = 0;
+        for (size_t i = 0; i < nabu_closure_cap; i++) if (nabu_closure_used[i] && nabu_closure_tab[i] != 0) live++;
+        nabu_closure_n = live;
     }
-    size_t k = closure_hash(cl) & (nabu_closure_cap - 1);
-    while (nabu_closure_tab[k] != NULL) { if (nabu_closure_tab[k] == (void *)cl) return; k = (k + 1) & (nabu_closure_cap - 1); }
-    nabu_closure_tab[k] = cl; nabu_closure_n++;
+    if (nabu_closure_n * 2 >= nabu_closure_cap) {
+        size_t nc = nabu_closure_cap ? nabu_closure_cap * 2 : 4096;
+        uintptr_t *nt = (uintptr_t *)interp_unscanned_calloc(nc, sizeof(uintptr_t));
+        unsigned char *nu = (unsigned char *)interp_unscanned_calloc(nc, 1);
+        for (size_t i = 0; i < nabu_closure_cap; i++) {
+            uintptr_t v = nabu_closure_tab[i];
+            if (!nabu_closure_used[i] || v == 0) continue;
+            /* the pointer goes where the collector sees it (the stack) before it is checked that the slot is still set: if a collection
+             * cleared the slot in between, the closure is gone and is skipped */
+            void *volatile keep = (void *)~v;
+            __atomic_thread_fence(__ATOMIC_SEQ_CST);
+            if (nabu_closure_tab[i] != v) continue;
+            nabu_gc_weak_clear((void **)&nabu_closure_tab[i]);
+            closure_insert(nt, nu, nc, keep);
+        }
+        interp_unscanned_free(nabu_closure_tab); interp_unscanned_free(nabu_closure_used);
+        nabu_closure_tab = nt; nabu_closure_used = nu; nabu_closure_cap = nc;
+    }
+    closure_insert(nabu_closure_tab, nabu_closure_used, nabu_closure_cap, cl);
+    nabu_closure_n++;
 }
 static int nabu_is_closure(void *p) {
     if (p == NULL || nabu_closure_tab == NULL) return 0;
+    const uintptr_t key = ~(uintptr_t)p;
     size_t k = closure_hash(p) & (nabu_closure_cap - 1);
-    while (nabu_closure_tab[k] != NULL) { if (nabu_closure_tab[k] == p) return 1; k = (k + 1) & (nabu_closure_cap - 1); }
+    while (nabu_closure_used[k]) { if (nabu_closure_tab[k] == key) return 1; k = (k + 1) & (nabu_closure_cap - 1); }
     return 0;
 }
 
@@ -2574,10 +2604,10 @@ static void *call_functional(void *obj, const char *name, const char *desc, void
 
 /* An interface instance (a closure) whose single method runs the method handle. */
 void *nabu_interp_mh_closure(void *mh) {
-    nabu_closure_t *cl = (nabu_closure_t *)calloc(1, sizeof(nabu_closure_t));
-    cl->impl_class = strdup("$MH"); cl->impl_name = strdup("run"); cl->impl_desc = strdup("()V");
-    cl->captured_count = 1; cl->captured = (void **)malloc(sizeof(void *)); cl->captured[0] = mh;
-    cl->sam_name = strdup("apply");
+    nabu_closure_t *cl = (nabu_closure_t *)interp_object_alloc(sizeof(nabu_closure_t));
+    cl->impl_class = interp_string_dup("$MH"); cl->impl_name = interp_string_dup("run"); cl->impl_desc = interp_string_dup("()V");
+    cl->captured_count = 1; cl->captured = (void **)interp_array_alloc(sizeof(void *), 1); cl->captured[0] = mh;
+    cl->sam_name = interp_string_dup("apply");
     nabu_closure_register(cl);
     return cl;
 }
@@ -3376,6 +3406,43 @@ static nabu_interp_method_t *resolve_invoke_target(nabu_interp_frame_t *f, nabu_
 static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs);
 
 /* A synchronized method holds the monitor of `this` (of the class for a static one) while it runs. */
+/* "String mode" (see nabu_interp_mem.h): while a native that returns a String runs, its allocations are collected memory. Whatever
+ * runs inside it (a call back into Java) starts in the normal mode again. */
+#ifdef NABU_GC_BOEHM
+/* The mode is read by every allocation, so it cannot be a NABU_TLS_VAR on Windows (that allocates its block with calloc, which asks for the
+ * mode): there the value itself sits in the slot. */
+#ifdef _WIN32
+static DWORD str_mode_idx = TLS_OUT_OF_INDEXES;
+__attribute__((constructor(101))) static void str_mode_init(void) { if (str_mode_idx == TLS_OUT_OF_INDEXES) str_mode_idx = TlsAlloc(); }
+static inline int str_mode_get(void) { return (int)(intptr_t)nabu_tls_slot_get(str_mode_idx); }
+static inline void str_mode_set(int v) { TlsSetValue(str_mode_idx, (void *)(intptr_t)v); }
+#else
+static __thread int str_mode_val;
+static inline int str_mode_get(void) { return str_mode_val; }
+static inline void str_mode_set(int v) { str_mode_val = v; }
+#endif
+int nabu_interp_str_mode(void) { return str_mode_get(); }
+#define SET_STR_MODE(v) str_mode_set(v)
+#else
+#define SET_STR_MODE(v) ((void)0)
+#endif
+static int returns_string(const nabu_interp_method_t *m) {
+    size_t l = m->desc != NULL ? strlen(m->desc) : 0;
+    return l >= 19 && memcmp(m->desc + l - 19, ")Ljava/lang/String;", 19) == 0;
+}
+static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs);
+static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
+#ifdef NABU_GC_BOEHM
+    int saved = str_mode_get();
+    str_mode_set(0);
+    void *r = invoke_plain_run(m, args, nargs);
+    str_mode_set(saved);
+    return r;
+#else
+    return invoke_plain_run(m, args, nargs);
+#endif
+}
+
 void *nabu_interp_invoke(nabu_interp_method_t *m, void **args, int nargs) {
     if (m != NULL && (m->access & 0x0020) && !m->is_native && m->code != NULL) {
         void *lock = (m->access & 0x0008) ? nabu_class_object_for_name(m->class_name) : (nargs > 0 ? args[0] : NULL);
@@ -3389,7 +3456,7 @@ void *nabu_interp_invoke(nabu_interp_method_t *m, void **args, int nargs) {
     return invoke_plain(m, args, nargs);
 }
 
-static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
+static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
     if (m == NULL) return NULL;
     if (stack_overflowed()) return NULL;
     { static int trace_calls = -1; if (trace_calls < 0) trace_calls = getenv("NABU_TRACE_CALLS") != NULL;
@@ -3433,6 +3500,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
             if (m->reentrant == 0) m->reentrant = nabu_native_is_reentrant(m->class_name, m->name) ? 1 : 2;
             int counts = m->reentrant != 1;   /* a native that only calls Java (reflection) is no reason to hold the turn */
             if (counts) interp_native_depth++;
+            SET_STR_MODE(returns_string(m));
             if (nargs > 0 && (uintptr_t)args[0] == 0x570D008) {
                 /* System.err: the PrintStream natives write to stdout, so for the call fd 1 is the standard error */
                 fflush(stdout);
@@ -3450,6 +3518,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
 #endif
             } else
             ((native_fn_t)m->native_fn)(f, args, nargs);
+            SET_STR_MODE(0);
             if (counts) interp_native_depth--;
         }
         void *r = f->has_result ? f->result : NULL;
@@ -4759,7 +4828,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                             for (int i = pcnt - 1; i >= 0; i--) args[i] = pop(f);
                             char *recipe = bm->static_args[0];
                             size_t cap = 64, len = 0;
-                            char *res = (char *)malloc(cap);
+                            char *res = (char *)interp_string_alloc(cap);
                             res[0] = 0;
                             int argi = 0;
                             for (const char *rp = recipe; *rp; ) {
@@ -4836,7 +4905,7 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                             int pcnt = (mdesc != NULL) ? count_params(mdesc) : 0;
                             if (is_lambda && mh_str != NULL) {
                                 /* Pop captured args. */
-                                void **captured = (void **)malloc(sizeof(void *) * (pcnt > 0 ? pcnt : 1));
+                                void **captured = (void **)interp_array_alloc(sizeof(void *) * (pcnt > 0 ? pcnt : 1), 1);
                                 for (int i = pcnt - 1; i >= 0; i--) captured[i] = pop(f);
                                 /* Parse impl method from "MH:cls/name desc". */
                                 char *p = mh_str + 3; /* skip "MH:" */
@@ -4882,16 +4951,16 @@ static void *invoke_plain(nabu_interp_method_t *m, void **args, int nargs) {
                                 /* sam name from invokedynamic name */
                                 /* mname may be null? use the id name? We have mname? In invokedynamic, mname computed. Use a fallback. */
                                 /* captured_count = pcnt */
-                                nabu_closure_t *cl = (nabu_closure_t *)calloc(1, sizeof(nabu_closure_t));
-                                cl->impl_class = strdup(impl_class[0] ? impl_class : "?");
-                                cl->impl_name = strdup(impl_name[0] ? impl_name : "?");
-                                cl->impl_desc = strdup(impl_desc[0] ? impl_desc : (mdesc ? mdesc : "?"));
+                                nabu_closure_t *cl = (nabu_closure_t *)interp_object_alloc(sizeof(nabu_closure_t));
+                                cl->impl_class = interp_string_dup(impl_class[0] ? impl_class : "?");
+                                cl->impl_name = interp_string_dup(impl_name[0] ? impl_name : "?");
+                                cl->impl_desc = interp_string_dup(impl_desc[0] ? impl_desc : (mdesc ? mdesc : "?"));
                                 cl->captured_count = pcnt;
                                 cl->captured = captured;
-                                cl->sam_name = strdup(mname != NULL ? mname : "apply");
+                                cl->sam_name = interp_string_dup(mname != NULL ? mname : "apply");
                                 if (mdesc != NULL) {   /* "(captured)Lpkg/Iface;" */
                                     const char *rp = strchr(mdesc, ')');
-                                    if (rp != NULL && rp[1] == 'L') { cl->iface = strdup(rp + 2); size_t il = strlen(cl->iface); if (il > 0 && cl->iface[il - 1] == ';') cl->iface[il - 1] = 0; }
+                                    if (rp != NULL && rp[1] == 'L') { cl->iface = interp_string_dup(rp + 2); size_t il = strlen(cl->iface); if (il > 0 && cl->iface[il - 1] == ';') cl->iface[il - 1] = 0; }
                                 }
                                 /* register */
                                 nabu_closure_register(cl);

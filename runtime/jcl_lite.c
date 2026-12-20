@@ -1295,6 +1295,7 @@ static void *jcl_props_table_populate(void) {
         jcl_map_put(jcl_props, (void *)"path.separator", (void *)":");
 #endif
         jcl_map_put(jcl_props, (void *)"java.version", (void *)"17.0.0");
+        jcl_map_put(jcl_props, (void *)"java.vendor", (void *)"Nabu");
         jcl_props_put_system();
     }
     return jcl_props;

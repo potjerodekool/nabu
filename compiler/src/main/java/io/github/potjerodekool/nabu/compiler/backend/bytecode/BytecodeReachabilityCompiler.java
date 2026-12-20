@@ -262,6 +262,7 @@ public final class BytecodeReachabilityCompiler {
         FieldVarHandleRewriter.rewrite(classNode, loader);
         MethodHandleRewriter.rewrite(classNode);
         FieldUpdaterRewriter.rewrite(classNode, loader);
+        resolveSuperInit(classNode, loader);
         if ("org/springframework/boot/system/JavaVersion".equals(classNode.name)) {
             // Spring Boot finds out the Java version by looking for methods of JDK classes through reflection
             // (Console.isTerminal, ...); a native program has no reflection data for the JDK. The classes it runs are
@@ -841,6 +842,29 @@ public final class BytecodeReachabilityCompiler {
         }
     }
 
+    /**
+     * {@code super.init(...)} of a method that is inherited from further up (an annotation processor under
+     * {@code AbstractProcessor}) names the direct superclass. A function called {@code init} is taken for a
+     * constructor, which is not inherited, so the call names the class that declares the method.
+     */
+    private static void resolveSuperInit(final ClassNode classNode,
+                                         final java.util.function.Function<String, ClassNode> loader) {
+        for (final MethodNode m : classNode.methods) {
+            for (final var insn : m.instructions.toArray()) {
+                if (insn instanceof org.objectweb.asm.tree.MethodInsnNode call
+                        && call.getOpcode() == Opcodes.INVOKESPECIAL && "init".equals(call.name)) {
+                    for (ClassNode owner = loader.apply(call.owner); owner != null;
+                         owner = owner.superName == null ? null : loader.apply(owner.superName)) {
+                        if (owner.methods.stream().anyMatch(x -> x.name.equals(call.name) && x.desc.equals(call.desc))) {
+                            call.owner = owner.name;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /** What javac needs: the zip file system for jars and the JDK of JAVA_HOME with its classes. */
     private static void substituteForJavac(final ClassNode classNode) {
         if (classNode.name.startsWith("com/sun/tools/javac/file/Locations")
@@ -915,6 +939,9 @@ public final class BytecodeReachabilityCompiler {
         if (classNode.name.startsWith("com/sun/tools/javac/platform/JDKPlatformProvider")) {
             openCtSymAsZip(classNode);
         }
+        if ("com/sun/source/util/Trees".equals(classNode.name)) {
+            useJavacTrees(classNode);
+        }
         if ("jdk/internal/perf/Perf".equals(classNode.name)) {
             // There is no performance data memory to share with monitoring tools: a counter gets its own buffer.
             for (final MethodNode m : classNode.methods) {
@@ -928,6 +955,36 @@ public final class BytecodeReachabilityCompiler {
                     });
                     m.maxLocals = 6;
                 }
+            }
+        }
+    }
+
+    /**
+     * {@code Trees.instance}, which processors and compiler plugins call, finds {@code JavacTrees.instance} through
+     * reflection; a native executable only has that for registered methods, so both are called directly.
+     */
+    private static void useJavacTrees(final ClassNode classNode) {
+        final String trees = "com/sun/tools/javac/api/JavacTrees";
+        final String task = "javax/tools/JavaCompiler$CompilationTask";
+        final String environment = "javax/annotation/processing/ProcessingEnvironment";
+        for (final MethodNode m : classNode.methods) {
+            if ("getJavacTrees".equals(m.name)) {
+                replaceBody(m, insns -> {
+                    final var other = new org.objectweb.asm.tree.LabelNode();
+                    insns.add(new org.objectweb.asm.tree.VarInsnNode(Opcodes.ALOAD, 1));
+                    insns.add(new org.objectweb.asm.tree.TypeInsnNode(Opcodes.INSTANCEOF, task));
+                    insns.add(new org.objectweb.asm.tree.JumpInsnNode(Opcodes.IFEQ, other));
+                    for (final String parameter : new String[]{task, environment}) {
+                        insns.add(new org.objectweb.asm.tree.VarInsnNode(Opcodes.ALOAD, 1));
+                        insns.add(new org.objectweb.asm.tree.TypeInsnNode(Opcodes.CHECKCAST, parameter));
+                        insns.add(new org.objectweb.asm.tree.MethodInsnNode(Opcodes.INVOKESTATIC, trees, "instance",
+                                "(L" + parameter + ";)L" + trees + ";", false));
+                        insns.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ARETURN));
+                        if (parameter.equals(task)) {
+                            insns.add(other);
+                        }
+                    }
+                });
             }
         }
     }
@@ -1587,6 +1644,12 @@ public final class BytecodeReachabilityCompiler {
      *
      * @return of er iets nieuws op de worklist is gezet.
      */
+    /** Whether the compiler creates objects of this class (binary name) for the JDK through reflection. */
+    public static boolean isReflectivelyInstantiated(final String name) {
+        final String internal = name.replace('.', '/');
+        return REFLECTIVE_INSTANTIATIONS.values().stream().anyMatch(targets -> targets.contains(internal));
+    }
+
     private boolean queueReflectiveInstantiations() {
         boolean queued = false;
         context = "reflective instantiation";

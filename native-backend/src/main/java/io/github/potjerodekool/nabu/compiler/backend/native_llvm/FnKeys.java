@@ -115,10 +115,11 @@ static String stableSymbol(final LLVMModuleRef mod,
                            final String fnName,
                            final List<IRType> paramTypes) {
     final LLVMValueRef existing = LLVMGetNamedFunction(mod, new BytePointer(fnName));
-    // Class.forName(String, boolean, ClassLoader) has its own implementation in the runtime under the suffixed name;
-    // whichever overload is declared first would otherwise take the plain name of the one-argument version.
+    // Class.forName(String, boolean, ClassLoader) and forName(Module, String) have their own implementations in the
+    // runtime under the suffixed name; whichever overload is declared first would otherwise take the plain name of
+    // the one-argument version.
     final boolean forcedSuffix = "java.lang.Class_forName".equals(fnName) && paramTypes != null
-            && paramTypes.size() == 3;
+            && paramTypes.size() > 1;
     if ((existing == null || existing.isNull()) && !forcedSuffix) {
         return fnName;
     }

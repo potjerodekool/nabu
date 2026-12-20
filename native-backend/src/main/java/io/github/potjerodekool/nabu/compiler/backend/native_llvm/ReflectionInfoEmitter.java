@@ -104,7 +104,7 @@ public class ReflectionInfoEmitter {
                      final List<IRModule> modules,
                      final ReflectionRegistry registry,
                      final ModuleCtors ctors) {
-        if (registry == null || registry.size() == 0) {
+        if (registry == null || registry.size() == 0 && modules.stream().noneMatch(ReflectionInfoEmitter::isProcessor)) {
             return;
         }
         declareRegisterFunction();
@@ -130,6 +130,12 @@ public class ReflectionInfoEmitter {
                 entry = new ReflectEntry(internalName.replace('/', '.'), false, false, false, false,
                         List.of(), List.of());
             }
+            if (entry == null && isProcessor(module)) {
+                // An annotation processor built into a javac: AbstractProcessor reads what it supports from the
+                // annotations of its class.
+                entry = new ReflectEntry(internalName.replace('/', '.'), false, false, false, false,
+                        List.of(), List.of());
+            }
             if (entry == null) {
                 continue;
             }
@@ -142,6 +148,11 @@ public class ReflectionInfoEmitter {
                 ctors.add(emitRegisterFunction(internalName, info));
             }
         }
+    }
+
+    private static boolean isProcessor(final IRModule module) {
+        return module.bytecodeAnnotations().stream()
+                .anyMatch(a -> a.typeInternalName().startsWith("javax/annotation/processing/Supported"));
     }
 
     /**

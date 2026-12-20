@@ -68,12 +68,17 @@ public record BuiltInProcessors(Map<String, List<byte[]>> resources, Set<String>
             if (Files.isDirectory(entry)) {
                 final boolean tool = SERVICES.stream()
                         .anyMatch(service -> Files.isRegularFile(entry.resolve(service)));
+                final Path root = entry.toAbsolutePath().normalize();
                 final List<Path> files;
-                try (Stream<Path> walk = Files.walk(entry)) {
+                try (Stream<Path> walk = Files.walk(root)) {
                     files = walk.filter(Files::isRegularFile).sorted().toList();
                 }
-                for (final Path file : files) {
-                    final String name = entry.relativize(file).toString().replace('\\', '/');
+                for (final Path found : files) {
+                    final Path file = found.normalize();
+                    if (!file.startsWith(root)) {
+                        continue;
+                    }
+                    final String name = root.relativize(file).toString().replace('\\', '/');
                     if (name.endsWith(".class")) {
                         addAnnotation(Files.readAllBytes(file), annotations);
                     } else if (tool && isResource(name)) {

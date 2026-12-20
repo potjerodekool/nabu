@@ -42,6 +42,15 @@ jobs:
           brew install coreutils
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
 
+      # the collector: the tests run the interpreter with it too, as a native executable has it
+      - name: libgc (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgc-dev pkg-config
+
+      - name: libgc (macOS)
+        if: runner.os == 'macOS'
+        run: brew install bdw-gc pkg-config
+
       - name: Interpreter tests against java
         run: |
           bash runtime/run-interp-jdk-tests.sh 2>&1 | tee jdk-tests.log

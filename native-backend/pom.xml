@@ -126,6 +126,7 @@
                     <include>nabu_profile_rt.c</include>
                     <include>nabu_interpreter.c</include>
                     <include>nabu_interpreter.h</include>
+                    <include>nabu_interp_mem.h</include>
                     <include>nabu_classfile.c</include>
                     <include>nabu_unicode.h</include>
                     <include>nabu_fileio.h</include>

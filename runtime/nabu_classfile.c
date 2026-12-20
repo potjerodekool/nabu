@@ -26,6 +26,7 @@
 #include <unistd.h>
 #endif
 #include <math.h>
+#include "nabu_interp_mem.h"
 
 /* ---- Constant pool entry (defined in nabu_interpreter.h) ---- */
 
@@ -411,7 +412,7 @@ static void *make_class_object(const char *name_in) {
     if (fi_name < 0) {
         obj = strdup(name);
     } else {
-        obj = calloc(1, sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
+        obj = interp_object_alloc(sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
         if (obj == NULL) return NULL;
         nabu_type_info *ti = (nabu_type_info *)nabu_register_interpreted_type("java/lang/Class", "java/lang/Object", 0, NULL, NULL);
         ((nabu_object *)obj)->type = ti;
@@ -865,7 +866,7 @@ static void *desc_to_class(const char **pp) {
 }
 
 static void *new_object_array(int n) {
-    void *arr = calloc(1, 8 + (size_t)(n > 0 ? n : 1) * sizeof(void *));
+    void *arr = interp_array_alloc(8 + (size_t)(n > 0 ? n : 1) * sizeof(void *), 1);
     if (arr != NULL) *(int *)arr = n;
     return arr;
 }
@@ -1203,7 +1204,7 @@ static void native_class_getDeclaredMethods(nabu_interp_frame_t *frame, void **a
     /* count */
     int cnt = nabu_interp_methods_for_class(internal, NULL, 10000);
     /* allocate array: 8 + cnt * sizeof(void*) */
-    void *arr = calloc(1, 8 + (size_t)(cnt > 0 ? cnt : 1) * sizeof(void *));
+    void *arr = interp_array_alloc(8 + (size_t)(cnt > 0 ? cnt : 1) * sizeof(void *), 1);
     if (arr != NULL) *(int *)arr = cnt;
     void **elems = (void **)((char *)arr + 8);
     int i = 0;
@@ -1221,7 +1222,7 @@ static void native_class_getDeclaredMethods(nabu_interp_frame_t *frame, void **a
         if (m == NULL) continue;
         if (strcmp(m->name, "<init>") == 0 || strcmp(m->name, "<clinit>") == 0) continue;
         /* allocate Method object */
-        void *obj = calloc(1, sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
+        void *obj = interp_object_alloc(sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
         if (obj == NULL) continue;
         nabu_type_info *ti = (nabu_type_info *)nabu_register_interpreted_type("java/lang/reflect/Method", "java/lang/Object", 0, NULL, NULL);
         ((nabu_object *)obj)->type = ti;
@@ -1625,7 +1626,7 @@ static void native_class_getDeclaredConstructors(nabu_interp_frame_t *frame, voi
     for (int i = 0; i < total_methods; i++) {
         if (all[i] && all[i]->name && strcmp(all[i]->name, "<init>") == 0) cnt++;
     }
-    void *arr = calloc(1, 8 + (size_t)(cnt > 0 ? cnt : 1) * sizeof(void *));
+    void *arr = interp_array_alloc(8 + (size_t)(cnt > 0 ? cnt : 1) * sizeof(void *), 1);
     if (arr != NULL) *(int *)arr = cnt;
     void **elems = (void **)((char *)arr + 8);
     int fi_clazz = nabu_interp_field_index("java/lang/reflect/Constructor", "clazz");
@@ -1634,7 +1635,7 @@ static void native_class_getDeclaredConstructors(nabu_interp_frame_t *frame, voi
     for (int i = 0; i < total_methods && idx < cnt; i++) {
         nabu_interp_method_t *m = all[i];
         if (m == NULL || m->name == NULL || strcmp(m->name, "<init>") != 0) continue;
-        void *obj = calloc(1, sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
+        void *obj = interp_object_alloc(sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
         if (obj == NULL) continue;
         nabu_type_info *ti = (nabu_type_info *)nabu_register_interpreted_type("java/lang/reflect/Constructor", "java/lang/Object", 0, NULL, NULL);
         ((nabu_object *)obj)->type = ti;
@@ -1666,7 +1667,7 @@ static void native_constructor_newInstance(nabu_interp_frame_t *frame, void **ar
     for (char *p = internal; *p; p++) if (*p == '.') *p = '/';
     /* create instance */
     int fc = nabu_interp_field_count(internal);
-    void *obj = calloc(1, sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
+    void *obj = interp_object_alloc(sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
     if (obj != NULL) {
         nabu_type_info *ti = (nabu_type_info *)nabu_register_interpreted_type(internal, "java/lang/Object", 0, NULL, NULL);
         ((nabu_object *)obj)->type = ti;
@@ -1708,7 +1709,7 @@ static void native_serialization_constructor(nabu_interp_frame_t *frame, void **
     if (strcmp(sup, "java/lang/Object") != 0 && (m == NULL || (m->access & 0x0002) != 0)) return;
     int fc = nabu_interp_field_count("java/lang/reflect/Constructor");
     int fi_clazz = nabu_interp_field_index("java/lang/reflect/Constructor", "clazz");
-    void *obj = calloc(1, sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
+    void *obj = interp_object_alloc(sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
     if (obj == NULL) return;
     ((nabu_object *)obj)->type = (nabu_type_info *)nabu_register_interpreted_type("java/lang/reflect/Constructor", "java/lang/Object", 0, NULL, NULL);
     void **fields = (void **)((char *)obj + sizeof(nabu_object));
@@ -2279,7 +2280,7 @@ static void native_reflect_loadServices(nabu_interp_frame_t *frame, void **args,
     memset(impls, 0, sizeof(impls));
     int cnt = collect_service_impls(iface, impls);
 
-    void *arr = calloc(1, 8 + (size_t)(cnt > 0 ? cnt : 1) * sizeof(void *));
+    void *arr = interp_array_alloc(8 + (size_t)(cnt > 0 ? cnt : 1) * sizeof(void *), 1);
     if (arr != NULL) *(int *)arr = cnt;
     void **elems = (void **)((char *)arr + 8);
     for (int i = 0; i < cnt; i++) {
@@ -2293,7 +2294,7 @@ static void native_reflect_loadServices(nabu_interp_frame_t *frame, void **args,
         free(path);
         /* create instance via default ctor */
         int fc = nabu_interp_field_count(internal);
-        void *obj = calloc(1, sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
+        void *obj = interp_object_alloc(sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
         if (obj != NULL) {
             nabu_type_info *ti = (nabu_type_info *)nabu_register_interpreted_type(internal, "java/lang/Object", 0, NULL, NULL);
             ((nabu_object *)obj)->type = ti;
@@ -2324,7 +2325,7 @@ static void native_class_getDeclaredFields(nabu_interp_frame_t *frame, void **ar
         if (strcmp(fields[i].class_name, internal) == 0) cnt++;
     }
 
-    void *arr = calloc(1, 8 + (size_t)(cnt > 0 ? cnt : 1) * sizeof(void *));
+    void *arr = interp_array_alloc(8 + (size_t)(cnt > 0 ? cnt : 1) * sizeof(void *), 1);
     if (arr != NULL) *(int *)arr = cnt;
     void **elems = (void **)((char *)arr + 8);
     int fi_clazz = nabu_interp_field_index("java/lang/reflect/Field", "clazz");
@@ -2345,7 +2346,7 @@ static void native_class_getDeclaredFields(nabu_interp_frame_t *frame, void **ar
             if (strcmp(fields[j].class_name, internal) == 0 && strcmp(fields[j].name, fields[i].name) == 0) { dup = 1; break; }
         }
         if (dup) continue;
-        void *obj = calloc(1, sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
+        void *obj = interp_object_alloc(sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
         if (obj == NULL) continue;
         nabu_type_info *ti = (nabu_type_info *)nabu_register_interpreted_type("java/lang/reflect/Field", "java/lang/Object", 0, NULL, NULL);
         ((nabu_object *)obj)->type = ti;
@@ -2588,7 +2589,7 @@ static void native_reflect_newProxy(nabu_interp_frame_t *frame, void **args, int
     snprintf(internal, sizeof(internal), "%s", iface ? iface : "java/lang/Object");
     for (char *p = internal; *p; p++) if (*p == '.') *p = '/';
     int fc = 0;
-    void *obj = calloc(1, sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
+    void *obj = interp_object_alloc(sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
     if (obj != NULL) {
         nabu_type_info *ti = (nabu_type_info *)nabu_register_interpreted_type(internal, "java/lang/Object", 0, NULL, NULL);
         ((nabu_object *)obj)->type = ti;
@@ -3882,7 +3883,7 @@ static void native_class_getInterfaces(nabu_interp_frame_t *frame, void **args, 
     int cnt = internal[0] ? nabu_get_interface_count(internal) : 0;
     char **names = cnt > 0 ? nabu_get_interfaces(internal) : NULL;
     if (internal[0] && strstr(internal, "$Proxy") != NULL) { char **pn; int pc; if (proxy_class_info(internal, &pn, &pc)) { names = pn; cnt = pc; } }
-    void *arr = calloc(1, 8 + (size_t)(cnt > 0 ? cnt : 1) * sizeof(void *));
+    void *arr = interp_array_alloc(8 + (size_t)(cnt > 0 ? cnt : 1) * sizeof(void *), 1);
     *(int *)arr = names != NULL ? cnt : 0;
     for (int i = 0; names != NULL && i < cnt; i++) { nabu_classfile_load_class(names[i]); ((void **)((char *)arr + 8))[i] = make_class_object(names[i]); }
     frame->result = arr; frame->has_result = 1;
@@ -3898,7 +3899,7 @@ static void *stack_frame_array(void) {
     nabu_classfile_load_class(SF_CLASS);
     for (int i = 0; i < n; i++) {
         nabu_interp_stack_at(i, &c, &m, &d, &f, &l);
-        void *o = calloc(1, sizeof(nabu_object) + 5 * sizeof(void *));
+        void *o = interp_object_alloc(sizeof(nabu_object) + 5 * sizeof(void *));
         nabu_init_object_ex(o, SF_CLASS, "java/lang/Object");
         void **slot = (void **)((char *)o + sizeof(nabu_object));
         slot[0] = strdup(c); slot[1] = strdup(m); slot[2] = f != NULL ? strdup(f) : NULL; slot[3] = (void *)(intptr_t)l; slot[4] = strdup(d);
@@ -4010,7 +4011,7 @@ static void sl_load_providers(nabu_sl_state_t *s, const char *iface) {
         for (char *p = internal; *p; p++) if (*p == '.') *p = '/';
         nabu_classfile_load_class(internal);
         int fc = nabu_interp_field_count(internal);
-        void *obj = calloc(1, sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
+        void *obj = interp_object_alloc(sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
         if (obj) {
             nabu_type_info *ti = (nabu_type_info *)nabu_register_interpreted_type(internal, "java/lang/Object", 0, NULL, NULL);
             ((nabu_object *)obj)->type = ti;
@@ -4075,8 +4076,8 @@ static void native_sl_stream(nabu_interp_frame_t *frame, void **args, int nargs)
     void *arr = new_object_array(n); void **el = (void **)((char *)arr + 8);
     nabu_type_info *hti = (nabu_type_info *)nabu_register_interpreted_type("NabuServiceProviderHandler", "java/lang/Object", 0, NULL, NULL);
     for (int i = 0; i < n; i++) {
-        void *h = calloc(1, sizeof(nabu_object) + sizeof(void *)); ((nabu_object *)h)->type = hti; ((void **)((char *)h + sizeof(nabu_object)))[0] = s->providers[i];
-        void *px = calloc(1, sizeof(nabu_object) + sizeof(void *));
+        void *h = interp_object_alloc(sizeof(nabu_object) + sizeof(void *)); ((nabu_object *)h)->type = hti; ((void **)((char *)h + sizeof(nabu_object)))[0] = s->providers[i];
+        void *px = interp_object_alloc(sizeof(nabu_object) + sizeof(void *));
         ((nabu_object *)px)->type = (nabu_type_info *)nabu_register_interpreted_type("java/util/ServiceLoader$Provider", "java/lang/Object", 0, NULL, NULL);
         char **names = (char **)malloc(sizeof(char *)); names[0] = strdup("java/util/ServiceLoader$Provider");
         proxy_register(px, h, names, 1);
@@ -4239,7 +4240,7 @@ static void native_proxy_newProxyInstance(nabu_interp_frame_t *frame, void **arg
     snprintf(internal, sizeof(internal), "%s", iface);
     for (char *p = internal; *p; p++) if (*p == '.') *p = '/';
     int fc = 0;
-    void *obj = calloc(1, sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
+    void *obj = interp_object_alloc(sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
     if (obj != NULL) {
         nabu_type_info *ti = (nabu_type_info *)nabu_register_interpreted_type(internal, "java/lang/Object", 0, NULL, NULL);
         ((nabu_object *)obj)->type = ti;
@@ -4341,7 +4342,7 @@ static void native_arrays_copyOf_int(nabu_interp_frame_t *frame, void **args, in
     int srcLen = (args != NULL && args[0] != NULL) ? *(int *)args[0] : 0;
     int newLen = (nargs > 1) ? (int)(intptr_t)args[1] : srcLen;
     if (newLen < 0) newLen = 0;
-    void *arr = calloc(1, 8 + (size_t)newLen * sizeof(int));
+    void *arr = interp_array_alloc(8 + (size_t)newLen * sizeof(int), 1);
     if (arr != NULL) {
         *(int *)arr = newLen; ((int *)arr)[1] = 4;
         nabu_interp_tag_array(arr, "[I");
@@ -4361,7 +4362,7 @@ static void native_arrays_copyOf_obj(nabu_interp_frame_t *frame, void **args, in
     int srcLen = (args != NULL && args[0] != NULL) ? *(int *)args[0] : 0;
     int newLen = (nargs > 1) ? (int)(intptr_t)args[1] : srcLen;
     if (newLen < 0) newLen = 0;
-    void *arr = calloc(1, 8 + (size_t)newLen * sizeof(void *));
+    void *arr = interp_array_alloc(8 + (size_t)newLen * sizeof(void *), 1);
     if (arr != NULL) {
         *(int *)arr = newLen; ((int *)arr)[1] = (int)sizeof(void *);
         {   /* the class of the copy: newType when it is given, else the one of the original */
@@ -4595,7 +4596,7 @@ static void native_reflect_newInstance(nabu_interp_frame_t *frame, void **args, 
     nabu_classfile_load(path);
     free(path);
     int fc = nabu_interp_field_count(internal);
-    void *obj = calloc(1, sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
+    void *obj = interp_object_alloc(sizeof(nabu_object) + (size_t)(fc > 0 ? fc : 1) * sizeof(void *));
     if (obj != NULL) {
         nabu_type_info *ti = (nabu_type_info *)nabu_register_interpreted_type(internal, "java/lang/Object", 0, NULL, NULL);
         ((nabu_object *)obj)->type = ti;
@@ -4956,7 +4957,7 @@ static void native_string_split(nabu_interp_frame_t *frame, void **args, int nar
     }
     while (n > 1 && parts[n - 1][0] == 0) n--;   /* trailing empty strings go */
     if (n == 1 && parts[0][0] == 0 && s[0] != 0) n = 0;
-    void *arr = calloc(1, 8 + (size_t)(n > 0 ? n : 1) * sizeof(void *));
+    void *arr = interp_array_alloc(8 + (size_t)(n > 0 ? n : 1) * sizeof(void *), 1);
     *(int *)arr = n;
     for (int i = 0; i < n; i++) ((void **)((char *)arr + 8))[i] = parts[i];
     free(parts);
@@ -5158,22 +5159,118 @@ static void native_thread_yield(nabu_interp_frame_t *frame, void **args, int nar
 static void native_thread_start_of(nabu_interp_frame_t *frame, void **args, int nargs) { (void)frame; if (nargs > 1) { void *a[1] = { args[1] }; nabu_interp_thread_start(frame, a, 1); } }
 static void native_container_create(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = nabu_interp_new_object("jdk/internal/vm/SharedThreadContainer"); frame->has_result = 1; }
 
-/* Reference.refersTo: the referent is a strong field here (nothing is collected from under a reference). */
-static void native_reference_refersTo(nabu_interp_frame_t *frame, void **args, int nargs) {
-    int fi = nabu_interp_field_index("java/lang/ref/Reference", "referent");
-    void *ref = nargs > 0 && args[0] != NULL && fi >= 0 ? ((void **)((char *)args[0] + sizeof(nabu_object)))[fi] : NULL;
-    NATIVE_RET_INT(frame, ref == (nargs > 1 ? args[1] : NULL));
+/* java.lang.ref. The referent field of a Reference is a weak pointer of the collector when the collector can make one
+ * (without a collector, or for a referent that is not an object of its own, it stays a plain field). There is no reference
+ * handler thread: a ReferenceQueue gets the references whose referent was collected when it is polled. */
+static void **reference_field(void *ref, const char *name) {
+    int fi = ref != NULL ? nabu_interp_field_index("java/lang/ref/Reference", name) : -1;
+    return fi >= 0 ? &((void **)((char *)ref + sizeof(nabu_object)))[fi] : NULL;
 }
-static void native_reference_get0(nabu_interp_frame_t *frame, void **args, int nargs) {   /* newer JDK patch releases: Reference.get() calls the native get0() */
-    int fi = nabu_interp_field_index("java/lang/ref/Reference", "referent");
-    frame->result = nargs > 0 && args[0] != NULL && fi >= 0 ? ((void **)((char *)args[0] + sizeof(nabu_object)))[fi] : NULL;
+static void *reference_referent(void *ref) {
+    void **slot = reference_field(ref, "referent");
+    return slot != NULL ? nabu_gc_weak_get(slot) : NULL;
+}
+/* The references with a queue whose referent is weak. The entries do not keep the reference alive. */
+typedef struct queued_ref { void *ref; struct queued_ref *next; } queued_ref_t;
+static queued_ref_t *queued_refs;
+static unsigned long queued_refs_gc;
+static void queued_ref_add(void *ref) {
+    queued_ref_t *e = (queued_ref_t *)interp_unscanned_calloc(1, sizeof *e);
+    if (e == NULL) return;
+    if (!nabu_gc_weak_set(&e->ref, ref)) { interp_unscanned_free(e); return; }
+    e->next = queued_refs;
+    queued_refs = e;
+}
+static void queued_ref_remove(void *ref) {
+    for (queued_ref_t **p = &queued_refs; *p != NULL; p = &(*p)->next) {
+        if (nabu_gc_weak_get(&(*p)->ref) == ref) {
+            queued_ref_t *e = *p; *p = e->next;
+            nabu_gc_weak_clear(&e->ref); interp_unscanned_free(e);
+            return;
+        }
+    }
+}
+/* After a collection: the references that lost their referent go to their queue. */
+static void reference_enqueue_cleared(void) {
+    unsigned long gc = interp_gc_count();
+    if (queued_refs == NULL || gc == queued_refs_gc) return;
+    queued_refs_gc = gc;
+    void *ready[64];
+    int n;
+    do {
+        n = 0;
+        for (queued_ref_t **p = &queued_refs; *p != NULL && n < 64; ) {
+            queued_ref_t *e = *p;
+            void *ref = nabu_gc_weak_get(&e->ref);
+            if (ref != NULL && reference_referent(ref) != NULL) { p = &e->next; continue; }
+            if (ref != NULL) ready[n++] = ref;
+            *p = e->next;
+            nabu_gc_weak_clear(&e->ref); interp_unscanned_free(e);
+        }
+        for (int i = 0; i < n; i++) {
+            void **queue = reference_field(ready[i], "queue");
+            nabu_interp_method_t *m = nabu_interp_find_method("java/lang/ref/ReferenceQueue", "enqueue", "(Ljava/lang/ref/Reference;)Z");
+            if (queue == NULL || *queue == NULL || m == NULL) continue;
+            void *a[2] = { *queue, ready[i] };
+            nabu_interp_invoke(m, a, 2);
+        }
+    } while (n == 64);
+}
+static void native_reference_init(nabu_interp_frame_t *frame, void **args, int nargs) {   /* this, referent, queue */
+    frame->has_result = 0;
+    void *ref = nargs > 0 ? args[0] : NULL, *referent = nargs > 1 ? args[1] : NULL, *queue = nargs > 2 ? args[2] : NULL;
+    void **slot = reference_field(ref, "referent"), **qslot = reference_field(ref, "queue");
+    if (slot == NULL) return;
+    void *no_queue = NULL;
+    if (queue == NULL) {
+        void **nq = (void **)nabu_interp_static_address("java/lang/ref/ReferenceQueue", "NULL_QUEUE");
+        no_queue = nq != NULL ? *nq : NULL;
+    }
+    if (qslot != NULL) *qslot = queue != NULL ? queue : no_queue;
+    *slot = referent;
+    if (!nabu_gc_weak_set(slot, referent)) return;
+    if (interp_instanceof(ref, "java/lang/ref/SoftReference")) nabu_gc_ref_track(ref, slot, 1, 0);
+    if (queue != NULL) queued_ref_add(ref);
+}
+static void native_reference_refersTo(nabu_interp_frame_t *frame, void **args, int nargs) {
+    NATIVE_RET_INT(frame, reference_referent(nargs > 0 ? args[0] : NULL) == (nargs > 1 ? args[1] : NULL));
+}
+static void native_reference_get0(nabu_interp_frame_t *frame, void **args, int nargs) {   /* Reference.get() and get0() */
+    frame->result = reference_referent(nargs > 0 ? args[0] : NULL);
     frame->has_result = 1;
 }
 static void native_reference_clear0(nabu_interp_frame_t *frame, void **args, int nargs) {
-    int fi = nabu_interp_field_index("java/lang/ref/Reference", "referent");
-    if (nargs > 0 && args[0] != NULL && fi >= 0) ((void **)((char *)args[0] + sizeof(nabu_object)))[fi] = NULL;
+    void **slot = nargs > 0 ? reference_field(args[0], "referent") : NULL;
+    if (slot != NULL) { queued_ref_remove(args[0]); nabu_gc_weak_clear(slot); }
     frame->has_result = 0;
 }
+static void *reference_poll(void *queue) {
+    reference_enqueue_cleared();
+    nabu_interp_method_t *m = nabu_interp_find_method("java/lang/ref/ReferenceQueue", "poll", "()Ljava/lang/ref/Reference;");   /* the bytecode */
+    void *a[1] = { queue };
+    return m != NULL && m->code != NULL ? nabu_interp_invoke(m, a, 1) : NULL;
+}
+static void native_referenceQueue_poll(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->result = nargs > 0 ? reference_poll(args[0]) : NULL;
+    frame->has_result = 1;
+}
+/* remove() and remove(timeout): looks every 10 ms */
+static void native_referenceQueue_remove(nabu_interp_frame_t *frame, void **args, int nargs) {
+    int64_t timeout = nargs > 1 ? (int64_t)(intptr_t)args[1] : 0, waited = 0;
+    frame->result = NULL;
+    frame->has_result = 1;
+    if (nargs == 0) return;
+    for (;;) {
+        frame->result = reference_poll(args[0]);
+        if (frame->result != NULL || (timeout > 0 && waited >= timeout) || nabu_interp_uncaught_exception() != NULL) return;
+        void *pause[1] = { (void *)(intptr_t)10 };
+        nabu_interp_thread_sleep(frame, pause, 1);
+        frame->has_result = 1;
+        if (nabu_interp_uncaught_exception() != NULL) return;
+        waited += 10;
+    }
+}
+static void native_runtime_gc(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; nabu_gc_collect(); frame->has_result = 0; }
 
 static void native_null(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = NULL; frame->has_result = 1; }
 /* ---- MethodHandle natives ----
@@ -5253,7 +5350,7 @@ static void *mt_from_desc(const char *desc) {
     while (*p && *p != ')' && n < 32) cls[n++] = class_of_desc(&p);
     if (*p == ')') p++;
     void *rt = class_of_desc(&p);
-    void *arr = calloc(1, 8 + sizeof(void *) * (size_t)(n > 0 ? n : 1));
+    void *arr = interp_array_alloc(8 + sizeof(void *) * (size_t)(n > 0 ? n : 1), 1);
     ((int *)arr)[0] = n; ((int *)arr)[1] = 8;
     for (int i = 0; i < n; i++) ((void **)((char *)arr + 8))[i] = cls[i];
     nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy("java/lang/invoke/MethodType", "methodType", "(Ljava/lang/Class;[Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", 0);
@@ -5365,7 +5462,7 @@ static int mt_is_void(void *mt) {
     return n != NULL && strcmp(n, "void") == 0;
 }
 static void *class_array_of(void **cls, int n) {
-    void *a = calloc(1, 8 + (size_t)(n > 0 ? n : 1) * 8);
+    void *a = interp_array_alloc(8 + (size_t)(n > 0 ? n : 1) * 8, 1);
     ((int *)a)[0] = n; ((int *)a)[1] = 8;
     for (int i = 0; i < n; i++) ((void **)((char *)a + 8))[i] = cls[i];
     return a;
@@ -6168,13 +6265,13 @@ static void native_class_getRecordComponents0(nabu_interp_frame_t *frame, void *
         f_type = nabu_interp_field_index("java/lang/reflect/Field", "type"), f_sig = nabu_interp_field_index("java/lang/reflect/Field", "signature"),
         m_name = nabu_interp_field_index("java/lang/reflect/Method", "name"), m_par = nabu_interp_field_index("java/lang/reflect/Method", "parameterTypes");
     if (f_name < 0 || f_mod < 0 || rc <= 0) return;
-    void *arr = calloc(1, 8 + (size_t)(fn > 0 ? fn : 1) * sizeof(void *));
+    void *arr = interp_array_alloc(8 + (size_t)(fn > 0 ? fn : 1) * sizeof(void *), 1);
     if (arr == NULL) return;
     void **el = (void **)((char *)arr + 8); int n = 0;
     for (int i = 0; i < fn; i++) {
         void **ff = (void **)((char *)fe[i] + sizeof(nabu_object));
         if (((int)(intptr_t)ff[f_mod] & 0x0008) != 0) continue;   /* static */
-        void *obj = calloc(1, sizeof(nabu_object) + (size_t)rc * sizeof(void *));
+        void *obj = interp_object_alloc(sizeof(nabu_object) + (size_t)rc * sizeof(void *));
         if (obj == NULL) continue;
         ((nabu_object *)obj)->type = (nabu_type_info *)nabu_register_interpreted_type("java/lang/reflect/RecordComponent", "java/lang/Object", 0, NULL, NULL);
         void **rf = (void **)((char *)obj + sizeof(nabu_object));
@@ -6754,7 +6851,7 @@ static void native_string_lastChars(nabu_interp_frame_t *frame, void **args, int
 
 /* ---- Strings and arrays: a String is a C string (a byte per char), a char[] has a 2 byte element, a byte[] one ---- */
 static void *str_new_array(int n, int esize) {
-    void *arr = calloc(1, 8 + (size_t)(n > 0 ? n : 0) * (size_t)esize + 1);
+    void *arr = interp_array_alloc(8 + (size_t)(n > 0 ? n : 0) * (size_t)esize + 1, 0);
     *(int *)arr = n; ((int *)arr)[1] = esize;
     nabu_interp_tag_array(arr, esize == 1 ? "[B" : esize == 2 ? "[C" : esize == 4 ? "[I" : "[Ljava/lang/String;");   /* its callers: bytes, chars, int codes, lines */
     return arr;
@@ -7384,7 +7481,7 @@ static const char *array_desc_of_component(const char *comp) {
 static void native_array_newInstance(nabu_interp_frame_t *frame, void **args, int nargs) {
     int n = nargs > 1 ? (int)(intptr_t)args[1] : 0;
     int esize = array_esize_for(class_handle_name(nargs > 0 ? args[0] : NULL));
-    void *arr = calloc(1, 8 + (size_t)(n > 0 ? n : 0) * (size_t)esize + 1);
+    void *arr = interp_array_alloc(8 + (size_t)(n > 0 ? n : 0) * (size_t)esize + 1, 0);
     *(int *)arr = n; ((int *)arr)[1] = esize;
     nabu_interp_tag_array(arr, array_desc_of_component(class_handle_name(nargs > 0 ? args[0] : NULL)));
     frame->result = arr; frame->has_result = 1;
@@ -7542,7 +7639,7 @@ static void *annot_decode_value(nabu_cp *cp, const unsigned char **pp, const cha
                 default: snprintf(cname, sizeof cname, "%s", comp);
             }
             int esize = array_esize_for(cname);
-            void *arr = calloc(1, 8 + (size_t)(n > 0 ? n : 0) * (size_t)esize + 1);
+            void *arr = interp_array_alloc(8 + (size_t)(n > 0 ? n : 0) * (size_t)esize + 1, 0);
             *(int *)arr = n; ((int *)arr)[1] = esize;
             nabu_interp_tag_array(arr, array_desc_of_component(cname));
             for (int i = 0; i < n; i++) {
@@ -7590,10 +7687,10 @@ static void *annot_make_instance(nabu_cp *cp, const unsigned char **pp) {
     if (!iface[0]) return NULL;
     if (nabu_classfile_load_class(iface) != 0) return NULL;   /* an annotation class that is not there (javax.annotation.processing.Generated, SOURCE retention) is not seen at run time, as on the JVM */
     nabu_type_info *hti = (nabu_type_info *)nabu_register_interpreted_type("NabuAnnotationHandler", "java/lang/Object", 0, NULL, NULL);
-    void *h = calloc(1, sizeof(nabu_object) + 4 * sizeof(void *)); ((nabu_object *)h)->type = hti;
+    void *h = interp_object_alloc(sizeof(nabu_object) + 4 * sizeof(void *)); ((nabu_object *)h)->type = hti;
     void **hf = (void **)((char *)h + sizeof(nabu_object));
     hf[0] = strdup(iface); hf[1] = (void *)(intptr_t)n; hf[2] = names; hf[3] = vals;
-    void *px = calloc(1, sizeof(nabu_object) + sizeof(void *));
+    void *px = interp_object_alloc(sizeof(nabu_object) + sizeof(void *));
     ((nabu_object *)px)->type = (nabu_type_info *)nabu_register_interpreted_type(iface, "java/lang/Object", 0, NULL, NULL);
     char **inames = (char **)malloc(sizeof(char *)); inames[0] = strdup(iface);
     proxy_register(px, h, inames, 1);
@@ -7766,7 +7863,7 @@ static void *annot_type_object(void *annots, void *typeClass) {
         nabu_register_synthetic_class("nabu/AnnotatedTypeImpl", "java/lang/Object", "java/lang/reflect/AnnotatedType");
         ti = (nabu_type_info *)nabu_register_interpreted_type("nabu/AnnotatedTypeImpl", "java/lang/Object", 0, NULL, NULL);
     }
-    void *o = calloc(1, sizeof(nabu_object) + 2 * sizeof(void *)); ((nabu_object *)o)->type = ti;
+    void *o = interp_object_alloc(sizeof(nabu_object) + 2 * sizeof(void *)); ((nabu_object *)o)->type = ti;
     void **f = (void **)((char *)o + sizeof(nabu_object)); f[0] = annots; f[1] = typeClass;
     return o;
 }
@@ -8490,6 +8587,12 @@ static void register_builtins(void) {
     register_native("java/lang/ref/PhantomReference", "refersToImpl", "(Ljava/lang/Object;)Z", native_reference_refersTo);
     register_native("java/lang/ref/Reference", "clear0", "()V", native_reference_clear0);
     register_native("java/lang/ref/Reference", "get0", "()Ljava/lang/Object;", native_reference_get0);
+    register_native("java/lang/ref/Reference", "get", "()Ljava/lang/Object;", native_reference_get0);
+    register_native("java/lang/ref/Reference", "<init>", "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V", native_reference_init);
+    register_native("java/lang/ref/ReferenceQueue", "poll", "()Ljava/lang/ref/Reference;", native_referenceQueue_poll);
+    register_native("java/lang/ref/ReferenceQueue", "remove", "()Ljava/lang/ref/Reference;", native_referenceQueue_remove);
+    register_native("java/lang/ref/ReferenceQueue", "remove", "(J)Ljava/lang/ref/Reference;", native_referenceQueue_remove);
+    register_native("java/lang/Runtime", "gc", "()V", native_runtime_gc);
     register_native("java/lang/Class", "getDeclaredAnnotations", "()[Ljava/lang/annotation/Annotation;", native_class_getDeclaredAnnotations);
     register_native("java/lang/Class", "getAnnotations", "()[Ljava/lang/annotation/Annotation;", native_class_getAnnotations);
     register_native("java/lang/Class", "getAnnotation", "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;", native_class_getAnnotation);

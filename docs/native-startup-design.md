@@ -4,7 +4,7 @@ Status: proposal (issue #74). Measured 2026-12-19.
 
 ## Summary
 
-- The goal of under 100 ms is from phase 5 of `GRAALVM_NEXT_IMPLEMENTATION_PLAN.md`, for a Spring Boot **hello world**.
+- The original goal of under 100 ms was meant for a Spring Boot **hello world**.
   Issue #74 applies it to the petstore (JPA, H2, Tomcat, springdoc). GraalVM does not reach it there either
   (0.2 to 0.5 s in `docs/perf-study`).
 - **Build-time class initialization does not get us there.** Class initializers are a small part of the start.

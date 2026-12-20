@@ -1,7 +1,7 @@
 # Nabu Runtime ABI
 
 Dit document bevriest het runtime ABI van Nabu zodat de AOT-backend
-(`native-backend`) en de bytecode-interpreter (GraalVM Next-achtige runtime)
+(`native-backend`) en de bytecode-interpreter (de open-world runtime)
 hetzelfde objectmodel delen. Elke wijziging aan deze layout vereist een
 update van zowel de backend (`ClassLayouts.java`) als dit document en een
 migratie van de interpreter.

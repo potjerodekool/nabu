@@ -35,7 +35,8 @@ import java.util.List;
  * implementation needs the NIO natives of the platform ({@code sun.nio.fs.WindowsNativeDispatcher}
  * and friends), which a native executable does not have. Each method here replaces the
  * {@code Files} method with the same name and descriptor (see {@link JavaSubstitutions}); the
- * {@code Path} is converted with {@code toFile()}. Links, file attributes, file channels,
+ * {@code Path} is converted with {@code toFile()}; a path of another file system (zip) goes to its provider in the
+ * methods that read. Links, file attributes, file channels,
  * {@code walk} and {@code list} are not covered. Written for bytecode lowering: no string
  * concatenation with {@code +} and no lambdas.
  */
@@ -47,6 +48,9 @@ public final class FilesSubstitution {
     // ---- tests
 
     public static boolean exists(final Path path, final LinkOption... options) {
+        if (path.getFileSystem() != java.nio.file.FileSystems.getDefault()) {
+            return path.getFileSystem().provider().exists(path, options);
+        }
         return path.toFile().exists();
     }
 
@@ -55,10 +59,26 @@ public final class FilesSubstitution {
     }
 
     public static boolean isRegularFile(final Path path, final LinkOption... options) {
+        if (path.getFileSystem() != java.nio.file.FileSystems.getDefault()) {
+            try {
+                return path.getFileSystem().provider()
+                        .readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class, options).isRegularFile();
+            } catch (final IOException e) {
+                return false;
+            }
+        }
         return path.toFile().isFile();
     }
 
     public static boolean isDirectory(final Path path, final LinkOption... options) {
+        if (path.getFileSystem() != java.nio.file.FileSystems.getDefault()) {
+            try {
+                return path.getFileSystem().provider()
+                        .readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class, options).isDirectory();
+            } catch (final IOException e) {
+                return false;
+            }
+        }
         return path.toFile().isDirectory();
     }
 
@@ -83,6 +103,10 @@ public final class FilesSubstitution {
     }
 
     public static long size(final Path path) throws IOException {
+        if (path.getFileSystem() != java.nio.file.FileSystems.getDefault()) {
+            return path.getFileSystem().provider()
+                    .readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class).size();
+        }
         final File file = path.toFile();
         if (!file.exists()) {
             throw new NoSuchFileException(path.toString());
@@ -93,6 +117,9 @@ public final class FilesSubstitution {
     // ---- reading
 
     public static InputStream newInputStream(final Path path, final OpenOption... options) throws IOException {
+        if (path.getFileSystem() != java.nio.file.FileSystems.getDefault()) {
+            return path.getFileSystem().provider().newInputStream(path, options);
+        }
         final File file = path.toFile();
         if (!file.exists()) {
             throw new NoSuchFileException(path.toString());
@@ -173,6 +200,10 @@ public final class FilesSubstitution {
     }
 
     public static DirectoryStream<Path> newDirectoryStream(final Path dir) throws IOException {
+        if (dir.getFileSystem() != java.nio.file.FileSystems.getDefault()) {
+            return dir.getFileSystem().provider().newDirectoryStream(dir,
+                    new io.github.potjerodekool.nabu.compiler.backend.bytecode.runtime.AcceptAllPaths());
+        }
         final File file = dir.toFile();
         if (!file.isDirectory()) {
             throw new NoSuchFileException(dir.toString());
@@ -225,6 +256,10 @@ public final class FilesSubstitution {
 
     public static java.nio.file.attribute.FileTime getLastModifiedTime(final Path path, final LinkOption... options)
             throws IOException {
+        if (path.getFileSystem() != java.nio.file.FileSystems.getDefault()) {
+            return path.getFileSystem().provider()
+                    .readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class, options).lastModifiedTime();
+        }
         final File file = path.toFile();
         if (!file.exists()) {
             throw new NoSuchFileException(path.toString());
@@ -245,6 +280,9 @@ public final class FilesSubstitution {
     @SuppressWarnings("unchecked")
     public static <A extends java.nio.file.attribute.BasicFileAttributes> A readAttributes(final Path path,
             final Class<A> type, final LinkOption... options) throws IOException {
+        if (path.getFileSystem() != java.nio.file.FileSystems.getDefault()) {
+            return path.getFileSystem().provider().readAttributes(path, type, options);
+        }
         final File file = path.toFile();
         if (!file.exists()) {
             throw new NoSuchFileException(path.toString());

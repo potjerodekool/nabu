@@ -3929,6 +3929,7 @@ BIND(void *, jcl_java_lang_ClassLoader_getDefinedPackages, "java.lang.ClassLoade
 BIND(void, jcl_java_lang_ClassLoader_clearAssertionStatus, "java.lang.ClassLoader_clearAssertionStatus", (void *self)) { (void)self; }
 BIND(void, jcl_java_lang_ClassLoader_setDefaultAssertionStatus, "java.lang.ClassLoader_setDefaultAssertionStatus", (void *self, int enabled)) { (void)self; (void)enabled; }
 BIND(void, jcl_java_lang_ClassLoader_init_named, "java.lang.ClassLoader_init$PP523beb0aP2f7ad930", (void *self, void *name, void *parent)) { (void)self; (void)name; (void)parent; }
+BIND(void, jcl_java_lang_ClassLoader_init_of, "java.lang.ClassLoader_init$PP2f7ad930", (void *self, void *parent)) { (void)self; (void)parent; }
 BIND(void *, jcl_java_lang_ClassLoader_loadClass, "java.lang.ClassLoader_loadClass", (void *self, void *name)) {
     (void)self;
     return jcl_java_lang_Class_forName(name);
@@ -5659,6 +5660,7 @@ BIND(void, jcl_Unsafe_putReference, "jdk.internal.misc.Unsafe_putReference", (vo
 BIND(void, jcl_Unsafe_putReferenceVolatile, "jdk.internal.misc.Unsafe_putReferenceVolatile", (void *self, void *o, int64_t off, void * v)) { (void)self; __atomic_store_n((void **)UNSAFE_ADDR(o, off), v, __ATOMIC_SEQ_CST); NABU_WRITE_BARRIER(2, UNSAFE_ADDR(o, off), v); }
 BIND(void, jcl_Unsafe_putBoolean, "jdk.internal.misc.Unsafe_putBoolean", (void *self, void *o, int64_t off, int v)) { (void)self; *(int8_t *)UNSAFE_ADDR(o, off) = (int8_t)JBOOL(v); }
 BIND(void, jcl_Unsafe_putChar, "jdk.internal.misc.Unsafe_putChar$Pa86c5f3aP5f790d9cI64I16", (void *self, void *o, int64_t off, uint16_t v)) { (void)self; memcpy(UNSAFE_ADDR(o, off), &v, sizeof v); }
+BIND(void, jcl_Unsafe_putChar_object, "jdk.internal.misc.Unsafe_putChar$P5f790d9cI64I16", (void *self, void *o, int64_t off, uint16_t v)) { (void)self; memcpy(UNSAFE_ADDR(o, off), &v, sizeof v); }
 
 
 BIND(int, jcl_Unsafe_compareAndSetInt, "jdk.internal.misc.Unsafe_compareAndSetInt", (void *self, void *o, int64_t off, int32_t expected, int32_t x)) { (void)self; return __atomic_compare_exchange_n((int32_t *)UNSAFE_ADDR(o, off), &expected, x, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); }
@@ -5671,6 +5673,17 @@ BIND(int64_t, jcl_Unsafe_allocateMemory0, "jdk.internal.misc.Unsafe_allocateMemo
 BIND(void, jcl_Unsafe_freeMemory0, "jdk.internal.misc.Unsafe_freeMemory0", (void *self, int64_t address)) { (void)self; free((void *)(intptr_t)address); }
 BIND(void, jcl_Unsafe_setMemory0, "jdk.internal.misc.Unsafe_setMemory0", (void *self, void *o, int64_t off, int64_t bytes, int8_t value)) { (void)self; memset(UNSAFE_ADDR(o, off), value, (size_t)bytes); }
 BIND(void, jcl_Unsafe_copyMemory0, "jdk.internal.misc.Unsafe_copyMemory0", (void *self, void *src, int64_t src_off, void *dst, int64_t dst_off, int64_t bytes)) { (void)self; memmove(UNSAFE_ADDR(dst, dst_off), UNSAFE_ADDR(src, src_off), (size_t)bytes); }
+/* Copy while reversing the bytes of each element: reading big-endian data (ICU) on a little-endian machine. */
+BIND(void, jcl_Unsafe_copySwapMemory0, "jdk.internal.misc.Unsafe_copySwapMemory0", (void *self, void *src, int64_t src_off, void *dst, int64_t dst_off, int64_t bytes, int64_t elem_size)) {
+    (void)self;
+    const unsigned char *from = (const unsigned char *)UNSAFE_ADDR(src, src_off);
+    unsigned char *to = (unsigned char *)UNSAFE_ADDR(dst, dst_off);
+    for (int64_t i = 0; i + elem_size <= bytes; i += elem_size) {
+        unsigned char element[8];
+        memcpy(element, from + i, (size_t)elem_size);
+        for (int64_t b = 0; b < elem_size; b++) to[i + b] = element[elem_size - 1 - b];
+    }
+}
 /* jdk.internal.misc.VM: er is geen VM-opstart (System.initPhase1), dus er
  * zijn geen bewaarde systeemeigenschappen. getSavedProperty geeft null,
  * waarop de JDK-code zijn defaults gebruikt (bv. de Integer-cache t/m 127). */
@@ -7192,19 +7205,23 @@ static int64_t jcl_inf_call_throw(int64_t addr, const unsigned char *in, int32_t
     return r;
 }
 BIND(int64_t, jcl_Inflater_bytesBytes, "java.util.zip.Inflater_inflateBytesBytes",
-     (int64_t addr, void *in, int32_t inOff, int32_t inLen, void *out, int32_t outOff, int32_t outLen)) {
+     (void *self, int64_t addr, void *in, int32_t inOff, int32_t inLen, void *out, int32_t outOff, int32_t outLen)) {
+    (void)self;
     return jcl_inf_call_throw(addr, (const unsigned char *)in + 8 + inOff, inLen, (unsigned char *)out + 8 + outOff, outLen);
 }
 BIND(int64_t, jcl_Inflater_bytesBuffer, "java.util.zip.Inflater_inflateBytesBuffer",
-     (int64_t addr, void *in, int32_t inOff, int32_t inLen, int64_t outAddr, int32_t outLen)) {
+     (void *self, int64_t addr, void *in, int32_t inOff, int32_t inLen, int64_t outAddr, int32_t outLen)) {
+    (void)self;
     return jcl_inf_call_throw(addr, (const unsigned char *)in + 8 + inOff, inLen, (unsigned char *)(intptr_t)outAddr, outLen);
 }
 BIND(int64_t, jcl_Inflater_bufferBytes, "java.util.zip.Inflater_inflateBufferBytes",
-     (int64_t addr, int64_t inAddr, int32_t inLen, void *out, int32_t outOff, int32_t outLen)) {
+     (void *self, int64_t addr, int64_t inAddr, int32_t inLen, void *out, int32_t outOff, int32_t outLen)) {
+    (void)self;
     return jcl_inf_call_throw(addr, (const unsigned char *)(intptr_t)inAddr, inLen, (unsigned char *)out + 8 + outOff, outLen);
 }
 BIND(int64_t, jcl_Inflater_bufferBuffer, "java.util.zip.Inflater_inflateBufferBuffer",
-     (int64_t addr, int64_t inAddr, int32_t inLen, int64_t outAddr, int32_t outLen)) {
+     (void *self, int64_t addr, int64_t inAddr, int32_t inLen, int64_t outAddr, int32_t outLen)) {
+    (void)self;
     return jcl_inf_call_throw(addr, (const unsigned char *)(intptr_t)inAddr, inLen, (unsigned char *)(intptr_t)outAddr, outLen);
 }
 

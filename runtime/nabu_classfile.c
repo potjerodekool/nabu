@@ -854,6 +854,10 @@ static nabu_method_info_t *nabu_lookup_method_info(void *obj) { return (nabu_met
 
 /* ---- Reflection: descriptors to Class objects ---- */
 
+static int mangled_id(const char *internal);
+/* The class whose member the descriptor is of, while its types are made: a class that a loader of the program defined means the classes
+ * in its descriptors through that loader (see "Class loaders of the program"). */
+static const char *desc_ctx_cls = NULL;
 /* The Class object of the type at *pp in a descriptor; advances *pp past it. Arrays are named as Class.getName does. */
 static void *desc_to_class(const char **pp) {
     const char *p = *pp;
@@ -883,6 +887,8 @@ static void *desc_to_class(const char **pp) {
         /* Lpkg/Name; -> pkg.Name */
         memcpy(buf, start + 1, n - 2); buf[n - 2] = 0;
     }
+    const int lid = desc_ctx_cls != NULL ? mangled_id(desc_ctx_cls) : 0;
+    if (lid > 0) { *pp = p; return make_class_object(loader_resolve(lid, buf)); }
     for (char *q = buf; *q; q++) if (*q == '/') *q = '.';
     *pp = p;
     return make_class_object(buf);
@@ -1253,7 +1259,9 @@ static void native_class_getDeclaredMethods(nabu_interp_frame_t *frame, void **a
         if (fi_clazz >= 0) fields[fi_clazz] = make_class_object(clsname); /* Class object */
         if (fi_name >= 0) fields[fi_name] = (void *)strdup(m->name);
         if (fi_slot >= 0) fields[fi_slot] = (void *)(intptr_t)0;
+        desc_ctx_cls = m->class_name;
         fill_executable(fields, "java/lang/reflect/Method", m->desc, m->access, 1);
+        desc_ctx_cls = NULL;
         set_member_signature(fields, "java/lang/reflect/Method", m->class_name, m->name, m->desc);
         set_exception_types(fields, "java/lang/reflect/Method", m->class_name, m->name, m->desc);
         (void)fi_modifiers;
@@ -1664,7 +1672,9 @@ static void native_class_getDeclaredConstructors(nabu_interp_frame_t *frame, voi
         ((nabu_object *)obj)->type = ti;
         void **fields = (void **)((char *)obj + sizeof(nabu_object));
         if (fi_clazz >= 0) fields[fi_clazz] = make_class_object(clsname);
+        desc_ctx_cls = m->class_name;
         fill_executable(fields, "java/lang/reflect/Constructor", m->desc, m->access, 0);
+        desc_ctx_cls = NULL;
         set_member_signature(fields, "java/lang/reflect/Constructor", m->class_name, m->name, m->desc);
         set_exception_types(fields, "java/lang/reflect/Constructor", m->class_name, m->name, m->desc);
         nabu_register_ctor_info(obj, m->class_name, m->desc);
@@ -2371,7 +2381,7 @@ static void native_class_getDeclaredFields(nabu_interp_frame_t *frame, void **ar
         if (fi_clazz >= 0) flds[fi_clazz] = make_class_object(clsname);
         if (fi_name >= 0) flds[fi_name] = (void *)strdup(fields[i].name);
         if (fi_modifiers >= 0) flds[fi_modifiers] = (void *)(intptr_t)(fields[i].access & 0xffff);
-        if (fi_type >= 0 && fields[i].desc != NULL) { const char *dp = fields[i].desc; flds[fi_type] = desc_to_class(&dp); }
+        if (fi_type >= 0 && fields[i].desc != NULL) { const char *dp = fields[i].desc; desc_ctx_cls = internal; flds[fi_type] = desc_to_class(&dp); desc_ctx_cls = NULL; }
         if (fields[i].desc != NULL) set_member_signature(flds, "java/lang/reflect/Field", internal, fields[i].name, fields[i].desc);
         nabu_register_field_info(obj, internal, fields[i].name, fields[i].index);
         elems[idx++] = obj;

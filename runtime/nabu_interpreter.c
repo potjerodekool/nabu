@@ -56,6 +56,29 @@ static inline const char *interp_type_name(const void *p) {
 
 /* System.out and System.err: the sentinels of the process streams until System.setOut/setErr replaces them. */
 static void *interp_system_out = (void *)0x570D007, *interp_system_err = (void *)0x570D008;
+/* System.in: a BufferedInputStream over a FileInputStream of descriptor 0, made when the program first asks for it (System.initPhase1 does not run here). */
+static void *interp_system_in = NULL;
+void nabu_interp_set_system_in(void *stream) { __atomic_store_n(&interp_system_in, stream, __ATOMIC_RELEASE); }
+static void *interp_get_system_in(void) {
+    void *in = __atomic_load_n(&interp_system_in, __ATOMIC_ACQUIRE);
+    if (in != NULL) return in;
+    nabu_world_lock();
+    in = interp_system_in;
+    if (in == NULL) {
+        nabu_classfile_load_class("java/io/FileInputStream");
+        nabu_classfile_load_class("java/io/BufferedInputStream");
+        void *fd = nabu_interp_get_static("java/io/FileDescriptor", "in");
+        void *fis = nabu_interp_new_object("java/io/FileInputStream");
+        void *a1[2] = { fis, fd };
+        nabu_interp_invoke_by_name("java/io/FileInputStream", "<init>", "(Ljava/io/FileDescriptor;)V", a1, 2);
+        void *bis = nabu_interp_new_object("java/io/BufferedInputStream");
+        void *a2[2] = { bis, fis };
+        nabu_interp_invoke_by_name("java/io/BufferedInputStream", "<init>", "(Ljava/io/InputStream;)V", a2, 2);
+        if (bis != NULL) { in = bis; __atomic_store_n(&interp_system_in, in, __ATOMIC_RELEASE); }
+    }
+    nabu_world_unlock();
+    return in;
+}
 void nabu_interp_set_system_stream(int err, void *stream) { *(err ? &interp_system_err : &interp_system_out) = stream; }
 
 /* Exception state. */
@@ -4244,6 +4267,8 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
                             val = interp_system_out; resolved = 1;
                         } else if (cname && fname && strcmp(cname, "java/lang/System") == 0 && strcmp(fname, "err") == 0) {
                             val = interp_system_err; resolved = 1;
+                        } else if (cname && fname && strcmp(cname, "java/lang/System") == 0 && strcmp(fname, "in") == 0) {
+                            val = interp_get_system_in(); resolved = 1;
                         } else if (cname && fname && strcmp(cname, "java/lang/Boolean") == 0 && (strcmp(fname, "TRUE") == 0 || strcmp(fname, "FALSE") == 0)) {
                             val = nabu_box_bool(fname[0] == 'T'); resolved = 1;
                         } else if (cname && fname && strcmp(fname, "TYPE") == 0 && primitive_of_wrapper(cname) != NULL) {

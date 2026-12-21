@@ -223,6 +223,7 @@ char *nabu_interp_float_to_string(float v);
 char *nabu_interp_object_to_string(void *obj);
 void *nabu_interp_new_object(const char *class_name);
 void nabu_interp_ensure_clinit(const char *class_name);
+void nabu_interp_set_system_in(void *stream);   /* System.setIn */
 /* The re-entrant lock of the tables of the interpreter and the class loader (only taken without the lock between the threads). */
 void nabu_world_lock(void);
 void nabu_world_unlock(void);

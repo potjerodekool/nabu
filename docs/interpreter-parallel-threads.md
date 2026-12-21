@@ -163,3 +163,9 @@ The interpreter does not start processes on Windows (`ProcessImpl.create` is an 
 happen there. What was missing is `FileInputStream.available()` on a pipe, which is what standard input is when a program is piped to:
 it asks `PeekNamedPipe` now, like `FIONREAD` on POSIX. `PipeAvailableTest` (run by `run-interp-win-vthreads.sh`, piped with `echo`) was `available 0`
 before and is `available 11` as in java now. Starting processes on Windows (CreateProcess with pipes) is a feature of its own and is not done.
+
+## System.in
+
+`System.initPhase1` does not run in the interpreter, so `System.in` was null (a program that read standard input got a NullPointerException).
+`getstatic System.in` now makes, on first use and under the world lock, a `BufferedInputStream` over a `FileInputStream` of `FileDescriptor.in`
+(as the JDK does), and `System.setIn` (`setIn0`) replaces it. `SystemInTest` (BufferedReader, Scanner, setIn; input piped in) equals java, plain, with the JIT and with Boehm.

@@ -6661,6 +6661,7 @@ STATIC_PROP(native_sp_userLanguageDisplay, "user.language.display") STATIC_PROP(
 /* NativeLibraries.findBuiltinLib: the JDK's own libraries count as built in (their natives are in this runtime, or are
  * not there at all), so System.loadLibrary of one does not look for a file */
 static void native_system_setOut0(nabu_interp_frame_t *frame, void **args, int nargs) { nabu_interp_set_system_stream(0, nargs > 0 ? args[0] : NULL); frame->has_result = 0; }
+static void native_system_setIn0(nabu_interp_frame_t *frame, void **args, int nargs) { nabu_interp_set_system_in(nargs > 0 ? args[0] : NULL); frame->has_result = 0; }
 static void native_system_setErr0(nabu_interp_frame_t *frame, void **args, int nargs) { nabu_interp_set_system_stream(1, nargs > 0 ? args[0] : NULL); frame->has_result = 0; }
 
 /* System.out and System.err have no object: close() and checkError() of them (a StreamHandler closes its stream at the end) */
@@ -9627,6 +9628,7 @@ static void register_builtins(void) {
     register_native("java/util/prefs/FileSystemPreferences", "lockFile0", "(Ljava/lang/String;IZ)[I", native_prefs_lockFile0);
     register_native("java/util/prefs/FileSystemPreferences", "unlockFile0", "(I)I", native_prefs_unlockFile0);
     register_native("java/lang/System", "setOut0", "(Ljava/io/PrintStream;)V", native_system_setOut0);
+    register_native("java/lang/System", "setIn0", "(Ljava/io/InputStream;)V", native_system_setIn0);
     register_native("java/lang/System", "setErr0", "(Ljava/io/PrintStream;)V", native_system_setErr0);
     register_native("jdk/internal/loader/NativeLibraries", "findBuiltinLib", "(Ljava/lang/String;)Ljava/lang/String;", native_find_builtin_lib);
     register_native("jdk/internal/loader/NativeLibraries", "load", "(Ljdk/internal/loader/NativeLibraries$NativeLibraryImpl;Ljava/lang/String;ZZ)Z", native_true);   /* no JNI: a library that was found counts as loaded */

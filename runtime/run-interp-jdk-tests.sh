@@ -111,6 +111,10 @@ if [ "$java_out" == "$m2_out" ]; then echo "PASS MethodHandles2Test"; else echo 
 java_out=$(cd "$O" && java -cp classes ReferencesTest 2>&1)
 rf_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/ReferencesTest.class" ReferencesTest 2>&1)
 if [ "$java_out" == "$rf_out" ]; then echo "PASS ReferencesTest"; else echo "FAIL ReferencesTest"; diff <(echo "$java_out") <(echo "$rf_out"); fail=1; fi
+# System.in: the three lines are piped in
+java_out=$(cd "$O" && printf 'first line\n42 tail\n' | java -cp classes SystemInTest 2>&1)
+si_out=$(cd "$O" && printf 'first line\n42 tail\n' | timeout 60 ./test_run "$O/classes/SystemInTest.class" SystemInTest 2>&1)
+if [ "$java_out" == "$si_out" ]; then echo "PASS SystemInTest"; else echo "FAIL SystemInTest"; diff <(echo "$java_out") <(echo "$si_out"); fail=1; fi
 java_out=$(cd "$O" && java -cp classes SystemPropertiesTest 2>&1)
 sp_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/SystemPropertiesTest.class" SystemPropertiesTest 2>&1)
 if [ "$java_out" == "$sp_out" ]; then echo "PASS SystemPropertiesTest"; else echo "FAIL SystemPropertiesTest"; diff <(echo "$java_out") <(echo "$sp_out"); fail=1; fi

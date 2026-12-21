@@ -5,6 +5,7 @@ set -u
 R="$(cd "$(dirname "$0")" && pwd)"
 O="${TMPDIR:-/tmp}/nabu-interp-win"; rm -rf "$O"; mkdir -p "$O/classes" "$O/dev/jdkclasses/classes"
 javac --release 21 -d "$O/classes" "$R"/jtest21/VirtualThreadsTest.java || exit 1
+javac --release 17 -d "$O/classes" "$R"/jtest/PipeAvailableTest.java || exit 1
 JH="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
 jimage extract --dir "$O/x" --include 'regex:/java.base/.*' "$JH/lib/modules" || exit 1
 cp -r "$O"/x/java.base/* "$O/dev/jdkclasses/classes/"
@@ -15,3 +16,7 @@ D="$(cygpath -m "$O")"
 out_n=$(cd "$O" && NABU_DEV_DIR="$D/dev" NABU_CLASSPATH="$D/classes" NABU_JIT=0 timeout 300 ./test_run.exe "$D/classes/VirtualThreadsTest.class" VirtualThreadsTest 2>&1 | tr -d '\r')
 out_j=$(cd "$O" && java -cp classes VirtualThreadsTest 2>&1 | tr -d '\r')
 if [ "$out_n" == "$out_j" ]; then echo "PASS VirtualThreadsTest on fibers"; else echo "FAIL VirtualThreadsTest on fibers"; diff <(echo "$out_j") <(echo "$out_n"); exit 1; fi
+# available() of a pipe on standard input (PeekNamedPipe): the same as java
+out_n=$(cd "$O" && echo "hello pipe" | NABU_DEV_DIR="$D/dev" NABU_CLASSPATH="$D/classes" NABU_JIT=0 timeout 60 ./test_run.exe "$D/classes/PipeAvailableTest.class" PipeAvailableTest 2>&1 | tr -d '\r')
+out_j=$(cd "$O" && echo "hello pipe" | java -cp classes PipeAvailableTest 2>&1 | tr -d '\r')
+if [ "$out_n" == "$out_j" ]; then echo "PASS PipeAvailableTest on Windows"; else echo "FAIL PipeAvailableTest on Windows"; diff <(echo "$out_j") <(echo "$out_n"); exit 1; fi

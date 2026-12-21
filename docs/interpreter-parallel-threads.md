@@ -156,3 +156,10 @@ What it found, all with the JIT on:
 * `jit_hierarchy_ready` read the class initialization sets without the world lock.
 * The JIT compiled at exit (`atexit` waits for the other threads, which run hot code), after the Rust thread locals of the main thread were
   destroyed: the library panicked and aborted the process. Nothing is compiled once the exit has begun.
+
+## Windows pipes
+
+The interpreter does not start processes on Windows (`ProcessImpl.create` is an IOException), so the lost child output of the POSIX case cannot
+happen there. What was missing is `FileInputStream.available()` on a pipe, which is what standard input is when a program is piped to:
+it asks `PeekNamedPipe` now, like `FIONREAD` on POSIX. `PipeAvailableTest` (run by `run-interp-win-vthreads.sh`, piped with `echo`) was `available 0`
+before and is `available 11` as in java now. Starting processes on Windows (CreateProcess with pipes) is a feature of its own and is not done.

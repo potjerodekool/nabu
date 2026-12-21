@@ -5867,13 +5867,15 @@ static int while_loop_check(nabu_interp_frame_t *frame, void *init, void *pred, 
     free(ext); free(inner);
     return ok;
 }
-static int counted_loop_check(nabu_interp_frame_t *frame, void *end, void *init, void *body) {
-    if (end == NULL || body == NULL) { mh_throw_npe(frame); return 0; }
-    void *intc = nabu_class_object_for_name("int"), *et = nabu_interp_mh_type(end);
+static int counted_loop_check(nabu_interp_frame_t *frame, void *start, void *end, void *init, void *body) {
+    if (end == NULL || body == NULL || (start == NULL && 0)) { mh_throw_npe(frame); return 0; }
+    void *intc = nabu_class_object_for_name("int"), *et = nabu_interp_mh_type(end), *st = start != NULL ? nabu_interp_mh_type(start) : et;
+    if (mt_rtype(st) != intc) {
+        mh_mismatch(frame, "start function", st, nabu_interp_mt_derive(st, "changeReturnType", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", (void *[]){ intc }, 1));
+        return 0;
+    }
     if (mt_rtype(et) != intc) {
-        void *rc[1] = { intc };
-        (void)rc;
-        mh_mismatch(frame, "start function", et, nabu_interp_mt_derive(et, "changeReturnType", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", (void *[]){ intc }, 1));
+        mh_mismatch(frame, "end function", et, nabu_interp_mt_derive(et, "changeReturnType", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", (void *[]){ intc }, 1));
         return 0;
     }
     void *bt = nabu_interp_mh_type(body), *rt = mt_rtype(bt), **ext = NULL; int next = 0, vs = 0;
@@ -5881,7 +5883,8 @@ static int counted_loop_check(nabu_interp_frame_t *frame, void *end, void *init,
     int ok = 1;
     void **outer = ext; int nouter = next;
     if (nouter == 0) mt_param_list(et, 0, &outer, &nouter);
-    if (!mt_eff_identical(et, 0, outer, nouter)) { mh_mismatch(frame, "start parameter types", et, mt_from_list(intc, outer, nouter)); ok = 0; }
+    if (!mt_eff_identical(st, 0, outer, nouter)) { mh_mismatch(frame, "start parameter types", st, mt_from_list(intc, outer, nouter)); ok = 0; }
+    if (ok && et != st && !mt_eff_identical(et, 0, outer, nouter)) { mh_mismatch(frame, "end parameter types", et, mt_from_list(intc, outer, nouter)); ok = 0; }
     if (ok) ok = init_check(frame, init, rt, outer, nouter);
     if (outer != ext) free(outer);
     free(ext);
@@ -5936,8 +5939,14 @@ static void loop_handle(nabu_interp_frame_t *frame, int variant, void *init, voi
 }
 static void native_mhs_countedLoop(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (iterations, init, body) */
     if (nargs < 3) { mh_result(frame, NULL); return; }
-    if (!counted_loop_check(frame, args[0], args[1], args[2])) return;
+    if (!counted_loop_check(frame, NULL, args[0], args[1], args[2])) return;
     loop_handle(frame, 0, args[1], args[0], args[2]);
+}
+static void native_mhs_countedLoop4(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (start, end, init, body) */
+    if (nargs < 4 || args[0] == NULL) { mh_throw_npe(frame); return; }
+    if (!counted_loop_check(frame, args[0], args[1], args[2], args[3])) return;
+    loop_handle(frame, 0, args[2], args[1], args[3]);
+    nabu_interp_mh_set_start(frame->result, args[0]);
 }
 static void native_mhs_whileLoop(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (init, pred, body) */
     if (nargs < 3) { mh_result(frame, NULL); return; }
@@ -9447,6 +9456,7 @@ static void register_builtins(void) {
         register_native(MHS, "arrayLength", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mhs_arrayLength);
         register_native(MHS, "throwException", "(Ljava/lang/Class;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_mhs_throwException);
         register_native(MHS, "countedLoop", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_countedLoop);
+        register_native(MHS, "countedLoop", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_countedLoop4);
         register_native(MHS, "whileLoop", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_whileLoop);
         register_native(MHS, "doWhileLoop", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_doWhileLoop);
         register_native(MHS, "iteratedLoop", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_iteratedLoop);

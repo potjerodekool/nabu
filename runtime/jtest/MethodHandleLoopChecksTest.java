@@ -43,6 +43,12 @@ public class MethodHandleLoopChecksTest {
         MethodHandle p1 = h("pred1", boolean.class, int.class), p2 = h("pred2", boolean.class, int.class, int.class), np = h("notPred", int.class, int.class);
         MethodHandle it = h("iters", int.class), sit = h("strIters", String.class);
 
+        MethodHandle st2 = h("st2", int.class), end5 = h("end5", int.class);
+        t("counted4 sum", () -> (int) MethodHandles.countedLoop(st2, end5, i0, b1).invoke());
+        t("counted4 start String", () -> MethodHandles.countedLoop(sit, end5, i0, b1));
+        t("counted4 end String", () -> MethodHandles.countedLoop(st2, sit, i0, b1));
+        t("counted4 start params", () -> MethodHandles.countedLoop(h("stP", int.class, String.class), end5, i0, b1));
+        t("counted4 empty", () -> (int) MethodHandles.countedLoop(end5, st2, i0, b1).invoke());
         t("counted ok", () -> MethodHandles.countedLoop(it, i0, b1));
         t("counted iterations String", () -> MethodHandles.countedLoop(sit, i0, b1));
         t("counted void body", () -> MethodHandles.countedLoop(it, null, bv));
@@ -115,6 +121,9 @@ public class MethodHandleLoopChecksTest {
     static int c0(int s, int x) { return 100 + s; }
     static int c1(int s, int x) { return 200 + s + x; }
     static int dd(int s, int x) { return -1000 + s; }
+    static int st2() { return 2; }
+    static int end5() { return 5; }
+    static int stP(String s) { return 2; }
     static boolean pred0() { return false; }
     static void bodyV0() { }
     static int itBodyInt3(int v, int s, int t) { return v; }

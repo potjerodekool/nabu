@@ -2701,6 +2701,13 @@ static mh_t *mh_find(void *obj) {
 }
 
 
+int nabu_interp_mh_direct(void *h, int *kind, const char **cls, const char **name, const char **desc) {
+    mh_t *e = mh_find(h);
+    if (e == NULL || e->kind < MH_STATIC || e->kind > MH_STATIC_SETTER || e->cls == NULL) return 0;
+    *kind = e->kind; *cls = e->cls; *name = e->name; *desc = e->desc;
+    return 1;
+}
+
 /* A MethodType made from the old one: name and descriptor of the MethodType method, with its arguments. */
 static void *mt_derive(void *mt, const char *name, const char *desc, void **extra, int nextra) {
     if (mt == NULL) return NULL;

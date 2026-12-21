@@ -4227,6 +4227,18 @@ static void native_sb_insert(nabu_interp_frame_t *frame, void **args, int nargs)
     sb_insert_text(frame, obj, idx, s);
 }
 
+/* The text with the units [st, en) replaced by r, for text with non-ASCII characters: the edit runs on UTF-16 units, so a surrogate pair can be cut in the middle. */
+static char *u8_splice(const char *cur, int st, int en, const char *r) {
+    int n, rn; uint16_t *u = u16_from(cur, &n), *ru = u16_from(r, &rn);
+    uint16_t *w = (uint16_t *)malloc(sizeof(uint16_t) * (size_t)(n - (en - st) + rn + 1));
+    int m = 0;
+    for (int i = 0; i < st; i++) w[m++] = u[i];
+    for (int i = 0; i < rn; i++) w[m++] = ru[i];
+    for (int i = en; i < n; i++) w[m++] = u[i];
+    char *out = u8_from(w, 0, m);
+    free(u); free(ru); free(w);
+    return out;
+}
 static void native_sb_delete(nabu_interp_frame_t *frame, void **args, int nargs) {
     void *obj = (args != NULL) ? args[0] : NULL;
     int start = (nargs > 1) ? (int)(intptr_t)args[1] : 0;
@@ -4236,6 +4248,7 @@ static void native_sb_delete(nabu_interp_frame_t *frame, void **args, int nargs)
     int ulen = u8_ascii(cur) ? (int)strlen(cur) : u16_count(cur);
     if (end > ulen) end = ulen;
     if (start < 0 || start > end) { sioobe_range(frame, start, end, ulen); return; }
+    if (!u8_ascii(cur)) { char *nb = u8_splice(cur, start, end, ""); sb_set(obj, nb); free(nb); frame->result = obj; frame->has_result = 1; return; }
     start = u8_off(cur, start); end = u8_off(cur, end);
     int len = (int)strlen(cur);
     char *nb = (char *)malloc(len - (end - start) + 1);
@@ -5129,7 +5142,8 @@ static void native_sb_deleteCharAt(nabu_interp_frame_t *frame, void **args, int 
     char *cur = sb_get(obj);
     int i = nargs > 1 ? (int)(intptr_t)args[1] : 0;
     if (cur && (i < 0 || i >= ulen_of(cur))) { sioobe_index(frame, "java/lang/StringIndexOutOfBoundsException", i, ulen_of(cur)); return; }
-    if (cur && i >= 0) {
+    if (cur && i >= 0 && !u8_ascii(cur)) { char *nb = u8_splice(cur, i, i + 1, ""); sb_set(obj, nb); free(nb); }
+    else if (cur && i >= 0) {
         int off = u8_ascii(cur) ? (i < (int)strlen(cur) ? i : -1) : u8_off(cur, i);
         if (off >= 0 && cur[off]) { int cp, k = u8_decode((const unsigned char *)cur + off, &cp); char *t = strdup(cur); memmove(t + off, t + off + k, strlen(t + off + k) + 1); sb_set(obj, t); free(t); }
     }
@@ -7189,6 +7203,7 @@ static void native_sb_setCharAt(nabu_interp_frame_t *frame, void **args, int nar
     char *cur = sb_get(args[0]); int idx = nargs > 1 ? (int)(intptr_t)args[1] : 0; unsigned c = nargs > 2 ? (unsigned)(intptr_t)args[2] & 0xffff : 0;
     int ulen = cur != NULL ? (u8_ascii(cur) ? (int)strlen(cur) : u16_count(cur)) : 0;
     if (idx < 0 || idx >= ulen) { sioobe_index(frame, "java/lang/StringIndexOutOfBoundsException", idx, ulen); return; }
+    if (!u8_ascii(cur)) { char one[8]; int ow = 0; sb_put_char(one, &ow, c); one[ow] = 0; char *r = u8_splice(cur, idx, idx + 1, one); sb_set(args[0], r); free(r); frame->has_result = 0; return; }
     int off = u8_off(cur, idx), cp, k = u8_decode((const unsigned char *)cur + off, &cp), len = (int)strlen(cur);
     char *nb = (char *)malloc((size_t)len + 4); int w = off;
     memcpy(nb, cur, (size_t)off); sb_put_char(nb, &w, c);
@@ -7202,6 +7217,7 @@ static void native_sb_replace(nabu_interp_frame_t *frame, void **args, int nargs
     const char *r = nargs > 3 && args[3] != NULL ? (const char *)args[3] : "";
     if (en > len) en = len;
     if (st < 0 || st > len || st > en) { sioobe_range(frame, st, en, len); return; }
+    if (!u8_ascii(cur)) { char *nb = u8_splice(cur, st, en, r); sb_set(args[0], nb); free(nb); sb_result(frame, args[0]); return; }
     st = u8_off(cur, st); en = u8_off(cur, en);
     char *nb = (char *)malloc(strlen(cur) + strlen(r) + 1);
     memcpy(nb, cur, (size_t)st); strcpy(nb + st, r); strcat(nb, cur + en);
@@ -7236,6 +7252,7 @@ static void native_sb_lastIndexOf(nabu_interp_frame_t *frame, void **args, int n
 static void sb_insert_text(nabu_interp_frame_t *frame, void *obj, int idx, const char *s) {
     const char *cur = sb_text(obj); int ulen = u8_ascii(cur) ? (int)strlen(cur) : u16_count(cur);
     if (idx < 0 || idx > ulen) { sioobe_range(frame, idx, ulen, ulen); return; }
+    if (!u8_ascii(cur)) { char *r = u8_splice(cur, idx, idx, s); sb_set(obj, r); free(r); sb_result(frame, obj); return; }
     idx = u8_off(cur, idx);
     char *nb = (char *)malloc(strlen(cur) + strlen(s) + 1);
     memcpy(nb, cur, (size_t)idx); strcpy(nb + idx, s); strcat(nb, cur + idx);

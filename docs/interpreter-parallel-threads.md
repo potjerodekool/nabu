@@ -204,3 +204,13 @@ environment, `redirectErrorStream`, stderr, `waitFor` with a timeout, `destroy`,
 and runs in `run-interp-win-vthreads.sh`, so in the windows-fibers job. The rest was done afterwards: `openForAtomicAppend` (`Redirect.appendTo`), `parent()`, `children()` and `descendants()` of `ProcessHandle` (a snapshot with
 Toolhelp; a parent that started later than the child is not one, as an id can be used again), and the handle of every descriptor the file natives open
 (`Redirect.to(file)` hands that handle to the child; it was an empty file before).
+
+## The bytes of a String
+
+A String of the interpreter is a UTF-8 C string, not the JDK's `byte[] value` plus `coder`, so the JDK code that reads those directly could not work. Measured with
+two probes of about 130 API calls (join, format, parse, charsets, regex, builders, time, files, locale, zip names ...): all equal java's output, the
+JDK's own String helpers are natives here. What did fail, and is fixed:
+* `StringConcatFactory.makeConcatWithConstants` and `makeConcat` called directly (the JDK builds them from LambdaForms and `StringConcatHelper`, which read the bytes): "invoke on an unknown MethodHandle" and a crash. They are natives that make a `ConstantCallSite` whose handle (`MH_CONCAT`) has the recipe (`\1` argument, `\2` constant), the descriptor and the constants; `invokedynamic` string concatenation uses the same function now (it ignored `\2`).
+* `setAccessible(true)` on `String.value`, `coder` or `hash` was allowed and reading them crashed. There is no module system here, but the non-public members of `String` are denied as java denies them: `InaccessibleObjectException` (the text of the message differs only in the module id).
+* `String.class.getConstructor(byte[].class, Charset.class).newInstance(...)` made a garbage object: the JDK's bytecode constructor ran on the placeholder; the native constructor runs and its string is the result.
+`StringApiTest` and `StringBytesTest` equal java. Not done: `sun.misc.Unsafe` is not in the fixtures (module `jdk.unsupported`), so its `theUnsafe` idiom was not tried.

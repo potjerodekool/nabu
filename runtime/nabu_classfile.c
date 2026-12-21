@@ -1726,12 +1726,15 @@ static void native_constructor_newInstance(nabu_interp_frame_t *frame, void **ar
         ((nabu_object *)obj)->type = ti;
         /* invoke <init> */
         nabu_interp_method_t *m = nabu_interp_find_method(info->init_cls != NULL ? info->init_cls : internal, "<init>", info->desc);
+        if (strcmp(internal, "java/lang/String") == 0) { nabu_interp_method_t *sm = nabu_interp_resolve_in_hierarchy(internal, "<init>", info->desc, 0); if (sm != NULL) m = sm; }   /* the native constructor, not the JDK's bytecode */
         if (m != NULL) {
             void **cargs = (void **)malloc(sizeof(void *) * (argc + 1));
             cargs[0] = obj;
             for (int i = 0; i < argc; i++) cargs[i + 1] = argArray ? unbox_by_desc(desc_param_char(info->desc, i), argArray[i]) : NULL;
-            nabu_interp_invoke(m, cargs, argc + 1);
+            void *made = nabu_interp_invoke(m, cargs, argc + 1);
             free(cargs);
+            /* a String is a C string here: its constructors make the text, they do not fill the object */
+            if (strcmp(internal, "java/lang/String") == 0 && made != NULL) obj = made;
             nabu_interp_wrap_invocation_target();
         }
     }
@@ -5444,7 +5447,7 @@ static void native_null(nabu_interp_frame_t *frame, void **args, int nargs) { (v
  * Lookup.find* and unreflect* make handles that the interpreter runs itself (see nabu_interpreter.c). */
 enum { K_STATIC = 0, K_VIRTUAL, K_CONSTRUCTOR, K_GETTER, K_SETTER, K_STATIC_GETTER, K_STATIC_SETTER, K_BOUND, K_INSERT, K_DROP,
        K_FILTER_RETURN, K_FILTER_ARGS, K_CONSTANT, K_IDENTITY, K_GUARD, K_SAME,
-       K_PERMUTE, K_FOLD, K_COLLECT_ARGS, K_CATCH, K_SPREAD, K_COLLECT_ARRAY, K_AS_TYPE, K_ARRAY_GET, K_ARRAY_SET, K_ARRAY_LEN, K_THROW, K_LOOP, K_INVOKER, K_CALLSITE, K_TRY_FINALLY, K_TABLE_SWITCH };
+       K_PERMUTE, K_FOLD, K_COLLECT_ARGS, K_CATCH, K_SPREAD, K_COLLECT_ARRAY, K_AS_TYPE, K_ARRAY_GET, K_ARRAY_SET, K_ARRAY_LEN, K_THROW, K_LOOP, K_INVOKER, K_CALLSITE, K_TRY_FINALLY, K_TABLE_SWITCH, K_CONCAT };
 
 static void append_type_desc(char *buf, size_t cap, const char *name) {
     size_t l = strlen(buf);
@@ -5864,6 +5867,52 @@ static void native_mhs_invoker(nabu_interp_frame_t *frame, void **args, int narg
     if (nargs < 1) { mh_result(frame, NULL); return; }
     void *one[1] = { nabu_class_object_for_name("java/lang/invoke/MethodHandle") };
     mh_result(frame, nabu_interp_mh_make(K_INVOKER, NULL, NULL, NULL, 0, 0, 0, NULL, 0, mt_insert(args[0], 0, class_array_of(one, 1)), NULL, NULL));
+}
+/* AccessibleObject.checkCanSetAccessible(caller, declaringClass, throwExceptionIfDenied): there is no module system here (so every
+ * setAccessible is allowed), except for the non-public members of String: its object is not the JDK's (the text is a C string, there are no
+ * `value`, `coder` or `hash` fields), so reading them would crash. Denied as java denies them: InaccessibleObjectException. */
+static void native_check_can_set_accessible(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->has_result = 1; frame->result = (void *)(intptr_t)1;
+    if (nargs < 4 || args[2] == NULL) return;
+    const char *dc = class_handle_name(args[2]);
+    if (dc == NULL || (strcmp(dc, "java.lang.String") != 0 && strcmp(dc, "java/lang/String") != 0)) return;
+    const char *tn = nabu_compiled_type_name(args[0]);
+    void *a[1] = { args[0] };
+    int mods = tn != NULL ? (int)(intptr_t)nabu_interp_invoke_by_name(tn, "getModifiers", "()I", a, 1) : 0;
+    if (mods & 1) return;   /* public */
+    if (!((int)(intptr_t)args[3] & 1)) { frame->result = NULL; return; }
+    char *what = nabu_interp_object_to_string(args[0]), msg[700];
+    snprintf(msg, sizeof msg, "Unable to make %s accessible: module java.base does not \"opens java.lang\" to unnamed module @%x", what != NULL ? what : "member", (unsigned)(uintptr_t)args[0] >> 4);
+    free(what);
+    nabu_interp_throw_msg("java/lang/reflect/InaccessibleObjectException", "java/lang/RuntimeException", msg);
+    frame->result = NULL;
+}
+/* StringConcatFactory.makeConcatWithConstants(Lookup, String name, MethodType, String recipe, Object... constants) and makeConcat(Lookup, String, MethodType):
+ * a ConstantCallSite whose target is a handle that makes the text (the JDK's own is built from LambdaForms and the helpers that read the bytes of a String). */
+static void mh_throw_npe(nabu_interp_frame_t *frame);
+static void *concat_site(void *mtype, const char *recipe, void **consts, int ncons) {
+    char d[600]; mt_descriptor(mtype, d, sizeof d);
+    void *h = nabu_interp_mh_make(K_CONCAT, NULL, NULL, NULL, 0, 0, 0, consts, ncons, mtype, recipe, d);
+    nabu_classfile_load_class("java/lang/invoke/ConstantCallSite");
+    void *site = nabu_interp_new_object("java/lang/invoke/ConstantCallSite");
+    void *a[2] = { site, h };
+    nabu_interp_invoke_by_name("java/lang/invoke/ConstantCallSite", "<init>", "(Ljava/lang/invoke/MethodHandle;)V", a, 2);
+    return site;
+}
+static void native_concat_withConstants(nabu_interp_frame_t *frame, void **args, int nargs) {   /* Lookup, name, MethodType, recipe, constants[] */
+    frame->has_result = 1; frame->result = NULL;
+    if (nargs < 5 || args[2] == NULL || args[3] == NULL) { mh_throw_npe(frame); return; }
+    int nc = args[4] != NULL ? *(int *)args[4] : 0;
+    frame->result = concat_site(args[2], (const char *)args[3], nc > 0 ? (void **)((char *)args[4] + 8) : NULL, nc);
+}
+static void native_concat_make(nabu_interp_frame_t *frame, void **args, int nargs) {   /* Lookup, name, MethodType */
+    frame->has_result = 1; frame->result = NULL;
+    if (nargs < 3 || args[2] == NULL) { mh_throw_npe(frame); return; }
+    char d[600]; mt_descriptor(args[2], d, sizeof d);
+    char recipe[80]; int n = 0;
+    for (const char *p = d + 1; *p && *p != ')' && n < 78; n++) { if (*p == 'L') { while (*p && *p != ';') p++; if (*p) p++; } else if (*p == '[') { while (*p == '[') p++; if (*p == 'L') { while (*p && *p != ';') p++; } if (*p) p++; } else p++; recipe[n] = 1; }
+    recipe[n] = 0;
+    frame->result = concat_site(args[2], recipe, NULL, 0);
 }
 /* MutableCallSite and VolatileCallSite: the target is a field; dynamicInvoker reads it at every call */
 static void **callsite_target(void *site) {
@@ -9605,6 +9654,9 @@ static void register_builtins(void) {
         register_native(MHS, "foldArguments", "(Ljava/lang/invoke/MethodHandle;ILjava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_foldArguments);
         register_native(MHS, "collectArguments", "(Ljava/lang/invoke/MethodHandle;ILjava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_collectArguments);
         register_native(MHS, "catchException", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/Class;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_catchException);
+        register_native("java/lang/reflect/AccessibleObject", "checkCanSetAccessible", "(Ljava/lang/Class;Ljava/lang/Class;Z)Z", native_check_can_set_accessible);
+        register_native("java/lang/invoke/StringConcatFactory", "makeConcatWithConstants", "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/invoke/CallSite;", native_concat_withConstants);
+        register_native("java/lang/invoke/StringConcatFactory", "makeConcat", "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;", native_concat_make);
         register_native(MHS, "exactInvoker", "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", native_mhs_invoker);
         register_native(MHS, "invoker", "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", native_mhs_invoker);
         register_native("java/lang/invoke/MutableCallSite", "dynamicInvoker", "()Ljava/lang/invoke/MethodHandle;", native_callsite_dynamicInvoker);

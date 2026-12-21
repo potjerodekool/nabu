@@ -118,8 +118,47 @@ static void proc_win_destroyPid(nabu_interp_frame_t *frame, void **args, int nar
     if (p != NULL) { ok = TerminateProcess(p, 1) != 0; CloseHandle(p); }
     frame->result = (void *)(intptr_t)ok; frame->has_result = 1;
 }
-static void proc_win_parent0(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)-1; frame->has_result = 1; }
-static void proc_win_pids0(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)0; frame->has_result = 1; }
+/* the processes of the system with their parents (a snapshot); start times are not looked at (0 is "not known" for the JDK) */
+#include <tlhelp32.h>
+static int64_t proc_win_start_ms(DWORD pid) {   /* the start of the process in ms since 1970, 0 when it cannot be read */
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid); FILETIME c, e, k, u; int64_t r = 0;
+    if (p != NULL) { if (GetProcessTimes(p, &c, &e, &k, &u)) r = (int64_t)((((uint64_t)c.dwHighDateTime << 32) | c.dwLowDateTime) / 10000ull) - 11644473600000ll; CloseHandle(p); }
+    return r;
+}
+static void proc_win_parent0(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (pid, startTime): the parent, -1 when there is none (or it started later) */
+    (void)nargs; DWORD pid = (DWORD)(intptr_t)args[0]; int64_t parent = -1;
+    HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); PROCESSENTRY32W e; e.dwSize = sizeof e;
+    if (s != INVALID_HANDLE_VALUE) {
+        for (BOOL ok = Process32FirstW(s, &e); ok; ok = Process32NextW(s, &e)) if (e.th32ProcessID == pid) { parent = (int64_t)e.th32ParentProcessID; break; }
+        CloseHandle(s);
+    }
+    if (parent > 0) { int64_t ps = proc_win_start_ms((DWORD)parent), cs = proc_win_start_ms(pid); if (ps == 0 || (cs != 0 && ps > cs)) parent = -1; }   /* the id of a parent that has ended may be used again */
+    frame->result = (void *)(intptr_t)parent; frame->has_result = 1;
+}
+static void proc_win_pids0(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (pid, long[] pids, long[] ppids, long[] startTimes): the children of pid (all processes for 0); the count, the arrays filled as far as they go */
+    (void)nargs; DWORD pid = (DWORD)(intptr_t)args[0]; int64_t *pa = args[1] != NULL ? (int64_t *)((char *)args[1] + 8) : NULL, *qa = args[2] != NULL ? (int64_t *)((char *)args[2] + 8) : NULL, *ta = args[3] != NULL ? (int64_t *)((char *)args[3] + 8) : NULL;
+    int cap = args[1] != NULL ? *(int *)args[1] : 0, n = 0;
+    HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); PROCESSENTRY32W e; e.dwSize = sizeof e;
+    if (s != INVALID_HANDLE_VALUE) {
+        for (BOOL ok = Process32FirstW(s, &e); ok; ok = Process32NextW(s, &e)) {
+            if (pid != 0 && e.th32ParentProcessID != pid) continue;
+            if (n < cap) { pa[n] = e.th32ProcessID; if (qa != NULL) qa[n] = e.th32ParentProcessID; if (ta != NULL) ta[n] = 0; }
+            n++;
+        }
+        CloseHandle(s);
+    }
+    frame->result = (void *)(intptr_t)n; frame->has_result = 1;
+}
+/* openForAtomicAppend(path): the handle of the file for Redirect.appendTo (every write goes to the end) */
+static void proc_win_openAppend(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs; frame->result = (void *)(intptr_t)-1; frame->has_result = 1;
+    if (args[0] == NULL) return;
+    wchar_t *w = proc_wide((const char *)args[0], NULL);
+    HANDLE h = CreateFileW(w, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) { proc_win_throw("CreateFile", GetLastError()); return; }
+    frame->result = (void *)(intptr_t)h;
+}
 static void register_process_natives(void) {
     const char *P = "java/lang/ProcessImpl", *H = "java/lang/ProcessHandleImpl";
     register_native(P, "create", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[JZ)J", proc_win_create);
@@ -131,6 +170,7 @@ static void register_process_natives(void) {
     register_native(P, "getProcessId0", "(J)I", proc_win_pid0);
     register_native(P, "isProcessAlive", "(J)Z", proc_win_alive);
     register_native(P, "closeHandle", "(J)Z", proc_win_closeHandle);
+    register_native(P, "openForAtomicAppend", "(Ljava/lang/String;)J", proc_win_openAppend);
     register_native("java/lang/ProcessEnvironment", "environmentBlock", "()Ljava/lang/String;", proc_win_environmentBlock);
     register_native(H, "initNative", "()V", native_noop);
     register_native(H, "getCurrentPid0", "()J", proc_win_getCurrentPid);

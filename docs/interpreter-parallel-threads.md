@@ -201,5 +201,6 @@ without a timeout while the other threads run, exit code, terminate, process id,
 `ProcessEnvironment.environmentBlock`. The JDK gives the streams of the child a `FileDescriptor` with a handle only; `fio_fd` makes a C library
 descriptor of it on first use (`_open_osfhandle`), so the file natives read and write the pipes. `WinProcessTest` (echo, exit code, stdin through `findstr`,
 environment, `redirectErrorStream`, stderr, `waitFor` with a timeout, `destroy`, pids, the message for a program that is not there) equals java
-and runs in `run-interp-win-vthreads.sh`, so in the windows-fibers job. Not done: `openForAtomicAppend` (redirect to a file in append mode), a parent process id and the list of
-child processes of `ProcessHandle`.
+and runs in `run-interp-win-vthreads.sh`, so in the windows-fibers job. The rest was done afterwards: `openForAtomicAppend` (`Redirect.appendTo`), `parent()`, `children()` and `descendants()` of `ProcessHandle` (a snapshot with
+Toolhelp; a parent that started later than the child is not one, as an id can be used again), and the handle of every descriptor the file natives open
+(`Redirect.to(file)` hands that handle to the child; it was an empty file before).

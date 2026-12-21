@@ -38,7 +38,14 @@ static void fio_set_field(void *obj, const char *cls, const char *name, void *v)
 static int fio_fd(void *self, const char *cls) {
     void *fdo = fio_field(self, cls, "fd");
     if (fdo == NULL) return -1;
-    return (int)(intptr_t)fio_field(fdo, "java/io/FileDescriptor", "fd");
+    int fd = (int)(intptr_t)fio_field(fdo, "java/io/FileDescriptor", "fd");
+#ifdef _WIN32
+    if (fd < 0) {   /* a pipe of a child process: the JDK's ProcessImpl gives the FileDescriptor a handle only; make it a descriptor of the C library, once */
+        intptr_t hd = (intptr_t)fio_field(fdo, "java/io/FileDescriptor", "handle");
+        if (hd != 0 && hd != -1) { fd = _open_osfhandle(hd, _O_BINARY); if (fd >= 0) fio_set_field(fdo, "java/io/FileDescriptor", "fd", (void *)(intptr_t)fd); }
+    }
+#endif
+    return fd;
 }
 static const char *fio_path_of(void *file) { return (const char *)fio_field(file, "java/io/File", "path"); }
 static const char *fio_errtext(int e) {

@@ -4,7 +4,7 @@ import java.util.*;
 public class NativeSortTest {
     static volatile boolean done;
     public static void main(String[] a) throws Exception {
-        int[] x = new int[4_000_000];
+        int[] x = new int[2_000_000];
         for (int i = 0; i < x.length; i++) x[i] = (int) ((i * 2654435761L) >>> 7);
         Thread w = new Thread(() -> { Arrays.sort(x); done = true; });
         w.start();

@@ -162,7 +162,7 @@ What it found, all with the JIT on:
 The interpreter does not start processes on Windows (`ProcessImpl.create` is an IOException), so the lost child output of the POSIX case cannot
 happen there. What was missing is `FileInputStream.available()` on a pipe, which is what standard input is when a program is piped to:
 it asks `PeekNamedPipe` now, like `FIONREAD` on POSIX. `PipeAvailableTest` (run by `run-interp-win-vthreads.sh`, piped with `echo`) was `available 0`
-before and is `available 11` as in java now. Starting processes on Windows (CreateProcess with pipes) is a feature of its own and is not done.
+before and is `available 11` as in java now. Starting processes on Windows was a feature of its own: see "Processes on Windows".
 
 ## System.in
 
@@ -193,3 +193,13 @@ with `NABU_GIL=1` (main stood still for the whole sort). `Arrays.sort(int[])` is
 matter of a second but of hours: it is `qsort` now, and a sort of 65536 elements or more gives up the lock while it runs
 (`nabu_gil_release` and `nabu_gil_acquire`, as a sleep does): 18 ticks in both modes. `NativeSortTest` runs in both modes and equals java.
 The other natives that loop are short (strings, `arraycopy`, regex steps); a native that needs a yield uses the same pair.
+
+## Processes on Windows
+
+`ProcessBuilder` and `Runtime.exec` work on Windows now: the natives of the JDK's own `ProcessImpl` (`create` with `CreateProcessW` and pipes, wait with and
+without a timeout while the other threads run, exit code, terminate, process id, close) and of `ProcessHandleImpl` (by process id), and
+`ProcessEnvironment.environmentBlock`. The JDK gives the streams of the child a `FileDescriptor` with a handle only; `fio_fd` makes a C library
+descriptor of it on first use (`_open_osfhandle`), so the file natives read and write the pipes. `WinProcessTest` (echo, exit code, stdin through `findstr`,
+environment, `redirectErrorStream`, stderr, `waitFor` with a timeout, `destroy`, pids, the message for a program that is not there) equals java
+and runs in `run-interp-win-vthreads.sh`, so in the windows-fibers job. Not done: `openForAtomicAppend` (redirect to a file in append mode), a parent process id and the list of
+child processes of `ProcessHandle`.

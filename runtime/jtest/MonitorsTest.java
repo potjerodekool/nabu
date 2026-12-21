@@ -4,7 +4,7 @@ import java.util.concurrent.atomic.*;
 /** synchronized as a real monitor: exclusion across sleep and wait, re-entry, wait/notify/notifyAll, holdsLock, BLOCKED. */
 public class MonitorsTest {
     static final Object lock = new Object();
-    static int inside = 0, maxInside = 0;
+    static volatile int inside = 0; static int maxInside = 0;
     static int shared = 0;
 
     static void check(String what, Object got, Object want) {
@@ -25,7 +25,9 @@ public class MonitorsTest {
 
     synchronized void slowSection() throws InterruptedException {   // long enough for a slow thread start of a loaded machine
         inside++; maxInside = Math.max(maxInside, inside);
-        Thread.sleep(500);
+        // wait for the other object's thread to come in (a slow start on a loaded machine), up to 10 s
+        for (long end = System.nanoTime() + 10_000_000_000L; inside < 2 && System.nanoTime() < end; ) Thread.sleep(10);
+        Thread.sleep(50);
         inside--;
     }
 

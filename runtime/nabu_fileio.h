@@ -228,7 +228,7 @@ static void fio_RandomAccessFile_open0(nabu_interp_frame_t *frame, void **args, 
 static int fio_wait_begin(int fd) {
 #ifndef _WIN32
     struct stat st;
-    if (nabu_threads_active && fstat(fd, &st) == 0 && (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode))) { nabu_gil_release(); return 1; }
+    if (nabu_threads_active && fstat(fd, &st) == 0 && (S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode) || S_ISCHR(st.st_mode))) { nabu_gil_release(); return 1; }   /* a pipe, a socket or a terminal */
 #else
     (void)fd;
 #endif
@@ -264,7 +264,11 @@ static void fio_RandomAccessFile_readBytes0(nabu_interp_frame_t *frame, void **a
 }
 static void fio_read_one(nabu_interp_frame_t *frame, int fd) {
     if (fd < 0) { nabu_interp_throw_msg("java/io/IOException", "java/lang/Exception", "Stream Closed"); frame->has_result = 0; return; }
-    unsigned char c; int n = (int)read(fd, &c, 1);
+    unsigned char c; int released = fio_wait_begin(fd);
+    int n = (int)read(fd, &c, 1);
+    int rerr = errno;
+    fio_wait_end(released);
+    errno = rerr;
     if (n < 0) { fio_throw_errno("java/io/IOException", NULL, errno); frame->has_result = 0; return; }
     FIO_RET_INT(frame, n == 0 ? -1 : (int)c);
 }

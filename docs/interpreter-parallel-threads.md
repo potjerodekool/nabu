@@ -76,3 +76,21 @@ With `NABU_INTERP_PARALLEL=1` (default off):
 Result: `ParallelTest` and `ThreadsTest` give the output of java without the lock; under ThreadSanitizer the races of groups 8, 9 and 11
 are gone (what is left of the first inventory is in groups 1 to 7, 10 and 12). `MonitorsTest` and `Threads2Test` still end in memory
 corruption, which is the unguarded tables of phase 3. With the switch off nothing changed: the suites (111 and 8) and the Boehm run pass.
+
+## Phase 3: what was done
+
+Without the lock between the threads (`NABU_INTERP_PARALLEL=1`) the shared tables are now guarded by one re-entrant mutex, the world lock
+(`nabu_world_lock/unlock`, a no-op unless the switch is set; the switch is read at process start so that a lock and its unlock agree).
+
+* **Tables behind the lock**: methods (register, by id, find, per class), itable, native method cache, resolve cache and hierarchy resolve,
+  statics, interning, closures, tagged boxes, and in the class loader the field index and counts, hierarchy (super, interfaces), source files,
+  class objects, method info and class loading (`WORLD_FN*` wrappers in `nabu_interpreter.h`). Records never move or get freed, so a returned
+  pointer stays valid.
+* **Natives run with the lock** (they touch the class loader and the registries). A native that blocks (`Object.wait`, `Thread.join`,
+  `Thread.sleep`, `Unsafe.park`) or calls back into Java (`nabu_interp_invoke`) gives it up (`world_suspend/world_resume`), so Java code and
+  waits never run under it. `nabu_gil_release/acquire` call the same hooks.
+* **`<clinit>`**: the class is claimed under the lock before the initializer runs, other threads wait until it is done (JLS 12.4.2), the owner goes on.
+* **Lazy fields and counters** (`nparams`, void return, null mode, call counts, JIT hints, the preemption budget) are relaxed atomics.
+
+Result: `ThreadsTest`, `Threads2Test` (apart from Unsafe), `MonitorsTest` and `ParallelTest` equal java and are quiet under TSan. What is left
+is phase 4: Unsafe atomics against plain field access, the JIT, and the collector roots.

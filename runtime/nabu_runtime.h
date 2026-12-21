@@ -470,6 +470,8 @@ void nabu_monitorexit(void *obj);
 extern volatile int nabu_threads_active;
 /** 1 when threads run in parallel (NABU_PARALLEL=1): the GIL functions below then do nothing and waits poll. */
 extern volatile int nabu_parallel;
+extern void (*nabu_gil_hook_release)(void);   /* without the lock between threads: what a blocking native does before and after it blocks */
+extern void (*nabu_gil_hook_acquire)(void);
 int nabu_current_thread_id(void);
 void nabu_set_current_thread_id(int id);
 void nabu_gil_acquire(void);

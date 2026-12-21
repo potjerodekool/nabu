@@ -88,6 +88,10 @@ void nabu_world_unlock(void) { if (world_on && --world_depth == 0) pthread_mutex
  * so that two threads that fill one at the same time are no data race. */
 #define RLX_GET(x) __atomic_load_n(&(x), __ATOMIC_RELAXED)
 #define RLX_SET(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELAXED)
+/* A field or static slot of Java code: acquire on a read and release on a write, so that a field that a program declares volatile (and the
+ * Unsafe and VarHandle accesses that race with plain ones) is ordered on the machines that need it (arm64). Cheap on x86. */
+#define SLOT_GET(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
+#define SLOT_SET(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELEASE)
 /* A thread that blocks (a wait, a callback into Java, a blocking native) gives its hold on the world lock up for the time and takes it back. */
 static inline int world_suspend(void) { if (!world_on || world_depth == 0) return 0; int d = world_depth; world_depth = 0; pthread_mutex_unlock(&world_mu); return d; }
 static inline void world_resume(int d) { if (d) { pthread_mutex_lock(&world_mu); world_depth = d; } }
@@ -2388,11 +2392,18 @@ static int wide_effect(nabu_interp_method_t *m, int pc, unsigned char *st, int *
 
 /* The kinds of the top stack entries at each pop2/dup instruction of a method: masks[pc]. Computed once; NULL-free (zeros) when the
  * analysis does not understand the method, in which case the instructions behave as for ints. */
-static unsigned char *wide_masks_of(nabu_interp_method_t *m) {
-    if (m->wide_masks != NULL) return m->wide_masks;
+static unsigned char *wide_masks_compute(nabu_interp_method_t *m);
+static unsigned char *wide_masks_of(nabu_interp_method_t *m) {   /* filled in completely before it is published (two threads may both compute it) */
+    unsigned char *r = __atomic_load_n(&m->wide_masks, __ATOMIC_ACQUIRE);
+    if (r != NULL) return r;
+    r = wide_masks_compute(m);
+    unsigned char *none = NULL;
+    if (!__atomic_compare_exchange_n(&m->wide_masks, &none, r, 0, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) { free(r); return none; }
+    return r;
+}
+static unsigned char *wide_masks_compute(nabu_interp_method_t *m) {
     int n = m->code_len;
     unsigned char *masks = (unsigned char *)calloc((size_t)(n > 0 ? n : 1), 1);
-    m->wide_masks = masks;
     if (m->code == NULL || n <= 0) return masks;
     unsigned char *seen = (unsigned char *)calloc((size_t)n, 1);
     int *work = (int *)malloc(sizeof(int) * (size_t)(n + 64));
@@ -2513,6 +2524,46 @@ static vh_t *vh_find(void *obj) {
     return NULL;
 }
 
+/* The accesses of a VarHandle: atomic, of the size of the element (an int, short or byte is read sign extended). */
+static void *vh_load(void *addr, int sz) {
+    switch (sz) {
+        case 4: return (void *)(intptr_t)(int)__atomic_load_n((int *)addr, __ATOMIC_ACQUIRE);
+        case 2: return (void *)(intptr_t)(short)__atomic_load_n((short *)addr, __ATOMIC_ACQUIRE);
+        case 1: return (void *)(intptr_t)(signed char)__atomic_load_n((signed char *)addr, __ATOMIC_ACQUIRE);
+        default: return __atomic_load_n((void **)addr, __ATOMIC_ACQUIRE);
+    }
+}
+static void vh_store(void *addr, int sz, void *v) {
+    switch (sz) {
+        case 4: __atomic_store_n((int *)addr, (int)(intptr_t)v, __ATOMIC_RELEASE); break;
+        case 2: __atomic_store_n((short *)addr, (short)(intptr_t)v, __ATOMIC_RELEASE); break;
+        case 1: __atomic_store_n((signed char *)addr, (signed char)(intptr_t)v, __ATOMIC_RELEASE); break;
+        default: __atomic_store_n((void **)addr, v, __ATOMIC_RELEASE);
+    }
+}
+static int vh_cas(void *addr, int sz, void *expect, void *update) {   /* expect is the raw value that was read */
+    switch (sz) {
+        case 4: { int e = (int)(intptr_t)expect; return __atomic_compare_exchange_n((int *)addr, &e, (int)(intptr_t)update, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); }
+        case 2: { short e = (short)(intptr_t)expect; return __atomic_compare_exchange_n((short *)addr, &e, (short)(intptr_t)update, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); }
+        case 1: { signed char e = (signed char)(intptr_t)expect; return __atomic_compare_exchange_n((signed char *)addr, &e, (signed char)(intptr_t)update, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); }
+        default: { void *e = expect; return __atomic_compare_exchange_n((void **)addr, &e, update, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); }
+    }
+}
+/* op: 1 compare and exchange (x expected, y new), 2 set, 3 add, 4 or, 5 and, 6 xor; returns the value that was there. */
+static void *vh_rmw(void *addr, int sz, int wide, int op, void *x, void *y) {
+    for (;;) {
+        void *cur = vh_load(addr, sz), *nv;
+        switch (op) {
+            case 1: if (!(cur == x || (!wide && (int)(intptr_t)cur == (int)(intptr_t)x))) return cur; nv = y; break;
+            case 2: nv = x; break;
+            case 3: nv = wide ? (void *)((intptr_t)cur + (intptr_t)x) : (void *)(intptr_t)(int)((int)(intptr_t)cur + (int)(intptr_t)x); break;
+            case 4: nv = (void *)((intptr_t)cur | (intptr_t)x); break;
+            case 5: nv = (void *)((intptr_t)cur & (intptr_t)x); break;
+            default: nv = (void *)((intptr_t)cur ^ (intptr_t)x); break;
+        }
+        if (vh_cas(addr, sz, cur, nv)) return cur;
+    }
+}
 /* A call of a VarHandle method; the arguments are on the stack of `f`. `nparams` and `returns_void` come from the call site's descriptor. */
 static void varhandle_call(nabu_interp_frame_t *f, const char *name, int nparams, int returns_void) {
     void *a[8]; int n = nparams < 8 ? nparams : 8;
@@ -2555,39 +2606,29 @@ static void varhandle_call(nabu_interp_frame_t *f, const char *name, int nparams
         esize = *(int *)((char *)arr + 4) & 0xff;   /* the upper bits are the array class */
         elem = (char *)arr + 8 + (size_t)idx * (size_t)esize; coord = 2;
     }
-    #define VH_LOAD() (elem == NULL ? *slot : esize == 4 ? (void *)(intptr_t)*(int *)elem : esize == 2 ? (void *)(intptr_t)*(short *)elem : esize == 1 ? (void *)(intptr_t)*(signed char *)elem : *(void **)elem)
-    #define VH_STORE(v) do { void *_v = (v); if (elem == NULL) *slot = _v; else if (esize == 4) *(int *)elem = (int)(intptr_t)_v; else if (esize == 2) *(short *)elem = (short)(intptr_t)_v; else if (esize == 1) *(char *)elem = (char)(intptr_t)_v; else *(void **)elem = _v; } while (0)
+    /* every access is an atomic one of the size of the element, so that the handle and Unsafe (or a plain access) can race on one location */
+    void *addr = elem == NULL ? (void *)slot : (void *)elem; int sz = elem == NULL ? 8 : esize;
     void *x = coord < n ? a[coord] : NULL, *y = coord + 1 < n ? a[coord + 1] : NULL;
     int wide = (elem == NULL) || esize == 8;
     if (strncmp(name, "get", 3) == 0 && (name[3] == 0 || strcmp(name, "getVolatile") == 0 || strcmp(name, "getOpaque") == 0 || strcmp(name, "getAcquire") == 0)) {
-        result = VH_LOAD();
+        result = vh_load(addr, sz);
     } else if (strncmp(name, "set", 3) == 0) {
-        VH_STORE(x);
+        vh_store(addr, sz, x);
     } else if (strncmp(name, "compareAndSet", 13) == 0 || strncmp(name, "weakCompareAndSet", 17) == 0) {
-        void *cur = VH_LOAD();
+        void *cur = vh_rmw(addr, sz, wide, 1, x, y);
         int same = (cur == x) || (!wide && (int)(intptr_t)cur == (int)(intptr_t)x);
-        if (same) VH_STORE(y);
         result = (void *)(intptr_t)same;
     } else if (strncmp(name, "compareAndExchange", 18) == 0) {
-        void *cur = VH_LOAD();
-        int same = (cur == x) || (!wide && (int)(intptr_t)cur == (int)(intptr_t)x);
-        if (same) VH_STORE(y);
-        result = cur;
+        result = vh_rmw(addr, sz, wide, 1, x, y);
     } else if (strncmp(name, "getAndSet", 9) == 0) {
-        result = VH_LOAD(); VH_STORE(x);
+        result = vh_rmw(addr, sz, wide, 2, x, NULL);
     } else if (strncmp(name, "getAndAdd", 9) == 0) {
-        void *cur = VH_LOAD();
-        void *sum = wide ? (void *)((intptr_t)cur + (intptr_t)x) : (void *)(intptr_t)(int)((int)(intptr_t)cur + (int)(intptr_t)x);
-        VH_STORE(sum); result = cur;
+        result = vh_rmw(addr, sz, wide, 3, x, NULL);
     } else if (strncmp(name, "getAndBitwise", 13) == 0) {
-        void *cur = VH_LOAD(); intptr_t c = (intptr_t)cur, v = (intptr_t)x;
-        intptr_t r = strstr(name, "Or") != NULL ? (c | v) : strstr(name, "And") != NULL ? (c & v) : (c ^ v);
-        VH_STORE((void *)r); result = cur;
+        result = vh_rmw(addr, sz, wide, strstr(name, "Or") != NULL ? 4 : strstr(name, "And") != NULL ? 5 : 6, x, NULL);
     } else {
         fprintf(stderr, "interp: unsupported VarHandle method %s\n", name);
     }
-    #undef VH_LOAD
-    #undef VH_STORE
     if (pushes) push(f, result);
 }
 
@@ -2822,10 +2863,10 @@ static void *mh_run(void *h, void **args, int n) {
         if (strcmp(e->cls, "java/lang/String") == 0) return r;   /* the constructors of String are natives that return the string */
         return obj;
     }
-    case MH_GETTER: return (n > 0 && args[0] != NULL) ? ((void **)((char *)args[0] + sizeof(nabu_object)))[e->fi] : NULL;
-    case MH_SETTER: if (n > 1 && args[0] != NULL) ((void **)((char *)args[0] + sizeof(nabu_object)))[e->fi] = args[1]; return NULL;
-    case MH_STATIC_GETTER: return e->slot != NULL ? e->slot->value : NULL;
-    case MH_STATIC_SETTER: if (e->slot != NULL && n > 0) e->slot->value = args[0]; return NULL;
+    case MH_GETTER: return (n > 0 && args[0] != NULL) ? SLOT_GET(((void **)((char *)args[0] + sizeof(nabu_object)))[e->fi]) : NULL;
+    case MH_SETTER: if (n > 1 && args[0] != NULL) SLOT_SET(((void **)((char *)args[0] + sizeof(nabu_object)))[e->fi], args[1]); return NULL;
+    case MH_STATIC_GETTER: return e->slot != NULL ? SLOT_GET(e->slot->value) : NULL;
+    case MH_STATIC_SETTER: if (e->slot != NULL && n > 0) SLOT_SET(e->slot->value, args[0]); return NULL;
     case MH_BOUND: {
         void **all = (void **)malloc(sizeof(void *) * (size_t)(n + 1));
         all[0] = e->vals[0]; for (int i = 0; i < n; i++) all[i + 1] = args[i];
@@ -3609,8 +3650,9 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
         f->caller = interp_cur_frame; interp_cur_frame = f;   /* a native is a frame of the trace too (Native Method) */
         if (m->native_fn != NULL) {
             typedef void (*native_fn_t)(nabu_interp_frame_t *, void **, int);
-            if (m->reentrant == 0) m->reentrant = nabu_native_is_reentrant(m->class_name, m->name) ? 1 : 2;
-            int counts = m->reentrant != 1;   /* a native that only calls Java (reflection) is no reason to hold the turn */
+            int reent = RLX_GET(m->reentrant);
+            if (reent == 0) { reent = nabu_native_is_reentrant(m->class_name, m->name) ? 1 : 2; RLX_SET(m->reentrant, reent); }
+            int counts = reent != 1;   /* a native that only calls Java (reflection) is no reason to hold the turn */
             if (counts) interp_native_depth++;
             nabu_world_lock();   /* a native may touch the tables of the class loader and the registries: it runs with the world lock (given up where it blocks or calls Java) */
             SET_STR_MODE(returns_string(m));
@@ -3808,7 +3850,7 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
                 void *arr = pop(f);
                 INTERP_ARRAY_CHECK(arr, idx)
                 void *v = NULL;
-                if (arr != NULL) v = ((void **)((char *)arr + 8))[idx];
+                if (arr != NULL) v = SLOT_GET(((void **)((char *)arr + 8))[idx]);
                 push(f, v);
                 break;
             }
@@ -3905,7 +3947,7 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
                     if (interp_jmp_active) longjmp(interp_jmp_buf, 1);
                     running = 0; break;
                 }
-                if (arr != NULL) ((void **)((char *)arr + 8))[idx] = val;
+                if (arr != NULL) SLOT_SET(((void **)((char *)arr + 8))[idx], val);
                 break;
             }
             case 0x54: { /* bastore */
@@ -4183,7 +4225,7 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
                             nabu_static_t *sl = static_slot(cname, fname, 0);
                             /* a static field of a superclass or interface, named through a subclass (SHA2.padding is DigestBase's) */
                             if (sl == NULL && !nabu_interp_declares_static(cname, fname)) sl = static_slot_inherited(cname, fname, 0);
-                            val = sl != NULL ? sl->value : NULL; resolved = 1;
+                            val = sl != NULL ? SLOT_GET(sl->value) : NULL; resolved = 1;
                         }
                     }
                 }
@@ -4206,7 +4248,7 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
                             if (sl == NULL && !nabu_interp_declares_static(cname, fname))   /* not one the class hides (CharJdbcType.INSTANCE hides VarcharJdbcType.INSTANCE) */
                                 for (const char *sup = nabu_class_super_name(cname); sup != NULL && sl == NULL; sup = nabu_class_super_name(sup)) sl = static_slot(sup, fname, 0);
                             if (sl == NULL) sl = static_slot(cname, fname, 1);
-                            if (sl != NULL) sl->value = val;
+                            if (sl != NULL) SLOT_SET(sl->value, val);
                         }
                     }
                 }
@@ -4225,7 +4267,7 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
                         char *fname = (nat > 0) ? nabu_cp_utf8(m->const_pool, m->const_pool->entries[nat].nat_name) : NULL;
                         if (cname && fname) {
                             int fi = nabu_interp_field_index(cname, fname);
-                            if (fi >= 0) val = ((void **)((char *)obj + sizeof(nabu_object)))[fi];
+                            if (fi >= 0) val = SLOT_GET(((void **)((char *)obj + sizeof(nabu_object)))[fi]);
                         }
                     }
                 }
@@ -4245,7 +4287,7 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
                         char *fname = (nat > 0) ? nabu_cp_utf8(m->const_pool, m->const_pool->entries[nat].nat_name) : NULL;
                         if (cname && fname) {
                             int fi = nabu_interp_field_index(cname, fname);
-                            if (fi >= 0) ((void **)((char *)obj + sizeof(nabu_object)))[fi] = val;
+                            if (fi >= 0) SLOT_SET(((void **)((char *)obj + sizeof(nabu_object)))[fi], val);
                         }
                     }
                 }
@@ -4352,7 +4394,7 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
                 /* String-concat invokedynamic is handled in 0xba; here normal invoke. */
                 nabu_interp_method_t *target = nabu_interp_method_by_id(idx);
                 nabu_cp_entry *site_e = (m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) ? &m->const_pool->entries[idx] : NULL;
-                if (target == NULL && site_e != NULL) target = (nabu_interp_method_t *)site_e->site_target;   /* what the names gave the last time */
+                if (target == NULL && site_e != NULL) target = (nabu_interp_method_t *)SLOT_GET(site_e->site_target);   /* what the names gave the last time */
                 int site_cached = target != NULL;
 
                 if (target == NULL && m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) {
@@ -4411,7 +4453,7 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
                         }
                     }
                 }
-                if (!site_cached && site_e != NULL && target != NULL && (site_e->tag == 10 || site_e->tag == 11)) site_e->site_target = target;
+                if (!site_cached && site_e != NULL && target != NULL && (site_e->tag == 10 || site_e->tag == 11)) SLOT_SET(site_e->site_target, target);
                 if ((op == 0xb6 || op == 0xb7) && m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) {
                     target = resolve_invoke_target(f, m->const_pool, idx, op, target);
                 }

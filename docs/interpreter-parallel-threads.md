@@ -94,3 +94,18 @@ Without the lock between the threads (`NABU_INTERP_PARALLEL=1`) the shared table
 
 Result: `ThreadsTest`, `Threads2Test` (apart from Unsafe), `MonitorsTest` and `ParallelTest` equal java and are quiet under TSan. What is left
 is phase 4: Unsafe atomics against plain field access, the JIT, and the collector roots.
+
+## Phase 4: what was done
+
+* **Fields and statics**: `getfield/putfield/getstatic/putstatic`, reference array loads and stores, the field and static method handles
+  and the Unsafe get/put of int, long and reference are acquire loads and release stores (`SLOT_GET/SLOT_SET`), so a volatile field
+  is ordered where it matters (arm64) and plain, Unsafe and VarHandle accesses to one location are not a data race.
+* **VarHandle** was a load followed by a store: compareAndSet, compareAndExchange, getAndSet, getAndAdd and getAndBitwise are now real atomic
+  operations of the size of the element (`vh_rmw`).
+* **Lazy per-method data**: `wide_masks` is published whole (compare and exchange), `reentrant` and the call-site target are atomics.
+* **JIT**: stays off with `NABU_INTERP_PARALLEL=1` (`jit_load` returns 0); compiled code would need the pending exception and the call
+  counters of its host to be per thread, which is left for later.
+* **Collector**: the thread tests also equal java with the Boehm build in parallel mode.
+
+Checked: `ThreadsTest`, `Threads2Test`, `MonitorsTest`, `ForkJoinTest`, `ParallelTest` equal java and are quiet under TSan; the same four
+equal java with Boehm. Left for phase 5: default on, the lock between threads behind `NABU_GIL=1`, the JIT in parallel mode, a long stress run.

@@ -7027,6 +7027,12 @@ static void native_system_getenv_all(nabu_interp_frame_t *frame, void **args, in
     frame->result = nabu_interp_invoke_by_name("java/util/Collections", "unmodifiableMap", "(Ljava/util/Map;)Ljava/util/Map;", a, 1);
 }
 
+/* Unsafe.throwException(Throwable): throws any exception without declaring it (the sneaky throw) */
+static void native_unsafe_throwException(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->has_result = 0;
+    if (nargs > 1 && args[1] != NULL) nabu_interp_throw_object(args[1]);
+    else nabu_interp_throw_msg("java/lang/NullPointerException", "java/lang/RuntimeException", NULL);
+}
 static void native_nothing(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->has_result = 0; }
 static void native_zero(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; NATIVE_RET_INT(frame, 0); }
 static void native_one(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; NATIVE_RET_INT(frame, 1); }
@@ -9050,6 +9056,7 @@ static void register_builtins(void) {
     register_native("jdk/internal/misc/Unsafe", "getAndSetLongRelease", "(Ljava/lang/Object;JJ)J", native_unsafe_getAndSetLong);
     register_native("jdk/internal/misc/Unsafe", "getAndSetReferenceRelease", "(Ljava/lang/Object;JLjava/lang/Object;)Ljava/lang/Object;", native_unsafe_getAndSetRef);
     register_native("jdk/internal/misc/Unsafe", "fullFence", "()V", native_nothing);
+    register_native("jdk/internal/misc/Unsafe", "throwException", "(Ljava/lang/Throwable;)V", native_unsafe_throwException);
     register_native("jdk/internal/misc/Unsafe", "loadFence", "()V", native_nothing);
     register_native("jdk/internal/misc/Unsafe", "storeFence", "()V", native_nothing);
     register_native("jdk/internal/misc/Unsafe", "loadLoadFence", "()V", native_nothing);

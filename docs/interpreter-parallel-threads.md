@@ -213,4 +213,11 @@ JDK's own String helpers are natives here. What did fail, and is fixed:
 * `StringConcatFactory.makeConcatWithConstants` and `makeConcat` called directly (the JDK builds them from LambdaForms and `StringConcatHelper`, which read the bytes): "invoke on an unknown MethodHandle" and a crash. They are natives that make a `ConstantCallSite` whose handle (`MH_CONCAT`) has the recipe (`\1` argument, `\2` constant), the descriptor and the constants; `invokedynamic` string concatenation uses the same function now (it ignored `\2`).
 * `setAccessible(true)` on `String.value`, `coder` or `hash` was allowed and reading them crashed. There is no module system here, but the non-public members of `String` are denied as java denies them: `InaccessibleObjectException` (the text of the message differs only in the module id).
 * `String.class.getConstructor(byte[].class, Charset.class).newInstance(...)` made a garbage object: the JDK's bytecode constructor ran on the placeholder; the native constructor runs and its string is the result.
-`StringApiTest` and `StringBytesTest` equal java. Not done: `sun.misc.Unsafe` is not in the fixtures (module `jdk.unsupported`), so its `theUnsafe` idiom was not tried.
+`StringApiTest` and `StringBytesTest` equal java. `sun.misc.Unsafe` (module `jdk.unsupported`, now in the fixtures) is in "sun.misc.Unsafe" below.
+
+## sun.misc.Unsafe
+
+The idiom `Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe")`, `setAccessible(true)`, `get(null)` works: `sun.misc.Unsafe` is the JDK's class from `jdk.unsupported`, which
+calls the internal `Unsafe` that has natives here. `SunMiscUnsafeTest` (field offsets, get/put of int, long and objects, compare-and-swap, `getAndAddInt`, volatile access,
+static fields, array offsets and scale, `allocateMemory` and its siblings, `allocateInstance`, fences) equals java; the fixtures extract `jdk.unsupported` now. One
+native was missing: `Unsafe.throwException` (the sneaky throw) did nothing.

@@ -2357,7 +2357,7 @@ static void native_reflect_loadServices(nabu_interp_frame_t *frame, void **args,
     frame->has_result = 1;
 }
 
-static void native_class_getDeclaredFields(nabu_interp_frame_t *frame, void **args, int nargs) {
+WORLD_FN_VOID_STATIC(native_class_getDeclaredFields, (nabu_interp_frame_t *frame, void **args, int nargs), (frame, args, nargs)) {
     reflect_ensure_loaded(args != NULL ? args[0] : NULL);
     (void)nargs;
     const char *clsname = class_handle_name(args != NULL ? args[0] : NULL);
@@ -2413,7 +2413,7 @@ static void native_class_getDeclaredFields(nabu_interp_frame_t *frame, void **ar
 }
 
 /* The first character of the descriptor of a field (a primitive letter, 'L' or '['), 0 when unknown. */
-static char field_desc_char(const char *cls, const char *name) {
+WORLD_FN_STATIC(char, field_desc_char, (const char *cls, const char *name), (cls, name)) {
     for (int i = 0; i < field_count_g; i++) {
         if (strcmp(fields[i].class_name, cls) == 0 && strcmp(fields[i].name, name) == 0)
             return fields[i].desc != NULL ? fields[i].desc[0] : 0;
@@ -2421,13 +2421,13 @@ static char field_desc_char(const char *cls, const char *name) {
     return 0;
 }
 
-int nabu_interp_declares_static(const char *cls, const char *name) {
+WORLD_FN(int, nabu_interp_declares_static, (const char *cls, const char *name), (cls, name)) {
     for (int i = 0; i < field_count_g; i++)
         if ((fields[i].access & 0x0008) && strcmp(fields[i].class_name, cls) == 0 && strcmp(fields[i].name, name) == 0) return 1;
     return 0;
 }
 /* The slot of a field: in the object for an instance field, the static slot of the class for a static one (target is then ignored). */
-static void **field_slot(nabu_field_info_t *info, void *target) {
+WORLD_FN_STATIC(void **, field_slot, (nabu_field_info_t *info, void *target), (info, target)) {
     for (int i = 0; i < field_count_g; i++) {
         if (strcmp(fields[i].class_name, info->cls) == 0 && strcmp(fields[i].name, info->name) == 0) {
             if (fields[i].access & 0x0008) {
@@ -8655,7 +8655,7 @@ static void *annot_type_object(void *annots, void *typeClass) {
     return o;
 }
 /* the annotations of the type annotation record `r` that sit on the target (0x16 parameter `index`, 0x14 return, 0x13 field) */
-static void *annot_type_annotations(annot_rec_t *r, int target, int index) {
+WORLD_FN_STATIC(void *, annot_type_annotations, (annot_rec_t *r, int target, int index), (r, target, index)) {
     int cap = 4, cnt = 0; void **tmp = (void **)malloc(sizeof(void *) * (size_t)cap);
     if (r != NULL) {
         const unsigned char *p = r->bytes; int n = (int)rd_u2(p); p += 2;

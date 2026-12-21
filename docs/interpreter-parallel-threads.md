@@ -1,0 +1,58 @@
+# The interpreter without the lock between threads
+
+Issue #74, follow-up of "threads run one at a time". Status: **phase 1 (inventory) is done; nothing runs in parallel yet.**
+
+## Where we are
+
+The threads of the interpreter are real pthreads that take turns under one ticket lock (`nabu_gil_*` in `nabu_runtime.c`). The lock is handed
+over where a thread blocks (sleep, wait, park, join, pipes, sockets, `waitFor`) and every 10000 backward branches (`interp_safepoint`). The
+compiled runtime already has a mode without that lock (`nabu_parallel`, with a wake-up aimed at one thread: `nabu_waiter_*`, `nabu_keyq_*`);
+`nabu_interp_thread_start` switches it off (`jthread_activate`).
+
+`NABU_INTERP_PARALLEL=1` (experiment, default off) leaves it on. The interpreter then **does not work**: a plain run of `ThreadsTest`,
+`Threads2Test`, `MonitorsTest` and `ForkJoinTest` hangs or ends in `double free or corruption`. A test with two threads that call methods, take
+a monitor and join (`runtime/jtest/ParallelTest.java`) gives the right answer, which makes it a usable probe. For the waits the interpreter
+polls (`jt_block`, every 0.2 ms) instead of waiting for `nabu_gil_signal`, which is a no-op without the lock.
+
+## The inventory
+
+`runtime/run-interp-tsan.sh [Test]` builds the interpreter with ThreadSanitizer and runs a test with `NABU_INTERP_PARALLEL=1`. Four tests
+(ParallelTest, ThreadsTest, Threads2Test, MonitorsTest) gave about 1400 reports, more than a hundred different pairs of places. They fall in
+these groups (file and function; line numbers are of the commit that added this document):
+
+| # | Shared state | Where | Kind | What it needs |
+|---|---|---|---|---|
+| 1 | The call counters, JIT queue and poll budget of a method | `invoke_plain_run` (`nabu_interpreter.c` ~3520-3640: `calls`, `jit_deferred`, `interp_poll_budget`), `nabu_interp_invoke` | counters, lazily made records | relaxed atomics (a lost count is harmless); a record made once under a lock or with a compare-and-swap |
+| 2 | Lazily filled fields of a method (`nparams`, `is_void`, `native`, `default` flags) | `method_nparams`, `method_is_void`, `invoke_param_count`, `invoke_returns_void`, `invoke_is_default_method`, `strict_nulls` | idempotent caches | make the field once with a release store; readers load with acquire |
+| 3 | The tables of methods and classes | `nabu_interp_register_method`, `method_index_*`, `class_first_*`, `class_methods_add`, `nabu_interp_find_method`, `nabu_interp_resolve_in_hierarchy` (and its `resolve_cache`), the itable (`itable_lookup`, `itable_insert`), `native_method_for` (`buckets`) | growing hash tables, rebuilt with `realloc` | one lock for writers; readers need a stable table: publish a new table with a release store and never free the old one before the threads are past a safepoint, or take a read lock |
+| 4 | Fields of classes | `nabu_interp_register_field_ex`, `field_idx_rebuild`, `nabu_interp_field_index`, `own_field_count*`, `field_key_hash` (`nabu_classfile.c` ~190-280) | the same, rebuilt on every class load | the same |
+| 5 | Class loading | `hier_register`, `member_sig_add`, `source_file_add`, `class_signature_put`, `make_class_object`, `strmap_put` (`nabu_classfile.c`) | tables that grow while a class loads | one lock around "load a class" (re-entrant: loading runs `<clinit>`) |
+| 6 | Static data and class initialization | `static_slot`, `static_hash_put`, `statics_count`, `ensure_clinit`, `clinit_started_set`, `clinit_done_set`, `clinit_running_*` (`strset_*`) | tables, and the JLS 12.4.2 protocol | a lock for the tables; `<clinit>` needs the real protocol (another thread waits until the class is initialized; deadlock detection is not needed to begin with) |
+| 7 | Interned strings | `nabu_interp_intern` (`intern_n`) | table | a lock; interning is rare |
+| 8 | Monitors | `jmon_find`, `jmon_acquire`, `jmon_release_if_idle`, `jmon_notify`, `jmon_table`, `jmon_spare`, `nabu_interp_monitor_enter/exit`, `nabu_interp_object_wait` | the table of monitors and the owner and count, built on "nobody else runs" | a lock per monitor (or a hash of locks) plus a condition; the waiters of `wait` and `join` get a waiter (`nabu_waiter_*`), which replaces `jt_block` |
+| 9 | Threads | `jthreads` list, `jt_is_done`, `jthread_main`, `jt_wait`, `nabu_interp_thread_getState`, `thread_interrupt`, `park/unpark` | state words read and written by two threads | atomics for the state and the interrupt flag; wake-ups through `nabu_waiter_wake` |
+| 10 | `Unsafe` | `native_unsafe_casInt`, `getAndAddInt`, `getAndBitwiseAndInt`, `putInt`, `putRef` | plain loads and stores where the JDK expects atomics and volatile semantics | real compare-and-swap and fences; the JDK's `AtomicInteger`, `ConcurrentHashMap` and queues rely on it |
+| 11 | Pending exceptions, native depth, frame pools | `interp_pending_exception`, `interp_native_depth`, `frame_new` | global variables | thread-local (`NABU_TLS_VAR`, as `interp_stack_lo` already is); the continuations save and restore them |
+| 12 | Memory | `malloc` of a record that another thread reads (`strcmp` on a name read before the writer finished) | publication | release stores of the pointer |
+
+Groups 1, 2, 7 and 12 are small. Groups 3 to 6 are the real work (a lock and a way to read without it). Group 8 and 9 decide whether `wait`,
+`join`, `park` and the executors work. Group 10 decides whether the JDK's own concurrent classes are right.
+
+Not seen yet, because the four tests stop early or never get there: the JIT (a method is compiled by `libnabu_jit` while another thread
+runs it), the collector (Boehm's `GC_pthread_create` is used, but the interpreter keeps pointers in its own structures: the stack roots of
+a thread and of a continuation), the blocking natives (`fio_wait_begin` and friends call `nabu_gil_release`, a no-op without the lock),
+`Method.invoke`, reflection caches, `ServiceLoader`, and everything in `nabu_classfile.c` with a function-local `static` (a cache).
+
+## Plan
+
+1. **Phase 1 (this document):** the inventory, the switch, the probe and the script.
+2. **Phase 2: threads and monitors.** Groups 8, 9 and 11: waiters instead of polling, a lock per monitor, atomic thread state, thread-local
+   exception state. The test: `ParallelTest`, `MonitorsTest` (plain, then TSan).
+3. **Phase 3: the tables.** Groups 1 to 7 and 12, one lock per table group and lock-free reads where the profile says so. The test: the
+   whole suite with `NABU_INTERP_PARALLEL=1`, then TSan on the thread tests until it is quiet.
+4. **Phase 4: `Unsafe`, the JIT and the collector.** Group 10, a JIT that does not compile a method twice, roots of all threads.
+   The test: the Boehm suite and the stress run with the switch on; a parallel benchmark.
+5. **Phase 5: default on.** The lock stays behind `NABU_GIL=1`, as in the compiled runtime. The preemption of spinners
+   (`interp_safepoint`) stays for the single-lock mode.
+
+Every phase must leave the default (the lock) as it is today: the suites (109 and 8), the Boehm run and the stress run pass with the switch off.

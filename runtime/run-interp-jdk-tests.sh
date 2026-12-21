@@ -284,6 +284,9 @@ if [ "$out_n" == "$out_j" ]; then echo "PASS StringBytesTest against java"; else
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/MethodHandleLoopChecksTest.class" MethodHandleLoopChecksTest 2>&1)
 out_j=$(cd "$O" && java -cp classes MethodHandleLoopChecksTest 2>&1)
 if [ "$out_n" == "$out_j" ]; then echo "PASS MethodHandleLoopChecksTest against java"; else echo "FAIL MethodHandleLoopChecksTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
+out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/TurkishCaseTest.class" TurkishCaseTest 2>&1)
+out_j=$(cd "$O" && java -cp classes TurkishCaseTest 2>&1)
+if [ "$out_n" == "$out_j" ]; then echo "PASS TurkishCaseTest against java"; else echo "FAIL TurkishCaseTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
 # Unicode tables (case, letters, digits, whitespace), regionMatches/startsWith offsets, UTF-16, against java
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/UnicodeGapsTest.class" UnicodeGapsTest 2>&1)
 out_j=$(cd "$O" && java -Duser.language=en -cp classes UnicodeGapsTest 2>&1)

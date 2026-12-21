@@ -205,6 +205,7 @@ void nabu_mt_descriptor(void *mt, char *buf, size_t cap);
 void *nabu_interp_mh_new(int kind, const char *cls, const char *name, const char *desc, void *mtype);
 void *nabu_interp_mh_derive(int kind, void *inner, void *inner2, int pos, void **vals, int nvals, void *mtype);
 void nabu_interp_mh_set_third(void *h, void *third);
+void nabu_interp_mh_set_start(void *h, void *start);
 void *nabu_interp_mh_type(void *h);
 void *nabu_interp_mt_derive(void *mt, const char *name, const char *desc, void **extra, int nextra);
 void nabu_interp_mh_invokeWithArguments(nabu_interp_frame_t *frame, void **args, int nargs);

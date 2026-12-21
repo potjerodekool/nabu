@@ -2621,6 +2621,7 @@ void *nabu_interp_mh_make(int kind, const char *cls, void *inner, void *inner2, 
     if (tdesc != NULL) e->tdesc = strdup(tdesc);
     return h;
 }
+void nabu_interp_mh_set_start(void *h, void *start) { mh_t *e = mh_find(h); if (e != NULL) { e->vals = (void **)malloc(sizeof(void *)); e->vals[0] = start; e->nvals = 1; } }
 void nabu_interp_mh_set_third(void *h, void *third) { mh_t *e = mh_find(h); if (e != NULL) e->inner3 = third; }
 void *nabu_interp_mh_type(void *h) { return mh_type_of(h); }
 void *nabu_interp_mt_derive(void *mt, const char *name, const char *desc, void **extra, int nextra) { return mt_derive(mt, name, desc, extra, nextra); }
@@ -2914,6 +2915,8 @@ static void *mh_run(void *h, void **args, int n) {
         int has_v = !e->fi;
         void *v = NULL;
         void *it = NULL; int64_t count = 0;
+        int64_t first = 0;
+        if (e->aux == 0 && e->nvals > 0) { void *c = mh_run(e->vals[0], args, mh_take(e->vals[0], n)); if (interp_pending_exception != NULL) return NULL; first = (int32_t)(intptr_t)c; }
         if (e->aux == 0) { void *c = mh_run(e->inner2, args, n); if (interp_pending_exception != NULL) return NULL; count = (int32_t)(intptr_t)c; }
         if (e->aux == 3) {
             if (e->inner2 != NULL) it = mh_run(e->inner2, args, n);
@@ -2923,7 +2926,7 @@ static void *mh_run(void *h, void **args, int n) {
         if (e->inner != NULL) { v = mh_run(e->inner, args, n); if (interp_pending_exception != NULL) return NULL; }
         void **all = (void **)malloc(sizeof(void *) * (size_t)(n + 3));
         void *result = v;
-        for (int64_t i = 0; ; i++) {
+        for (int64_t i = first; ; i++) {
             if (e->aux == 0 && i >= count) break;
             void *elem = NULL;
             if (e->aux == 3) {

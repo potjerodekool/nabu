@@ -51,7 +51,7 @@ There are two sources:
 
 What runs, checked against the output of a real JVM by the tests: `ArrayList`, `LinkedList`, `HashMap` and `HashSet` also with your own classes as keys (with `equals` and `hashCode`), `TreeMap`, `LinkedHashMap`, `EnumMap`, `EnumSet`, `Collections.sort`, `Arrays`, streams and collectors (`map`, `filter`, `collect`, `joining`, `partitioningBy`, `toList`, `reduce`), `Optional`, `String.join`, `String.split`, `String.replaceAll`, `Pattern` and `Matcher` (groups, named groups, flags, `find`, `matches`; the JDK's own bytecode runs them), `BigInteger`, `LocalDate`, `Random`, `Class.forName`, reflection by name (`getMethod`, `getDeclaredField`, `getConstructor`, `invoke`, `Field.getInt`, `Array`, `Class.getModifiers`; also for a class that the program only names, like `Box.class`), `Proxy`, `ServiceLoader` (also from `META-INF/services` in a jar) and enums with constant bodies.
 
-What does not: the JDK code that reads the byte array of a `String` itself (a `String` is a UTF-8 C string here, see the bullet on strings below), `MethodHandle` beyond the list above (`asSpreader`, `asCollector`, `permuteArguments`, `foldArguments`, `catchException`, `loop` combinators, `MethodHandleProxies`), and the many JDK classes nobody has tried. The message `interp: unknown method <class>.<method><descriptor>` names what is missing.
+What does not: the JDK code that reads the byte array of a `String` itself (a `String` is a UTF-8 C string here, see the bullet on strings below), `MethodHandle` beyond the list above (the four-argument `countedLoop`, `MethodHandles.reflectAs`), and the many JDK classes nobody has tried. The message `interp: unknown method <class>.<method><descriptor>` names what is missing.
 
 ## The JIT
 

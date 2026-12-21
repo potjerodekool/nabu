@@ -2550,7 +2550,7 @@ static void varhandle_call(nabu_interp_frame_t *f, const char *name, int nparams
  * widening between the call site and the target: an int is an Integer here, and asType only changes the type). */
 enum { MH_STATIC = 0, MH_VIRTUAL, MH_CONSTRUCTOR, MH_GETTER, MH_SETTER, MH_STATIC_GETTER, MH_STATIC_SETTER, MH_BOUND, MH_INSERT, MH_DROP,
        MH_FILTER_RETURN, MH_FILTER_ARGS, MH_CONSTANT, MH_IDENTITY, MH_GUARD, MH_SAME,
-       MH_PERMUTE, MH_FOLD, MH_COLLECT_ARGS, MH_CATCH, MH_SPREAD, MH_COLLECT_ARRAY, MH_AS_TYPE, MH_ARRAY_GET, MH_ARRAY_SET, MH_ARRAY_LEN, MH_THROW, MH_LOOP, MH_INVOKER, MH_CALLSITE };
+       MH_PERMUTE, MH_FOLD, MH_COLLECT_ARGS, MH_CATCH, MH_SPREAD, MH_COLLECT_ARRAY, MH_AS_TYPE, MH_ARRAY_GET, MH_ARRAY_SET, MH_ARRAY_LEN, MH_THROW, MH_LOOP, MH_INVOKER, MH_CALLSITE, MH_TRY_FINALLY, MH_TABLE_SWITCH };
 typedef struct mh_s { void *obj; int kind; char *cls; char *name; char *desc; int fi; nabu_static_t *slot;
                       void *inner; void *inner2; void *inner3; int pos; void **vals; int nvals; int aux; char *sdesc; char *tdesc; } mh_t;
 static mh_t **mhandles = NULL; static int mh_count = 0, mh_cap = 0;
@@ -2956,6 +2956,28 @@ static void *mh_run(void *h, void **args, int n) {
         }
         free(all);
         return has_v ? result : NULL;
+    }
+    case MH_TRY_FINALLY: {   /* tryFinally(target, cleanup): cleanup takes the exception (or null), the result unless void (fi = 1), and the first arguments (aux parameters in all) */
+        void *r = mh_run(e->inner, args, n);
+        void *exc = interp_pending_exception; interp_pending_exception = NULL;
+        int lead = e->fi ? 1 : 2, take = e->aux - lead;
+        if (take < 0) take = 0;
+        if (take > n) take = n;
+        void **all = (void **)malloc(sizeof(void *) * (size_t)(n + 3));
+        int w = 0;
+        all[w++] = exc;
+        if (!e->fi) all[w++] = exc != NULL ? NULL : r;
+        for (int i = 0; i < take; i++) all[w++] = args[i];
+        void *res = mh_run(e->inner2, all, w);
+        free(all);
+        if (interp_pending_exception != NULL) return NULL;   /* the cleanup threw: its exception wins */
+        if (exc != NULL) { interp_pending_exception = exc; return NULL; }
+        return e->fi ? NULL : res;
+    }
+    case MH_TABLE_SWITCH: {   
+        int sel = n > 0 ? (int)(intptr_t)args[0] : -1;
+        void *t = (sel >= 0 && sel < e->nvals) ? e->vals[sel] : e->inner;
+        return mh_run(t, args, n);
     }
     case MH_THROW: if (n > 0) { interp_pending_exception = args[0]; } return NULL;
     case MH_INVOKER: return n > 0 ? mh_run(args[0], args + 1, n - 1) : NULL;   /* exactInvoker, invoker: the first argument is the handle */

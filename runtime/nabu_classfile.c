@@ -5380,7 +5380,7 @@ static void native_null(nabu_interp_frame_t *frame, void **args, int nargs) { (v
  * Lookup.find* and unreflect* make handles that the interpreter runs itself (see nabu_interpreter.c). */
 enum { K_STATIC = 0, K_VIRTUAL, K_CONSTRUCTOR, K_GETTER, K_SETTER, K_STATIC_GETTER, K_STATIC_SETTER, K_BOUND, K_INSERT, K_DROP,
        K_FILTER_RETURN, K_FILTER_ARGS, K_CONSTANT, K_IDENTITY, K_GUARD, K_SAME,
-       K_PERMUTE, K_FOLD, K_COLLECT_ARGS, K_CATCH, K_SPREAD, K_COLLECT_ARRAY, K_AS_TYPE, K_ARRAY_GET, K_ARRAY_SET, K_ARRAY_LEN, K_THROW, K_LOOP, K_INVOKER, K_CALLSITE };
+       K_PERMUTE, K_FOLD, K_COLLECT_ARGS, K_CATCH, K_SPREAD, K_COLLECT_ARRAY, K_AS_TYPE, K_ARRAY_GET, K_ARRAY_SET, K_ARRAY_LEN, K_THROW, K_LOOP, K_INVOKER, K_CALLSITE, K_TRY_FINALLY, K_TABLE_SWITCH };
 
 static void append_type_desc(char *buf, size_t cap, const char *name) {
     size_t l = strlen(buf);
@@ -5761,6 +5761,169 @@ static void native_mhs_arrayLength(nabu_interp_frame_t *frame, void **args, int 
     void *p[1] = { args[0] };
     mh_result(frame, nabu_interp_mh_make(K_ARRAY_LEN, NULL, NULL, NULL, 0, 0, 0, NULL, 0, mt_make(nabu_class_object_for_name("int"), p, 1), NULL, NULL));
 }
+static void native_class_isAssignableFrom(nabu_interp_frame_t *frame, void **args, int nargs);
+static int cls_assignable(void *to, void *from) {
+    nabu_interp_frame_t f; memset(&f, 0, sizeof f);
+    void *a[2] = { to, from };
+    native_class_isAssignableFrom(&f, a, 2);
+    return (int)(intptr_t)f.result;
+}
+/* The checks of the loop combinators, with the messages of the JDK (MethodHandles.whileLoopChecks and its companions). */
+static void *mt_rtype(void *mt) {
+    int fr = nabu_interp_field_index("java/lang/invoke/MethodType", "rtype");
+    return (mt != NULL && fr >= 0) ? ((void **)((char *)mt + sizeof(nabu_object)))[fr] : NULL;
+}
+static int mt_ptype_count(void *mt) {
+    int fp = nabu_interp_field_index("java/lang/invoke/MethodType", "ptypes");
+    void *pa = (mt != NULL && fp >= 0) ? ((void **)((char *)mt + sizeof(nabu_object)))[fp] : NULL;
+    return pa != NULL ? *(int *)pa : 0;
+}
+static void *mt_ptype(void *mt, int i) {
+    int fp = nabu_interp_field_index("java/lang/invoke/MethodType", "ptypes");
+    void *pa = ((void **)((char *)mt + sizeof(nabu_object)))[fp];
+    return ((void **)((char *)pa + 8))[i];
+}
+/* MethodType.effectivelyIdenticalParameters(skip, list): the parameters after skip are a prefix of the list (of n classes). */
+static int mt_eff_identical(void *mt, int skip, void **list, int n) {
+    int len = mt_ptype_count(mt);
+    if (skip > len || len - skip > n) return 0;
+    for (int i = skip; i < len; i++) if (mt_ptype(mt, i) != list[i - skip]) return 0;
+    return 1;
+}
+static void *mt_from_list(void *r, void **list, int n) {
+    nabu_classfile_load_class("java/lang/invoke/MethodType");
+    void *ty = mt_make(r, NULL, 0);
+    if (n > 0 && ty != NULL) ty = nabu_interp_mt_derive(ty, "appendParameterTypes", "([Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", (void *[]){ class_array_of(list, n) }, 1);
+    return ty;
+}
+static void mh_throw_iae(nabu_interp_frame_t *frame, char *msg) {
+    nabu_interp_throw_msg("java/lang/IllegalArgumentException", "java/lang/RuntimeException", msg);
+    frame->has_result = 0;
+}
+static void mh_throw_npe(nabu_interp_frame_t *frame) {
+    nabu_interp_throw_msg("java/lang/NullPointerException", "java/lang/RuntimeException", NULL);
+    frame->has_result = 0;
+}
+/* "<what> must match: <t1> != <t2>" */
+static void mh_mismatch(nabu_interp_frame_t *frame, const char *what, void *t1, void *t2) {
+    char *a = nabu_interp_object_to_string(t1), *b = nabu_interp_object_to_string(t2);
+    size_t n = strlen(what) + strlen(a) + strlen(b) + 32;
+    char *m = (char *)malloc(n);
+    snprintf(m, n, "%s must match: %s != %s", what, a, b);
+    free(a); free(b);
+    mh_throw_iae(frame, m);
+}
+static void *mt_param_list(void *mt, int from, void ***out, int *nout) {
+    int len = mt_ptype_count(mt), n = len > from ? len - from : 0;
+    void **l = (void **)malloc(sizeof(void *) * (size_t)(n > 0 ? n : 1));
+    for (int i = 0; i < n; i++) l[i] = mt_ptype(mt, from + i);
+    *out = l; *nout = n;
+    return mt;
+}
+/* The checks of the body shared by while, counted and iterated loops: the loop variable V comes first when the body returns a value.
+   Gives the external parameter list (after V and, for counted and iterated loops, the counter or element) in ext/next. Returns 0 after a throw. */
+static int loop_body_check(nabu_interp_frame_t *frame, void *bt, int extra, void *extra_cls, void ***ext, int *next, int *vsize_out) {
+    void *rt = mt_rtype(bt);
+    int vsize = mt_is_void(bt) ? 0 : 1, n = mt_ptype_count(bt);
+    *vsize_out = vsize;
+    if (vsize != 0 && (n == 0 || mt_ptype(bt, 0) != rt)) {
+        void *ra[1] = { rt };
+        mh_mismatch(frame, "body function", bt, mt_insert(bt, 0, class_array_of(ra, 1)));
+        return 0;
+    }
+    if (extra && n <= vsize) {
+        void *oa[1] = { extra_cls != NULL ? extra_cls : nabu_class_object_for_name("java/lang/Object") };
+        mh_mismatch(frame, "body function", bt, mt_insert(bt, vsize, class_array_of(oa, 1)));
+        return 0;
+    }
+    if (extra && extra_cls != NULL && mt_ptype(bt, vsize) != extra_cls) {
+        void *oa[1] = { extra_cls };
+        mh_mismatch(frame, "body function", bt, mt_insert(bt, vsize, class_array_of(oa, 1)));
+        return 0;
+    }
+    mt_param_list(bt, vsize + (extra ? 1 : 0), ext, next);
+    return 1;
+}
+static int init_check(nabu_interp_frame_t *frame, void *init, void *rt, void **ext, int next) {
+    if (init == NULL) return 1;
+    void *it = nabu_interp_mh_type(init);
+    if (mt_rtype(it) != rt || !mt_eff_identical(it, 0, ext, next)) {
+        mh_mismatch(frame, "loop initializer", it, mt_from_list(rt, ext, next));
+        return 0;
+    }
+    return 1;
+}
+static int while_loop_check(nabu_interp_frame_t *frame, void *init, void *pred, void *body) {
+    if (pred == NULL || body == NULL) { mh_throw_npe(frame); return 0; }
+    void *bt = nabu_interp_mh_type(body), *rt = mt_rtype(bt), **ext = NULL, **inner = NULL; int next = 0, ninner = 0, vs = 0;
+    if (!loop_body_check(frame, bt, 0, NULL, &ext, &next, &vs)) return 0;
+    mt_param_list(bt, 0, &inner, &ninner);
+    void *pt = nabu_interp_mh_type(pred);
+    int ok = 1;
+    if (mt_rtype(pt) != nabu_class_object_for_name("boolean") || !mt_eff_identical(pt, 0, inner, ninner)) {
+        mh_mismatch(frame, "loop predicate", pt, mt_from_list(nabu_class_object_for_name("boolean"), inner, ninner)); ok = 0;
+    }
+    if (ok) ok = init_check(frame, init, rt, ext, next);
+    free(ext); free(inner);
+    return ok;
+}
+static int counted_loop_check(nabu_interp_frame_t *frame, void *end, void *init, void *body) {
+    if (end == NULL || body == NULL) { mh_throw_npe(frame); return 0; }
+    void *intc = nabu_class_object_for_name("int"), *et = nabu_interp_mh_type(end);
+    if (mt_rtype(et) != intc) {
+        void *rc[1] = { intc };
+        (void)rc;
+        mh_mismatch(frame, "start function", et, nabu_interp_mt_derive(et, "changeReturnType", "(Ljava/lang/Class;)Ljava/lang/invoke/MethodType;", (void *[]){ intc }, 1));
+        return 0;
+    }
+    void *bt = nabu_interp_mh_type(body), *rt = mt_rtype(bt), **ext = NULL; int next = 0, vs = 0;
+    if (!loop_body_check(frame, bt, 1, intc, &ext, &next, &vs)) return 0;
+    int ok = 1;
+    void **outer = ext; int nouter = next;
+    if (nouter == 0) mt_param_list(et, 0, &outer, &nouter);
+    if (!mt_eff_identical(et, 0, outer, nouter)) { mh_mismatch(frame, "start parameter types", et, mt_from_list(intc, outer, nouter)); ok = 0; }
+    if (ok) ok = init_check(frame, init, rt, outer, nouter);
+    if (outer != ext) free(outer);
+    free(ext);
+    return ok;
+}
+static int iterated_loop_check(nabu_interp_frame_t *frame, void *iterator, void *init, void *body) {
+    if (body == NULL) { mh_throw_npe(frame); return 0; }
+    void *bt = nabu_interp_mh_type(body), *rt = mt_rtype(bt), **ext = NULL; int next = 0, vs = 0;
+    if (!loop_body_check(frame, bt, 1, NULL, &ext, &next, &vs)) return 0;
+    int ok = 1;
+    void **outer = ext; int nouter = next;
+    void *iterable = nabu_class_object_for_name("java/lang/Iterable");
+    if (iterator != NULL) {
+        void *itt = nabu_interp_mh_type(iterator);
+        if (nouter == 0) mt_param_list(itt, 0, &outer, &nouter);
+        void *ir = mt_rtype(itt); const char *irn = class_handle_name(ir);
+        void *iterc = nabu_class_object_for_name("java/util/Iterator");
+        void *a[1] = { iterc };
+        int isit = irn != NULL && ir != NULL && cls_assignable(iterc, ir);
+        (void)a;
+        if (!isit) { mh_throw_iae(frame, strdup("iteratedLoop first argument must have Iterator return type")); ok = 0; }
+        else if (!mt_eff_identical(itt, 0, outer, nouter)) { mh_mismatch(frame, "iterator parameters", itt, mt_from_list(ir, outer, nouter)); ok = 0; }
+    } else if (nouter == 0) {
+        /* the external parameter list is the Iterable alone */
+        if (outer != ext) free(outer);
+        outer = (void **)malloc(sizeof(void *)); outer[0] = iterable; nouter = 1;
+    } else {
+        void *first = outer[0];
+        int isab = cls_assignable(iterable, first);
+        if (!isab) {
+            const char *fn = class_handle_name(first); char *s = nabu_interp_object_to_string(first); (void)fn;
+            size_t n = strlen(s) + 64; char *m = (char *)malloc(n);
+            snprintf(m, n, "inferred first loop argument must inherit from Iterable: %s", s); free(s);
+            mh_throw_iae(frame, m); ok = 0;
+        }
+    }
+    if (ok) ok = init_check(frame, init, rt, outer, nouter);
+    if (outer != ext) free(outer);
+    free(ext);
+    return ok;
+}
+
 /* The loop combinators: the type is the one of the body without the loop variable (and the counter or element). */
 static void loop_handle(nabu_interp_frame_t *frame, int variant, void *init, void *pred, void *body) {
     void *bt = nabu_interp_mh_type(body);
@@ -5773,23 +5936,167 @@ static void loop_handle(nabu_interp_frame_t *frame, int variant, void *init, voi
 }
 static void native_mhs_countedLoop(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (iterations, init, body) */
     if (nargs < 3) { mh_result(frame, NULL); return; }
+    if (!counted_loop_check(frame, args[0], args[1], args[2])) return;
     loop_handle(frame, 0, args[1], args[0], args[2]);
 }
 static void native_mhs_whileLoop(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (init, pred, body) */
     if (nargs < 3) { mh_result(frame, NULL); return; }
+    if (!while_loop_check(frame, args[0], args[1], args[2])) return;
     loop_handle(frame, 1, args[0], args[1], args[2]);
 }
 static void native_mhs_doWhileLoop(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (init, body, pred) */
     if (nargs < 3) { mh_result(frame, NULL); return; }
+    if (!while_loop_check(frame, args[0], args[2], args[1])) return;
     loop_handle(frame, 2, args[0], args[2], args[1]);
 }
 static void native_mhs_iteratedLoop(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (iterator, init, body) */
     if (nargs < 3) { mh_result(frame, NULL); return; }
+    if (!iterated_loop_check(frame, args[0], args[1], args[2])) return;
     loop_handle(frame, 3, args[1], args[0], args[2]);
+}
+/* loop(clauses...): the checks loopChecks0, 1a, 1b, 1cd and 2 of the JDK. Returns 0 after a throw. */
+typedef struct { char *p; size_t len, cap; } lc_buf;
+static void lc_add(lc_buf *b, const char *t) {
+    size_t n = strlen(t);
+    if (b->len + n + 1 > b->cap) { b->cap = (b->len + n + 1) * 2; b->p = (char *)realloc(b->p, b->cap); }
+    memcpy(b->p + b->len, t, n + 1); b->len += n;
+}
+static void lc_obj(lc_buf *b, void *o) { if (o == NULL) lc_add(b, "null"); else { char *t = nabu_interp_object_to_string(o); lc_add(b, t); free(t); } }
+static void lc_handles(lc_buf *b, void **hs, int n) {
+    lc_add(b, "[");
+    for (int i = 0; i < n; i++) { if (i) lc_add(b, ", "); lc_obj(b, hs[i]); }
+    lc_add(b, "]");
+}
+static void lc_classes(lc_buf *b, void **cs, int n) { lc_handles(b, cs, n); }
+static int loop_clause_checks(nabu_interp_frame_t *frame, void *clauses) {
+    int nc = clauses != NULL ? ((int *)clauses)[0] : 0;
+    void **cl = clauses != NULL ? (void **)((char *)clauses + 8) : NULL;
+    if (nc == 0) { mh_throw_iae(frame, strdup("null or no clauses passed")); return 0; }
+    for (int c = 0; c < nc; c++) if (cl[c] == NULL) { mh_throw_iae(frame, strdup("null clauses are not allowed")); return 0; }
+    for (int c = 0; c < nc; c++) if (((int *)cl[c])[0] > 4) { mh_throw_iae(frame, strdup("All loop clauses must be represented as MethodHandle arrays with at most 4 elements.")); return 0; }
+    /* the clauses with some handle, as init, step, pred and fini lists */
+    void **L[4]; for (int k = 0; k < 4; k++) L[k] = (void **)calloc((size_t)nc, sizeof(void *));
+    int n = 0;
+    for (int c = 0; c < nc; c++) {
+        void **h = (void **)((char *)cl[c] + 8); int len = ((int *)cl[c])[0], any = 0;
+        for (int k = 0; k < len; k++) if (h[k] != NULL) any = 1;
+        if (!any) continue;
+        for (int k = 0; k < 4; k++) L[k][n] = k < len ? h[k] : NULL;
+        n++;
+    }
+    int ok = 1, nprefix = 0;
+    void **prefix = (void **)calloc((size_t)(n > 0 ? n : 1), sizeof(void *));
+    void *voidc = nabu_class_object_for_name("void");
+    for (int i = 0; i < n && ok; i++) {
+        void *in = L[0][i], *st = L[1][i], *v = NULL;
+        if (in != NULL && st != NULL) {
+            void *a = mt_rtype(nabu_interp_mh_type(in)), *b = mt_rtype(nabu_interp_mh_type(st));
+            if (a != b) {
+                char what[64]; snprintf(what, sizeof what, "clause %d: init and step return types", i);
+                mh_mismatch(frame, what, a, b); ok = 0; break;
+            }
+            v = a;
+        } else if (in != NULL || st != NULL) v = mt_rtype(nabu_interp_mh_type(in != NULL ? in : st));
+        if (v != NULL && v != voidc) prefix[nprefix++] = v;
+    }
+    void **suffix = NULL; int nsuffix = 0;
+    if (ok) {
+        /* the common suffix: the longest parameter list of step, pred and fini beyond the loop variables, or the longest of init */
+        int best1 = -1, best1n = 0, best2 = -1, best2n = 0;
+        for (int k = 1; k < 4; k++) for (int i = 0; i < n; i++) if (L[k][i] != NULL) {
+            int pc = mt_ptype_count(nabu_interp_mh_type(L[k][i]));
+            if (pc > nprefix && pc - nprefix > best1n) { best1 = k * 1000 + i; best1n = pc - nprefix; }
+        }
+        for (int i = 0; i < n; i++) if (L[0][i] != NULL) {
+            int pc = mt_ptype_count(nabu_interp_mh_type(L[0][i]));
+            if (pc > best2n) { best2 = i; best2n = pc; }
+        }
+        if (best1n >= best2n && best1 >= 0) mt_param_list(nabu_interp_mh_type(L[best1 / 1000][best1 % 1000]), nprefix, &suffix, &nsuffix);
+        else if (best2 >= 0 && best2n > best1n) mt_param_list(nabu_interp_mh_type(L[0][best2]), 0, &suffix, &nsuffix);
+        else { suffix = (void **)malloc(sizeof(void *)); nsuffix = 0; }
+        for (int i = 0; i < n && ok; i++) if (L[0][i] != NULL && !mt_eff_identical(nabu_interp_mh_type(L[0][i]), 0, suffix, nsuffix)) {
+            lc_buf b = {0}; lc_add(&b, "found non-effectively identical init parameter type lists: "); lc_handles(&b, L[0], n);
+            lc_add(&b, " (common suffix: "); lc_classes(&b, suffix, nsuffix); lc_add(&b, ")");
+            mh_throw_iae(frame, b.p); ok = 0;
+        }
+    }
+    if (ok) {
+        void *rt = voidc;
+        for (int i = 0; i < n; i++) if (L[3][i] != NULL) { rt = mt_rtype(nabu_interp_mh_type(L[3][i])); break; }
+        for (int i = 0; i < n && ok; i++) if (L[3][i] != NULL && mt_rtype(nabu_interp_mh_type(L[3][i])) != rt) {
+            lc_buf b = {0}; lc_add(&b, "found non-identical finalizer return types: "); lc_handles(&b, L[3], n);
+            lc_add(&b, " (return type: "); lc_obj(&b, rt); lc_add(&b, ")");
+            mh_throw_iae(frame, b.p); ok = 0;
+        }
+        void *boolc = nabu_class_object_for_name("boolean");
+        int npred = 0; for (int i = 0; i < n; i++) if (L[2][i] != NULL) npred++;
+        for (int i = 0; i < n && ok && npred > 0; i++) if (L[2][i] != NULL && mt_rtype(nabu_interp_mh_type(L[2][i])) != boolc) {
+            lc_buf b = {0}; lc_add(&b, "predicates must have boolean return type: "); lc_handles(&b, L[2], n);
+            mh_throw_iae(frame, b.p); ok = 0;
+        }
+        if (ok && npred > 0) {
+            int tot = nprefix + nsuffix;
+            void **seq = (void **)malloc(sizeof(void *) * (size_t)(tot > 0 ? tot : 1));
+            for (int i = 0; i < nprefix; i++) seq[i] = prefix[i];
+            for (int i = 0; i < nsuffix; i++) seq[nprefix + i] = suffix[i];
+            for (int k = 1; k < 4 && ok; k++) for (int i = 0; i < n && ok; i++) if (L[k][i] != NULL && !mt_eff_identical(nabu_interp_mh_type(L[k][i]), 0, seq, tot)) {
+                lc_buf b = {0}; lc_add(&b, "found non-effectively identical parameter type lists:\nstep: "); lc_handles(&b, L[1], n);
+                lc_add(&b, "\npred: "); lc_handles(&b, L[2], n); lc_add(&b, "\nfini: "); lc_handles(&b, L[3], n);
+                lc_add(&b, " (common parameter sequence: "); lc_classes(&b, seq, tot); lc_add(&b, ")");
+                mh_throw_iae(frame, b.p); ok = 0;
+            }
+            free(seq);
+        }
+    }
+    for (int k = 0; k < 4; k++) free(L[k]);
+    free(prefix); free(suffix);
+    return ok;
+}
+static int mh_types_equal(void *a, void *b) {
+    if (a == b) return 1;
+    int n = mt_ptype_count(a);
+    if (n != mt_ptype_count(b) || mt_rtype(a) != mt_rtype(b)) return 0;
+    for (int i = 0; i < n; i++) if (mt_ptype(a, i) != mt_ptype(b, i)) return 0;
+    return 1;
+}
+/* tryFinally(target, cleanup) */
+static void native_mhs_tryFinally(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs < 2 || args[0] == NULL || args[1] == NULL) { mh_throw_npe(frame); return; }
+    void *tt = nabu_interp_mh_type(args[0]), *ct = nabu_interp_mh_type(args[1]);
+    int isv = mt_is_void(tt);
+    void *thr = nabu_class_object_for_name("java/lang/Throwable"), *rt = mt_rtype(tt);
+    if (mt_rtype(ct) != rt) { mh_mismatch(frame, "target and return types", mt_rtype(ct), rt); return; }
+    if (mt_ptype_count(ct) < 1 || !cls_assignable(thr, mt_ptype(ct, 0))) { mh_mismatch(frame, "cleanup first argument and Throwable", ct, thr); return; }
+    if (!isv && (mt_ptype_count(ct) < 2 || mt_ptype(ct, 1) != rt)) { mh_mismatch(frame, "cleanup second argument and target return type", ct, rt); return; }
+    int lead = isv ? 1 : 2;
+    void **tp = NULL; int ntp = 0; mt_param_list(tt, 0, &tp, &ntp);
+    int okp = mt_eff_identical(ct, lead, tp, ntp);
+    free(tp);
+    if (!okp) { mh_mismatch(frame, "cleanup parameters after (Throwable,result) and target parameter list prefix", ct, tt); return; }
+    mh_result(frame, nabu_interp_mh_make(K_TRY_FINALLY, NULL, args[0], args[1], 0, mt_ptype_count(ct), isv, NULL, 0, tt, NULL, NULL));
+}
+/* tableSwitch(fallback, targets...): all of them have the type (int A...)R; the first argument selects and is passed on */
+static void native_mhs_tableSwitch(nabu_interp_frame_t *frame, void **args, int nargs) {
+    if (nargs < 2 || args[0] == NULL || args[1] == NULL) { mh_throw_npe(frame); return; }
+    int n = *(int *)args[1];
+    void **cs = (void **)((char *)args[1] + 8);
+    lc_buf b = {0}; lc_handles(&b, cs, n);
+    void *ft = nabu_interp_mh_type(args[0]), *ic = nabu_class_object_for_name("int");
+    char *msg = NULL;
+    if (n == 0) { msg = (char *)malloc(b.len + 32); snprintf(msg, b.len + 32, "Not enough cases: %s", b.p); }
+    else if (mt_ptype_count(ft) < 1 || mt_ptype(ft, 0) != ic) { msg = (char *)malloc(b.len + 64); snprintf(msg, b.len + 64, "Case actions must have int as leading parameter: %s", b.p); }
+    else for (int i = 0; i < n; i++) {
+        if (cs[i] == NULL) { free(b.p); mh_throw_npe(frame); return; }
+        if (nabu_interp_mh_type(cs[i]) != ft && !mh_types_equal(nabu_interp_mh_type(cs[i]), ft)) { msg = (char *)malloc(b.len + 64); snprintf(msg, b.len + 64, "Case actions must have the same type: %s", b.p); break; }
+    }
+    free(b.p);
+    if (msg != NULL) { mh_throw_iae(frame, msg); return; }
+    mh_result(frame, nabu_interp_mh_make(K_TABLE_SWITCH, NULL, args[0], NULL, 0, 0, 0, cs, n, ft, NULL, NULL));
 }
 /* loop(MethodHandle[]... clauses): each clause is {init, step, pred, fini}, some of them null. */
 static void native_mhs_loop(nabu_interp_frame_t *frame, void **args, int nargs) {
-    if (nargs < 1 || args[0] == NULL) { mh_result(frame, NULL); return; }
+    if (nargs < 1) { mh_result(frame, NULL); return; }
+    if (!loop_clause_checks(frame, args[0])) return;
     int nc = ((int *)args[0])[0];
     void **cl = (void **)((char *)args[0] + 8);
     void **vals = (void **)calloc((size_t)(nc > 0 ? nc : 1) * 5, sizeof(void *));
@@ -9144,6 +9451,8 @@ static void register_builtins(void) {
         register_native(MHS, "doWhileLoop", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_doWhileLoop);
         register_native(MHS, "iteratedLoop", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_iteratedLoop);
         register_native(MHS, "loop", "([[Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_loop);
+        register_native(MHS, "tryFinally", "(Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_tryFinally);
+        register_native(MHS, "tableSwitch", "(Ljava/lang/invoke/MethodHandle;[Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle;", native_mhs_tableSwitch);
         register_native("java/lang/invoke/MethodHandleProxies", "asInterfaceInstance", "(Ljava/lang/Class;Ljava/lang/invoke/MethodHandle;)Ljava/lang/Object;", native_mhp_asInterfaceInstance);
         register_native("java/lang/invoke/MethodHandleProxies", "isWrapperInstance", "(Ljava/lang/Object;)Z", native_mhp_isWrapperInstance);
         register_native("java/lang/invoke/MethodHandleProxies", "wrapperInstanceTarget", "(Ljava/lang/Object;)Ljava/lang/invoke/MethodHandle;", native_mhp_wrapperInstanceTarget);

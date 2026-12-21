@@ -202,6 +202,10 @@ static void fio_listRoots0(nabu_interp_frame_t *frame, void **args, int nargs) {
 static void fio_set_fd(void *self, const char *cls, int fd) {
     void *fdo = fio_field(self, cls, "fd");
     if (fdo != NULL) fio_set_field(fdo, "java/io/FileDescriptor", "fd", (void *)(intptr_t)fd);
+#ifdef _WIN32
+    /* the JDK's ProcessImpl hands the handle of a redirect (Redirect.to(file)) to the child: the descriptor's handle is there too */
+    if (fdo != NULL && fd >= 0) fio_set_field(fdo, "java/io/FileDescriptor", "handle", (void *)(intptr_t)_get_osfhandle(fd));
+#endif
 }
 static void fio_FileDescriptor_close0(nabu_interp_frame_t *frame, void **args, int nargs) {
     void *self = nargs > 0 ? args[0] : NULL; int fd = (int)(intptr_t)fio_field(self, "java/io/FileDescriptor", "fd");
@@ -209,7 +213,15 @@ static void fio_FileDescriptor_close0(nabu_interp_frame_t *frame, void **args, i
     if (fd >= 0) fio_set_field(self, "java/io/FileDescriptor", "fd", (void *)(intptr_t)-1);
     frame->has_result = 0;
 }
-static void fio_getHandle(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; FIO_RET_LONG(frame, -1); }
+static void fio_getHandle(nabu_interp_frame_t *frame, void **args, int nargs) {
+#ifdef _WIN32
+    int fd = nargs > 0 ? (int)(intptr_t)args[0] : -1;
+    if (fd >= 0) { intptr_t h = _get_osfhandle(fd); FIO_RET_LONG(frame, h == -1 ? -1 : (int64_t)h); return; }
+#else
+    (void)args; (void)nargs;
+#endif
+    FIO_RET_LONG(frame, -1);
+}
 static void fio_getAppend(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; FIO_RET_INT(frame, 0); }
 static void fio_sync0(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->has_result = 0; }
 static void fio_cleanupClose0(nabu_interp_frame_t *frame, void **args, int nargs) { int fd = nargs > 0 ? (int)(intptr_t)args[0] : -1; if (fd > 2) close(fd); frame->has_result = 0; }

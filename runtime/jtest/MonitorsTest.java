@@ -23,12 +23,13 @@ public class MonitorsTest {
         inside--;
     }
 
-    synchronized void slowSection() throws InterruptedException {   // long enough for a slow thread start of a loaded machine
-        inside++; maxInside = Math.max(maxInside, inside);
+    static final java.util.concurrent.atomic.AtomicInteger in2 = new java.util.concurrent.atomic.AtomicInteger(), max2 = new java.util.concurrent.atomic.AtomicInteger();
+    synchronized void slowSection() throws InterruptedException {   // two objects: the counters are atomic, the monitors do not exclude each other
+        max2.accumulateAndGet(in2.incrementAndGet(), Math::max);
         // wait for the other object's thread to come in (a slow start on a loaded machine), up to 10 s
-        for (long end = System.nanoTime() + 10_000_000_000L; inside < 2 && System.nanoTime() < end; ) Thread.sleep(10);
+        for (long end = System.nanoTime() + 10_000_000_000L; in2.get() < 2 && System.nanoTime() < end; ) Thread.sleep(10);
         Thread.sleep(50);
-        inside--;
+        in2.decrementAndGet();
     }
 
     synchronized int reenter(int n) { return n == 0 ? 0 : 1 + reenter(n - 1); }
@@ -70,11 +71,11 @@ public class MonitorsTest {
         check("instance method exclusion", maxInside, 1);
 
         // two different objects do not exclude each other
-        inside = 0; maxInside = 0;
+        in2.set(0); max2.set(0);
         Thread a = new Thread(() -> { try { new MonitorsTest().slowSection(); } catch (InterruptedException e) {} });
         Thread b = new Thread(() -> { try { new MonitorsTest().slowSection(); } catch (InterruptedException e) {} });
         a.start(); b.start(); a.join(); b.join();
-        check("different objects", maxInside, 2);
+        check("different objects", max2.get(), 2);
 
         check("reentrant", new MonitorsTest().reenter(5), 5);
         synchronized (lock) { synchronized (lock) { check("holdsLock", Thread.holdsLock(lock), true); } check("still held", Thread.holdsLock(lock), true); }

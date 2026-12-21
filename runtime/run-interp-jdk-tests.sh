@@ -209,6 +209,9 @@ if command -v cargo >/dev/null 2>&1; then
   if [ "$out_jit" == "$out_int" ] && [ "$out_jit" == "$out_java" ]; then echo "PASS JitTryTest"; else echo "FAIL JitTryTest"; echo "--- jit"; echo "$out_jit"; echo "--- interpreted"; echo "$out_int"; echo "--- java"; echo "$out_java"; fail=1; fi
   out_jit=$(cd "$O" && NABU_JIT_THRESHOLD=1 timeout 60 ./test_run "$O/classes/JsrTest.class" JsrTest 2>&1)
   if [ "$out_jit" == "$java_out" ]; then echo "PASS JsrTest (jit)"; else echo "FAIL JsrTest (jit)"; diff <(echo "$java_out") <(echo "$out_jit"); fail=1; fi
+  out_jit=$(cd "$O" && timeout 120 ./test_run "$O/classes/JitThreadsTest.class" JitThreadsTest 2>&1)
+  out_java=$(cd "$O" && java -cp classes JitThreadsTest 2>&1)
+  if [ "$out_jit" == "$out_java" ]; then echo "PASS JitThreadsTest"; else echo "FAIL JitThreadsTest"; diff <(echo "$out_java") <(echo "$out_jit"); fail=1; fi
   out_jit=$(cd "$O" && timeout 60 ./test_run "$O/classes/JitSwitchTest.class" JitSwitchTest 2>&1)
   out_java=$(cd "$O" && java -cp classes JitSwitchTest 2>&1)
   if [ "$out_jit" == "$out_java" ]; then echo "PASS JitSwitchTest"; else echo "FAIL JitSwitchTest"; echo "--- jit"; echo "$out_jit"; echo "--- java"; echo "$out_java"; fail=1; fi

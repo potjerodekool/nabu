@@ -76,6 +76,11 @@ pub struct Host {
     /// Before a method calls its own machine code (which passes no host function): non-zero, with a StackOverflowError pending, when the
     /// stack is nearly spent.
     pub stack_check: extern "C" fn() -> c_int,
+    /// The pending exception of the calling thread (non-null after a call that threw), for a host whose threads each have their own
+    /// (then `pending` is not used); None: read `pending`.
+    pub pending_fn: Option<extern "C" fn() -> *mut c_void>,
+    /// Non-zero once the host's threads run in parallel and `pending_fn` is the one to ask (until then `pending` is the pending exception).
+    pub threaded: *const c_int,
 }
 
 struct Jit {
@@ -1891,8 +1896,33 @@ fn emit(
                 b.switch_to_block(room_blk);
                 let call = b.ins().call(self_ref, &[a]);
                 let raw = b.inst_results(call)[0];
-                let pa = b.ins().iconst(ptr, pending_addr);
-                let pend = b.ins().load(ptr, MemFlagsData::trusted(), pa, 0);
+                let pend = if let Some(pf) = host.pending_fn {
+                    // threads in parallel: ask the host (every thread has its own); before that the global is the pending exception
+                    let ta = b.ins().iconst(ptr, host.threaded as usize as i64);
+                    let tf = b.ins().load(types::I32, MemFlagsData::trusted(), ta, 0);
+                    let thr_blk = b.create_block();
+                    let one_blk = b.create_block();
+                    let join_blk = b.create_block();
+                    b.append_block_param(join_blk, ptr);
+                    b.ins().brif(tf, thr_blk, &[], one_blk, &[]);
+                    b.switch_to_block(thr_blk);
+                    let pfa = b.ins().iconst(ptr, pf as usize as i64);
+                    let mut psig = Signature::new(cc);
+                    psig.returns.push(AbiParam::new(ptr));
+                    let pref = b.import_signature(psig);
+                    let pc = b.ins().call_indirect(pref, pfa, &[]);
+                    let pv = b.inst_results(pc)[0];
+                    b.ins().jump(join_blk, &[pv.into()]);
+                    b.switch_to_block(one_blk);
+                    let pa = b.ins().iconst(ptr, pending_addr);
+                    let pv2 = b.ins().load(ptr, MemFlagsData::trusted(), pa, 0);
+                    b.ins().jump(join_blk, &[pv2.into()]);
+                    b.switch_to_block(join_blk);
+                    b.block_params(join_blk)[0]
+                } else {
+                    let pa = b.ins().iconst(ptr, pending_addr);
+                    b.ins().load(ptr, MemFlagsData::trusted(), pa, 0)
+                };
                 let fail_blk = b.create_block();
                 let cont_blk = b.create_block();
                 b.ins().brif(pend, fail_blk, &[], cont_blk, &[]);

@@ -1193,6 +1193,8 @@ typedef struct {
     void (*poll)(void);
     void *(*new_multi)(void *cp, int idx, int dims, const int *counts);
     int (*stack_check)(void);
+    void *(*pending_fn)(void);   /* the pending exception of the calling thread (threads in parallel); NULL: read `pending` */
+    const int *threaded;         /* non-zero once the threads run in parallel: pending_fn is the one to ask */
 } nabu_jit_host_t;
 
 static int jit_cp_int(void *cpv, int idx, int32_t *out) {
@@ -1310,7 +1312,8 @@ static int jit_hierarchy_ready(const char *cls, int depth) {
     for (int i = 0; ifs != NULL && i < ic; i++) if (!jit_hierarchy_ready(ifs[i], depth + 1)) return 0;
     return jit_hierarchy_ready(nabu_class_super_name(cls), depth + 1);
 }
-static int jit_deferred = 0;   /* (relaxed: a hint) */   /* set when compiling had to give up only because a class was not initialized yet */
+NABU_TLS_VAR(int, jit_deferred, 0)   /* set when compiling had to give up only because a class was not initialized yet (this thread's compile) */
+#define jit_deferred NABU_TLS(jit_deferred)   /* set when compiling had to give up only because a class was not initialized yet */
 static int jit_resolve_field(void *cpv, int idx, int is_static, int64_t *out, char *kind) {
     nabu_cp *cp = (nabu_cp *)cpv;
     if (cp == NULL || idx <= 0 || idx >= cp->count) return 0;
@@ -1478,7 +1481,7 @@ static nabu_interp_method_t *jit_synth(nabu_cp *cp, int idx, int op, const char 
     char rc = rd != NULL ? rd[1] : 'V';
     code[n++] = rc == 'V' ? 0xb1 : rc == 'J' ? 0xad : rc == 'F' ? 0xae : rc == 'D' ? 0xaf : (rc == 'L' || rc == '[') ? 0xb0 : 0xac;
     nabu_interp_method_t *m = (nabu_interp_method_t *)calloc(1, sizeof(nabu_interp_method_t));
-    m->class_name = strdup(cp->owner != NULL ? cp->owner : "jit/Synth");   /* the class of the caller: MethodHandles.lookup() and the like ask for it */
+    m->class_name = strdup(RLX_GET(cp->owner) != NULL ? RLX_GET(cp->owner) : "jit/Synth");   /* the class of the caller: MethodHandles.lookup() and the like ask for it */
     m->name = strdup("$jit$synth");
     m->desc = strdup(mdesc);
     m->access = (op == 0xb8 || op == 0xba || op == 0xb2 || op == 0xb3) ? 0x0008 : 0;
@@ -1629,6 +1632,8 @@ static int jit_jdk_off(void) {
 }
 static void *(*jit_compile_fn)(const uint8_t *, size_t, const char *, int, int, void *, void *, int, const int *, const int *, const int *, const int *) = NULL;
 
+/* The pending exception of this thread, for compiled code that calls itself. */
+static void *jit_pending_fn(void) { return interp_pending_exception; }
 static int jit_load(void) {
     if (jit_state != 0) return jit_state > 0;
     jit_state = -1;
@@ -1654,7 +1659,8 @@ static int jit_load(void) {
                                     jit_resolve_field, jit_host_throw_exc, jit_new_array,
                                     jit_resolve_invoke, jit_call_virtual, jit_call_interface, jit_call_synth,
                                     jit_new_object, jit_ldc_ref, jit_throw_obj, jit_exc_match, jit_exc_take,
-                                    jit_get_static, jit_put_static, jit_instance_of, &interp_poll_budget, interp_safepoint, jit_new_multi, stack_overflowed };
+                                    jit_get_static, jit_put_static, jit_instance_of, &interp_poll_budget, interp_safepoint, jit_new_multi, stack_overflowed, NULL, NULL };
+    if (interp_parallel_wanted()) { host.pending_fn = jit_pending_fn; host.threaded = (const int *)&nabu_parallel; }   /* every thread has its own pending exception */
     if (init(&host) != 0) return 0;
     jit_state = 1;
     return 1;
@@ -1683,9 +1689,9 @@ void *nabu_jit_try_compile(nabu_interp_method_t *m) {
         }
     }
 #if 1   /* JIT: also on Windows */
-    if ((nabu_parallel && nabu_threads_active) || !jit_load() || m->desc == NULL || m->class_name == NULL) return NULL;
+    if (!jit_load() || m->desc == NULL || m->class_name == NULL) return NULL;
     int jdk = is_jdk_class(m->class_name);
-    if (m->const_pool != NULL) m->const_pool->owner = m->class_name;
+    if (m->const_pool != NULL && RLX_GET(m->const_pool->owner) != m->class_name) RLX_SET(m->const_pool->owner, m->class_name);
     if (jdk && (jit_jdk_off() || jit_set_lenient_fn == NULL)) return NULL;
     if (!jit_jdk_selected(m)) return NULL;   /* bisecting */
     if (jit_set_lenient_fn != NULL) jit_set_lenient_fn(jdk);   /* the JDK relies on the interpreter's lenient nulls: compiled code gets them too */
@@ -3638,25 +3644,26 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
     }
     /* If JIT-compiled and not deoptimized, call the compiled function directly. */
 #if 1   /* JIT: also on Windows */
-    if (m->compiled_fn != NULL && !m->deoptimized) return jit_invoke(m, args, nargs);
+    if (__atomic_load_n(&m->compiled_fn, __ATOMIC_ACQUIRE) != NULL && !RLX_GET(m->deoptimized)) return jit_invoke(m, args, nargs);
 #endif
     /* Hot method detection: increment call counter. */
     int cc = RLX_GET(m->call_count) + 1; RLX_SET(m->call_count, cc);
     if ((cc >= jit_threshold() || (cc == 1 && has_loop(m))) && !RLX_GET(m->jit_attempted) && m->code != NULL && m->code_len > 0
         && interp_jit_compiling == 0) {
-        RLX_SET(m->jit_attempted, 1);
+        if (__atomic_exchange_n(&m->jit_attempted, 1, __ATOMIC_ACQ_REL)) goto jit_done;   /* another thread is on it */
         /* Attempt JIT compilation for any bytecode. The Cranelift JIT will
          * return NULL if it cannot handle the bytecode. */
         RLX_SET(jit_deferred, 0);
         void *compiled = nabu_jit_try_compile(m);
         if (compiled == NULL && RLX_GET(jit_deferred) && m->jit_retries < 8) { m->jit_retries++; RLX_SET(m->jit_attempted, 0); RLX_SET(m->call_count, 0); }   /* a class it names is not initialized yet: later */
         if (compiled != NULL) {
-            m->compiled_fn = compiled;
+            __atomic_store_n(&m->compiled_fn, compiled, __ATOMIC_RELEASE);
 #if 1   /* JIT: also on Windows */
             return jit_invoke(m, args, nargs);   /* this call too */
 #endif
         }
     }
+    jit_done:;
     /* The natives of PrintStream are those of System.out and System.err; a stream the program made writes where it was told to */
     if (m->is_native && nargs > 0 && (uintptr_t)args[0] >= 0x100000000ull && (uintptr_t)args[0] < 0x800000000000ull && strcmp(m->class_name, "java/io/PrintStream") == 0) {
         nabu_interp_method_t *own = nabu_interp_find_method(m->class_name, m->name, m->desc);
@@ -5546,8 +5553,7 @@ static void jthread_activate(void) {
     if (nabu_threads_active) return;
     /* Phase 5 of docs/interpreter-parallel-threads.md: no lock between the threads unless NABU_GIL=1. */
     { nabu_parallel = interp_parallel_wanted(); nabu_spin_hints = !nabu_parallel;
-      if (nabu_parallel) { nabu_gil_hook_release = world_gil_release; nabu_gil_hook_acquire = world_gil_acquire;
-        nabu_interp_deoptimize_all();   /* compiled code shares one pending exception: with threads in parallel everything runs interpreted */ } }
+      if (nabu_parallel) { nabu_gil_hook_release = world_gil_release; nabu_gil_hook_acquire = world_gil_acquire; } }
     nabu_threads_active = 1;
     nabu_gc_threads_enabled();
     nabu_gil_acquire();

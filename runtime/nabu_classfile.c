@@ -5548,6 +5548,88 @@ static void native_lookup_findSetter(nabu_interp_frame_t *frame, void **args, in
 static void native_lookup_findStaticGetter(nabu_interp_frame_t *frame, void **args, int nargs) { field_handle(frame, args, nargs, K_STATIC_GETTER); }
 static void native_lookup_findStaticSetter(nabu_interp_frame_t *frame, void **args, int nargs) { field_handle(frame, args, nargs, K_STATIC_SETTER); }
 
+/* ---- Lookup.revealDirect and MethodHandleInfo.reflectAs ----
+ * The info is an object of an own class (nabu/MethodHandleInfoImpl) with natives: slots kind (a JVMS reference kind), the declaring Class,
+ * the name and the MethodType; reflectAs finds the Method, Constructor or Field of the declaring class by name and parameter types. */
+static const int mhi_ref_kind[7] = { 6, 5, 8, 1, 3, 2, 4 };   /* invokeStatic, invokeVirtual, newInvokeSpecial, getField, putField, getStatic, putStatic */
+static void *mhi_params(const char *desc) {   /* the parameter types of a method descriptor as a Class[] */
+    const char *p = desc + 1; void *cls[64]; int n = 0;
+    while (*p && *p != ')' && n < 64) cls[n++] = class_of_desc(&p);
+    void *arr = new_object_array(n); nabu_interp_tag_array(arr, "[Ljava/lang/Class;");
+    for (int i = 0; i < n; i++) ((void **)((char *)arr + 8))[i] = cls[i];
+    return arr;
+}
+static void *reflect_field_type(void *fld) { void *a[1] = { fld }; return nabu_interp_invoke_by_name("java/lang/reflect/Field", "getType", "()Ljava/lang/Class;", a, 1); }
+static void *mhi_lookup(int kind, void **a, int n);
+static void native_lookup_revealDirect(nabu_interp_frame_t *frame, void **args, int nargs) {
+    static nabu_type_info *ti = NULL;
+    int kind = 0; const char *cls = NULL, *name = NULL, *desc = NULL;
+    frame->has_result = 1; frame->result = NULL;
+    if (nargs < 2 || !nabu_interp_mh_direct(args[1], &kind, &cls, &name, &desc)) {
+        nabu_interp_throw_msg("java/lang/IllegalArgumentException", "java/lang/RuntimeException", "not a direct method handle");
+        return;
+    }
+    if (ti == NULL) {
+        nabu_register_synthetic_class("nabu/MethodHandleInfoImpl", "java/lang/Object", "java/lang/invoke/MethodHandleInfo");
+        ti = (nabu_type_info *)nabu_register_interpreted_type("nabu/MethodHandleInfoImpl", "java/lang/Object", 0, NULL, NULL);
+    }
+    void *dc = nabu_class_object_for_name(cls), *mt = NULL;
+    if (kind <= 2) mt = mt_from_desc(desc);
+    else {   /* a field: the type of the field */
+        void *fargs[2] = { dc, (void *)name };
+        void *fld = mhi_lookup(2, fargs, 2);
+        if (nabu_interp_uncaught_exception() != NULL || fld == NULL) return;
+        void *ft = reflect_field_type(fld), *p[1] = { ft };
+        mt = (kind == 3 || kind == 5) ? mt_make(ft, p, 0) : mt_make(nabu_class_object_for_name("void"), p, 1);
+    }
+    void *o = interp_object_alloc(sizeof(nabu_object) + 4 * sizeof(void *)); ((nabu_object *)o)->type = ti;
+    void **f = (void **)((char *)o + sizeof(nabu_object));
+    int rk = mhi_ref_kind[kind];
+    if (kind == 1 && nabu_class_is_interface(cls)) rk = 9;
+    f[0] = (void *)(intptr_t)rk; f[1] = dc; f[2] = (void *)name; f[3] = mt;
+    frame->result = o;
+}
+#define MHI(o) ((void **)((char *)(o) + sizeof(nabu_object)))
+static void native_mhi_kind(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; frame->result = MHI(args[0])[0]; frame->has_result = 1; }
+static void native_mhi_class(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; frame->result = MHI(args[0])[1]; frame->has_result = 1; }
+static void native_mhi_name(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs; int rk = (int)(intptr_t)MHI(args[0])[0];
+    frame->result = rk == 8 ? (void *)"<init>" : MHI(args[0])[2]; frame->has_result = 1;
+}
+static void native_mhi_type(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; frame->result = MHI(args[0])[3]; frame->has_result = 1; }
+/* the Method, Constructor or Field the info stands for (reflect_lookup is what Class.getDeclaredMethod and its siblings are) */
+static void *mhi_lookup(int kind, void **a, int n) {
+    nabu_interp_frame_t fr; memset(&fr, 0, sizeof fr);
+    reflect_lookup(&fr, a, n, kind, 0);
+    return fr.has_result ? fr.result : NULL;
+}
+static void *mhi_member(void *info) {
+    int rk = (int)(intptr_t)MHI(info)[0]; void *dc = MHI(info)[1], *name = MHI(info)[2], *mt = MHI(info)[3];
+    if (rk >= 1 && rk <= 4) { void *a[2] = { dc, name }; return mhi_lookup(2, a, 2); }
+    char d[512]; mt_descriptor(mt, d, sizeof d);
+    void *pa = mhi_params(d);
+    if (rk == 8) { void *a[2] = { dc, pa }; return mhi_lookup(1, a, 2); }
+    void *a[3] = { dc, name, pa };
+    return mhi_lookup(0, a, 3);
+}
+static void native_mhi_reflectAs(nabu_interp_frame_t *frame, void **args, int nargs) {   /* this, Class expected, Lookup */
+    (void)nargs; frame->has_result = 1; frame->result = mhi_member(args[0]);
+}
+static void native_mhi_modifiers(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs; int rk = (int)(intptr_t)MHI(args[0])[0];
+    void *m = mhi_member(args[0]); frame->has_result = 1; frame->result = NULL;
+    if (m == NULL) return;
+    void *a[1] = { m };
+    frame->result = nabu_interp_invoke_by_name(rk == 8 ? "java/lang/reflect/Constructor" : rk <= 4 ? "java/lang/reflect/Field" : "java/lang/reflect/Method", "getModifiers", "()I", a, 1);
+}
+static void native_mhi_toString(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs; void *o = args[0];
+    void *a[4] = { MHI(o)[0], MHI(o)[1], MHI(o)[2], MHI(o)[3] };
+    if ((int)(intptr_t)MHI(o)[0] == 8) a[2] = (void *)"<init>";
+    frame->has_result = 1;
+    frame->result = nabu_interp_invoke_by_name("java/lang/invoke/MethodHandleInfo", "toString", "(ILjava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/String;", a, 4);
+}
+
 /* Lookup.unreflect(Method) and unreflectConstructor(Constructor): the side table of the reflection objects has class, name and descriptor. */
 static void native_lookup_unreflect(nabu_interp_frame_t *frame, void **args, int nargs) {
     nabu_method_info_t *mi = nargs > 1 ? nabu_lookup_method_info(args[1]) : NULL;
@@ -9453,6 +9535,12 @@ static void register_builtins(void) {
     register_native("jdk/internal/invoke/MhUtil", "findStaticVarHandle", "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/Class;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;", native_mhutil_findStaticVarHandle);
     {
         const char *L = "java/lang/invoke/MethodHandles$Lookup", *MH = "java/lang/invoke/MethodHandle", *MHS = "java/lang/invoke/MethodHandles";
+        register_native(L, "revealDirect", "(Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandleInfo;", native_lookup_revealDirect);
+        { const char *I = "nabu/MethodHandleInfoImpl";
+          register_native(I, "getReferenceKind", "()I", native_mhi_kind); register_native(I, "getDeclaringClass", "()Ljava/lang/Class;", native_mhi_class);
+          register_native(I, "getName", "()Ljava/lang/String;", native_mhi_name); register_native(I, "getMethodType", "()Ljava/lang/invoke/MethodType;", native_mhi_type);
+          register_native(I, "reflectAs", "(Ljava/lang/Class;Ljava/lang/invoke/MethodHandles$Lookup;)Ljava/lang/reflect/Member;", native_mhi_reflectAs);
+          register_native(I, "getModifiers", "()I", native_mhi_modifiers); register_native(I, "toString", "()Ljava/lang/String;", native_mhi_toString); }
         register_native(L, "findStatic", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", native_lookup_findStatic);
         register_native(L, "findVirtual", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;", native_lookup_findVirtual);
         register_native(L, "findSpecial", "(Ljava/lang/Class;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle;", native_lookup_findSpecial);

@@ -169,3 +169,11 @@ before and is `available 11` as in java now. Starting processes on Windows (Crea
 `System.initPhase1` does not run in the interpreter, so `System.in` was null (a program that read standard input got a NullPointerException).
 `getstatic System.in` now makes, on first use and under the world lock, a `BufferedInputStream` over a `FileInputStream` of `FileDescriptor.in`
 (as the JDK does), and `System.setIn` (`setIn0`) replaces it. `SystemInTest` (BufferedReader, Scanner, setIn; input piped in) equals java, plain, with the JIT and with Boehm.
+
+## MethodHandles.Lookup.revealDirect and MethodHandleInfo.reflectAs
+
+A method handle of the interpreter is a table entry, not a MemberName, so the JDK's `revealDirect` threw "not a direct method handle". It is a native now:
+for a handle of a method, a constructor or a field it makes an object of `nabu/MethodHandleInfoImpl` (reference kind, declaring class, name and
+MethodType; invokeInterface for a virtual handle of an interface) whose `reflectAs` finds the Method, Constructor or Field of the declaring class
+(the code of `Class.getDeclaredMethod` and its siblings), with `getModifiers`, `isVarArgs` and `toString` as in java. Other handles (bound, filtered,
+constants) are not direct: IllegalArgumentException as in java. `RevealDirectTest` equals java.

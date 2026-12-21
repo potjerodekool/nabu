@@ -204,6 +204,9 @@ void *nabu_interp_call_functional(void *obj, const char *name, const char *desc,
 void *nabu_interp_mh_make(int kind, const char *cls, void *inner, void *inner2, int pos, int aux, int flag, void **vals, int nvals, void *mtype,
                           const char *sdesc, const char *tdesc);
 void nabu_mt_descriptor(void *mt, char *buf, size_t cap);
+/* What a direct handle (a method, a constructor or a field) refers to, for revealDirect: kind 0 static, 1 virtual, 2 constructor, 3 getter,
+ * 4 setter, 5 static getter, 6 static setter; 0 when the handle is not direct. */
+int nabu_interp_mh_direct(void *h, int *kind, const char **cls, const char **name, const char **desc);
 void *nabu_interp_mh_new(int kind, const char *cls, const char *name, const char *desc, void *mtype);
 void *nabu_interp_mh_derive(int kind, void *inner, void *inner2, int pos, void **vals, int nvals, void *mtype);
 void nabu_interp_mh_set_third(void *h, void *third);

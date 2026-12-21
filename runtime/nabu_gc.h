@@ -145,6 +145,14 @@ static inline void *nabu_tls_slot_get(DWORD idx) {
         T *p = (T *) nabu_tls_slot_get(name##_tlsidx); \
         return __builtin_expect(p != NULL, 1) ? p : name##_tlsnew(); \
     }
+#elif defined(__APPLE__)
+/* A continuation (a virtual thread) that another carrier thread runs again goes on in functions that began on the first one. Clang
+ * reads the address of a __thread variable through a call that it takes as free of side effects, and keeps the result across other calls,
+ * so such a function went on writing the variables of the old thread (CI: a bad frame chain in the exception trace). The asm keeps every
+ * access a call of its own. */
+#define NABU_TLS_VAR(T, name, init) \
+    static __thread T name##_tlsval = init; \
+    static __attribute__((noinline)) T *name##_tlsget(void) { __asm__ volatile(""); return &name##_tlsval; }
 #else
 #define NABU_TLS_VAR(T, name, init) \
     static __thread T name##_tlsval = init; \

@@ -1,4 +1,5 @@
 import java.lang.invoke.MethodHandles;
+import java.lang.reflect.Method;
 import java.util.*;
 import java.util.function.Supplier;
 
@@ -11,7 +12,12 @@ public class ClassLoaderTest {
         public String hi() { return "hi"; }
     }
     public static class Helper { public static String name() { return "helper"; } }
-    public static class User implements Supplier<String> { public String get() { return Helper.name() + "!"; } }
+    public static class User implements Supplier<String> {
+        public Helper field;
+        public String get() { return Helper.name() + "!"; }
+        public Helper make(Helper h, int x) { return h; }
+        public static Helper[] arr(Helper h) { return new Helper[] { h }; }
+    }
 
     static byte[] bytes(String name) throws Exception {
         return ClassLoaderTest.class.getResourceAsStream(name + ".class").readAllBytes();
@@ -87,6 +93,12 @@ public class ClassLoaderTest {
         Class<?> h = iso.loadClass("ClassLoaderTest$Helper");
         System.out.println((h != Helper.class) + " " + (h.getClassLoader() == iso) + " " + h.getMethod("name").invoke(null));
         System.out.println(iso.getParent());
+        // the types in the descriptors of its members are the classes of that loader
+        Method mk = u.getMethod("make", h, int.class);
+        System.out.println((mk.getReturnType() == h) + " " + (mk.getParameterTypes()[0] == h) + " " + (u.getField("field").getType() == h)
+                + " " + (u.getMethod("arr", h).getReturnType() == h.arrayType()));
+        Object ho2 = h.getDeclaredConstructor().newInstance();
+        System.out.println(mk.invoke(u.getDeclaredConstructor().newInstance(), ho2, 1) == ho2);
 
         // the context loader of a thread
         Thread t = new Thread(() -> {});

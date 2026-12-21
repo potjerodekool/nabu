@@ -3436,8 +3436,14 @@ static inline int str_mode_get(void) { return (int)(intptr_t)nabu_tls_slot_get(s
 static inline void str_mode_set(int v) { TlsSetValue(str_mode_idx, (void *)(intptr_t)v); }
 #else
 static __thread int str_mode_val;
+#ifdef __APPLE__
+static __attribute__((noinline)) int *str_mode_ptr(void) { __asm__ volatile(""); return &str_mode_val; }   /* see NABU_TLS_VAR in nabu_gc.h */
+static inline int str_mode_get(void) { return *str_mode_ptr(); }
+static inline void str_mode_set(int v) { *str_mode_ptr() = v; }
+#else
 static inline int str_mode_get(void) { return str_mode_val; }
 static inline void str_mode_set(int v) { str_mode_val = v; }
+#endif
 #endif
 int nabu_interp_str_mode(void) { return str_mode_get(); }
 #define SET_STR_MODE(v) str_mode_set(v)
@@ -5650,13 +5656,7 @@ void nabu_interp_managed_block(nabu_interp_frame_t *frame, void **args, int narg
 int nabu_interp_continuations(void) {
 #if IC_ON
     const char *flag = getenv("NABU_CONTINUATIONS");
-#ifdef __APPLE__
-    /* A continuation that another carrier thread runs again crashed on macOS (CI, clang): the interpreter's thread-local variables are
-     * read through addresses that the compiler may keep across the switch. Off there unless asked for with NABU_CONTINUATIONS=1. */
-    return flag != NULL && flag[0] == '1';
-#else
     return flag == NULL || flag[0] != '0';
-#endif
 #else
     return 0;
 #endif

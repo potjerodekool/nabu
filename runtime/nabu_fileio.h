@@ -295,7 +295,10 @@ static void fio_FileInputStream_skip0(nabu_interp_frame_t *frame, void **args, i
 static void fio_FileInputStream_available0(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs; int fd = fio_fd(args[0], "java/io/FileInputStream"); struct stat st;
     if (fd >= 0 && fstat(fd, &st) == 0 && !S_ISREG(st.st_mode)) {
-#ifndef _WIN32
+#ifdef _WIN32
+        { HANDLE h = (HANDLE)_get_osfhandle(fd); DWORD avail = 0;   /* a pipe (standard input of a program that is piped to): the bytes that can be read now */
+          if (h != INVALID_HANDLE_VALUE && GetFileType(h) == FILE_TYPE_PIPE && PeekNamedPipe(h, NULL, 0, NULL, &avail, NULL) && avail > 0) { FIO_RET_INT(frame, avail > 2147483647u ? 2147483647 : (int)avail); return; } }
+#else
         /* a pipe or a socket: the bytes that can be read now (the reader of a child's output drains what is left when the child ends) */
         int n = 0;
         if ((S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode)) && ioctl(fd, FIONREAD, &n) == 0 && n > 0) { FIO_RET_INT(frame, n); return; }

@@ -2,13 +2,143 @@
  * Runtime.exec and Process run as bytecode. POSIX (Linux, macOS): fork and execvp with pipes. On Windows starting a process is an
  * IOException. Included by nabu_classfile.c, after nabu_net.h. */
 #ifdef _WIN32
-static void proc_create_unsupported(nabu_interp_frame_t *frame, void **args, int nargs) {
-    (void)args; (void)nargs;
-    nabu_interp_throw_msg("java/io/IOException", "java/lang/Exception", "the interpreter cannot start processes on Windows");
-    frame->result = NULL; frame->has_result = 1;
+/* Windows: the natives of the JDK's own ProcessImpl (CreateProcessW with pipes) and ProcessHandleImpl (by process id). */
+#include <io.h>
+#include <fcntl.h>
+static int proc_block_begin(void) { if (!nabu_threads_active) return 0; nabu_gil_release(); return 1; }   /* the other threads run while this one waits */
+static void proc_block_end(int released) { if (released) nabu_gil_acquire(); }
+/* An interpreter String (UTF-8, the char 0 as C0 80) as UTF-16 with `*len` units (a NUL after them); free() it. */
+static wchar_t *proc_wide(const char *s, int *len) {
+    size_t n = strlen(s); char *b = (char *)malloc(n + 1); size_t w = 0;
+    for (size_t i = 0; i < n; i++) { if ((unsigned char)s[i] == 0xC0 && (unsigned char)s[i + 1] == 0x80) { b[w++] = 0; i++; } else b[w++] = s[i]; }
+    int u = MultiByteToWideChar(CP_UTF8, 0, b, (int)w, NULL, 0);
+    wchar_t *out = (wchar_t *)calloc((size_t)u + 2, sizeof(wchar_t));
+    MultiByteToWideChar(CP_UTF8, 0, b, (int)w, out, u);
+    free(b); if (len != NULL) *len = u;
+    return out;
 }
+static void proc_win_throw(const char *what, DWORD e) {
+    char text[300] = "", msg[400];
+    FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, e, 0, text, sizeof text, NULL);
+    size_t n = strlen(text); while (n > 0 && (text[n - 1] == '\r' || text[n - 1] == '\n' || text[n - 1] == ' ' || text[n - 1] == '.')) text[--n] = 0;
+    snprintf(msg, sizeof msg, "%s error=%lu, %s", what, (unsigned long)e, text);
+    nabu_interp_throw_msg("java/io/IOException", "java/lang/Exception", msg);
+}
+/* create(cmdstr, envblock, dir, long[] handles, redirectErrorStream): handles[i] is -1 for a pipe (the parent's end is put there), else a handle the
+ * child gets. The result is the handle of the process. */
+static void proc_win_create(nabu_interp_frame_t *frame, void **args, int nargs) {
+    frame->result = NULL; frame->has_result = 1;
+    if (nargs < 5 || args[0] == NULL || args[3] == NULL) return;
+    int64_t *h = (int64_t *)((char *)args[3] + 8);
+    int merge = (int)(intptr_t)args[4] & 1;
+    HANDLE child[3] = { NULL, NULL, NULL }, parent[3] = { NULL, NULL, NULL };
+    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+    DWORD err = 0;
+    for (int i = 0; i < 3 && err == 0; i++) {
+        if (i == 2 && merge) { child[2] = child[1]; continue; }
+        if (h[i] != -1) {
+            if (!DuplicateHandle(GetCurrentProcess(), (HANDLE)(intptr_t)h[i], GetCurrentProcess(), &child[i], 0, TRUE, DUPLICATE_SAME_ACCESS)) err = GetLastError();
+        } else {
+            HANDLE r, w;
+            if (!CreatePipe(&r, &w, &sa, 0)) { err = GetLastError(); break; }
+            child[i] = i == 0 ? r : w; parent[i] = i == 0 ? w : r;
+            SetHandleInformation(parent[i], HANDLE_FLAG_INHERIT, 0);
+        }
+    }
+    int cl = 0, el = 0; wchar_t *cmd = NULL, *env = NULL, *dir = NULL;
+    PROCESS_INFORMATION pi; memset(&pi, 0, sizeof pi);
+    if (err == 0) {
+        cmd = proc_wide((const char *)args[0], &cl);
+        env = args[1] != NULL ? proc_wide((const char *)args[1], &el) : NULL;
+        dir = args[2] != NULL ? proc_wide((const char *)args[2], NULL) : NULL;
+        STARTUPINFOW si; memset(&si, 0, sizeof si); si.cb = sizeof si; si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = child[0]; si.hStdOutput = child[1]; si.hStdError = child[2];
+        fflush(NULL);
+        if (!CreateProcessW(NULL, cmd, NULL, NULL, TRUE, CREATE_UNICODE_ENVIRONMENT, env, dir, &si, &pi)) err = GetLastError();
+    }
+    for (int i = 0; i < 3; i++) if (child[i] != NULL && !(i == 2 && merge)) CloseHandle(child[i]);
+    free(cmd); free(env); free(dir);
+    if (err != 0) {
+        for (int i = 0; i < 3; i++) if (parent[i] != NULL) CloseHandle(parent[i]);
+        proc_win_throw("CreateProcess", err);
+        return;
+    }
+    CloseHandle(pi.hThread);
+    for (int i = 0; i < 3; i++) h[i] = parent[i] != NULL ? (int64_t)(intptr_t)parent[i] : -1;
+    frame->result = (void *)(intptr_t)pi.hProcess;
+}
+#define PROC_H(i) ((HANDLE)(intptr_t)args[i])
+static void proc_win_stillActive(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)STILL_ACTIVE; frame->has_result = 1; }
+static void proc_win_exitCode(nabu_interp_frame_t *frame, void **args, int nargs) {
+    DWORD c = 0; (void)nargs; if (!GetExitCodeProcess(PROC_H(0), &c)) c = (DWORD)-1;
+    frame->result = (void *)(intptr_t)(int)c; frame->has_result = 1;
+}
+static void proc_win_wait(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (handle) and (handle, millis): other threads run meanwhile */
+    DWORD ms = INFINITE; if (nargs > 1) { int64_t m = (int64_t)(intptr_t)args[1]; ms = m < 0 ? 0 : m > 0x7ffffff0 ? 0x7ffffff0 : (DWORD)m; }
+    int released = proc_block_begin();
+    WaitForSingleObject(PROC_H(0), ms);
+    proc_block_end(released);
+    frame->has_result = 0;
+}
+static void proc_win_terminate(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; TerminateProcess(PROC_H(0), 1); frame->has_result = 0; }
+static void proc_win_pid0(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; frame->result = (void *)(intptr_t)GetProcessId(PROC_H(0)); frame->has_result = 1; }
+static void proc_win_alive(nabu_interp_frame_t *frame, void **args, int nargs) {
+    DWORD c = 0; (void)nargs; frame->result = (void *)(intptr_t)(GetExitCodeProcess(PROC_H(0), &c) && c == STILL_ACTIVE); frame->has_result = 1;
+}
+static void proc_win_closeHandle(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; frame->result = (void *)(intptr_t)(CloseHandle(PROC_H(0)) != 0); frame->has_result = 1; }
+static void proc_win_environmentBlock(nabu_interp_frame_t *frame, void **args, int nargs) {   /* "NAME=value" entries, each followed by a char 0 */
+    (void)args; (void)nargs;
+    wchar_t *e = GetEnvironmentStringsW(); size_t cap = 4096, n = 0; char *out = (char *)malloc(cap);
+    for (wchar_t *p = e; p != NULL && *p; ) {
+        int u = WideCharToMultiByte(CP_UTF8, 0, p, -1, NULL, 0, NULL, NULL);
+        if (n + (size_t)u + 4 > cap) { cap = (n + (size_t)u + 4) * 2; out = (char *)realloc(out, cap); }
+        WideCharToMultiByte(CP_UTF8, 0, p, -1, out + n, u, NULL, NULL);
+        n += (size_t)u - 1; out[n++] = (char)0xC0; out[n++] = (char)0x80;
+        p += wcslen(p) + 1;
+    }
+    out[n] = 0;
+    if (e != NULL) FreeEnvironmentStringsW(e);
+    frame->result = (void *)interp_string_dup(out); frame->has_result = 1; free(out);
+}
+/* ProcessHandleImpl on Windows, by process id */
+static void proc_win_getCurrentPid(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)GetCurrentProcessId(); frame->has_result = 1; }
+static void proc_win_waitPid(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs; HANDLE p = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)(intptr_t)args[0]);
+    DWORD c = 0; int code = -1;
+    if (p != NULL) { int released = proc_block_begin(); WaitForSingleObject(p, INFINITE); proc_block_end(released); if (GetExitCodeProcess(p, &c)) code = (int)c; CloseHandle(p); }
+    frame->result = (void *)(intptr_t)code; frame->has_result = 1;
+}
+static void proc_win_isAlivePid(nabu_interp_frame_t *frame, void **args, int nargs) {   /* the start time (0: not known), -1 when there is no such process */
+    (void)nargs; HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)(intptr_t)args[0]); DWORD c = 0; int64_t r = -1;
+    if (p != NULL) { if (GetExitCodeProcess(p, &c) && c == STILL_ACTIVE) r = 0; CloseHandle(p); }
+    frame->result = (void *)(intptr_t)r; frame->has_result = 1;
+}
+static void proc_win_destroyPid(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs; HANDLE p = OpenProcess(PROCESS_TERMINATE, FALSE, (DWORD)(intptr_t)args[0]); int ok = 0;
+    if (p != NULL) { ok = TerminateProcess(p, 1) != 0; CloseHandle(p); }
+    frame->result = (void *)(intptr_t)ok; frame->has_result = 1;
+}
+static void proc_win_parent0(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)-1; frame->has_result = 1; }
+static void proc_win_pids0(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->result = (void *)(intptr_t)0; frame->has_result = 1; }
 static void register_process_natives(void) {
-    register_native("java/lang/ProcessImpl", "create", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[JZ)J", proc_create_unsupported);
+    const char *P = "java/lang/ProcessImpl", *H = "java/lang/ProcessHandleImpl";
+    register_native(P, "create", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[JZ)J", proc_win_create);
+    register_native(P, "getStillActive", "()I", proc_win_stillActive);
+    register_native(P, "getExitCodeProcess", "(J)I", proc_win_exitCode);
+    register_native(P, "waitForInterruptibly", "(J)V", proc_win_wait);
+    register_native(P, "waitForTimeoutInterruptibly", "(JJ)V", proc_win_wait);
+    register_native(P, "terminateProcess", "(J)V", proc_win_terminate);
+    register_native(P, "getProcessId0", "(J)I", proc_win_pid0);
+    register_native(P, "isProcessAlive", "(J)Z", proc_win_alive);
+    register_native(P, "closeHandle", "(J)Z", proc_win_closeHandle);
+    register_native("java/lang/ProcessEnvironment", "environmentBlock", "()Ljava/lang/String;", proc_win_environmentBlock);
+    register_native(H, "initNative", "()V", native_noop);
+    register_native(H, "getCurrentPid0", "()J", proc_win_getCurrentPid);
+    register_native(H, "waitForProcessExit0", "(JZ)I", proc_win_waitPid);
+    register_native(H, "isAlive0", "(J)J", proc_win_isAlivePid);
+    register_native(H, "destroy0", "(JJZ)Z", proc_win_destroyPid);
+    register_native(H, "parent0", "(JJ)J", proc_win_parent0);
+    register_native(H, "getProcessPids0", "(J[J[J[J)I", proc_win_pids0);
 }
 #else
 #include <signal.h>

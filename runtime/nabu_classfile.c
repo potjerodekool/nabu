@@ -2920,10 +2920,39 @@ static void native_string_trim(nabu_interp_frame_t *frame, void **args, int narg
     frame->has_result = 1;
 }
 
+/* Turkish and Azeri (the Locale argument of toUpperCase and toLowerCase): i becomes the dotted capital, I the dotless small letter. */
+static int locale_is_turkic(void *loc) {
+    if (loc == NULL) return 0;
+    void *a[1] = { loc };
+    const char *lang = (const char *)nabu_interp_invoke_by_name("java/util/Locale", "getLanguage", "()Ljava/lang/String;", a, 1);
+    return lang != NULL && (strcmp(lang, "tr") == 0 || strcmp(lang, "az") == 0);
+}
+static char *turkic_case(const char *s, int upper) {
+    char *r = (char *)malloc(strlen(s) * 9 + 1); int w = 0, cp;
+    for (const unsigned char *p = (const unsigned char *)s; *p; ) {
+        p += u8_decode(p, &cp);
+        if (upper) {
+            if (cp == 'i') { w += u8_put(0x130, r + w); continue; }
+            int lo = 0, hi = (int)(sizeof nu_upper_special / sizeof nu_upper_special[0]) - 1, at = -1;
+            while (lo <= hi) { int mid = (lo + hi) / 2; if (cp < nu_upper_special[mid].cp) hi = mid - 1; else if (cp > nu_upper_special[mid].cp) lo = mid + 1; else { at = mid; break; } }
+            if (at >= 0) { for (int k = 0; k < 3 && nu_upper_special[at].up[k] != 0; k++) w += u8_put(nu_upper_special[at].up[k], r + w); continue; }
+            w += u8_put(cp_upper(cp), r + w);
+        } else {
+            if (cp == 'I') {
+                int nx = 0; if (p[0] == 0xCC && p[1] == 0x87) { p += 2; nx = 1; }   /* I and a combining dot above: i */
+                w += u8_put(nx ? 'i' : 0x131, r + w); continue;
+            }
+            if (cp == 0x130) { w += u8_put('i', r + w); continue; }
+            w += u8_put(cp_lower(cp), r + w);
+        }
+    }
+    r[w] = 0;
+    return r;
+}
 static void native_string_toUpperCase(nabu_interp_frame_t *frame, void **args, int nargs) {
-    (void)nargs;
     const char *s = (args != NULL) ? (const char *)args[0] : NULL;
     if (!s) { frame->result = (void *)strdup(""); frame->has_result = 1; return; }
+    if (nargs > 1 && locale_is_turkic(args[1])) { frame->result = turkic_case(s, 1); frame->has_result = 1; return; }
     if (!u8_ascii(s)) {
         int n, cp; uint16_t *u = u16_from(s, &n); char *r = (char *)malloc((size_t)n * 9 + 1); int w = 0;
         for (const unsigned char *p = (const unsigned char *)s; *p; ) {
@@ -2944,9 +2973,9 @@ static void native_string_toUpperCase(nabu_interp_frame_t *frame, void **args, i
 }
 
 static void native_string_toLowerCase(nabu_interp_frame_t *frame, void **args, int nargs) {
-    (void)nargs;
     const char *s = (args != NULL) ? (const char *)args[0] : NULL;
     if (!s) { frame->result = (void *)strdup(""); frame->has_result = 1; return; }
+    if (nargs > 1 && locale_is_turkic(args[1])) { frame->result = turkic_case(s, 0); frame->has_result = 1; return; }
     if (!u8_ascii(s)) {
         int n, cp; uint16_t *u = u16_from(s, &n); char *r = (char *)malloc((size_t)n * 6 + 1); int w = 0;
         int prev = 0;   /* the code point before, for the final sigma */

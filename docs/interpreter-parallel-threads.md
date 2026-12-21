@@ -1,6 +1,6 @@
 # The interpreter without the lock between threads
 
-Issue #74, follow-up of "threads run one at a time". Status: **phase 1 (inventory) is done; nothing runs in parallel yet.**
+Issue #74, follow-up of "threads run one at a time". Status: **phases 1 (inventory) and 2 (threads and monitors) are done; the interpreter still does not run in parallel: the tables of phase 3 are not guarded.**
 
 ## Where we are
 
@@ -46,7 +46,7 @@ a thread and of a continuation), the blocking natives (`fio_wait_begin` and frie
 ## Plan
 
 1. **Phase 1 (this document):** the inventory, the switch, the probe and the script.
-2. **Phase 2: threads and monitors.** Groups 8, 9 and 11: waiters instead of polling, a lock per monitor, atomic thread state, thread-local
+2. **Phase 2: threads and monitors (done).** Groups 8, 9 and 11: waiters instead of polling, a lock per monitor, atomic thread state, thread-local
    exception state. The test: `ParallelTest`, `MonitorsTest` (plain, then TSan).
 3. **Phase 3: the tables.** Groups 1 to 7 and 12, one lock per table group and lock-free reads where the profile says so. The test: the
    whole suite with `NABU_INTERP_PARALLEL=1`, then TSan on the thread tests until it is quiet.
@@ -56,3 +56,23 @@ a thread and of a continuation), the blocking natives (`fio_wait_begin` and frie
    (`interp_safepoint`) stays for the single-lock mode.
 
 Every phase must leave the default (the lock) as it is today: the suites (109 and 8), the Boehm run and the stress run pass with the switch off.
+
+## Phase 2: what was done
+
+With `NABU_INTERP_PARALLEL=1` (default off):
+
+- **One mutex and one condition for the state of threads and monitors** (`jrt_mu`, `jrt_cv`, `jrt_lock`/`jrt_unlock`/`jrt_signal` in
+  `nabu_interpreter.c`; the lock is re-entrant through a per-thread depth). It guards the list of threads, the state, interrupt flag and
+  permit of a thread, the table of monitors, owners, counts and the waiters of `Object.wait`. Every change that a waiter may wait for
+  broadcasts. `jt_wait` (sleep, join, park, monitor entry, `wait`) waits on the condition; with the lock between the threads it is the
+  `nabu_gil_wait` it was. One global mutex is simple and correct; a mutex per monitor with a waiter per thread (`nabu_waiter_*`) is the
+  refinement for when a profile asks for it.
+- **The pending exception is per thread** (`interp_pending_exception` reads a thread-local variable in this mode, the old global
+  otherwise: compiled code stores into the global). The JIT is off in this mode (`jit_load`), because it shares that variable and the
+  poll budget.
+- `jthread_main`, `Thread.start`, `isAlive`, `getState`, `interrupt`, `isInterrupted`, `interrupted`, `park`/`unpark`, `holdsLock`,
+  `notify` and `notifyAll` take the mutex; the end-of-program wait takes a snapshot of the list.
+
+Result: `ParallelTest` and `ThreadsTest` give the output of java without the lock; under ThreadSanitizer the races of groups 8, 9 and 11
+are gone (what is left of the first inventory is in groups 1 to 7, 10 and 12). `MonitorsTest` and `Threads2Test` still end in memory
+corruption, which is the unguarded tables of phase 3. With the switch off nothing changed: the suites (111 and 8) and the Boehm run pass.

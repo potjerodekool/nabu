@@ -1,0 +1,17 @@
+#!/bin/bash
+# Windows (MinGW gcc, Git Bash): the interpreter with the vendored Boehm collector runs the virtual thread test on fibers and the
+# output is that of java. The other interpreter tests are POSIX only (dlfcn). Usage: runtime/run-interp-win-vthreads.sh
+set -u
+R="$(cd "$(dirname "$0")" && pwd)"
+O="${TMPDIR:-/tmp}/nabu-interp-win"; rm -rf "$O"; mkdir -p "$O/classes" "$O/dev/jdkclasses/classes"
+javac --release 21 -d "$O/classes" "$R"/jtest21/VirtualThreadsTest.java || exit 1
+JH="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+jimage extract --dir "$O/x" --include 'regex:/java.base/.*' "$JH/lib/modules" || exit 1
+cp -r "$O"/x/java.base/* "$O/dev/jdkclasses/classes/"
+gcc -w -O1 -fno-strict-aliasing -DNABU_GC_BOEHM -DNABU_VENDORED_GC -I"$R/bdwgc/include" -I"$R/bdwgc/include/gc" -I"$R" \
+    -o "$O/test_run.exe" "$R/test_run.c" "$R/nabu_runtime.c" "$R/gc_boehm.c" "$R/gc_bdwgc.c" "$R/nabu_interpreter.c" \
+    "$R/nabu_classfile.c" "$R/test_stubs.c" -lws2_32 -lbcrypt -lm || exit 1
+D="$(cygpath -m "$O")"
+out_n=$(cd "$O" && NABU_DEV_DIR="$D/dev" NABU_CLASSPATH="$D/classes" NABU_JIT=0 timeout 300 ./test_run.exe "$D/classes/VirtualThreadsTest.class" VirtualThreadsTest 2>&1 | tr -d '\r')
+out_j=$(cd "$O" && java -cp classes VirtualThreadsTest 2>&1 | tr -d '\r')
+if [ "$out_n" == "$out_j" ]; then echo "PASS VirtualThreadsTest on fibers"; else echo "FAIL VirtualThreadsTest on fibers"; diff <(echo "$out_j") <(echo "$out_n"); exit 1; fi

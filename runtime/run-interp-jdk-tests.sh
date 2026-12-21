@@ -28,8 +28,8 @@ mkdir -p "$O/dev/jdkclasses/classes"; cp -r "$O"/x/java.base/* "$O/dev/jdkclasse
 jimage extract --dir "$O/xd" --include 'regex:/java.desktop/(java/beans|com/sun/beans)/.*' "$JH/lib/modules" && cp -r "$O"/xd/java.desktop/* "$O/dev/jdkclasses/classes/"
 # the locale data of other languages than English (LocaleTest)
 jimage extract --dir "$O/xl" --include 'regex:/jdk.localedata/sun/.*' "$JH/lib/modules" && cp -r "$O"/xl/jdk.localedata/sun "$O/dev/jdkclasses/classes/"
-# the platform MBeans, Preferences (which reads its files as XML) and java.util.logging (ModulePiecesTest)
-for m in java.management java.prefs java.xml java.logging; do jimage extract --dir "$O/xm" --include "regex:/$m/.*" "$JH/lib/modules" && cp -r "$O/xm/$m"/* "$O/dev/jdkclasses/classes/"; done
+# the platform MBeans, Preferences (which reads its files as XML), java.util.logging (ModulePiecesTest) and sun.misc.Unsafe (jdk.unsupported)
+for m in java.management java.prefs java.xml java.logging jdk.unsupported; do jimage extract --dir "$O/xm" --include "regex:/$m/.*" "$JH/lib/modules" && cp -r "$O/xm/$m"/* "$O/dev/jdkclasses/classes/"; done
 printf 'ServiceTest$Greeter=ServiceTest$En\n' > "$O/dev/services.txt"
 export NABU_DEV_DIR="$O/dev" NABU_CLASSPATH="$O/classes:$O/lib.jar"
 gcc -w ${NABU_TEST_CFLAGS:--O2 -fno-strict-aliasing} -DNABU_GC_NONE -I"$R" -o "$O/test_run" "$R/test_run.c" "$R"/nabu_runtime.c "$R"/gc_none.c "$R"/nabu_interpreter.c "$R"/nabu_classfile.c "$R"/test_stubs.c -lpthread -ldl -lm || exit 1
@@ -131,6 +131,9 @@ if [ "$java_out" == "$sa_out" ]; then echo "PASS StringApiTest"; else echo "FAIL
 java_out=$(cd "$O" && java -Duser.language=en -cp classes StringBytesTest 2>&1)
 sa_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/StringBytesTest.class" StringBytesTest 2>&1)
 if [ "$java_out" == "$sa_out" ]; then echo "PASS StringBytesTest"; else echo "FAIL StringBytesTest"; diff <(echo "$java_out") <(echo "$sa_out"); fail=1; fi
+java_out=$(cd "$O" && java -cp classes SunMiscUnsafeTest 2>&1 | grep -v "warning\|WARNING")
+su_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/SunMiscUnsafeTest.class" SunMiscUnsafeTest 2>&1 | grep -v "warning\|WARNING")
+if [ "$java_out" == "$su_out" ]; then echo "PASS SunMiscUnsafeTest"; else echo "FAIL SunMiscUnsafeTest"; diff <(echo "$java_out") <(echo "$su_out"); fail=1; fi
 # System.in: the three lines are piped in
 java_out=$(cd "$O" && printf 'first line\n42 tail\n' | java -cp classes SystemInTest 2>&1)
 si_out=$(cd "$O" && printf 'first line\n42 tail\n' | timeout 60 ./test_run "$O/classes/SystemInTest.class" SystemInTest 2>&1)

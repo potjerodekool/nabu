@@ -122,6 +122,9 @@ ns_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/NativeSortTest.class" Nat
 if [ "$java_out" == "$ns_out" ]; then echo "PASS NativeSortTest"; else echo "FAIL NativeSortTest"; diff <(echo "$java_out") <(echo "$ns_out"); fail=1; fi
 ns_out=$(cd "$O" && NABU_GIL=1 timeout 120 ./test_run "$O/classes/NativeSortTest.class" NativeSortTest 2>&1)
 if [ "$java_out" == "$ns_out" ]; then echo "PASS NativeSortTest (NABU_GIL=1)"; else echo "FAIL NativeSortTest (NABU_GIL=1)"; diff <(echo "$java_out") <(echo "$ns_out"); fail=1; fi
+java_out=$(cd "$O" && java -cp classes LoopChecksTest 2>&1)
+lc_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/LoopChecksTest.class" LoopChecksTest 2>&1)
+if [ "$java_out" == "$lc_out" ]; then echo "PASS LoopChecksTest"; else echo "FAIL LoopChecksTest"; diff <(echo "$java_out") <(echo "$lc_out"); fail=1; fi
 # System.in: the three lines are piped in
 java_out=$(cd "$O" && printf 'first line\n42 tail\n' | java -cp classes SystemInTest 2>&1)
 si_out=$(cd "$O" && printf 'first line\n42 tail\n' | timeout 60 ./test_run "$O/classes/SystemInTest.class" SystemInTest 2>&1)

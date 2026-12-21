@@ -5243,6 +5243,12 @@ static void jt_throw_interrupted(void) { nabu_interp_throw("java/lang/Interrupte
 
 /* Waits (the lock is given up) until `done(arg)` is true, the thread is interrupted (when `interruptible`) or the time passed (ms,
  * negative: for ever). Returns 1 when the condition held, 0 on a timeout and -1 when interrupted (the flag is cleared; no exception). */
+/* A wait for the event of another thread (nabu_gil_signal). Without the lock between the threads (NABU_INTERP_PARALLEL) nobody is signalled yet: poll. */
+static void jt_block(int64_t wait_ms) {
+    if (!nabu_parallel) { nabu_gil_wait(wait_ms); return; }
+    struct timespec ts = { 0, 200000 };
+    nanosleep(&ts, NULL);
+}
 static int jt_wait(jthread *self, int state, int (*done)(void *), void *arg, int64_t ms, int interruptible) {
     struct timespec end; clock_gettime(CLOCK_REALTIME, &end);
     if (ms > 0) { end.tv_sec += (time_t)(ms / 1000); end.tv_nsec += (int64_t)(ms % 1000) * 1000000L; if (end.tv_nsec >= 1000000000L) { end.tv_sec++; end.tv_nsec -= 1000000000L; } }
@@ -5265,7 +5271,7 @@ static int jt_wait(jthread *self, int state, int (*done)(void *), void *arg, int
 #else
             nanosleep(&ts, NULL);
 #endif
-        } else nabu_gil_wait(wait);
+        } else jt_block(wait);
     }
     self->state = JT_RUNNABLE;
     return result;
@@ -5343,7 +5349,7 @@ static void jthread_await_all(void) {
             if (dm == NULL || (int)(intptr_t)nabu_interp_invoke(dm, da, 1) == 0) pending = 1;
         }
         if (!pending) return;
-        nabu_gil_wait(-1);
+        jt_block(-1);
     }
 }
 
@@ -5377,7 +5383,8 @@ void nabu_interp_run_shutdown_hooks(void) {
 /* The first thread start: from here on the threads take turns under the lock. */
 static void jthread_activate(void) {
     if (nabu_threads_active) return;
-    nabu_parallel = 0;
+    /* NABU_INTERP_PARALLEL=1 (experiment, phase 1 of docs/interpreter-parallel-threads.md): no lock between the threads. Not safe yet. */
+    { const char *par = getenv("NABU_INTERP_PARALLEL"); nabu_parallel = par != NULL && par[0] == '1'; nabu_spin_hints = !nabu_parallel; }
     nabu_threads_active = 1;
     nabu_gc_threads_enabled();
     nabu_gil_acquire();

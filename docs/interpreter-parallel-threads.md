@@ -169,3 +169,10 @@ before and is `available 11` as in java now. Starting processes on Windows (Crea
 `System.initPhase1` does not run in the interpreter, so `System.in` was null (a program that read standard input got a NullPointerException).
 `getstatic System.in` now makes, on first use and under the world lock, a `BufferedInputStream` over a `FileInputStream` of `FileDescriptor.in`
 (as the JDK does), and `System.setIn` (`setIn0`) replaces it. `SystemInTest` (BufferedReader, Scanner, setIn; input piped in) equals java, plain, with the JIT and with Boehm.
+
+## StringBuilder.capacity()
+
+The natives of StringBuilder keep the text as a C string, so `capacity()` was only `length + 16`. The object has a second extra slot now with the capacity
+as java counts it: 16 for `new StringBuilder()`, the given number, or `length + 16` for a String or CharSequence; it grows to the needed length or
+to twice the old capacity plus 2 (`ensureCapacity`, every change of the text), `trimToSize` sets it to the length, `append(double)` and `append(float)`
+reserve 24 and 15 characters first (JDK 25). `SbCapacityTest` equals java (no double or float in it, older JDKs reserve differently).

@@ -109,3 +109,25 @@ is phase 4: Unsafe atomics against plain field access, the JIT, and the collecto
 
 Checked: `ThreadsTest`, `Threads2Test`, `MonitorsTest`, `ForkJoinTest`, `ParallelTest` equal java and are quiet under TSan; the same four
 equal java with Boehm. Left for phase 5: default on, the lock between threads behind `NABU_GIL=1`, the JIT in parallel mode, a long stress run.
+
+## Phase 5: what was done
+
+Threads now run in parallel by default. `NABU_GIL=1` (or `NABU_INTERP_PARALLEL=0`) brings back the lock between the threads.
+
+* **Switch**: `interp_parallel_wanted()`, read once at process start (the world lock must see the same value at lock and unlock).
+* **JIT**: single threaded programs keep it. The first thread start deoptimizes every compiled method (compiled code shares one pending
+  exception) and from then on nothing is compiled.
+* **Natives no longer run under the world lock.** That serialized everything (four threads were twice as slow as with the lock between
+  the threads). Only the table accessors take it, and the hot reads do not: `method_by_id` (a never freed array, atomic count), the
+  closure table (a read-write lock), field indexes (cached in the constant pool entry), and the class initialization check (a flag on the
+  method). Four threads on a map and string workload: 1.4-1.8 s with the lock between the threads, 0.45-0.65 s in parallel; one thread is as fast.
+* **Blocking**: every `jt_wait` gives the world lock up before it takes the runtime mutex, so the two never nest the other way round.
+* **Bugs found on the way**
+  * The exception table was searched with the pc *after* the instruction and an inclusive end, so a call right before a `try` block was
+    caught by its handler: an interrupt in `lockInterruptibly` ran the `finally` of `LinkedBlockingQueue.take` and threw `IllegalMonitorStateException`.
+    It used the instruction that threw (`op_pc`, end exclusive) now. This was latent with the lock between the threads.
+  * `FileInputStream.available()` was 0 for a pipe, so the thread that drains a child's output when the child ends lost it; it asks `FIONREAD` now (POSIX).
+* **Checked**: all suites pass in the default (parallel) mode, with the lock (`NABU_GIL=1`) as before, with Boehm and on Windows fibers; the
+  thread tests equal java 30 times in a row and are quiet under TSan.
+
+Left: the JIT in parallel mode (per thread pending exception for compiled code), Windows pipes for `available()`, a long stress run.

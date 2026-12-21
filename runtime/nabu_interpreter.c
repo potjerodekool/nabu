@@ -81,7 +81,14 @@ NABU_TLS_VAR(int, world_depth, 0)
 #define world_depth NABU_TLS(world_depth)
 /* on from the start of the process (not from the first thread): a lock and an unlock must see the same switch */
 static int world_on = 0;
-__attribute__((constructor)) static void world_init(void) { const char *e = getenv("NABU_INTERP_PARALLEL"); world_on = e != NULL && e[0] == '1'; }
+static pthread_rwlock_t closure_rw = PTHREAD_RWLOCK_INITIALIZER;   /* readers (every call of a functional object) do not block each other */
+/* Threads run in parallel by default; NABU_GIL=1 (or NABU_INTERP_PARALLEL=0) brings back the lock between the threads. */
+static int interp_parallel_wanted(void) {
+    const char *g = getenv("NABU_GIL"); if (g != NULL && g[0] == '1') return 0;
+    const char *e = getenv("NABU_INTERP_PARALLEL"); if (e != NULL && e[0] == '0') return 0;
+    return 1;
+}
+__attribute__((constructor)) static void world_init(void) { world_on = interp_parallel_wanted(); }
 void nabu_world_lock(void) { if (world_on && world_depth++ == 0) pthread_mutex_lock(&world_mu); }
 void nabu_world_unlock(void) { if (world_on && --world_depth == 0) pthread_mutex_unlock(&world_mu); }
 /* Lazy fields and counters that only ever hold a value that every thread would compute (or a count that may lose a step): relaxed atomics,
@@ -232,7 +239,7 @@ static void closure_insert(uintptr_t *tab, unsigned char *used, size_t cap, void
     nabu_gc_weak_set((void **)&tab[k], cl);
 }
 static void nabu_closure_register_nl(nabu_closure_t *cl);
-static void nabu_closure_register(nabu_closure_t *cl) { nabu_world_lock(); nabu_closure_register_nl(cl); nabu_world_unlock(); }
+static void nabu_closure_register(nabu_closure_t *cl) { if (!world_on) { nabu_closure_register_nl(cl); return; } pthread_rwlock_wrlock(&closure_rw); nabu_closure_register_nl(cl); pthread_rwlock_unlock(&closure_rw); }
 static void nabu_closure_register_nl(nabu_closure_t *cl) {
     if (nabu_closure_n * 2 >= nabu_closure_cap) {
         /* count the closures that are still there: the table only grows when it is half full of them */
@@ -262,7 +269,7 @@ static void nabu_closure_register_nl(nabu_closure_t *cl) {
     nabu_closure_n++;
 }
 static int nabu_is_closure_nl(void *p);
-static int nabu_is_closure(void *p) { nabu_world_lock(); int r = nabu_is_closure_nl(p); nabu_world_unlock(); return r; }
+static int nabu_is_closure(void *p) { if (!world_on) return nabu_is_closure_nl(p); pthread_rwlock_rdlock(&closure_rw); int r = nabu_is_closure_nl(p); pthread_rwlock_unlock(&closure_rw); return r; }
 static int nabu_is_closure_nl(void *p) {
     if (p == NULL || nabu_closure_tab == NULL) return 0;
     const uintptr_t key = ~(uintptr_t)p;
@@ -381,23 +388,25 @@ WORLD_FN(int, nabu_interp_register_method, (nabu_interp_method_t *m), (m)) {
     class_methods_add(m);
     if (method_count_val >= method_cap) {
         int newcap = method_cap == 0 ? 16 : method_cap * 2;
-        nabu_interp_method_t **arr = (nabu_interp_method_t **)realloc(
-            method_by_id, sizeof(nabu_interp_method_t *) * newcap);
+        /* a new array, the old one stays (a reader that has it goes on reading it): method_by_id is read without the world lock */
+        nabu_interp_method_t **arr = (nabu_interp_method_t **)malloc(sizeof(nabu_interp_method_t *) * newcap);
         if (arr == NULL) return -1;
-        method_by_id = arr;
+        if (method_count_val > 0) memcpy(arr, method_by_id, sizeof(nabu_interp_method_t *) * (size_t)method_count_val);
+        __atomic_store_n(&method_by_id, arr, __ATOMIC_RELEASE);
         method_cap = newcap;
     }
     m->id = NABU_INTERP_ID_BASE + method_count_val;
     method_by_id[method_count_val] = m;
-    method_count_val++;
+    __atomic_store_n(&method_count_val, method_count_val + 1, __ATOMIC_RELEASE);
     return m->id;
 }
 
-WORLD_FN(nabu_interp_method_t *, nabu_interp_method_by_id, (int id), (id)) {
+nabu_interp_method_t *nabu_interp_method_by_id(int id) {   /* without the world lock: asked for at every call */
     if (id < NABU_INTERP_ID_BASE) return NULL;
     int idx = id - NABU_INTERP_ID_BASE;
-    if (idx < 0 || idx >= method_count_val) return NULL;
-    return method_by_id[idx];
+    int n = __atomic_load_n(&method_count_val, __ATOMIC_ACQUIRE);
+    if (idx < 0 || idx >= n) return NULL;
+    return __atomic_load_n(&method_by_id, __ATOMIC_ACQUIRE)[idx];
 }
 
 int nabu_interp_method_count(void) { return method_count_val; }
@@ -1024,11 +1033,13 @@ static int interp_poll_budget = 10000;   /* shared by the threads: a lossy count
 static int interp_poll_every = 0;
 
 static void interp_safepoint(void) {
-    if (interp_poll_every == 0) {
+    int every = RLX_GET(interp_poll_every);
+    if (every == 0) {
         const char *e = getenv("NABU_PREEMPT_BRANCHES");
-        interp_poll_every = e != NULL && atoi(e) > 0 ? atoi(e) : 10000;
+        every = e != NULL && atoi(e) > 0 ? atoi(e) : 10000;
+        RLX_SET(interp_poll_every, every);
     }
-    RLX_SET(interp_poll_budget, interp_poll_every);
+    RLX_SET(interp_poll_budget, every);
     if (!nabu_threads_active || interp_pending_exception != NULL || interp_native_depth > 0) return;
     if (nabu_gil_contended()) nabu_gil_yield();
 }
@@ -1064,6 +1075,9 @@ static uintptr_t clinit_running_owner(const char *cls) {
 }
 static void clinit_running_remove(const char *cls) {
     for (int i = 0; i < clinit_running_n; i++) if (strcmp(clinit_running[i].cls, cls) == 0) { free(clinit_running[i].cls); clinit_running[i] = clinit_running[--clinit_running_n]; return; }
+}
+static int clinit_is_final(const char *cls) {
+    nabu_world_lock(); int r = strset_has(&clinit_done_set, cls) || strset_has(&clinit_never_set, cls); nabu_world_unlock(); return r;
 }
 static void ensure_clinit(const char *cls) {
     if (cls == NULL) return;
@@ -1618,7 +1632,6 @@ static void *(*jit_compile_fn)(const uint8_t *, size_t, const char *, int, int, 
 static int jit_load(void) {
     if (jit_state != 0) return jit_state > 0;
     jit_state = -1;
-    { const char *par = getenv("NABU_INTERP_PARALLEL"); if (par != NULL && par[0] == '1') return 0; }   /* compiled code shares the pending exception and the poll budget */
     const char *off = getenv("NABU_JIT");
     if (off != NULL && off[0] == '0') return 0;
     void *handle = NULL;
@@ -1670,7 +1683,7 @@ void *nabu_jit_try_compile(nabu_interp_method_t *m) {
         }
     }
 #if 1   /* JIT: also on Windows */
-    if (!jit_load() || m->desc == NULL || m->class_name == NULL) return NULL;
+    if ((nabu_parallel && nabu_threads_active) || !jit_load() || m->desc == NULL || m->class_name == NULL) return NULL;
     int jdk = is_jdk_class(m->class_name);
     if (m->const_pool != NULL) m->const_pool->owner = m->class_name;
     if (jdk && (jit_jdk_off() || jit_set_lenient_fn == NULL)) return NULL;
@@ -2462,12 +2475,13 @@ static int invoke_param_count(nabu_interp_method_t *m, int idx) {
 static int invoke_returns_void(nabu_interp_method_t *m, int idx) {
     if (m->const_pool == NULL || idx <= 0 || idx >= m->const_pool->count) return 0;
     nabu_cp_entry *e = &m->const_pool->entries[idx];
-    if (e->site_void) return e->site_void == 1;
+    int sv = RLX_GET(e->site_void);
+    if (sv) return sv == 1;
     if (e->ref_nat <= 0) return 0;
     const char *d = nabu_cp_utf8(m->const_pool, m->const_pool->entries[e->ref_nat].nat_desc);
     if (d == NULL) return 0;
-    e->site_void = is_void_return(d) ? 1 : 2;
-    return e->site_void == 1;
+    sv = is_void_return(d) ? 1 : 2; RLX_SET(e->site_void, sv);
+    return sv == 1;
 }
 static void *mh_convert(void *v, char from, char to);
 /* The return type of the call site (a descriptor character, '[' as 'L'): 0 when unknown. */
@@ -3618,7 +3632,10 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
       if (trace_calls && (trace_only == NULL || (m->class_name != NULL && strncmp(m->class_name, trace_only, strlen(trace_only)) == 0))) { fprintf(stderr, "call %s.%s%s", m->class_name ? m->class_name : "?", m->name ? m->name : "?", m->desc ? m->desc : "");
           if (trace_calls == 1 && getenv("NABU_TRACE_ARGS") != NULL) { fprintf(stderr, " ["); for (int ai = 0; ai < nargs && ai < 4; ai++) { const char *tn = args[ai] != NULL && (uintptr_t)args[ai] > 0x100000000ull && (uintptr_t)args[ai] < 0x800000000000ull ? interp_type_name(args[ai]) : NULL; { const char *mem = tn != NULL ? nabu_trace_member(args[ai]) : NULL; fprintf(stderr, "%s%p%s%s%s%s", ai ? "," : "", args[ai], tn ? ":" : "", tn ? tn : "", mem ? "=" : "", mem ? mem : ""); } } fprintf(stderr, "]"); }
           fprintf(stderr, "\n"); } }
-    if (m->class_name != NULL && m->name != NULL && strcmp(m->name, "<clinit>") != 0) ensure_clinit(m->class_name);
+    if (!RLX_GET(m->clinit_ok) && m->class_name != NULL && m->name != NULL && strcmp(m->name, "<clinit>") != 0) {
+        ensure_clinit(m->class_name);
+        if (clinit_is_final(m->class_name)) RLX_SET(m->clinit_ok, 1);   /* a class that is initialized (or never is) stays so */
+    }
     /* If JIT-compiled and not deoptimized, call the compiled function directly. */
 #if 1   /* JIT: also on Windows */
     if (m->compiled_fn != NULL && !m->deoptimized) return jit_invoke(m, args, nargs);
@@ -3654,7 +3671,6 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
             if (reent == 0) { reent = nabu_native_is_reentrant(m->class_name, m->name) ? 1 : 2; RLX_SET(m->reentrant, reent); }
             int counts = reent != 1;   /* a native that only calls Java (reflection) is no reason to hold the turn */
             if (counts) interp_native_depth++;
-            nabu_world_lock();   /* a native may touch the tables of the class loader and the registries: it runs with the world lock (given up where it blocks or calls Java) */
             SET_STR_MODE(returns_string(m));
             if (nargs > 0 && (uintptr_t)args[0] == 0x570D008) {
                 /* System.err: the PrintStream natives write to stdout, so for the call fd 1 is the standard error */
@@ -3674,7 +3690,6 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
             } else
             ((native_fn_t)m->native_fn)(f, args, nargs);
             SET_STR_MODE(0);
-            nabu_world_unlock();
             if (counts) interp_native_depth--;
         }
         void *r = f->has_result ? f->result : NULL;
@@ -3701,7 +3716,7 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
             int found = 0;
             if (getenv("NABU_TRACE_EXC") != NULL && exc != NULL && ((nabu_object *)exc)->type != NULL) fprintf(stderr, "unwinding %s through %s.%s pc=%d\n", ((nabu_type_info *)((nabu_object *)exc)->type)->name, m->class_name, m->name, f->pc);
             for (int h = 0; h < m->exc_count; h++) {
-                if (f->pc >= m->exc_start_pc[h] && f->pc <= m->exc_end_pc[h]) {
+                if (f->op_pc >= m->exc_start_pc[h] && f->op_pc < m->exc_end_pc[h]) {   /* the instruction that threw (not the one after it: a call right before a try block is not in it) */
                     int type_idx = m->exc_type_idx[h];
                     int match = 0;
                     if (type_idx == 0) {
@@ -4266,7 +4281,8 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
                         int nat = e->ref_nat;
                         char *fname = (nat > 0) ? nabu_cp_utf8(m->const_pool, m->const_pool->entries[nat].nat_name) : NULL;
                         if (cname && fname) {
-                            int fi = nabu_interp_field_index(cname, fname);
+                            int fi = RLX_GET(e->site_field) - 1;
+                            if (fi < 0) { fi = nabu_interp_field_index(cname, fname); if (fi >= 0) RLX_SET(e->site_field, fi + 1); }
                             if (fi >= 0) val = SLOT_GET(((void **)((char *)obj + sizeof(nabu_object)))[fi]);
                         }
                     }
@@ -4286,7 +4302,8 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
                         int nat = e->ref_nat;
                         char *fname = (nat > 0) ? nabu_cp_utf8(m->const_pool, m->const_pool->entries[nat].nat_name) : NULL;
                         if (cname && fname) {
-                            int fi = nabu_interp_field_index(cname, fname);
+                            int fi = RLX_GET(e->site_field) - 1;
+                            if (fi < 0) { fi = nabu_interp_field_index(cname, fname); if (fi >= 0) RLX_SET(e->site_field, fi + 1); }
                             if (fi >= 0) SLOT_SET(((void **)((char *)obj + sizeof(nabu_object)))[fi], val);
                         }
                     }
@@ -5373,7 +5390,15 @@ static void jt_block(int64_t wait_ms) {
     if (dl.tv_nsec >= 1000000000L) { dl.tv_sec++; dl.tv_nsec -= 1000000000L; }
     pthread_cond_timedwait(&jrt_cv, &jrt_mu, &dl);
 }
+static int jt_wait_inner(jthread *self, int state, int (*done)(void *), void *arg, int64_t ms, int interruptible);
+/* a wait never holds the world lock (a native that blocks runs with it): given up before the runtime mutex is taken, so the two never nest the other way round */
 static int jt_wait(jthread *self, int state, int (*done)(void *), void *arg, int64_t ms, int interruptible) {
+    int sv = world_suspend();
+    int r = jt_wait_inner(self, state, done, arg, ms, interruptible);
+    world_resume(sv);
+    return r;
+}
+static int jt_wait_inner(jthread *self, int state, int (*done)(void *), void *arg, int64_t ms, int interruptible) {
     struct timespec end; clock_gettime(CLOCK_REALTIME, &end);
     if (ms > 0) { end.tv_sec += (time_t)(ms / 1000); end.tv_nsec += (int64_t)(ms % 1000) * 1000000L; if (end.tv_nsec >= 1000000000L) { end.tv_sec++; end.tv_nsec -= 1000000000L; } }
     int result = 0;
@@ -5519,9 +5544,10 @@ void nabu_interp_run_shutdown_hooks(void) {
 /* The first thread start: from here on the threads take turns under the lock. */
 static void jthread_activate(void) {
     if (nabu_threads_active) return;
-    /* NABU_INTERP_PARALLEL=1 (experiment, phase 1 of docs/interpreter-parallel-threads.md): no lock between the threads. Not safe yet. */
-    { const char *par = getenv("NABU_INTERP_PARALLEL"); nabu_parallel = par != NULL && par[0] == '1'; nabu_spin_hints = !nabu_parallel;
-      if (nabu_parallel) { nabu_gil_hook_release = world_gil_release; nabu_gil_hook_acquire = world_gil_acquire; } }
+    /* Phase 5 of docs/interpreter-parallel-threads.md: no lock between the threads unless NABU_GIL=1. */
+    { nabu_parallel = interp_parallel_wanted(); nabu_spin_hints = !nabu_parallel;
+      if (nabu_parallel) { nabu_gil_hook_release = world_gil_release; nabu_gil_hook_acquire = world_gil_acquire;
+        nabu_interp_deoptimize_all();   /* compiled code shares one pending exception: with threads in parallel everything runs interpreted */ } }
     nabu_threads_active = 1;
     nabu_gc_threads_enabled();
     nabu_gil_acquire();
@@ -5704,7 +5730,7 @@ void nabu_interp_unsafe_unpark(nabu_interp_frame_t *frame, void **args, int narg
 void nabu_interp_thread_next_id(nabu_interp_frame_t *frame, void **args, int nargs) {
     static int64_t next_id = 2;
     (void)args; (void)nargs;
-    frame->result = (void *)(intptr_t)next_id++;
+    frame->result = (void *)(intptr_t)__atomic_fetch_add(&next_id, 1, __ATOMIC_RELAXED);
     frame->has_result = 1;
 }
 
@@ -5713,7 +5739,7 @@ void nabu_interp_thread_gen_name(nabu_interp_frame_t *frame, void **args, int na
     static int n = 0;
     char buf[32];
     (void)args; (void)nargs;
-    snprintf(buf, sizeof buf, "Thread-%d", n++);
+    snprintf(buf, sizeof buf, "Thread-%d", __atomic_fetch_add(&n, 1, __ATOMIC_RELAXED));
     frame->result = strdup(buf);
     frame->has_result = 1;
 }

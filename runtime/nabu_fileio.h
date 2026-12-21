@@ -3,6 +3,9 @@
  * field `fd` of the FileDescriptor, so the JDK's own classes (File, FileReader, Scanner(File), PrintWriter(File) ...) run on them
  * as bytecode. Included by nabu_classfile.c, after str_new_array and register_native. Paths are UTF-8 and used as they are (on
  * Windows the ANSI functions: a file name outside the code page does not work). */
+#ifndef _WIN32
+#include <sys/ioctl.h>
+#endif
 #include <stdlib.h>
 #include <time.h>
 #include <errno.h>
@@ -291,7 +294,15 @@ static void fio_FileInputStream_skip0(nabu_interp_frame_t *frame, void **args, i
 }
 static void fio_FileInputStream_available0(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs; int fd = fio_fd(args[0], "java/io/FileInputStream"); struct stat st;
-    if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { FIO_RET_INT(frame, 0); return; }
+    if (fd >= 0 && fstat(fd, &st) == 0 && !S_ISREG(st.st_mode)) {
+#ifndef _WIN32
+        /* a pipe or a socket: the bytes that can be read now (the reader of a child's output drains what is left when the child ends) */
+        int n = 0;
+        if ((S_ISFIFO(st.st_mode) || S_ISSOCK(st.st_mode)) && ioctl(fd, FIONREAD, &n) == 0 && n > 0) { FIO_RET_INT(frame, n); return; }
+#endif
+        FIO_RET_INT(frame, 0); return;
+    }
+    if (fd < 0 || fstat(fd, &st) != 0) { FIO_RET_INT(frame, 0); return; }
     int64_t cur = fio_seek(fd, 0, SEEK_CUR), left = (int64_t)st.st_size - cur;
     FIO_RET_INT(frame, left < 0 ? 0 : left > 2147483647 ? 2147483647 : (int)left);
 }

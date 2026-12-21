@@ -31,6 +31,7 @@ typedef struct {
     int str_index;
     /* A cache of the interpreter for an invoke through this entry (all zero at first). */
     int site_nparams;           /* the number of parameters + 1 (0: not known yet) */
+    int site_field;             /* a field reference: the slot index + 1 once the class is known (0: not known yet) */
     signed char site_void;      /* 1 the method returns void, 2 it does not (0: not known yet) */
     signed char site_flags;     /* 1 the names are looked at, 2 the class is a JDK class, 4 it is a final type that is no object of the interpreter */
     void *site_target;          /* the method that the names give (natives made into a method once) */
@@ -85,6 +86,7 @@ typedef struct nabu_interp_method {
     int deoptimized;
     /* 0 not known yet, 1 a JDK class (null stays lenient), 2 a class of the program (null is a NullPointerException). */
     int null_mode;
+    int clinit_ok;      /* 1 once the class of the method is initialized (or is not initialized at all): no need to ask again */
     /* Per pc: which of the top stack entries are long or double at pop2/dup2 (found on first use). */
     unsigned char *wide_masks;
     /* Registratie in de globale tabel. */
@@ -234,6 +236,10 @@ void nabu_world_unlock(void);
     static T name##_nl params; \
     static T name params { nabu_world_lock(); T r_ = name##_nl args; nabu_world_unlock(); return r_; } \
     static T name##_nl params
+#define WORLD_FN_VOID_STATIC(name, params, args) \
+    static void name##_nl params; \
+    static void name params { nabu_world_lock(); name##_nl args; nabu_world_unlock(); } \
+    static void name##_nl params
 #define WORLD_FN_VOID(name, params, args) \
     static void name##_nl params; \
     void name params { nabu_world_lock(); name##_nl args; nabu_world_unlock(); } \

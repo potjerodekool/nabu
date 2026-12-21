@@ -117,6 +117,11 @@ if [ "$java_out" == "$rd_out" ]; then echo "PASS RevealDirectTest"; else echo "F
 java_out=$(cd "$O" && java -cp classes SbCapacityTest 2>&1)
 sc_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/SbCapacityTest.class" SbCapacityTest 2>&1)
 if [ "$java_out" == "$sc_out" ]; then echo "PASS SbCapacityTest"; else echo "FAIL SbCapacityTest"; diff <(echo "$java_out") <(echo "$sc_out"); fail=1; fi
+java_out=$(cd "$O" && java -cp classes NativeSortTest 2>&1)
+ns_out=$(cd "$O" && timeout 120 ./test_run "$O/classes/NativeSortTest.class" NativeSortTest 2>&1)
+if [ "$java_out" == "$ns_out" ]; then echo "PASS NativeSortTest"; else echo "FAIL NativeSortTest"; diff <(echo "$java_out") <(echo "$ns_out"); fail=1; fi
+ns_out=$(cd "$O" && NABU_GIL=1 timeout 120 ./test_run "$O/classes/NativeSortTest.class" NativeSortTest 2>&1)
+if [ "$java_out" == "$ns_out" ]; then echo "PASS NativeSortTest (NABU_GIL=1)"; else echo "FAIL NativeSortTest (NABU_GIL=1)"; diff <(echo "$java_out") <(echo "$ns_out"); fail=1; fi
 # System.in: the three lines are piped in
 java_out=$(cd "$O" && printf 'first line\n42 tail\n' | java -cp classes SystemInTest 2>&1)
 si_out=$(cd "$O" && printf 'first line\n42 tail\n' | timeout 60 ./test_run "$O/classes/SystemInTest.class" SystemInTest 2>&1)

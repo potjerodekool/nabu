@@ -4549,19 +4549,17 @@ static void native_math_ceil(nabu_interp_frame_t *frame, void **args, int nargs)
     frame->has_result = 1;
 }
 
+static int sort_int_cmp(const void *a, const void *b) { int x = *(const int *)a, y = *(const int *)b; return x < y ? -1 : x > y; }
 static void native_arrays_sort_int(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     if (args != NULL && args[0] != NULL) {
         int *arr = (int *)((char *)args[0] + 8);
         int len = *(int *)args[0];
-        /* simple bubble sort */
-        for (int i = 0; i < len - 1; i++) {
-            for (int j = 0; j < len - 1 - i; j++) {
-                if (arr[j] > arr[j + 1]) {
-                    int t = arr[j]; arr[j] = arr[j + 1]; arr[j + 1] = t;
-                }
-            }
-        }
+        /* a long sort does not hold the lock of the threads (NABU_GIL=1) while it runs: the others go on, as they do for a sleep */
+        int big = len >= 65536;
+        if (big) nabu_gil_release();
+        qsort(arr, (size_t)(len > 0 ? len : 0), sizeof(int), sort_int_cmp);   /* was a bubble sort: a million ints took hours */
+        if (big) nabu_gil_acquire();
     }
     frame->has_result = 0;
 }

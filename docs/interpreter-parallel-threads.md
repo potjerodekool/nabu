@@ -184,3 +184,12 @@ The natives of StringBuilder keep the text as a C string, so `capacity()` was on
 as java counts it: 16 for `new StringBuilder()`, the given number, or `length + 16` for a String or CharSequence; it grows to the needed length or
 to twice the old capacity plus 2 (`ensureCapacity`, every change of the text), `trimToSize` sets it to the length, `append(double)` and `append(float)`
 reserve 24 and 15 characters first (JDK 25). `SbCapacityTest` equals java (no double or float in it, older JDKs reserve differently).
+
+## Long natives
+
+With the lock of the threads (`NABU_GIL=1`) a native holds it until it returns; the parallel threads (the default) have no such lock to hold, so
+they do not have this. Measured with `Arrays.sort(int[8M])` in a thread while main sleeps in steps of 20 ms: 18 ticks in parallel mode, 1 tick
+with `NABU_GIL=1` (main stood still for the whole sort). `Arrays.sort(int[])` is a native, and it was a bubble sort, so a big array was not a
+matter of a second but of hours: it is `qsort` now, and a sort of 65536 elements or more gives up the lock while it runs
+(`nabu_gil_release` and `nabu_gil_acquire`, as a sleep does): 18 ticks in both modes. `NativeSortTest` runs in both modes and equals java.
+The other natives that loop are short (strings, `arraycopy`, regex steps); a native that needs a yield uses the same pair.

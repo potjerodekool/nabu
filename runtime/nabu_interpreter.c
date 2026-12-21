@@ -2689,7 +2689,7 @@ static void varhandle_call(nabu_interp_frame_t *f, const char *name, int nparams
  * widening between the call site and the target: an int is an Integer here, and asType only changes the type). */
 enum { MH_STATIC = 0, MH_VIRTUAL, MH_CONSTRUCTOR, MH_GETTER, MH_SETTER, MH_STATIC_GETTER, MH_STATIC_SETTER, MH_BOUND, MH_INSERT, MH_DROP,
        MH_FILTER_RETURN, MH_FILTER_ARGS, MH_CONSTANT, MH_IDENTITY, MH_GUARD, MH_SAME,
-       MH_PERMUTE, MH_FOLD, MH_COLLECT_ARGS, MH_CATCH, MH_SPREAD, MH_COLLECT_ARRAY, MH_AS_TYPE, MH_ARRAY_GET, MH_ARRAY_SET, MH_ARRAY_LEN, MH_THROW, MH_LOOP, MH_INVOKER, MH_CALLSITE, MH_TRY_FINALLY, MH_TABLE_SWITCH };
+       MH_PERMUTE, MH_FOLD, MH_COLLECT_ARGS, MH_CATCH, MH_SPREAD, MH_COLLECT_ARRAY, MH_AS_TYPE, MH_ARRAY_GET, MH_ARRAY_SET, MH_ARRAY_LEN, MH_THROW, MH_LOOP, MH_INVOKER, MH_CALLSITE, MH_TRY_FINALLY, MH_TABLE_SWITCH, MH_CONCAT };
 typedef struct mh_s { void *obj; int kind; char *cls; char *name; char *desc; int fi; nabu_static_t *slot;
                       void *inner; void *inner2; void *inner3; int pos; void **vals; int nvals; int aux; char *sdesc; char *tdesc; } mh_t;
 static mh_t **mhandles = NULL; static int mh_count = 0, mh_cap = 0;
@@ -2886,6 +2886,58 @@ static void mh_array_set(void *arr, int i, char comp, void *v) {
 }
 static int mh_comp_size(char comp) { return (comp == 'B' || comp == 'Z') ? 1 : (comp == 'S' || comp == 'C') ? 2 : (comp == 'I' || comp == 'F') ? 4 : 8; }
 
+/* The text of a string concatenation: `recipe` has \1 for the next argument and \2 for the next constant; `mdesc` gives the types of the
+ * arguments (raw values: a float or double is its bits, a char a code). Used by invokedynamic and by StringConcatFactory called directly. */
+static char *interp_concat(const char *recipe, const char *mdesc, void **args, int pcnt, void **consts, int ncons) {
+    size_t cap = 64, len = 0;
+    char *res = (char *)interp_string_alloc(cap);
+    res[0] = 0;
+    int argi = 0, coni = 0;
+    for (const char *rp = recipe; *rp; ) {
+        if ((unsigned char)*rp == 1 || (unsigned char)*rp == 2) {
+            char tmp[256]; char *dyn = NULL;
+            if ((unsigned char)*rp == 2) {
+                dyn = coni < ncons && consts[coni] != NULL ? nabu_interp_object_to_string(consts[coni]) : NULL;
+                if (dyn == NULL) snprintf(tmp, sizeof tmp, "null");
+                coni++;
+            } else if (argi < pcnt) {
+                char t = 0;
+                if (mdesc != NULL) {
+                    const char *q = strchr(mdesc, '(');
+                    if (q) {
+                        q++;
+                        for (int idx2 = 0; idx2 < argi && *q != ')'; idx2++) {
+                            if (*q == 'L') { while (*q != ';' && *q) q++; if (*q == ';') q++; }
+                            else if (*q == '[') { while (*q == '[') q++; if (*q == 'L') { while (*q != ';') q++; q++; } else q++; }
+                            else q++;
+                        }
+                        t = *q;
+                    }
+                }
+                void *av = args[argi];
+                if (t == 'F') { int bits = (int)(intptr_t)av; float fv; memcpy(&fv, &bits, sizeof(fv)); dyn = nabu_interp_float_to_string(fv); }
+                else if (t == 'D') { int64_t bits = (int64_t)(intptr_t)av; double dv; memcpy(&dv, &bits, sizeof(dv)); dyn = nabu_interp_double_to_string(dv); }
+                else if (t == 'L' || t == '[') dyn = nabu_interp_object_to_string(av);
+                else if (t == 'Z') snprintf(tmp, sizeof(tmp), "%s", ((int)(intptr_t)av) ? "true" : "false");
+                else if (t == 'C') nabu_char_text((unsigned)(intptr_t)av, tmp);
+                else if (t == 'J') snprintf(tmp, sizeof(tmp), "%lld", (long long)(int64_t)(intptr_t)av);
+                else snprintf(tmp, sizeof(tmp), "%d", (int)(intptr_t)av);
+                argi++;
+            } else { snprintf(tmp, sizeof(tmp), "null"); argi++; }
+            const char *piece = dyn != NULL ? dyn : tmp;
+            size_t sl = strlen(piece);
+            while (len + sl + 1 > cap) { cap *= 2; res = (char *)realloc(res, cap); }
+            memcpy(res + len, piece, sl); len += sl; res[len] = 0;
+            free(dyn);
+            rp++;
+        } else {
+            while (len + 2 > cap) { cap *= 2; res = (char *)realloc(res, cap); }
+            res[len++] = *rp; res[len] = 0; rp++;
+        }
+    }
+    return res;
+}
+
 /* Runs a handle on `n` arguments; the result of the target (NULL for void). */
 static void *mh_run(void *h, void **args, int n) {
     mh_t *e = mh_find(h);
@@ -2966,6 +3018,7 @@ static void *mh_run(void *h, void **args, int n) {
         free(all); return r;
     }
     case MH_CONSTANT: return e->vals != NULL ? e->vals[0] : NULL;
+    case MH_CONCAT: return (void *)interp_concat(e->sdesc, e->tdesc, args, n, e->vals, e->nvals);   /* StringConcatFactory: recipe, descriptor and constants */
     case MH_IDENTITY: return n > 0 ? args[0] : NULL;
     case MH_GUARD: {   /* guardWithTest(test, target, fallback) */
         void *t = mh_run(e->inner, args, n);   /* the test may take fewer arguments than the target */
@@ -5044,64 +5097,7 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
                             int pcnt = (mdesc != NULL) ? count_params(mdesc) : 0;
                             void **args = (void **)malloc(sizeof(void *) * (pcnt > 0 ? pcnt : 1));
                             for (int i = pcnt - 1; i >= 0; i--) args[i] = pop(f);
-                            char *recipe = bm->static_args[0];
-                            size_t cap = 64, len = 0;
-                            char *res = (char *)interp_string_alloc(cap);
-                            res[0] = 0;
-                            int argi = 0;
-                            for (const char *rp = recipe; *rp; ) {
-                                if ((unsigned char)*rp == 1) {
-                                    char tmp[256];
-                                    char *dyn = NULL;
-                                    if (argi < pcnt) {
-                                        /* Determine type from mdesc. */
-                                        char t = 0;
-                                        if (mdesc != NULL) {
-                                            const char *pp = strchr(mdesc, '(');
-                                            if (pp) {
-                                                pp++;
-                                                int idx2 = 0;
-                                                const char *q = pp;
-                                                while (idx2 < argi && *q != ')') {
-                                                    if (*q == 'L') { while (*q != ';' && *q) q++; if (*q == ';') q++; }
-                                                    else if (*q == '[') { while (*q == '[') q++; if (*q == 'L') { while (*q != ';') q++; q++; } else q++; }
-                                                    else q++;
-                                                    idx2++;
-                                                }
-                                                t = *q;
-                                            }
-                                        }
-                                        void *av = args[argi];
-                                        if (t == 'F' || t == 'D') {
-                                            if (t == 'F') { int bits = (int)(intptr_t)av; float fv; memcpy(&fv, &bits, sizeof(fv)); dyn = nabu_interp_float_to_string(fv); }
-                                            else { int64_t bits = (int64_t)(intptr_t)av; double dv; memcpy(&dv, &bits, sizeof(dv)); dyn = nabu_interp_double_to_string(dv); }
-                                        } else if (t == 'L' || t == '[') {
-                                            dyn = nabu_interp_object_to_string(av);
-                                        } else if (t == 'Z') {
-                                            snprintf(tmp, sizeof(tmp), "%s", ((int)(intptr_t)av) ? "true" : "false");
-                                        } else if (t == 'C') {
-                                            nabu_char_text((unsigned)(intptr_t)av, tmp);
-                                        } else if (t == 'I' || t == 'B' || t == 'S') {
-                                            snprintf(tmp, sizeof(tmp), "%d", (int)(intptr_t)av);
-                                        } else if (t == 'J') {
-                                            snprintf(tmp, sizeof(tmp), "%lld", (int64_t)(intptr_t)av);
-                                        } else {
-                                            snprintf(tmp, sizeof(tmp), "%d", (int)(intptr_t)av);
-                                        }
-                                    } else {
-                                        snprintf(tmp, sizeof(tmp), "null");
-                                    }
-                                    const char *piece = dyn != NULL ? dyn : tmp;
-                                    size_t sl = strlen(piece);
-                                    while (len + sl + 1 > cap) { cap *= 2; res = (char *)realloc(res, cap); }
-                                    memcpy(res + len, piece, sl); len += sl; res[len] = 0;
-                                    free(dyn);
-                                    argi++; rp++;
-                                } else {
-                                    while (len + 2 > cap) { cap *= 2; res = (char *)realloc(res, cap); }
-                                    res[len++] = *rp; res[len] = 0; rp++;
-                                }
-                            }
+                            char *res = interp_concat(bm->static_args[0], mdesc, args, pcnt, (void **)(bm->static_args + 1), bm->num_static_args - 1);
                             free(args);
                             push(f, (void *)res);
                         } else {

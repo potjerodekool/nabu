@@ -221,3 +221,8 @@ The idiom `Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe")`, `set
 calls the internal `Unsafe` that has natives here. `SunMiscUnsafeTest` (field offsets, get/put of int, long and objects, compare-and-swap, `getAndAddInt`, volatile access,
 static fields, array offsets and scale, `allocateMemory` and its siblings, `allocateInstance`, fences) equals java; the fixtures extract `jdk.unsupported` now. One
 native was missing: `Unsafe.throwException` (the sneaky throw) did nothing.
+
+## Collection stress and Windows coverage of sun.misc.Unsafe
+
+* `NABU_GC_STRESS=<n>` (gc_boehm.c) makes the Boehm build run a full collection at every n-th allocation of the interpreter and the runtime; `run-interp-stress.sh` has the mode `gcs` for it (`STRESS_MODES=gcs`, `STRESS_GC_EVERY`, default 20; not in the default modes, it is slow). The interpreter allocates few collected objects, so n is small. All ten thread tests pass with a collection at every 10th allocation (2 rounds x 2 copies); at every 2nd allocation ApiConcurrencyTest is too slow for the 300 s timeout (empty output, not a wrong one).
+* `run-interp-win-vthreads.sh` extracts `jdk.unsupported` and runs `SunMiscUnsafeTest` on Windows (equal to java).

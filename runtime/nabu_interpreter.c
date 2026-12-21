@@ -1301,7 +1301,9 @@ static void jit_host_throw_arith_i(void) { interp_pending_exc("java/lang/Arithme
 
 /* A field named by the constant pool: its descriptor, and the byte offset in the object or the address of the static's slot. */
 /* Whether the class, its interfaces and its superclasses are initialized (or have nothing to run): only then is the slot of a static field known. */
-static int jit_hierarchy_ready(const char *cls, int depth) {
+static int jit_hierarchy_ready_nl(const char *cls, int depth);
+static int jit_hierarchy_ready(const char *cls, int depth) { nabu_world_lock(); int r = jit_hierarchy_ready_nl(cls, depth); nabu_world_unlock(); return r; }
+static int jit_hierarchy_ready_nl(const char *cls, int depth) {
     if (cls == NULL || depth > 40 || is_jdk_class(cls)) return 1;
     if (!strset_has(&clinit_done_set, cls) && !strset_has(&clinit_never_set, cls) && !strset_has(&clinit_started_set, cls)) {
         nabu_classfile_load_class(cls);
@@ -1454,12 +1456,12 @@ static int jit_resolve_invoke(void *cpv, int idx, int op, void **method, char *d
 /* A one-instruction method that makes the interpreter do an invoke: for the calls compiled code does not do itself (JDK
  * methods, natives, closures, proxies). Its parameters are those of the callee, the receiver first. */
 typedef struct { const void *cp; int idx; int op; nabu_interp_method_t *m; } jit_synth_t;
-static jit_synth_t jit_synths[512];
+static jit_synth_t *jit_synths[512];   /* immutable records, published with a release store: a hit needs no lock */
 
 static nabu_interp_method_t *jit_synth(nabu_cp *cp, int idx, int op, const char *mdesc) {
     unsigned h = (unsigned)(((uintptr_t)cp >> 4) ^ (unsigned)idx * 40503u ^ (unsigned)op) & 511u;
-    jit_synth_t *c = &jit_synths[h];
-    if (c->m != NULL && c->cp == cp && c->idx == idx && c->op == op) return c->m;
+    jit_synth_t *c = __atomic_load_n(&jit_synths[h], __ATOMIC_ACQUIRE);
+    if (c != NULL && c->cp == cp && c->idx == idx && c->op == op) return c->m;
     uint8_t code[600];
     int n = 0, slot = 0;
     const char *p = strchr(mdesc, '(');
@@ -1491,7 +1493,9 @@ static nabu_interp_method_t *jit_synth(nabu_cp *cp, int idx, int op, const char 
     m->max_stack = slot + 8;
     m->const_pool = cp;
     m->jit_attempted = 1;
-    c->cp = cp; c->idx = idx; c->op = op; c->m = m;
+    jit_synth_t *nc = (jit_synth_t *)malloc(sizeof *nc);
+    nc->cp = cp; nc->idx = idx; nc->op = op; nc->m = m;
+    __atomic_store_n(&jit_synths[h], nc, __ATOMIC_RELEASE);
     return m;
 }
 
@@ -1673,6 +1677,8 @@ NABU_TLS_VAR(int, interp_jit_compiling, 0)
 #define interp_jit_compiling NABU_TLS(interp_jit_compiling)
 
 /* Compiles a method to machine code, or NULL when there is no JIT or it does not understand the method. */
+/* set when the process is exiting (atexit): the compiler is a Rust library whose thread locals of the main thread are gone by then */
+static volatile int interp_exiting = 0;
 void *nabu_jit_try_compile(nabu_interp_method_t *m) {
     if (m == NULL || m->code == NULL || m->code_len == 0 || m->is_native) return NULL;
     if (memchr(m->code, 0xc2, (size_t)m->code_len) != NULL) return NULL;   /* a synchronized block: the monitors are the interpreter's */
@@ -1689,7 +1695,7 @@ void *nabu_jit_try_compile(nabu_interp_method_t *m) {
         }
     }
 #if 1   /* JIT: also on Windows */
-    if (!jit_load() || m->desc == NULL || m->class_name == NULL) return NULL;
+    if (interp_exiting || !jit_load() || m->desc == NULL || m->class_name == NULL) return NULL;
     int jdk = is_jdk_class(m->class_name);
     if (m->const_pool != NULL && RLX_GET(m->const_pool->owner) != m->class_name) RLX_SET(m->const_pool->owner, m->class_name);
     if (jdk && (jit_jdk_off() || jit_set_lenient_fn == NULL)) return NULL;
@@ -5500,6 +5506,7 @@ static void *jthread_main(void *arg) {
 
 /* At the end of the program the non-daemon threads that still run are waited for. */
 static void jthread_await_all(void) {
+    interp_exiting = 1;
     for (;;) {
         int pending = 0;
         jrt_lock();

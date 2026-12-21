@@ -142,3 +142,17 @@ Left: Windows pipes for `available()`, a long stress run (the JIT in parallel mo
 * `jtest/JitThreadsTest` runs recursion that throws, loops and counters on four threads with the JIT on (the same as java, 30 runs in a row).
   A fib benchmark is as fast as before; four threads of the same work are about as fast as one thread of 1/4 of it.
 * TSan reports one race inside the Rust compiler (its own mutex is not seen by TSan); nothing else.
+
+## Stress test
+
+`runtime/run-interp-stress.sh [rounds] [copies]` (after `run-interp-jdk-tests.sh`, which leaves the fixtures) runs the thread tests (`ThreadsTest`,
+`Threads2Test`, `MonitorsTest`, `ForkJoinTest`, `ParallelTest`, `JitThreadsTest`, `StreamsTest`, `ApiConcurrencyTest`, `VirtualThreadsTest`,
+`ProcessTest`) many times, several copies at once so that the machine is oversubscribed, plain, with the collector and with the JIT
+(threshold 5); every output must equal that of java. 20 rounds of 4 copies (80 runs per test and mode, 30 groups) pass.
+
+What it found, all with the JIT on:
+* `jit_synth` kept its cache as four loose fields: a reader saw the class and index of one entry and the method of another, and called the
+  wrong method (a ForkJoin sum came out short). The entries are immutable records now, published with a release store.
+* `jit_hierarchy_ready` read the class initialization sets without the world lock.
+* The JIT compiled at exit (`atexit` waits for the other threads, which run hot code), after the Rust thread locals of the main thread were
+  destroyed: the library panicked and aborted the process. Nothing is compiled once the exit has begun.

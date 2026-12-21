@@ -1928,6 +1928,15 @@ char *nabu_interp_float_to_string(float v) { return java_fp_to_string((double)v,
 
 /* String.valueOf(Object) for the objects of the interpreter: null, boxes, an object with a toString() (found from its class
  * upwards), a String (a char *). Returns a malloc'd string, never NULL. */
+/* The toString, equals and hashCode of an object of the program, called by a native (a concatenation, String.valueOf, a builder, format,
+ * Objects.equals): the Java code may give its turn up. The native keeps what it has on its own stack, so another thread can run in between. */
+static void *invoke_callback(nabu_interp_method_t *t, void **args, int nargs) {
+    int saved = interp_native_depth;
+    interp_native_depth = 0;
+    void *r = nabu_interp_invoke(t, args, nargs);
+    interp_native_depth = saved;
+    return r;
+}
 char *nabu_interp_object_to_string(void *av) {
     if (av == NULL) return strdup("null");
     if (nabu_box_kind(av)) { char bb[8]; return strdup(nabu_box_text(av, bb)); }
@@ -1956,7 +1965,7 @@ char *nabu_interp_object_to_string(void *av) {
             nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy(rt, "toString", "()Ljava/lang/String;", 0);
             if (t != NULL && (t->code != NULL || (t->is_native && strcmp(t->class_name, "java/lang/Object") != 0))) {
                 void *args[1] = { av };
-                void *r = nabu_interp_invoke(t, args, 1);
+                void *r = invoke_callback(t, args, 1);
                 if (r != NULL && (uintptr_t)r >= (1 << 20)) return strdup((const char *)r);
             }
             char buf[256];
@@ -1989,7 +1998,7 @@ int nabu_interp_call_equals(void *a, void *b) {
     if (active_a == a && active_b == b) return -1;
     void *sa = active_a, *sb = active_b; active_a = a; active_b = b;
     void *x[2] = { a, b };
-    int r = ((int)(intptr_t)nabu_interp_invoke(t, x, 2)) != 0;
+    int r = ((int)(intptr_t)invoke_callback(t, x, 2)) != 0;
     active_a = sa; active_b = sb;
     return r;
 }
@@ -2006,7 +2015,7 @@ int nabu_interp_hash_code(void *v) {
     const char *rt = interp_type_name(v);
     if (rt != NULL) {
         nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy(rt, "hashCode", "()I", 0);
-        if (t != NULL && (t->code != NULL || (t->is_native && strcmp(t->class_name, "java/lang/Object") != 0))) { void *a[1] = { v }; return (int)(intptr_t)nabu_interp_invoke(t, a, 1); }
+        if (t != NULL && (t->code != NULL || (t->is_native && strcmp(t->class_name, "java/lang/Object") != 0))) { void *a[1] = { v }; return (int)(intptr_t)invoke_callback(t, a, 1); }
         return (int)(((uintptr_t)v >> 4) & 0x7fffffff);
     }
     return nabu_classfile_string_hash((const char *)v);   /* a String: over its UTF-16 units */

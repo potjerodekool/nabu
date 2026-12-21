@@ -3548,15 +3548,19 @@ static void nabu_gil_take_turn(void) {
     }
 }
 
+/* The interpreter keeps the lock of its tables while a native runs; a native that blocks gives it up (see nabu_gil_release). */
+void (*nabu_gil_hook_release)(void) = NULL;
+void (*nabu_gil_hook_acquire)(void) = NULL;
+
 void nabu_gil_acquire(void) {
-    if (nabu_parallel) return;
+    if (nabu_parallel) { if (nabu_gil_hook_acquire != NULL) nabu_gil_hook_acquire(); return; }
     pthread_mutex_lock(&nabu_gil_mutex);
     nabu_gil_take_turn();
     pthread_mutex_unlock(&nabu_gil_mutex);
 }
 
 void nabu_gil_release(void) {
-    if (nabu_parallel) return;
+    if (nabu_parallel) { if (nabu_gil_hook_release != NULL) nabu_gil_hook_release(); return; }
     pthread_mutex_lock(&nabu_gil_mutex);
     nabu_gil_serving++;
     pthread_cond_broadcast(&nabu_gil_turn);

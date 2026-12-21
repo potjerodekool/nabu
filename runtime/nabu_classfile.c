@@ -180,7 +180,7 @@ typedef struct { const char *key; int own; int snap; } own_fc_t;
 static own_fc_t *own_fc = NULL; static size_t own_fc_cap = 0, own_fc_n = 0;
 static size_t own_fc_hash(const char *s) { size_t h = 1469598103934665603ull; for (; *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211ull; return h ^ (h >> 31); }
 static void own_fc_invalidate(const char *cls);
-void nabu_interp_register_field_ex(const char *cls, const char *name, int index, const char *desc, int access) {
+WORLD_FN_VOID(nabu_interp_register_field_ex, (const char *cls, const char *name, int index, const char *desc, int access), (cls, name, index, desc, access)) {
     own_fc_invalidate(cls);
     if (field_count_g >= field_cap) {
         int nc = field_cap == 0 ? 16 : field_cap * 2;
@@ -228,7 +228,7 @@ static void field_idx_rebuild(void) {
     }
     field_idx_count = field_count_g;
 }
-int nabu_interp_field_index(const char *class_name, const char *field_name) {
+WORLD_FN(int, nabu_interp_field_index, (const char *class_name, const char *field_name), (class_name, field_name)) {
     if (field_idx_count != field_count_g) field_idx_rebuild();
     for (int depth = 0; class_name != NULL && depth < 64; depth++) {
         size_t k = field_key_hash(class_name, field_name) & (field_idx_cap - 1);
@@ -287,7 +287,7 @@ static int field_count_plain(const char *class_name) {
     }
     return 0;
 }
-int nabu_interp_field_count(const char *class_name) {
+WORLD_FN(int, nabu_interp_field_count, (const char *class_name), (class_name)) {
     int n = field_count_plain(class_name);
     /* A StringBuilder or StringBuffer has one more slot than its fields: the buffer of the natives (see sb_slot). It is in the object,
      * so it goes with it when the collector frees the builder. */
@@ -493,7 +493,7 @@ static void *make_class_object(const char *name_in) {
     return obj;
 }
 
-void *nabu_class_object_for_name(const char *name) { return make_class_object(name); }
+WORLD_FN(void *, nabu_class_object_for_name, (const char *name), (name)) { return make_class_object(name); }
 
 /* Helper: extract class name from a Class handle (real object or char*). */
 static const char *class_handle_name(void *obj) {
@@ -781,7 +781,7 @@ static void pmap_put(pmap_t *m, void *k, void *v) {
 typedef struct { void *obj; char *cls; char *name; char *desc; } nabu_method_info_t;
 static pmap_t nabu_method_map;
 
-void nabu_register_method_info(void *obj, const char *cls, const char *name, const char *desc) {
+WORLD_FN_VOID(nabu_register_method_info, (void *obj, const char *cls, const char *name, const char *desc), (obj, cls, name, desc)) {
     nabu_method_info_t *e = (nabu_method_info_t *)calloc(1, sizeof *e);
     e->obj = obj; e->cls = strdup(cls); e->name = strdup(name); e->desc = strdup(desc);
     pmap_put(&nabu_method_map, obj, e);
@@ -836,7 +836,7 @@ static void hier_register(const char *name, const char *super_name, char **iface
 static nabu_hier_t *hier_find(const char *name);
 void nabu_register_interfaces(const char *class_name, char **ifaces, int count);
 /* A class that exists only in the registries (a lambda's): its super class and one interface. */
-void nabu_register_synthetic_class(const char *name, const char *super_name, const char *iface) {
+WORLD_FN_VOID(nabu_register_synthetic_class, (const char *name, const char *super_name, const char *iface), (name, super_name, iface)) {
     if (hier_find(name) != NULL) return;
     char **ifs = (char **)malloc(sizeof(char *));
     ifs[0] = strdup(iface);
@@ -966,7 +966,7 @@ static void source_file_add(const char *cls, const char *file) {
     while (src_tab[k].cls != NULL) { if (strcmp(src_tab[k].cls, cls) == 0) return; k = (k + 1) & (src_cap - 1); }
     src_tab[k].cls = strdup(cls); src_tab[k].file = strdup(file); src_n++;
 }
-const char *nabu_interp_source_file(const char *cls) {
+WORLD_FN(const char *, nabu_interp_source_file, (const char *cls), (cls)) {
     if (src_cap == 0 || cls == NULL) return NULL;
     size_t k = src_hash(cls) & (src_cap - 1);
     while (src_tab[k].cls != NULL) { if (strcmp(src_tab[k].cls, cls) == 0) return src_tab[k].file; k = (k + 1) & (src_cap - 1); }
@@ -1127,7 +1127,7 @@ static void native_class_getSimpleBinaryName0(nabu_interp_frame_t *frame, void *
     if (d != NULL) { d++; while (*d >= '0' && *d <= '9') d++; }
     frame->result = d != NULL && *d != 0 ? strdup(d) : NULL; frame->has_result = 1;
 }
-int nabu_class_is_interface(const char *cls) {
+WORLD_FN(int, nabu_class_is_interface, (const char *cls), (cls)) {
     nabu_hier_t *h = hier_find(cls);
     if (h == NULL) { nabu_classfile_load_class(cls); h = hier_find(cls); }
     return h != NULL && (h->access & 0x0200) != 0;
@@ -9770,7 +9770,7 @@ static nabu_iface_entry_t *iface_find(const char *class_name) {
     }
 }
 
-void nabu_register_interfaces(const char *class_name, char **ifaces, int count) {
+WORLD_FN_VOID(nabu_register_interfaces, (const char *class_name, char **ifaces, int count), (class_name, ifaces, count)) {
     if (class_name == NULL || count <= 0) return;
     nabu_iface_entry_t *e = iface_find(class_name);
     if (e != NULL) { e->interfaces = ifaces; e->count = count; return; }
@@ -9793,17 +9793,17 @@ void nabu_register_interfaces(const char *class_name, char **ifaces, int count) 
 }
 
 /* The superclass of a loaded class (NULL for Object, interfaces and unknown classes). */
-const char *nabu_class_super_name(const char *name) {
+WORLD_FN(const char *, nabu_class_super_name, (const char *name), (name)) {
     nabu_hier_t *h = name != NULL ? hier_find(name) : NULL;
     return h != NULL ? h->super_name : NULL;
 }
 
-int nabu_get_interface_count(const char *class_name) {
+WORLD_FN(int, nabu_get_interface_count, (const char *class_name), (class_name)) {
     nabu_iface_entry_t *e = iface_find(class_name);
     return e != NULL ? e->count : 0;
 }
 
-char **nabu_get_interfaces(const char *class_name) {
+WORLD_FN(char **, nabu_get_interfaces, (const char *class_name), (class_name)) {
     nabu_iface_entry_t *e = iface_find(class_name);
     return e != NULL ? e->interfaces : NULL;
 }
@@ -10010,7 +10010,7 @@ static void missing_add(const char *n) {
     missing_tab[j] = strdup(n); missing_n++;
 }
 
-int nabu_classfile_load_class(const char *internal_name) {
+WORLD_FN(int, nabu_classfile_load_class, (const char *internal_name), (internal_name)) {
     /* Skip if already loaded (check if any method registered for this class). */
     if (nabu_interp_find_method(internal_name, NULL, NULL) != NULL) return 0;
     if (missing_has(internal_name)) return -1;
@@ -10026,7 +10026,7 @@ int nabu_classfile_load_class(const char *internal_name) {
     return rc;
 }
 
-int nabu_classfile_load(const char *path) {
+WORLD_FN(int, nabu_classfile_load, (const char *path), (path)) {
     FILE *f = fopen(path, "rb");
     if (f == NULL) {
         fprintf(stderr, "classfile: cannot open %s\n", path);

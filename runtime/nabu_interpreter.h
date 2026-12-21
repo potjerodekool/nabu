@@ -221,6 +221,24 @@ char *nabu_interp_float_to_string(float v);
 char *nabu_interp_object_to_string(void *obj);
 void *nabu_interp_new_object(const char *class_name);
 void nabu_interp_ensure_clinit(const char *class_name);
+/* The re-entrant lock of the tables of the interpreter and the class loader (only taken without the lock between the threads). */
+void nabu_world_lock(void);
+void nabu_world_unlock(void);
+/* Whole-function wrappers: `WORLD_FN(ret, name, (params), (args))` before a definition `ret name(params) {...}` makes `name` take the lock
+ * around `name_nl`, which is the definition. */
+#define WORLD_FN(T, name, params, args) \
+    static T name##_nl params; \
+    T name params { nabu_world_lock(); T r_ = name##_nl args; nabu_world_unlock(); return r_; } \
+    static T name##_nl params
+#define WORLD_FN_STATIC(T, name, params, args) \
+    static T name##_nl params; \
+    static T name params { nabu_world_lock(); T r_ = name##_nl args; nabu_world_unlock(); return r_; } \
+    static T name##_nl params
+#define WORLD_FN_VOID(name, params, args) \
+    static void name##_nl params; \
+    void name params { nabu_world_lock(); name##_nl args; nabu_world_unlock(); } \
+    static void name##_nl params
+
 int nabu_interp_hash_code(void *value);
 void *nabu_interp_box_double(double v);
 void *nabu_interp_box_float(float v);

@@ -141,6 +141,8 @@ void *nabu_interp_invoke_by_name(const char *class_name, const char *name,
  * Retourneert 0 bij succes. */
 int nabu_classfile_load(const char *path);
 int nabu_classfile_load_class(const char *internal_name);
+/* String.hashCode of a String of the interpreter (a UTF-8 C string): over its UTF-16 units */
+int nabu_classfile_string_hash(const char *s);
 
 /* Interface registry (defined in nabu_classfile.c). */
 void nabu_register_interfaces(const char *class_name, char **ifaces, int count);

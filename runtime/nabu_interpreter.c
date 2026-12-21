@@ -2009,9 +2009,7 @@ int nabu_interp_hash_code(void *v) {
         if (t != NULL && (t->code != NULL || (t->is_native && strcmp(t->class_name, "java/lang/Object") != 0))) { void *a[1] = { v }; return (int)(intptr_t)nabu_interp_invoke(t, a, 1); }
         return (int)(((uintptr_t)v >> 4) & 0x7fffffff);
     }
-    int h = 0;
-    for (const unsigned char *p = (const unsigned char *)v; *p; p++) h = 31 * h + *p;   /* a String */
-    return h;
+    return nabu_classfile_string_hash((const char *)v);   /* a String: over its UTF-16 units */
 }
 
 /* Whether a class is the named one, a subclass of it or implements it. */

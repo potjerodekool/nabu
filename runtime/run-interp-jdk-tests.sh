@@ -277,6 +277,10 @@ if [ "$out_n" == "$out_j" ]; then echo "PASS ArrayClassTest against java"; else 
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/Utf8Test.class" Utf8Test 2>&1)
 out_j=$(cd "$O" && java -Duser.language=en -cp classes Utf8Test 2>&1)
 if [ "$out_n" == "$out_j" ]; then echo "PASS Utf8Test against java"; else echo "FAIL Utf8Test against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
+# the encodings, the hash and the builders that the JDK does over the byte array of a String, against java
+out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/StringBytesTest.class" StringBytesTest 2>&1)
+out_j=$(cd "$O" && java -Duser.language=en -cp classes StringBytesTest 2>&1)
+if [ "$out_n" == "$out_j" ]; then echo "PASS StringBytesTest against java"; else echo "FAIL StringBytesTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
 # Unicode tables (case, letters, digits, whitespace), regionMatches/startsWith offsets, UTF-16, against java
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/UnicodeGapsTest.class" UnicodeGapsTest 2>&1)
 out_j=$(cd "$O" && java -Duser.language=en -cp classes UnicodeGapsTest 2>&1)

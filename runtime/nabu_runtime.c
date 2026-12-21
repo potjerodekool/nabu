@@ -895,8 +895,9 @@ void *nabu_init_object(void *obj, const char *type_name) {
  */
 void *nabu_init_object_ex(void *obj, const char *type_name, const char *super_name) {
     nabu_object *header = (nabu_object *)nabu_init_object(obj, type_name);
-    ((nabu_type_info *)header->type)->super_type =
-            super_name != NULL ? nabu_type_info_for(super_name) : NULL;
+    nabu_type_info *ti = (nabu_type_info *)header->type;
+    nabu_type_info *sup = super_name != NULL ? nabu_type_info_for(super_name) : NULL;
+    if (__atomic_load_n(&ti->super_type, __ATOMIC_RELAXED) != sup) __atomic_store_n(&ti->super_type, sup, __ATOMIC_RELAXED);   /* threads set the same value */
     return header;
 }
 

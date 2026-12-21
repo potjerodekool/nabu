@@ -130,4 +130,15 @@ Threads now run in parallel by default. `NABU_GIL=1` (or `NABU_INTERP_PARALLEL=0
 * **Checked**: all suites pass in the default (parallel) mode, with the lock (`NABU_GIL=1`) as before, with Boehm and on Windows fibers; the
   thread tests equal java 30 times in a row and are quiet under TSan.
 
-Left: the JIT in parallel mode (per thread pending exception for compiled code), Windows pipes for `available()`, a long stress run.
+Left: Windows pipes for `available()`, a long stress run (the JIT in parallel mode is done, see below).
+
+## The JIT with threads in parallel
+
+* Compiled code kept its own idea of the pending exception in one place: the check after a method calls itself (every other call reports
+  a pending exception through its return value, from the host functions, which use the per thread slot). That check asks the host
+  (`pending_fn`) once the threads run in parallel, and reads the global before that, so a program with one thread pays nothing.
+* The first thread start no longer deoptimizes everything. A method is compiled by the first thread that finds it hot (`jit_attempted`
+  is claimed with an exchange), published with a release store of `compiled_fn`, and `jit_deferred` is per thread.
+* `jtest/JitThreadsTest` runs recursion that throws, loops and counters on four threads with the JIT on (the same as java, 30 runs in a row).
+  A fib benchmark is as fast as before; four threads of the same work are about as fast as one thread of 1/4 of it.
+* TSan reports one race inside the Rust compiler (its own mutex is not seen by TSan); nothing else.

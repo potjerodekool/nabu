@@ -177,3 +177,10 @@ for a handle of a method, a constructor or a field it makes an object of `nabu/M
 MethodType; invokeInterface for a virtual handle of an interface) whose `reflectAs` finds the Method, Constructor or Field of the declaring class
 (the code of `Class.getDeclaredMethod` and its siblings), with `getModifiers`, `isVarArgs` and `toString` as in java. Other handles (bound, filtered,
 constants) are not direct: IllegalArgumentException as in java. `RevealDirectTest` equals java.
+
+## StringBuilder.capacity()
+
+The natives of StringBuilder keep the text as a C string, so `capacity()` was only `length + 16`. The object has a second extra slot now with the capacity
+as java counts it: 16 for `new StringBuilder()`, the given number, or `length + 16` for a String or CharSequence; it grows to the needed length or
+to twice the old capacity plus 2 (`ensureCapacity`, every change of the text), `trimToSize` sets it to the length, `append(double)` and `append(float)`
+reserve 24 and 15 characters first (JDK 25). `SbCapacityTest` equals java (no double or float in it, older JDKs reserve differently).

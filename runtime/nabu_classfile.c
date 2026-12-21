@@ -291,7 +291,7 @@ WORLD_FN(int, nabu_interp_field_count, (const char *class_name), (class_name)) {
     int n = field_count_plain(class_name);
     /* A StringBuilder or StringBuffer has one more slot than its fields: the buffer of the natives (see sb_slot). It is in the object,
      * so it goes with it when the collector frees the builder. */
-    if (class_name != NULL && class_name[10] == 'S' && (strcmp(class_name, "java/lang/StringBuilder") == 0 || strcmp(class_name, "java/lang/StringBuffer") == 0)) return n + 1;
+    if (class_name != NULL && class_name[10] == 'S' && (strcmp(class_name, "java/lang/StringBuilder") == 0 || strcmp(class_name, "java/lang/StringBuffer") == 0)) return n + 2;
     return n;
 }
 
@@ -1809,7 +1809,7 @@ static void native_osc_invokeReadResolve(nabu_interp_frame_t *frame, void **args
 }
 
 /* ---- StringBuilder buffer ---- */
-/* The natives of StringBuilder keep the text as a C string in the extra slot of the object (see nabu_interp_field_count), a
+/* The natives of StringBuilder keep the text as a C string in the extra slot of the object (and the capacity in the one after it) (see nabu_interp_field_count), a
  * collected string that the next change replaces. */
 /* the slot of a StringBuilder or StringBuffer, NULL for any other value (a string, a number, another object) */
 static void **sb_slot(void *obj) {
@@ -1828,9 +1828,24 @@ static char *sb_get(void *obj) {
     void **slot = sb_slot(obj);
     return slot != NULL ? (char *)*slot : NULL;
 }
+static int u8_ascii(const char *s);
+static int u16_count(const char *s);
+/* The capacity of a builder as java counts it, in the slot after the buffer (0: not set yet, the default 16). It grows as in the JDK:
+ * to the new length or to twice the old one plus 2, whichever is more. */
+static int sb_cap_of(void **slot) { intptr_t c = (intptr_t)slot[1]; return c > 0 ? (int)c : 16; }
+static void sb_grow_to(void **slot, int need) {
+    int cap = sb_cap_of(slot);
+    if (need > cap) { long n = (long)cap * 2 + 2; if (n < need) n = need; if (n > 2147483647L) n = 2147483647L; slot[1] = (void *)(intptr_t)n; }
+    else if (slot[1] == NULL) slot[1] = (void *)(intptr_t)cap;
+}
+static void sb_set_capacity(void *obj, int cap) { void **slot = sb_slot(obj); if (slot != NULL) slot[1] = (void *)(intptr_t)(cap < 0 ? 0 : cap); }
 static void sb_set(void *obj, const char *s) {
     void **slot = sb_slot(obj);
-    if (slot != NULL) *slot = interp_string_dup(s ? s : "");
+    if (slot != NULL) {
+        const char *t = s ? s : "";
+        *slot = interp_string_dup(t);
+        sb_grow_to(slot, u8_ascii(t) ? (int)strlen(t) : u16_count(t));
+    }
 }
 
 static void native_sb_init(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -1844,7 +1859,7 @@ static void native_sb_init_str(nabu_interp_frame_t *frame, void **args, int narg
     (void)nargs;
     void *obj = (args != NULL) ? args[0] : NULL;
     const char *s = (nargs > 1 && args[1]) ? (const char *)args[1] : "";
-    if (obj) sb_set(obj, s);
+    if (obj) { sb_set_capacity(obj, 0); sb_set(obj, s); sb_set_capacity(obj, (u8_ascii(s) ? (int)strlen(s) : u16_count(s)) + 16); }
     frame->has_result = 0;
 }
 
@@ -3161,15 +3176,16 @@ static void native_double_toString(nabu_interp_frame_t *frame, void **args, int 
 }
 
 static void native_sb_ensureCapacity(nabu_interp_frame_t *frame, void **args, int nargs) {
-    (void)args; (void)nargs; (void)frame;
+    void **slot = args != NULL ? sb_slot(args[0]) : NULL;
+    if (slot != NULL && nargs > 1) sb_grow_to(slot, (int)(intptr_t)args[1]);
     frame->has_result = 0;
 }
 
 static void native_sb_capacity(nabu_interp_frame_t *frame, void **args, int nargs) {
     (void)nargs;
     void *obj = (args != NULL) ? args[0] : NULL;
-    char *cur = sb_get(obj);
-    int cap = cur ? (int)strlen(cur) + 16 : 16;
+    void **slot = sb_slot(obj);
+    int cap = slot != NULL ? sb_cap_of(slot) : 16;
     frame->result = (void *)(intptr_t)cap;
     frame->has_result = 1;
 }
@@ -4892,8 +4908,14 @@ static void native_sb_append_bool(nabu_interp_frame_t *frame, void **args, int n
     sb_append_copy(frame, obj, v ? "true" : "false");
 }
 
+/* append(double) and append(float) reserve the longest text the JDK's conversion can make (24 and 15 characters) before they write */
+static void sb_reserve(void *obj, int extra) {
+    void **slot = sb_slot(obj); char *cur = sb_get(obj);
+    if (slot != NULL) sb_grow_to(slot, (cur != NULL ? ulen_of(cur) : 0) + extra);
+}
 static void native_sb_append_double(nabu_interp_frame_t *frame, void **args, int nargs) {
     void *obj = (args != NULL) ? args[0] : NULL;
+    sb_reserve(obj, 24);
     int64_t bits = (nargs > 1) ? (int64_t)(intptr_t)args[1] : 0;
     double v; memcpy(&v, &bits, sizeof v);
     sb_append_text(frame, obj, nabu_interp_double_to_string(v));
@@ -4901,6 +4923,7 @@ static void native_sb_append_double(nabu_interp_frame_t *frame, void **args, int
 
 static void native_sb_append_float(nabu_interp_frame_t *frame, void **args, int nargs) {
     void *obj = (args != NULL) ? args[0] : NULL;
+    sb_reserve(obj, 15);
     int bits = (nargs > 1) ? (int)(intptr_t)args[1] : 0;
     float v; memcpy(&v, &bits, sizeof v);
     sb_append_text(frame, obj, nabu_interp_float_to_string(v));
@@ -7243,9 +7266,12 @@ static void sb_put_char(char *out, int *w, unsigned c) {
 }
 static const char *sb_text(void *obj) { char *c = sb_get(obj); return c != NULL ? c : ""; }
 static void sb_result(nabu_interp_frame_t *frame, void *obj) { frame->result = obj; frame->has_result = 1; }
-static void native_sb_init_int(nabu_interp_frame_t *frame, void **args, int nargs) { (void)nargs; if (args != NULL && args[0] != NULL) sb_set(args[0], ""); frame->has_result = 0; }
+static void native_sb_init_int(nabu_interp_frame_t *frame, void **args, int nargs) { if (args != NULL && args[0] != NULL) { sb_set(args[0], ""); sb_set_capacity(args[0], nargs > 1 ? (int)(intptr_t)args[1] : 16); } frame->has_result = 0; }
 static void native_sb_init_seq(nabu_interp_frame_t *frame, void **args, int nargs) {
-    if (args != NULL && args[0] != NULL) sb_set(args[0], nargs > 1 && args[1] != NULL ? nabu_interp_object_to_string(args[1]) : "");
+    if (args != NULL && args[0] != NULL) {
+        const char *t = nargs > 1 && args[1] != NULL ? nabu_interp_object_to_string(args[1]) : "";
+        sb_set(args[0], t); sb_set_capacity(args[0], (u8_ascii(t) ? (int)strlen(t) : u16_count(t)) + 16);
+    }
     frame->has_result = 0;
 }
 static void native_sb_append_chars(nabu_interp_frame_t *frame, void **args, int nargs) {   /* (char[]) and (char[], offset, len) */
@@ -7413,7 +7439,11 @@ static void native_sb_getChars(nabu_interp_frame_t *frame, void **args, int narg
     free(u);
     frame->has_result = 0;
 }
-static void native_sb_trimToSize(nabu_interp_frame_t *frame, void **args, int nargs) { (void)args; (void)nargs; frame->has_result = 0; }
+static void native_sb_trimToSize(nabu_interp_frame_t *frame, void **args, int nargs) {
+    (void)nargs; char *cur = args != NULL ? sb_get(args[0]) : NULL;
+    if (cur != NULL) sb_set_capacity(args[0], u8_ascii(cur) ? (int)strlen(cur) : u16_count(cur));
+    frame->has_result = 0;
+}
 static void native_sb_subSequence(nabu_interp_frame_t *frame, void **args, int nargs) { native_sb_substring(frame, args, nargs); }
 
 /* The methods of StringBuilder that the side table serves, registered for StringBuilder and StringBuffer alike. */

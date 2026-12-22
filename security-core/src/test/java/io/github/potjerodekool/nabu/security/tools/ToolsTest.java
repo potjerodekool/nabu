@@ -912,6 +912,9 @@ class ToolsTest {
         final var dev = catalogCommand("0.0.0-dev", Set.of("ed25519:AAAA"));
         assertEquals(1, dev.code());
         assertTrue(dev.err().contains("development build") && dev.err().contains("--url"), dev.err());
+        final var unknown = catalogCommand("unknown", Set.of("ed25519:AAAA"));
+        assertEquals(1, unknown.code());
+        assertTrue(unknown.err().contains("development build") && unknown.err().contains("version unknown") && unknown.err().contains("--url"), unknown.err());
         assertTrue(OfficialKeys.keys().stream().allMatch(k -> k.startsWith("ed25519:")));
     }
 

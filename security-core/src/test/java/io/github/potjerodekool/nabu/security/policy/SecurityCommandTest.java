@@ -48,6 +48,16 @@ class SecurityCommandTest {
     }
 
     @Test
+    void theVersionComesFromTheLauncherBeforeTheManifestAndUnknownIsNeverAVersion() {
+        assertEquals("0.1.0-rc8", SecurityCommand.resolveVersion("0.1.0-rc8", null));
+        assertEquals("0.1.0-rc8", SecurityCommand.resolveVersion("0.1.0-rc8", "0.0.1"));
+        assertEquals("0.0.1", SecurityCommand.resolveVersion(null, "0.0.1"));
+        assertEquals("0.0.1", SecurityCommand.resolveVersion("unknown", "0.0.1"), "the launcher says unknown when it does not know");
+        assertEquals("unknown", SecurityCommand.resolveVersion(" ", null));
+        assertEquals("unknown", SecurityCommand.resolveVersion(null, ""));
+    }
+
+    @Test
     void unknownCommandsAndOptionsAreExitCodeTwo() {
         assertEquals(2, run(List.of()).code());
         assertEquals(2, run(List.of("frobnicate")).code());

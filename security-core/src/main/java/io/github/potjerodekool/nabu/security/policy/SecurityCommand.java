@@ -130,8 +130,18 @@ public final class SecurityCommand {
     }
 
     private static String nabuVersion() {
-        final var v = SecurityCommand.class.getPackage().getImplementationVersion();
-        return v == null ? "unknown" : v;
+        return resolveVersion(System.getProperty("nabu.version"), SecurityCommand.class.getPackage().getImplementationVersion());
+    }
+
+    /**
+     * The version of this Nabu: the launcher gives it as {@code -Dnabu.version} (the jars have no {@code Implementation-Version}), else the manifest, else {@code unknown}.
+     * It decides which release a catalog is fetched from, so a version that is not known must never look like one.
+     */
+    static String resolveVersion(final String property, final String manifest) {
+        if (property != null && !property.isBlank() && !property.equals("unknown")) {
+            return property;
+        }
+        return manifest == null || manifest.isBlank() ? "unknown" : manifest;
     }
 
     static String usage() {

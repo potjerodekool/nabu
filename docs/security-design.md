@@ -1,6 +1,6 @@
 # Nabu Secure: design
 
-Status: **proposal** (epic #231). Written 2026-12-22 from the architecture design "Nabu Secure" of 2026-12-20 (concept
+Status: **proposal** (epic #231); the model and the reports of #223 are built in the module `security-api`. Written 2026-12-22 from the architecture design "Nabu Secure" of 2026-12-20 (concept
 1.0, in Dutch), with the decisions of the owner of the same day. Nothing of this is built yet. The idea counts; the
 implementation may differ from the source document, and where it does, this document says so.
 

@@ -32,11 +32,10 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
-            <!-- only to check that the SBOM reader reads the lock that this module writes (LockFormatCrossCheckTest) -->
+            <!-- the security gate that every build goes through (WorkspaceBuilder); it does nothing in a project without a security policy -->
             <groupId>io.github.potjerodekool</groupId>
             <artifactId>nabu-security-core</artifactId>
             <version>${project.version}</version>
-            <scope>test</scope>
         </dependency>
         <dependency>
             <!-- only to check that Version orders like Maven does (VersionVersusMavenTest) -->

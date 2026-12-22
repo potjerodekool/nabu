@@ -60,6 +60,18 @@ public final class BuildCommand {
         this.err = err;
     }
 
+    private Path securityHome;
+    private java.util.Map<String, String> securityEnvironment;
+    private Path securityData;
+
+    /** For tests: where the security policy of the user and the vulnerability data are looked for. */
+    BuildCommand withSecurity(final Path nabuHome, final java.util.Map<String, String> environment, final Path data) {
+        this.securityHome = nabuHome;
+        this.securityEnvironment = environment;
+        this.securityData = data;
+        return this;
+    }
+
     BuildCommand withNativeLauncher(final NativeLauncher launcher) {
         this.nativeLauncher = launcher;
         return this;
@@ -204,7 +216,8 @@ public final class BuildCommand {
     }
 
     private WorkspaceBuilder builder() {
-        return new WorkspaceBuilder(cacheRoot, transport, out);
+        final var builder = new WorkspaceBuilder(cacheRoot, transport, out);
+        return securityHome == null ? builder : builder.withSecurity(securityHome, securityEnvironment, securityData);
     }
 
     private int build(final Parsed parsed, final boolean test) {

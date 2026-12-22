@@ -130,6 +130,20 @@ public final class WorkspaceBuilder {
     private final Path cacheRoot;
     private final Transport transport;
     private final PrintStream testOutput;
+    private Path securityHome = Path.of(System.getProperty("user.home"), ".nabu");
+    private Map<String, String> securityEnvironment = System.getenv();
+    private Path securityData;
+
+    /**
+     * Where the security policy of the user and the vulnerability data are looked for (the default is {@code ~/.nabu}, the environment of
+     * the process and the default data directory); for tests, which must not depend on the machine they run on.
+     */
+    public WorkspaceBuilder withSecurity(final Path nabuHome, final Map<String, String> environment, final Path data) {
+        this.securityHome = nabuHome;
+        this.securityEnvironment = environment;
+        this.securityData = data;
+        return this;
+    }
 
     /** @param testOutput where the output of the tests goes */
     public WorkspaceBuilder(final Path cacheRoot, final Transport transport, final PrintStream testOutput) {
@@ -248,6 +262,10 @@ public final class WorkspaceBuilder {
             resolvedOf.put(module.name(), new Resolved(artifacts, files, processors));
         }
 
+        // the security gate: the lock is complete and checked here, and nothing is compiled or packed before the gate has judged. Every
+        // command that builds (build, test, run, native) comes through this method, so there is no way round it except the policy.
+        securityGate(projectFile, order, warnings);
+
         // pass 2: compile the modules; modules that do not depend on each other at the same time
         final Map<String, Built> built = new ConcurrentHashMap<>();
         final Map<String, Map<String, Path>> runtimeOf = new ConcurrentHashMap<>();
@@ -275,6 +293,31 @@ public final class WorkspaceBuilder {
             }
         }
         return new Outcome(List.copyOf(outcomes), List.copyOf(warnings), lockWritten, List.copyOf(tests), runPaths);
+    }
+
+    private void securityGate(final Path projectFile, final List<Module> order, final Set<String> warnings) {
+        final io.github.potjerodekool.nabu.security.gate.BuildGate.Result result;
+        try {
+            result = io.github.potjerodekool.nabu.security.gate.BuildGate.run(projectFile.toAbsolutePath().getParent(),
+                    order.stream().map(Module::name).toList(), io.github.potjerodekool.nabu.security.GatePhase.BUILD, securityHome, securityEnvironment,
+                    securityData, "nabu", java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
+        } catch (final io.github.potjerodekool.nabu.security.policy.PolicyException | io.github.potjerodekool.nabu.security.sbom.SbomException
+                       | IllegalStateException e) {
+            // a policy that cannot be read is not "no policy": the build does not go on without knowing what it has to meet
+            throw new BuildException("security: " + e.getMessage(), e);
+        }
+        if (!result.active()) {
+            return;
+        }
+        final var gate = result.judgement().gate();
+        if (result.blocks()) {
+            throw new BuildException("the security gate of the build blocks (" + gate.outcome() + "):\n  " + String.join("\n  ", gate.reasons())
+                    + "\nThe policy decides what blocks (gates.build in [security]); an exception needs a reason, an owner and an expiry date. "
+                    + "The result is in " + io.github.potjerodekool.nabu.security.gate.BuildGate.LAST_RESULT + " (nabu security status).");
+        }
+        for (final String reason : gate.reasons()) {
+            warnings.add("security: " + gate.outcome() + ": " + reason);
+        }
     }
 
     /** What pass 1 found for a module: its locked artifacts, their files and its annotation processors. */

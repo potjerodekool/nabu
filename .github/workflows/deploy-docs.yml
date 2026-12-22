@@ -28,7 +28,9 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
-          cache: 'maven'
+
+      - name: Maven cache
+        uses: ./.github/actions/maven-cache
 
       - name: Setup Ruby
         uses: ruby/setup-ruby@v1

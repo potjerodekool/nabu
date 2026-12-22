@@ -55,7 +55,9 @@ jobs:
       with:
         distribution: 'temurin'
         java-version: '25'
-        cache: 'maven'
+
+    - name: Maven cache
+      uses: ./.github/actions/maven-cache
 
     - name: Install native toolchain and LLVM 22
       run: |

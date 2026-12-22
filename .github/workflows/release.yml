@@ -39,7 +39,9 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '25'
-          cache: 'maven'
+
+      - name: Maven cache
+        uses: ./.github/actions/maven-cache
 
       - name: Setup Python
         uses: actions/setup-python@v5

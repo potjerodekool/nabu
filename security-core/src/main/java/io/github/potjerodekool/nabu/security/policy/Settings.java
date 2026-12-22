@@ -49,6 +49,7 @@ final class Settings {
         }
         add("tools.sast", Kind.TOOLS, Set.of());
         add("tools.secrets", Kind.TOOLS, Set.of());
+        add("tools.dependency-scan", Kind.TOOLS, Set.of());
         add("tools.license-scan", Kind.TOOLS, Set.of());
         add("tools.offline", Kind.BOOLEAN, true);
         add("tools.require-pinned", Kind.BOOLEAN, false);

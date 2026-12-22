@@ -1,0 +1,20 @@
+name: Maven cache save
+description: >
+  Saves ~/.m2/repository under the key of ./.github/actions/maven-cache, unless a cache with exactly that key was restored.
+  Put it last in the job with if: always().
+inputs:
+  key:
+    description: The key output of the maven-cache step.
+    required: true
+  hit:
+    description: The hit output of the maven-cache step.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Save the Maven cache
+      if: inputs.hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/.m2/repository
+        key: ${{ inputs.key }}

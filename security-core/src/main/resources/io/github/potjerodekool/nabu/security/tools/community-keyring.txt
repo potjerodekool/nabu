@@ -1,0 +1,6 @@
+# The keyring of verified community publishers: one per line, "<name> <ed25519:key>", with the review after a #.
+#
+# A catalog that is signed with the key of a publisher in this list (or in tools.publisher-keys of a policy) has its tools counted as VERIFIED at most: the key proves who
+# published the catalog, and a community catalog can never make a tool OFFICIAL, whatever it declares. An entry is made only after a review of the source repository of the
+# tools, how they are built (reproducibly where the tool allows), the permissions they ask for (network, write access, environment) and their license (decision of #230),
+# in a pull request that names the review. A key that leaks is put in revoked-keys.txt and taken out of here. This list is empty: there is no reviewed publisher yet.

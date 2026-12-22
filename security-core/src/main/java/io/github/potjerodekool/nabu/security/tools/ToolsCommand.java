@@ -49,8 +49,8 @@ public final class ToolsCommand {
                           final Fetcher fetcher, final ToolRuntime runtime, final String platform, final Instant now, final String nabuVersion,
                           final java.util.Set<String> officialKeys) {
         final var sub = args.isEmpty() ? "list" : args.get(0);
-        if (!List.of("list", "search", "install", "uninstall", "update", "run", "pin", "unpin", "catalog", "check").contains(sub)) {
-            err.println("nabu security tools: unknown command " + sub + " (list, search, install, uninstall, update, run, pin, unpin, catalog, check)");
+        if (!List.of("list", "search", "install", "uninstall", "update", "run", "pin", "unpin", "catalog", "check", "keyring").contains(sub)) {
+            err.println("nabu security tools: unknown command " + sub + " (list, search, install, uninstall, update, run, pin, unpin, catalog, check, keyring)");
             return 2;
         }
         Path catalogFile = nabuHome.resolve("security").resolve("catalog.toml");
@@ -98,12 +98,12 @@ public final class ToolsCommand {
             err.println("nabu security tools " + sub + ": --run-unisolated is for check");
             return 2;
         }
-        final boolean needsId = !sub.equals("list") && !sub.equals("check") && !sub.equals("catalog") && !sub.equals("update") && !sub.equals("pin");
+        final boolean needsId = !sub.equals("list") && !sub.equals("check") && !sub.equals("keyring") && !sub.equals("catalog") && !sub.equals("update") && !sub.equals("pin");
         if (needsId && positional.size() != 1) {
             err.println("nabu security tools " + sub + ": " + (sub.equals("search") ? "a text to search for" : "one tool id") + " is required");
             return 2;
         }
-        if ((positional.size() > 1 && !sub.equals("pin")) || (sub.equals("check") && positional.size() > 1) || ((sub.equals("list") || sub.equals("catalog")) && !positional.isEmpty())) {
+        if ((positional.size() > 1 && !sub.equals("pin")) || (sub.equals("check") && positional.size() > 1) || ((sub.equals("list") || sub.equals("catalog") || sub.equals("keyring")) && !positional.isEmpty())) {
             err.println("nabu security tools " + sub + ": too many arguments");
             return 2;
         }
@@ -125,6 +125,9 @@ public final class ToolsCommand {
             final var policy = Files.exists(project.resolve("project.toml")) ? PolicyFiles.load(project, nabuHome, environment) : null;
             if (policy != null) {
                 revoked.addAll(policy.revokedKeys());   // a revocation of the policy counts also for the keys that are given
+            }
+            if (sub.equals("keyring")) {
+                return keyring(policy, officialKeys, revoked, out);
             }
             if (sub.equals("catalog")) {
                 if (keys.isEmpty() && policy != null) {
@@ -157,7 +160,7 @@ public final class ToolsCommand {
                 err.println("nabu security: there is no catalog at " + catalogFile + " (give one with --catalog)");
                 return 1;
             }
-            final var catalog = Catalog.load(catalogFile, keys, revoked);
+            final var catalog = Catalog.load(catalogFile, keys, revoked, Keyring.keys(policy == null ? java.util.Set.of() : policy.publisherKeys()));
             final var installed = new LinkedHashMap<String, String>();
             store.installed().forEach(i -> installed.put(i.id(), i.version()));
             return switch (sub) {
@@ -251,6 +254,32 @@ public final class ToolsCommand {
         return failed ? 1 : 0;
     }
 
+    /** The keys that count and for what: which sign an official catalog, which publishers may make tools verified, and which keys are revoked. */
+    private static int keyring(final io.github.potjerodekool.nabu.security.policy.EffectivePolicy policy, final java.util.Set<String> officialKeys,
+                               final java.util.Set<String> revoked, final PrintStream out) {
+        out.println("keys that make a catalog official (official-keys.txt of this Nabu, signing.trusted-keys of the policy):");
+        final var trusted = new LinkedHashSet<String>(officialKeys);
+        if (policy != null) {
+            trusted.addAll(policy.trustedKeys());
+        }
+        trusted.forEach(k -> out.println("  " + KeyFiles.keyId(k) + "  " + k));
+        if (trusted.isEmpty()) {
+            out.println("  none");
+        }
+        out.println("publishers whose catalogs make tools verified at most (community-keyring.txt of this Nabu, tools.publisher-keys of the policy):");
+        Keyring.official().forEach((name, key) -> out.println("  " + KeyFiles.keyId(key) + "  " + name + "  " + key));
+        if (policy != null) {
+            policy.publisherKeys().forEach(key -> out.println("  " + KeyFiles.keyId(key) + "  (policy)  " + key));
+        }
+        if (Keyring.official().isEmpty() && (policy == null || policy.publisherKeys().isEmpty())) {
+            out.println("  none");
+        }
+        final var all = io.github.potjerodekool.nabu.security.supply.RevokedKeys.with(revoked);
+        out.println("revoked (revoked-keys.txt of this Nabu, signing.revoked-keys of the policy):" + (all.isEmpty() ? " none" : ""));
+        all.forEach(k -> out.println("  " + k));
+        return 0;
+    }
+
     private static int pin(final List<String> ids, final Path project, final ToolStore store, final String platform,
                            final io.github.potjerodekool.nabu.security.policy.EffectivePolicy policy, final PrintStream out, final PrintStream err) {
         final var installed = store.installed();
@@ -296,7 +325,9 @@ public final class ToolsCommand {
     }
 
     private static int list(final Catalog catalog, final Map<String, String> installed, final ToolStore store, final ToolPins pins, final PrintStream out) {
-        out.println("catalog: " + (catalog.signed() ? "signed by a trusted key" : "NOT signed by a trusted key (" + catalog.signature().status() + "): every tool counts as unverified"));
+        out.println("catalog: " + (catalog.ceiling() == Trust.OFFICIAL ? "signed by a trusted key"
+                : catalog.ceiling() == Trust.VERIFIED ? "signed by key " + catalog.signature().keyId() + ", a publisher of the keyring: no tool counts as more than verified"
+                : "NOT signed by a trusted key (" + catalog.signature().status() + "): every tool counts as unverified"));
         catalog.tools().forEach(t -> out.println("  " + Catalog.describe(t, installed) + (pins.pinsTool(t.id()) ? "  [pinned " + pins.version(t.id()) + "]" : "")));
         for (final var i : store.installed()) {
             if (catalog.find(i.id()) == null) {

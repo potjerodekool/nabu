@@ -5,7 +5,7 @@ set -u
 R="$(cd "$(dirname "$0")" && pwd)"
 O="${TMPDIR:-/tmp}/nabu-interp-win"; rm -rf "$O"; mkdir -p "$O/classes" "$O/dev/jdkclasses/classes"
 javac --release 21 -d "$O/classes" "$R"/jtest21/VirtualThreadsTest.java || exit 1
-javac --release 17 -d "$O/classes" "$R"/jtest/PipeAvailableTest.java "$R"/jtest/WinProcessTest.java "$R"/jtest/SunMiscUnsafeTest.java "$R"/jtest/Jit*Test.java || exit 1
+javac --release 17 -d "$O/classes" "$R"/jtest/PipeAvailableTest.java "$R"/jtest/WinProcessTest.java "$R"/jtest/SunMiscUnsafeTest.java "$R"/jtest/Jit*Test.java "$R"/jtest/ManyThreadsTest.java || exit 1
 JH="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
 jimage extract --dir "$O/x" --include 'regex:/java.base/.*' "$JH/lib/modules" || exit 1
 cp -r "$O"/x/java.base/* "$O/dev/jdkclasses/classes/"
@@ -43,3 +43,12 @@ if command -v cargo >/dev/null 2>&1; then
   if [ "$traced" -gt 0 ]; then echo "PASS the JIT compiled $traced methods on Windows"; else echo "FAIL the JIT compiled nothing on Windows"; exit 1; fi
 elif [ "${NABU_WIN_JIT:-0}" = 1 ]; then echo "FAIL cargo is missing (NABU_WIN_JIT=1)"; exit 1
 else echo "SKIP the JIT tests (no cargo)"; fi
+# the address of the class of an object decided whether the object looked like an array (about one run in a hundred on Windows, where the
+# address space starts at a random place): many short runs, every output must be java's
+out_j=$(cd "$O" && java -cp classes ManyThreadsTest 2>&1 | tr -d '\r')
+bad=0
+for i in $(seq 1 80); do
+  out_n=$(cd "$O" && NABU_JIT=0 NABU_DEV_DIR="$D/dev" NABU_CLASSPATH="$D/classes" timeout 120 ./test_run.exe "$D/classes/ManyThreadsTest.class" ManyThreadsTest 2>&1 | tr -d '\r')
+  [ "$out_n" == "$out_j" ] || { bad=$((bad + 1)); echo "$out_n" | head -3; }
+done
+if [ "$bad" = 0 ]; then echo "PASS ManyThreadsTest x80 on Windows"; else echo "FAIL ManyThreadsTest on Windows: $bad of 80 runs differ"; exit 1; fi

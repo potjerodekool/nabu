@@ -606,6 +606,10 @@ const char *nabu_interp_array_desc(const void *p) {
     const int32_t *w = (const int32_t *)p;
     int32_t es = w[1] & 0xff;
     if (w[0] < 0 || !(es == 1 || es == 2 || es == 4 || es == 8) || !tagged_has(p)) return NULL;
+    /* The first word of an object is the address of its class. With a collector the header alone decides, and the high half of that address
+     * (w[1]: its low byte 1, 2, 4 or 8, the low half below 2^31) can look like the element size of an array: on Windows, where the address
+     * space of a process starts at a random place, about one run in a hundred made every object of the program an array. A known class is no array. */
+    if (nabu_compiled_type_name(p) != NULL) return NULL;
     return nabu_array_type_name((int32_t)((uint32_t)w[1] >> 8));
 }
 /* "[" + the class name as the constant pool gives it ("java/lang/String" or "[I") */

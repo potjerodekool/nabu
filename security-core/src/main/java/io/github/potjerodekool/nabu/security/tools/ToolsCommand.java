@@ -192,8 +192,8 @@ public final class ToolsCommand {
         }
         String base = url;
         if (base == null) {
-            if (nabuVersion.equals("0.0.0-dev") || nabuVersion.contains("SNAPSHOT")) {
-                err.println("nabu security: this is a development build of Nabu (" + nabuVersion + "), which has no release to fetch a catalog from: give the address with --url");
+            if (nabuVersion.equals("0.0.0-dev") || nabuVersion.equals("unknown") || nabuVersion.contains("SNAPSHOT")) {
+                err.println("nabu security: this is a development build of Nabu (version " + nabuVersion + "), which has no release to fetch a catalog from: give the address with --url");
                 return 1;
             }
             base = "https://github.com/potjerodekool/nabu/releases/download/v" + nabuVersion;

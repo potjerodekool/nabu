@@ -148,6 +148,39 @@ jobs:
           sha256sum nabu-*.zip > SHA256SUMS
           cat SHA256SUMS
 
+      # The catalog of tools (security-catalog/catalog.toml) is published with every release, signed with the release key: Nabu takes a catalog only if its
+      # signature is valid for a key in official-keys.txt (nabu security tools catalog). The private key is the secret NABU_RELEASE_SIGNING_KEY (the three
+      # lines of the key file). Without it the release gets NO catalog (a catalog that is not signed is never published), and says so.
+      - name: Setup Java (to sign the catalog)
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+
+      - name: Sign the catalog of tools
+        env:
+          NABU_RELEASE_SIGNING_KEY: ${{ secrets.NABU_RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$NABU_RELEASE_SIGNING_KEY" ]; then
+            echo "::warning::The secret NABU_RELEASE_SIGNING_KEY is not set: this release has no signed catalog of tools"
+            exit 0
+          fi
+          version="${GITHUB_REF_NAME#v}"
+          mkdir core signing
+          unzip -q "release/nabu-$version.zip" -d core
+          nabu=$(find core -path '*/bin/nabu' | head -n 1)
+          chmod +x "$nabu"
+          cp security-catalog/catalog.toml signing/catalog.toml
+          "$nabu" security sign signing/catalog.toml --key env:NABU_RELEASE_SIGNING_KEY --project signing
+          # the signature must be valid for a key that this Nabu trusts: a wrong secret is found here and not by the users
+          keys=$(grep -v '^#' security-core/src/main/resources/io/github/potjerodekool/nabu/security/tools/official-keys.txt | grep -v '^$' || true)
+          if [ -z "$keys" ]; then echo "::error::official-keys.txt has no key: the signature cannot be checked against the key that Nabu trusts"; exit 1; fi
+          args=""
+          for key in $keys; do args="$args --key $key"; done
+          "$nabu" security verify signing/catalog.toml $args
+          cp signing/catalog.toml signing/catalog.toml.nabu-sig release/
+          ls -l release
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

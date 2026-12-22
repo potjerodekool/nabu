@@ -412,6 +412,18 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   `osv-scanner.toml`, which the real test shows. **Tested** on Windows with the real binary and the network (`OsvScannerTest`, skipped unless `-Dnabu.osvscanner.binary=<release file>` is given): the hash
   equals the real file, `--version` is the health check, a package with known advisories gives findings of category VULNERABILITY with a CRITICAL among them, an offline run and a
   directory without lock files are INCOMPLETE, and the configuration of the organization overrules the project's. **Not tested:** the three other platforms, and a gate run with it.
+- **The signed catalog of a release.** Every release publishes `catalog.toml` (from `security-catalog/catalog.toml`) and `catalog.toml.nabu-sig` as files of the
+  GitHub release (decision: with every release of Nabu). `nabu security tools catalog` fetches the pair of the version that is running (`--url` for another place, needed in a
+  development build) into a directory of its own and puts it at `~/.nabu/security/catalog.toml` **only if the signature is valid for an official key**, a key in
+  `official-keys.txt` of this Nabu (the keys of `--key` and of `signing.trusted-keys` count for the check too); a catalog that is not accepted, is changed, has no signature or
+  cannot be fetched leaves the one that is there as it was. The commands that read the catalog (`list`, `search`, `install`, `update`) count the official keys
+  as trusted, so a tool of the official catalog has the trust it declares. In `release.yml` the job `publish` signs the catalog with the secret
+  `NABU_RELEASE_SIGNING_KEY` using the `nabu` of the release it has just built, **checks the signature against `official-keys.txt` (so that a wrong secret is found by the
+  release and not by the users), and only then attaches both files**; without the secret the release gets no catalog and the log says so, and an unsigned catalog is never
+  published. **Not yet done, and needs the owner:** making the release key (`nabu security keygen`, the private key outside the repository), putting the public key in
+  `official-keys.txt`, and setting the secret in the repository settings; until then `official-keys.txt` is empty and `nabu security tools catalog` says so. The workflow has not run
+  (it runs on a tag), so the step is checked by reading and by the tests of the command, not by a release. There is no revocation of a key yet: a key that is lost is removed from
+  `official-keys.txt` in the next release.
 - **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the verified-community keyring, the revocation list and
   provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the formats other than SARIF.
 

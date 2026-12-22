@@ -491,6 +491,93 @@ class ToolsTest {
         assertNull(store().find("fake"));
     }
 
+    // the signed catalog of a release
+
+    private Out catalogCommand(final String version, final Set<String> official, final String... args) {
+        final var out = new ByteArrayOutputStream();
+        final var err = new ByteArrayOutputStream();
+        final var all = new java.util.ArrayList<String>(List.of("catalog"));
+        all.addAll(List.of(args));
+        final int code = ToolsCommand.run(all, new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8),
+                dir.resolve("home"), Map.of(), fetcher(), new LocalProcessRuntime(), PLATFORM, NOW, version, official);
+        return new Out(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
+    }
+
+    /** Signs a catalog and serves it, with its signature, under the address of the release {@code v1.2.3}. Returns the public key. */
+    private String serveRelease(final byte[] artifact) throws Exception {
+        final var source = Files.createDirectories(dir.resolve("published"));
+        final var catalog = source.resolve("catalog.toml");
+        Files.writeString(catalog, catalogText("official", "fake", "1.0", artifact, ""));
+        final var key = signCatalog(catalog);
+        served.put("https://github.com/potjerodekool/nabu/releases/download/v1.2.3/catalog.toml", Files.readAllBytes(catalog));
+        served.put("https://github.com/potjerodekool/nabu/releases/download/v1.2.3/catalog.toml.nabu-sig", Files.readAllBytes(source.resolve("catalog.toml.nabu-sig")));
+        return key;
+    }
+
+    @Test
+    void theCatalogOfTheReleaseIsPutInPlaceOnlyWithAValidSignatureOfAnOfficialKey() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var key = serveRelease(artifact);
+
+        final var fetched = catalogCommand("1.2.3", Set.of(key));
+        assertEquals(0, fetched.code(), fetched.err());
+        assertTrue(fetched.out().contains("catalog of https://github.com/potjerodekool/nabu/releases/download/v1.2.3 with 1 tool is in place"), fetched.out());
+        final var home = dir.resolve("home").resolve("security");
+        assertTrue(Files.isRegularFile(home.resolve("catalog.toml")) && Files.isRegularFile(home.resolve("catalog.toml.nabu-sig")));
+
+        // the official key counts for every command that reads the catalog: the tool has the trust it declares and installs
+        final var out = new ByteArrayOutputStream();
+        final var code = ToolsCommand.run(List.of("install", "fake"), new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(new ByteArrayOutputStream()),
+                dir.resolve("home"), Map.of(), fetcher(), new LocalProcessRuntime(), PLATFORM, NOW, "1.2.3", Set.of(key));
+        assertEquals(0, code, out.toString(StandardCharsets.UTF_8));
+        assertTrue(out.toString(StandardCharsets.UTF_8).contains("(official, sha256"), out.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void aCatalogThatIsTamperedWithUnsignedOrOfAnotherKeyIsRefusedAndTheOldOneStays() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        final var key = serveRelease(artifact);
+        final var catalogFile = dir.resolve("home").resolve("security").resolve("catalog.toml");
+        Files.createDirectories(catalogFile.getParent());
+        Files.writeString(catalogFile, "old catalog");
+        final var url = "https://github.com/potjerodekool/nabu/releases/download/v1.2.3/catalog.toml";
+
+        // another key than the official one
+        final var other = catalogCommand("1.2.3", Set.of("ed25519:AAAA"));
+        assertEquals(1, other.code());
+        assertTrue(other.err().contains("is not accepted") && other.err().contains("UNTRUSTED"), other.err());
+
+        // changed after it was signed
+        served.put(url, (new String(served.get(url), StandardCharsets.UTF_8) + "\n# changed\n").getBytes(StandardCharsets.UTF_8));
+        final var tampered = catalogCommand("1.2.3", Set.of(key));
+        assertEquals(1, tampered.code());
+        assertTrue(tampered.err().contains("is not accepted") && tampered.err().contains("CHANGED"), tampered.err());
+
+        // no signature published
+        served.remove(url + ".nabu-sig");
+        final var unsigned = catalogCommand("1.2.3", Set.of(key));
+        assertEquals(1, unsigned.code());
+        assertTrue(unsigned.err().contains("cannot fetch the catalog"), unsigned.err());
+
+        assertEquals("old catalog", Files.readString(catalogFile), "what was there stays");
+        assertFalse(Files.exists(catalogFile.resolveSibling("catalog.toml.nabu-sig")));
+        try (var list = Files.list(catalogFile.getParent())) {
+            assertEquals(List.of("catalog.toml"), list.map(p -> p.getFileName().toString()).toList(), "no download is left behind");
+        }
+    }
+
+    @Test
+    void withoutAKeyOrARelease() throws Exception {
+        final var noKey = catalogCommand("1.2.3", Set.of());
+        assertEquals(1, noKey.code());
+        assertTrue(noKey.err().contains("has no key for the official catalog"), noKey.err());
+        final var dev = catalogCommand("0.0.0-dev", Set.of("ed25519:AAAA"));
+        assertEquals(1, dev.code());
+        assertTrue(dev.err().contains("development build") && dev.err().contains("--url"), dev.err());
+        assertTrue(OfficialKeys.keys().stream().allMatch(k -> k.startsWith("ed25519:")));
+    }
+
     // pins
 
     private Path projectDirectory() throws IOException {

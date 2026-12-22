@@ -50,7 +50,8 @@ class BuildCommandTest {
         outBytes.reset();
         errBytes.reset();
         return new BuildCommand(ws, dir.resolve("cache"), new Transport.Default(), new PrintStream(outBytes, true, StandardCharsets.UTF_8),
-                new PrintStream(errBytes, true, StandardCharsets.UTF_8)).execute(List.of(args));
+                new PrintStream(errBytes, true, StandardCharsets.UTF_8)).withSecurity(dir.resolve("home"), java.util.Map.of(), dir.resolve("secdata"))
+                .execute(List.of(args));
     }
 
     private String out() {
@@ -272,5 +273,26 @@ class BuildCommandTest {
         assertEquals(0, run("test", "ws.core", "--offline"));
         assertTrue(out().contains("tests ws.core  no test sources"), out());
         assertFalse(out().contains("tests ws.app"), out());
+    }
+
+    // The security gate: nabu build and nabu test both go through it
+
+    @Test
+    void aVulnerableDependencyFailsNabuBuildAndNabuTestWithExitCode1() throws Exception {
+        publish("lib", "");
+        module("core", "[dependencies]\n\"lib:lib\" = { version = \"1\" }\n",
+                "package ws.core; public class Core { public static String text() { return \"core\"; } }\n", "ws/core/Core.java");
+        Files.writeString(ws.resolve("project.toml"), Files.readString(ws.resolve("project.toml")) + "\n[security]\nprofile = \"standard\"\n");
+        final Path record = dir.resolve("record.json");
+        Files.writeString(record, "{\"id\":\"GHSA-cmd-0001\",\"database_specific\":{\"severity\":\"CRITICAL\"},\"affected\":[{\"package\":{\"ecosystem\":\"Maven\","
+                + "\"name\":\"lib:lib\"},\"versions\":[\"1\"]}]}");
+        new io.github.potjerodekool.nabu.security.osv.OsvStore(dir.resolve("secdata")).importOsv(record, "fixture", "", java.time.Instant.now());
+
+        for (final var command : List.of("build", "test")) {
+            assertEquals(1, run(command), command);
+            assertTrue(err().contains("the security gate of the build blocks (FAIL)"), err());
+            assertTrue(err().contains("GHSA-cmd-0001"), err());
+        }
+        assertFalse(Files.exists(ws.resolve("core/target/nabu")));
     }
 }

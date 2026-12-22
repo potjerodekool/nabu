@@ -168,6 +168,34 @@ validation), artifact analysis (binary scan, SBOM), build gate, release (signing
 verification, environment scan, deployment gate). The first slice builds the dependency, SBOM and build-gate steps; the
 others are named, not built.
 
+### As built (#225, module `security-core` and `WorkspaceBuilder`)
+
+- **One door.** `WorkspaceBuilder.build` is what `nabu build`, `nabu test`, `nabu run` and `nabu native` all call. The gate is in it, after
+  the dependencies are resolved and the lock is complete and checked and **before anything is compiled or packed**, so a blocked build
+  leaves no new output. There is no flag that skips it: switching it off is a change of the policy (`gates.build.mandatory = false`,
+  or `analysis.dependency-scan = false`, which the build then says in its warnings). A policy that cannot be read stops the build; it is
+  never taken for "no policy".
+- **Only in a project with a policy.** The gate is active when the project has a `[security]` table, or an organization or developer
+  file exists. Without any of them Nabu Secure does nothing, so a build that never asked for it does not start to fail because there is
+  no vulnerability data. With a policy the defaults apply: the build gate is mandatory and blocks CRITICAL and HIGH.
+- **Judgement** (`GateEngine`): an open finding of a severity in `gates.build.block-on` is FAIL; other open findings, findings with an
+  accepted exception, and exceptions that are expired, too long, not approved or unused are WARN; what could not be checked (no data,
+  data too old, components that cannot be matched) is INCOMPLETE; the worst wins, and nothing that is not PASS becomes PASS. FAIL and
+  INCOMPLETE block when the gate is mandatory. Every reason names the severity, the advisory, the component, the first 12 characters of
+  the fingerprint (to write an exception) and the remedy; an accepted finding shows the reason, the owner and the expiry of its exception.
+- **Exceptions per module.** With several modules the exceptions are evaluated per module (`scope = "module:<name>"` covers one); one
+  is reported as unused only if no module has its finding.
+- **The result** is written to `target/nabu/security/last-gate.json` (the JSON report, with the age of the data) and shown by
+  `nabu security status`. `nabu security gate build|release [--project] [--module] [--data]` runs a gate without building (exit 1 if it
+  blocks). The release gate also writes the SBOM of every module to `target/nabu/security/<module>.cdx.json` when `gates.release.require-sbom`
+  is true, and is INCOMPLETE when `gates.release.require-signature` is true, because Nabu cannot sign or verify yet (#229).
+- **Native parts.** The build gate leaves out the parts of a native executable that are not in the lock and says so; the check of an
+  executable belongs to the release gate.
+- **Not done:** the cache of analyses (every build matches again; it is a lookup in memory, not an analysis that costs time); the
+  phases development and deployment (`gate` accepts build and release only); the other hooks (source analysis, secrets, licenses,
+  artifact analysis), which have no code behind them yet; the daemon and the Maven plugin (they do not go through
+  `WorkspaceBuilder`; the Maven plugin builds with Maven).
+
 ## SBOM (issue #226)
 
 Nabu makes a CycloneDX SBOM itself from `nabu.lock` and the build: every locked artifact with the same hash as the lock,

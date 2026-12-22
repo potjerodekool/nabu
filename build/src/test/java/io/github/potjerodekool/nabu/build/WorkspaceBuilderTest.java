@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
@@ -369,5 +370,142 @@ class WorkspaceBuilderTest {
         assertEquals("zip", artifacts.get(1).coordinates().extension());
         assertEquals(Files.readString(file), LockFile.read(file).format().replace("# nabu.lock: written by nabu build. Commit it.\n", "")
                 .replace("\nmodule a", "module a").replaceFirst("^", ""));
+    }
+
+    // The security gate (Nabu Secure, issue 225)
+
+    private static final String ADVISORY = """
+            {"id":"GHSA-test-lib1-0001","summary":"lib:lib 1 is vulnerable","database_specific":{"severity":"HIGH"},
+             "affected":[{"package":{"ecosystem":"Maven","name":"lib:lib"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"2"}]}]}]}""";
+
+    private Path securityData(final Instant fetched) throws Exception {
+        final Path record = dir.resolve("osv-record.json");
+        Files.writeString(record, ADVISORY);
+        final Path data = dir.resolve("secdata");
+        new io.github.potjerodekool.nabu.security.osv.OsvStore(data).importOsv(record, "fixture", "", fetched);
+        return data;
+    }
+
+    private WorkspaceBuilder.Outcome buildWithSecurity(final Path data, final WorkspaceBuilder.Options options) {
+        return new WorkspaceBuilder(dir.resolve("cache"), new Transport.Default())
+                .withSecurity(dir.resolve("home"), Map.of(), data).build(projectFile, List.of(), options);
+    }
+
+    private void policy(final String security) throws IOException {
+        Files.writeString(projectFile, Files.readString(projectFile) + "\n" + security);
+    }
+
+    @Test
+    void withoutASecurityPolicyTheGateDoesNothingEvenWithAVulnerableDependency() throws Exception {
+        final var outcome = buildWithSecurity(securityData(Instant.now()), WorkspaceBuilder.Options.defaults());
+        assertEquals(all(Status.BUILT, Status.BUILT, Status.BUILT), statuses(outcome));
+        assertFalse(Files.exists(workspace.resolve("target/nabu/security/last-gate.json")));
+    }
+
+    @Test
+    void aKnownVulnerabilityFailsTheBuildGateBeforeAnythingIsBuilt() throws Exception {
+        policy("[security]\nprofile = \"standard\"\n");
+        final var e = assertThrows(BuildException.class, () -> buildWithSecurity(securityData(Instant.now()), WorkspaceBuilder.Options.defaults()));
+        assertTrue(e.getMessage().contains("the security gate of the build blocks (FAIL)"), e.getMessage());
+        assertTrue(e.getMessage().contains("GHSA-test-lib1-0001"), e.getMessage());
+        assertTrue(e.getMessage().contains("pkg:maven/lib/lib@1"), e.getMessage());
+        assertTrue(e.getMessage().contains("Upgrade to 2 or later"), e.getMessage());
+        assertFalse(Files.exists(workspace.resolve("core/target/nabu")), "nothing is compiled");
+        assertTrue(Files.readString(workspace.resolve("target/nabu/security/last-gate.json")).contains("\"outcome\": \"FAIL\""));
+    }
+
+    @Test
+    void theGateIsOnTheWayOfEveryCommandThatBuildsAlsoTest() throws Exception {
+        policy("[security]\nprofile = \"standard\"\n");
+        final var data = securityData(Instant.now());
+        assertThrows(BuildException.class, () -> buildWithSecurity(data, WorkspaceBuilder.Options.defaults().withTest()));
+        assertThrows(BuildException.class, () -> buildWithSecurity(data, new WorkspaceBuilder.Options(true, false, false, null)));
+        assertFalse(Files.exists(workspace.resolve("app/target/nabu")));
+    }
+
+    @Test
+    void anAcceptedExceptionLetsTheBuildThroughWithAWarning() throws Exception {
+        policy("[security]\nprofile = \"standard\"\n");
+        final var data = securityData(Instant.now());
+        final var first = assertThrows(BuildException.class, () -> buildWithSecurity(data, WorkspaceBuilder.Options.defaults()));
+        final var fingerprint = java.util.regex.Pattern.compile("\\[([0-9a-f]{12})\\]").matcher(first.getMessage());
+        assertTrue(fingerprint.find());
+        // the exception names the whole fingerprint: take it from the report that the gate wrote
+        final var report = Files.readString(workspace.resolve("target/nabu/security/last-gate.json"));
+        final var full = java.util.regex.Pattern.compile("\"fingerprint\": \"(" + fingerprint.group(1) + "[0-9a-f]{52})\"").matcher(report);
+        assertTrue(full.find(), report);
+        final var expires = java.time.LocalDate.now(java.time.ZoneOffset.UTC).plusDays(30);
+        policy("[[security.exceptions]]\nfingerprint = \"" + full.group(1) + "\"\nreason = \"no exploit path in our use\"\nowner = \"team-a\"\n"
+                + "scope = \"project\"\nexpires = " + expires + "\n");
+
+        final var outcome = buildWithSecurity(data, WorkspaceBuilder.Options.defaults());
+        assertEquals(all(Status.BUILT, Status.BUILT, Status.BUILT), statuses(outcome));
+        assertTrue(outcome.warnings().stream().anyMatch(w -> w.contains("security: WARN: accepted") && w.contains("no exploit path in our use")
+                && w.contains("team-a") && w.contains(expires.toString())), outcome.warnings().toString());
+    }
+
+    @Test
+    void anExpiredExceptionDoesNotCountAndTheBuildFailsAgain() throws Exception {
+        policy("[security]\nprofile = \"standard\"\n");
+        final var data = securityData(Instant.now());
+        assertThrows(BuildException.class, () -> buildWithSecurity(data, WorkspaceBuilder.Options.defaults()));
+        final var report = Files.readString(workspace.resolve("target/nabu/security/last-gate.json"));
+        final var full = java.util.regex.Pattern.compile("\"fingerprint\": \"([0-9a-f]{64})\"").matcher(report);
+        assertTrue(full.find());
+        policy("[[security.exceptions]]\nfingerprint = \"" + full.group(1) + "\"\nreason = \"old\"\nowner = \"team-a\"\nscope = \"project\"\n"
+                + "expires = " + java.time.LocalDate.now(java.time.ZoneOffset.UTC).minusDays(1) + "\n");
+        final var e = assertThrows(BuildException.class, () -> buildWithSecurity(data, WorkspaceBuilder.Options.defaults()));
+        assertTrue(e.getMessage().contains("exception expired"), e.getMessage());
+        assertTrue(e.getMessage().contains("FAIL"), e.getMessage());
+    }
+
+    @Test
+    void withoutVulnerabilityDataAMandatoryCheckIsIncompleteAndTheBuildFails() throws Exception {
+        policy("[security]\nprofile = \"standard\"\n");
+        final var e = assertThrows(BuildException.class, () -> buildWithSecurity(dir.resolve("no-data"), WorkspaceBuilder.Options.defaults()));
+        assertTrue(e.getMessage().contains("blocks (INCOMPLETE)"), e.getMessage());
+        assertTrue(e.getMessage().contains("nabu security update"), e.getMessage());
+    }
+
+    @Test
+    void dataThatIsTooOldIsIncompleteToo() throws Exception {
+        policy("[security]\nprofile = \"standard\"\n");
+        final var e = assertThrows(BuildException.class,
+                () -> buildWithSecurity(securityData(Instant.now().minusSeconds(31L * 86400)), WorkspaceBuilder.Options.defaults()));
+        assertTrue(e.getMessage().contains("days old, more than the 7 days"), e.getMessage());
+    }
+
+    @Test
+    void aGateThatIsNotMandatoryReportsAndDoesNotStopTheBuild() throws Exception {
+        policy("[security.gates.build]\nmandatory = false\n");
+        final var outcome = buildWithSecurity(securityData(Instant.now()), WorkspaceBuilder.Options.defaults());
+        assertEquals(all(Status.BUILT, Status.BUILT, Status.BUILT), statuses(outcome));
+        assertTrue(outcome.warnings().stream().anyMatch(w -> w.contains("FAIL") && w.contains("GHSA-test-lib1-0001")), outcome.warnings().toString());
+    }
+
+    @Test
+    void aFixedVersionPassesWithoutAWarning() throws Exception {
+        policy("[security]\nprofile = \"standard\"\n");
+        final Path record = dir.resolve("osv-record.json");
+        Files.writeString(record, ADVISORY.replace("{\"fixed\":\"2\"}", "{\"fixed\":\"1\"}"));
+        final Path data = dir.resolve("secdata");
+        new io.github.potjerodekool.nabu.security.osv.OsvStore(data).importOsv(record, "fixture", "", Instant.now());
+        final var outcome = buildWithSecurity(data, WorkspaceBuilder.Options.defaults());
+        assertTrue(outcome.warnings().stream().noneMatch(w -> w.startsWith("security:")), outcome.warnings().toString());
+    }
+
+    @Test
+    void aPolicyThatCannotBeReadStopsTheBuildAndIsNotTakenForNoPolicy() throws Exception {
+        policy("[security]\nbogus = 1\n");
+        final var e = assertThrows(BuildException.class, () -> buildWithSecurity(securityData(Instant.now()), WorkspaceBuilder.Options.defaults()));
+        assertTrue(e.getMessage().startsWith("security: "), e.getMessage());
+        assertTrue(e.getMessage().contains("bogus"), e.getMessage());
+    }
+
+    @Test
+    void switchingTheCheckOffIsAPolicyChangeAndIsSaidInTheBuild() throws Exception {
+        policy("[security.analysis]\ndependency-scan = false\n");
+        final var outcome = buildWithSecurity(dir.resolve("no-data"), WorkspaceBuilder.Options.defaults());
+        assertTrue(outcome.warnings().stream().anyMatch(w -> w.contains("switched off") && w.contains("analysis.dependency-scan")), outcome.warnings().toString());
     }
 }

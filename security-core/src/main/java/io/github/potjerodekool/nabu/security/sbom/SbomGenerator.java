@@ -29,6 +29,16 @@ public final class SbomGenerator {
     private SbomGenerator() {
     }
 
+    /** The names of the modules of the project, in the order of project.toml. */
+    public static List<String> moduleNames(final Path projectDirectory) {
+        final var projectFile = projectDirectory.resolve("project.toml");
+        try {
+            return Parser.parseProject(projectFile).modules().stream().map(Module::name).toList();
+        } catch (final ProjectException e) {
+            throw new SbomException(e.getMessage());
+        }
+    }
+
     /** @param moduleName the module, or null if the project has one module */
     public static Bom generate(final Path projectDirectory, final String moduleName, final Options options) {
         final var projectFile = projectDirectory.resolve("project.toml");

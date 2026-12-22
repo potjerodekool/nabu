@@ -41,6 +41,7 @@ jobs:
           java-version: '25'
 
       - name: Maven cache
+        id: mavencache
         uses: ./.github/actions/maven-cache
 
       - name: Setup Python
@@ -116,6 +117,13 @@ jobs:
           name: release-${{ matrix.platform }}
           path: release/*
           if-no-files-found: error
+
+      - name: Save the Maven cache
+        if: always()
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.mavencache.outputs.key }}
+          hit: ${{ steps.mavencache.outputs.hit }}
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')

@@ -882,6 +882,10 @@ fn compile(jit: &mut Jit, code: &[u8], desc: &str, is_static: bool, max_locals: 
             slot += if wide(*t) { 2 } else { 1 };
         }
         let _ = max_locals;
+        // after the arguments the caller put the address of the pc of the frame of this call (the interpreter's jit_invoke, or a call of itself)
+        let pcvar = b.declare_var(ptr);
+        let pcp = b.ins().load(ptr, MemFlagsData::trusted(), args, (params.len() * 8) as i32);
+        b.def_var(pcvar, pcp);
         b.ins().jump(blocks[&0], &[]);
 
         let throw_fn = host.throw_arith as usize as i64;
@@ -898,6 +902,7 @@ fn compile(jit: &mut Jit, code: &[u8], desc: &str, is_static: bool, max_locals: 
             take_fn: host.exc_take as usize as i64,
             cp: cp as usize as i64,
             cur_pc: std::cell::Cell::new(0),
+            pcvar,
         };
         for (&start, &blk) in &blocks {
             b.switch_to_block(blk);
@@ -972,6 +977,8 @@ struct ExcCtx<'a> {
     take_fn: i64,
     cp: i64,
     cur_pc: std::cell::Cell<usize>,
+    /// the address of the `pc` of the frame that the interpreter made for this call: stack traces get their line from it
+    pcvar: Variable,
 }
 
 /// An exception is pending: go to the handler of the instruction being compiled that catches it, or leave the method.
@@ -1117,6 +1124,12 @@ fn emit(
 ) -> Option<bool> {
     let op = insn.op;
     ex.cur_pc.set(insn.pc);
+    if matches!(op, 0x12..=0x14 | 0x2e..=0x35 | 0x4f..=0x56 | 0x6c | 0x6d | 0x70 | 0x71 | 0xb2..=0xc1 | 0xc5) {
+        // an instruction that may call, throw or run a class initializer: the frame of the trace gets its pc (+1, as in the interpreter) and so its line
+        let pcp = b.use_var(ex.pcvar);
+        let v = b.ins().iconst(types::I32, (insn.pc + 1) as i64);
+        b.ins().store(MemFlagsData::trusted(), v, pcp, 0);
+    }
     if matches!(op, 0x99..=0xa7 | 0xc6 | 0xc7) && (insn.a as usize) <= insn.pc {
         // a backward branch is a safepoint: every so often the other threads get their turn
         let addr = b.ins().iconst(ptr, host.poll_budget as usize as i64);
@@ -1863,7 +1876,7 @@ fn emit(
                 st.pop()?;
                 return Some(false);
             }
-            let args_slot = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, (n.max(1) * 8) as u32, 3));
+            let args_slot = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, ((n + 1) * 8) as u32, 3));
             let res_slot = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
             let mut vals: Vec<Value> = Vec::with_capacity(n);
             for _ in 0..n {
@@ -1894,6 +1907,8 @@ fn emit(
                 b.switch_to_block(over_blk);
                 exc_exit(b, ex, ptr, cc);
                 b.switch_to_block(room_blk);
+                let pcp_self = b.use_var(ex.pcvar);
+                b.ins().stack_store(ptr, pcp_self, args_slot, (n * 8) as i32);   // the callee has no frame of its own: it writes its pc into ours
                 let call = b.ins().call(self_ref, &[a]);
                 let raw = b.inst_results(call)[0];
                 let pend = if let Some(pf) = host.pending_fn {

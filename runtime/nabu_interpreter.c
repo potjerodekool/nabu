@@ -1738,13 +1738,14 @@ void *nabu_jit_try_compile(nabu_interp_method_t *m) {
 #if 1   /* JIT: also on Windows */
 /* A call of a compiled method from the interpreter. */
 static void *jit_invoke(nabu_interp_method_t *m, void **args, int nargs) {
-    int64_t buf[64];
+    int64_t buf[66];
     const char *p = strchr(m->desc, '(');
     p = p != NULL ? p + 1 : m->desc;
     int n = 0;
     if ((m->access & 0x0008) == 0 && nargs > 0) { buf[n] = jit_pack('L', args != NULL ? args[0] : NULL); n++; }   /* this */
     for (char c; n < nargs && n < 64 && (c = jit_next_type(&p)) != 0; n++) buf[n] = jit_pack(c, args != NULL ? args[n] : NULL);
-    nabu_interp_frame_t jf; memset(&jf, 0, sizeof jf);   /* the compiled code has no pc: a frame of the trace without a line */
+    nabu_interp_frame_t jf; memset(&jf, 0, sizeof jf);   /* the compiled code stores the pc of the instruction that may throw or call into jf.pc (after the arguments): the line of the trace */
+    buf[n < 64 ? n : 64] = (int64_t)(intptr_t)&jf.pc;
     jf.method = m; jf.pc = -1; jf.caller = interp_cur_frame; interp_cur_frame = &jf;
     int64_t raw = ((int64_t (*)(const int64_t *))m->compiled_fn)(buf);
     interp_cur_frame = jf.caller;

@@ -322,11 +322,16 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
 - **Allowed repositories.** `dependencies.allowed-repositories` is a list of url prefixes; every repository of the project and of the
   modules that are checked must start with one (empty: any), in every gate. The settings follow the same rule as the approver roles:
   a lower layer may narrow the list, never widen it.
+- **Second step (#229).** `nabu reproduce` keeps its result per module in `target/nabu/security/<module>.reproducibility.json` (with the SHA-256 of the
+  jar it was made for); the provenance of a jar says what that result is for **that jar** (a result for another jar counts as "not checked"). The release
+  gate has `gates.release.require-reproducible` (default false; a lower layer may only turn it on): without a result for this jar that says reproducible,
+  it fails. With `require-signature`, a valid signature is no longer enough: a signed **SBOM** must have the same components (by package URL, the parts of a
+  native executable that are not in the lock left out) as the one made from `nabu.lock` now, and a signed **provenance** must be for the `nabu.lock` and
+  the jar that are there; otherwise the gate fails and says to make and sign them again. A project with no `[repositories]` has **no default
+  repository** (the fetcher says so), so there is nothing to check against `dependencies.allowed-repositories` for it.
 - **Not done:** verification of repository signatures (`.asc`, PGP) and a policy for artifacts without a checksum file (the build does
   not tell the gate which artifacts had one, and PGP verification is a project of its own); Sigstore/Cosign and keys in the OS keychain,
-  a hardware token or a KMS (a file outside the repository or an environment variable for now); a check that a signed SBOM or
-  provenance is still current for the lock; the default repository when the project names none is not checked against the allowed list;
-  reproducibility of **native executables** (only the jars are compared; what makes two native images differ is not investigated) and
+  a hardware token or a KMS (a file outside the repository or an environment variable for now); reproducibility of **native executables** (only the jars are compared; what makes two native images differ is not investigated) and
   a check under another working directory or time; recording the parameters of a build beyond `SOURCE_DATE_EPOCH`.
 - **Algorithm.** Ed25519 was chosen because the JDK has it. A hook of the tooling pointed at an announcement (2 December 2026) that
   names ML-DSA-87 for signatures; the JDK of this build has no ML-DSA, and the format names its algorithm (`"algorithm": "Ed25519"`),

@@ -149,6 +149,81 @@ class GateCommandTest {
         assertTrue(fail.out().contains("changed") && fail.out().contains("is not the file that was signed"), fail.out());
     }
 
+    /** A project whose jar, SBOM and provenance are made and signed with a trusted key, as a release would have them. */
+    private Path signedRelease(final String extraPolicy) throws Exception {
+        final var keys = Files.createDirectories(dir.resolve("keys"));
+        final var publicKey = io.github.potjerodekool.nabu.security.supply.KeyFiles.generate(keys.resolve("k.key"), keys.resolve("k.pub"), dir.resolve("project"));
+        final var project = fixedProject("[security]\nprofile = \"standard\"\n\n[security.gates.release]\nrequire-signature = true\nrequire-provenance = true\n"
+                + extraPolicy + "\n[security.signing]\ntrusted-keys = [\"" + publicKey + "\"]\n");
+        final var jar = Files.createDirectories(project.resolve("core/target/nabu")).resolve("com.example.core-1.0.0.jar");
+        Files.writeString(jar, "jar bytes");
+        final var bom = io.github.potjerodekool.nabu.security.sbom.SbomGenerator.generate(project, "com.example.core",
+                new io.github.potjerodekool.nabu.security.sbom.SbomGenerator.Options("0.1.0", NOW, true, System.getProperty("os.name", "")));
+        final var sbom = project.resolve("target/nabu/security/com.example.core.cdx.json");
+        Files.createDirectories(sbom.getParent());
+        Files.writeString(sbom, io.github.potjerodekool.nabu.security.sbom.CycloneDx.write(bom));
+        final var provenance = io.github.potjerodekool.nabu.security.supply.Provenance.write(project, "com.example.core", "0.1.0", NOW, Map.of());
+        final var key = io.github.potjerodekool.nabu.security.supply.KeyFiles.loadPrivate(keys.resolve("k.key").toString(), project, Map.of());
+        for (final var file : java.util.List.of(jar, sbom, provenance)) {
+            io.github.potjerodekool.nabu.security.supply.Signatures.sign(file, key, NOW);
+        }
+        return project;
+    }
+
+    @Test
+    void aSignedSbomAndProvenanceThatNoLongerMatchTheLockFailTheReleaseGate() throws Exception {
+        final var project = signedRelease("");
+        assertEquals(0, run("gate", "release", "--project", project.toString()).code());
+
+        // a dependency is added to the lock after the files were made and signed: the signatures are still valid, the files are not current
+        Files.writeString(project.resolve("nabu.lock"), Files.readString(project.resolve("nabu.lock")) + "artifact org.slf4j:slf4j-api:2.0.9 compile " + "2".repeat(64) + "\n");
+        final var gate = run("gate", "release", "--project", project.toString());
+        assertEquals(1, gate.code(), gate.out());
+        assertTrue(gate.out().contains("the signed SBOM is not current for nabu.lock (1 components of the lock are not in it, 0 in it are not in the lock)"), gate.out());
+        assertTrue(gate.out().contains("the signed provenance is not current: nabu.lock is not the one it was made from"), gate.out());
+    }
+
+    @Test
+    void aSignedProvenanceOfAnotherJarFailsTheReleaseGate() throws Exception {
+        final var project = signedRelease("");
+        final var jar = project.resolve("core/target/nabu/com.example.core-1.0.0.jar");
+        // the jar is replaced by another one and signed again; the provenance, which is signed too, still describes the first
+        final var keys = dir.resolve("keys");
+        Files.writeString(jar, "another jar");
+        io.github.potjerodekool.nabu.security.supply.Signatures.sign(jar,
+                io.github.potjerodekool.nabu.security.supply.KeyFiles.loadPrivate(keys.resolve("k.key").toString(), project, Map.of()), NOW);
+        final var gate = run("gate", "release", "--project", project.toString());
+        assertEquals(1, gate.code(), gate.out());
+        assertTrue(gate.out().contains("the signed provenance is not current: it is for another jar than the one that is there now"), gate.out());
+    }
+
+    @Test
+    void whenReproducibleIsRequiredTheReleaseGateNeedsAResultForThisJar() throws Exception {
+        final var project = signedRelease("require-reproducible = true\n");
+        final var none = run("gate", "release", "--project", project.toString());
+        assertEquals(1, none.code());
+        assertTrue(none.out().contains("not checked: nabu reproduce has not been run for com.example.core"), none.out());
+
+        final var jar = project.resolve("core/target/nabu/com.example.core-1.0.0.jar");
+        io.github.potjerodekool.nabu.security.supply.Reproducibility.write(project, "com.example.core", jar, false, List.of("a.class: content differs"), "java 21", NOW);
+        final var bad = run("gate", "release", "--project", project.toString());
+        assertEquals(1, bad.code());
+        assertTrue(bad.out().contains("NOT reproducible") && bad.out().contains("a.class: content differs"), bad.out());
+
+        io.github.potjerodekool.nabu.security.supply.Reproducibility.write(project, "com.example.core", jar, true, List.of(), "java 21", NOW);
+        final var good = run("gate", "release", "--project", project.toString());
+        assertEquals(0, good.code(), good.out());
+        assertTrue(good.out().contains("com.example.core: reproducible: two clean builds gave the same bytes"), good.out());
+
+        // the jar changes (and is signed again): the result is for the old jar
+        Files.writeString(jar, "a changed jar");
+        io.github.potjerodekool.nabu.security.supply.Signatures.sign(jar,
+                io.github.potjerodekool.nabu.security.supply.KeyFiles.loadPrivate(dir.resolve("keys").resolve("k.key").toString(), project, Map.of()), NOW);
+        final var stale = run("gate", "release", "--project", project.toString());
+        assertEquals(1, stale.code());
+        assertTrue(stale.out().contains("the result of nabu reproduce is for another jar"), stale.out());
+    }
+
     @Test
     void aSignatureOfAKeyThatIsNotTrustedFailsTheReleaseGate() throws Exception {
         final var keys = Files.createDirectories(dir.resolve("keys"));

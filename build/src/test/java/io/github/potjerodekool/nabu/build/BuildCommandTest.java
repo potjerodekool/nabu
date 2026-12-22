@@ -299,13 +299,18 @@ class BuildCommandTest {
     // nabu reproduce
 
     @Test
-    void reproduceBuildsTwiceFromCleanAndSaysPerModuleThatTheBytesAreTheSame() {
+    void reproduceBuildsTwiceFromCleanAndSaysPerModuleThatTheBytesAreTheSame() throws Exception {
         assertEquals(0, run("reproduce"), err() + out());
         assertTrue(out().contains("ws.core: reproducible (two clean builds gave the same bytes)"), out());
         assertTrue(out().contains("ws.app: reproducible (two clean builds gave the same bytes)"), out());
         assertTrue(out().contains("2 modules: 2 reproducible, 0 not"), out());
         assertTrue(out().contains("environment: java "), out());
         assertTrue(Files.exists(ws.resolve("core/target/nabu/ws.core-1.0.jar")), "the second build is left in place");
+        // the result is kept for the jar that was built, and the provenance of that jar says so
+        final var result = io.github.potjerodekool.nabu.security.supply.Reproducibility.of(ws, "ws.core", ws.resolve("core/target/nabu/ws.core-1.0.jar"));
+        assertEquals(io.github.potjerodekool.nabu.security.supply.Reproducibility.Status.REPRODUCIBLE, result.status(), result.message());
+        final var provenance = io.github.potjerodekool.nabu.security.supply.Provenance.write(ws, "ws.core", "0.1.0", java.time.Instant.now(), java.util.Map.of());
+        assertTrue(Files.readString(provenance).contains("reproducible: two clean builds gave the same bytes"), Files.readString(provenance));
     }
 
     @Test

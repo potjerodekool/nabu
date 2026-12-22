@@ -80,6 +80,11 @@ public final class EffectivePolicy {
         return (Boolean) get("gates.release.require-provenance");
     }
 
+    /** True if the release gate needs a result of {@code nabu reproduce} that says the jar is reproducible. */
+    public boolean requireReproducible() {
+        return (Boolean) get("gates.release.require-reproducible");
+    }
+
     /** The prefixes of the repository urls that may be used; empty if every repository may. */
     @SuppressWarnings("unchecked")
     public Set<String> allowedRepositories() {

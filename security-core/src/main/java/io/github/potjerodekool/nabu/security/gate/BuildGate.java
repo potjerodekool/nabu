@@ -17,6 +17,7 @@ import io.github.potjerodekool.nabu.security.sbom.Bom;
 import io.github.potjerodekool.nabu.security.sbom.CycloneDx;
 import io.github.potjerodekool.nabu.security.sbom.SbomGenerator;
 import io.github.potjerodekool.nabu.security.supply.Provenance;
+import io.github.potjerodekool.nabu.security.supply.Reproducibility;
 import io.github.potjerodekool.nabu.security.supply.Signatures;
 import io.github.potjerodekool.nabu.security.tools.Installer;
 import io.github.potjerodekool.nabu.security.tools.LocalProcessRuntime;
@@ -255,14 +256,14 @@ public final class BuildGate {
             } catch (final IOException | RuntimeException e) {
                 incomplete.add("the SBOM or provenance of " + name + " could not be made: " + e.getMessage());
             }
+            final var jar = jarOf(projectDirectory, name);
+            if (jar == null) {
+                incomplete.add("the jar of " + name + " could not be located");
+            }
             if (signed) {
                 final var files = new ArrayList<Path>();
-                try {
-                    final var module = Parser.parseProject(projectDirectory.resolve("project.toml")).modules().stream()
-                            .filter(m -> m.name().equals(name)).findFirst().orElseThrow();
-                    files.add(module.directory().resolve("target/nabu").resolve(module.name() + "-" + module.version() + ".jar"));
-                } catch (final RuntimeException e) {
-                    incomplete.add("the jar of " + name + " could not be located: " + e.getMessage());
+                if (jar != null) {
+                    files.add(jar);
                 }
                 if (policy.requireSbom()) {
                     files.add(sbomFile);
@@ -274,6 +275,11 @@ public final class BuildGate {
                     final var result = Signatures.verify(file, null, policy.trustedKeys());
                     if (result.valid()) {
                         notes.add(result.message());
+                        if (file.equals(sbomFile)) {
+                            currentSbom(projectDirectory, name, file, toolVersion, now, failures);
+                        } else if (file.equals(provenanceFile)) {
+                            currentProvenance(projectDirectory, name, file, jar, failures);
+                        }
                     } else {
                         failures.add(name + ": " + result.status().name().toLowerCase(java.util.Locale.ROOT).replace('_', ' ') + ": " + result.message()
                                 + (result.status() == Signatures.Status.MISSING ? " (nabu security sbom, provenance and sign make them)" : ""));
@@ -282,6 +288,83 @@ public final class BuildGate {
             } else if (policy.requireProvenance() && !Files.exists(provenanceFile)) {
                 failures.add(name + ": no provenance");
             }
+            if (policy.requireReproducible() && jar != null) {
+                final var result = Reproducibility.of(projectDirectory, name, jar);
+                if (result.status() == Reproducibility.Status.REPRODUCIBLE) {
+                    notes.add(name + ": " + result.message());
+                } else {
+                    failures.add(name + ": " + result.message() + " (gates.release.require-reproducible is on; nabu reproduce " + name + ")");
+                }
+            }
+        }
+    }
+
+    private static Path jarOf(final Path projectDirectory, final String name) {
+        try {
+            final var module = Parser.parseProject(projectDirectory.resolve("project.toml")).modules().stream()
+                    .filter(m -> m.name().equals(name)).findFirst().orElseThrow();
+            return module.directory().resolve("target/nabu").resolve(module.name() + "-" + module.version() + ".jar");
+        } catch (final RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** A signed SBOM must still be the SBOM of {@code nabu.lock}: the same components (by package URL) as the one that would be made now. */
+    private static void currentSbom(final Path projectDirectory, final String name, final Path file, final String toolVersion, final Instant now,
+                                    final List<String> failures) {
+        try {
+            final var map = io.github.potjerodekool.nabu.security.osv.JsonReader.object(io.github.potjerodekool.nabu.security.osv.JsonReader.parse(Files.readString(file)));
+            final var signed = new java.util.TreeSet<String>();
+            if (map.get("components") instanceof List<?> components) {
+                for (final var c : components) {
+                    // the parts of a native executable that are not in the lock (C runtime, libraries) depend on the system it was made on: not compared
+                    if (c instanceof Map<?, ?> m && m.get("purl") instanceof String purl && !linkedIntoNative(m)) {
+                        signed.add(purl);
+                    }
+                }
+            }
+            final var current = new java.util.TreeSet<String>();
+            SbomGenerator.generate(projectDirectory, name, new SbomGenerator.Options(toolVersion, now, false, ""))
+                    .components().forEach(c -> {
+                        if (c.purl() != null) {
+                            current.add(c.purl());
+                        }
+                    });
+            if (!signed.equals(current)) {
+                final var missing = new java.util.TreeSet<>(current);
+                missing.removeAll(signed);
+                final var extra = new java.util.TreeSet<>(signed);
+                extra.removeAll(current);
+                failures.add(name + ": the signed SBOM is not current for nabu.lock (" + missing.size() + " components of the lock are not in it, " + extra.size()
+                        + " in it are not in the lock); make it and sign it again");
+            }
+        } catch (final IOException | RuntimeException e) {
+            failures.add(name + ": the signed SBOM cannot be compared with nabu.lock: " + e.getMessage());
+        }
+    }
+
+    private static boolean linkedIntoNative(final Map<?, ?> component) {
+        return component.get("properties") instanceof List<?> properties && properties.stream()
+                .anyMatch(p -> p instanceof Map<?, ?> m && "nabu:linked-into".equals(m.get("name")));
+    }
+
+    /** A signed provenance must still be the provenance of this jar and this {@code nabu.lock}. */
+    private static void currentProvenance(final Path projectDirectory, final String name, final Path file, final Path jar, final List<String> failures) {
+        try {
+            final var map = io.github.potjerodekool.nabu.security.osv.JsonReader.object(io.github.potjerodekool.nabu.security.osv.JsonReader.parse(Files.readString(file)));
+            final var materials = io.github.potjerodekool.nabu.security.osv.JsonReader.object(map.get("materials"));
+            final var lock = projectDirectory.resolve("nabu.lock");
+            if (!("nabu.lock sha256 " + Signatures.sha256(lock)).equals(materials.get("lock"))) {
+                failures.add(name + ": the signed provenance is not current: nabu.lock is not the one it was made from; make it and sign it again");
+            }
+            final var subject = io.github.potjerodekool.nabu.security.osv.JsonReader.object(map.get("subject"));
+            final var artifacts = io.github.potjerodekool.nabu.security.osv.JsonReader.array(subject.get("artifacts"));
+            final var recorded = artifacts.isEmpty() ? null : io.github.potjerodekool.nabu.security.osv.JsonReader.object(artifacts.get(0)).get("sha256");
+            if (jar != null && Files.exists(jar) && !Signatures.sha256(jar).equals(recorded)) {
+                failures.add(name + ": the signed provenance is not current: it is for another jar than the one that is there now; make it and sign it again");
+            }
+        } catch (final IOException | RuntimeException e) {
+            failures.add(name + ": the signed provenance cannot be compared with the jar and nabu.lock: " + e.getMessage());
         }
     }
 

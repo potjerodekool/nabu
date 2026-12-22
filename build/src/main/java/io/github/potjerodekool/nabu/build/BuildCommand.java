@@ -375,12 +375,15 @@ public final class BuildCommand {
         try {
             clean(parsed);
             final WorkspaceBuilder.Outcome second = builder().build(projectFile, parsed.names(), options);
-            out.println("environment: java " + System.getProperty("java.version") + " (" + System.getProperty("java.vendor") + "), "
+            final String environment = "java " + System.getProperty("java.version") + " (" + System.getProperty("java.vendor") + "), "
                     + System.getProperty("os.name") + " " + System.getProperty("os.arch") + ", SOURCE_DATE_EPOCH "
-                    + (System.getenv("SOURCE_DATE_EPOCH") == null ? "not set" : System.getenv("SOURCE_DATE_EPOCH")));
+                    + (System.getenv("SOURCE_DATE_EPOCH") == null ? "not set" : System.getenv("SOURCE_DATE_EPOCH"));
+            out.println("environment: " + environment);
             int different = 0;
             for (final WorkspaceBuilder.ModuleOutcome m : second.modules()) {
                 final List<String> differences = io.github.potjerodekool.nabu.security.supply.JarDiff.compare(firstJars.get(m.module()), m.jar());
+                io.github.potjerodekool.nabu.security.supply.Reproducibility.write(projectFile.toAbsolutePath().normalize().getParent(), m.module(), m.jar(),
+                        differences.isEmpty(), differences, environment, java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
                 if (differences.isEmpty()) {
                     out.println(m.module() + ": reproducible (two clean builds gave the same bytes)");
                 } else {

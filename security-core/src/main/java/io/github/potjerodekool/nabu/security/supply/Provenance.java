@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * The build attestation of a module ({@code nabu-provenance/1}, in the spirit of SLSA provenance): what was built (the jar and its
  * SHA-256), from which source (the Git revision, and whether the working tree had changes), by what (Nabu, the JDK, the system), from
- * which dependencies (the lock, with the hash of every artifact) and when. What cannot be found is written as {@code "unknown"}; nothing
+ * which dependencies (the lock, with the hash of every artifact) and when, and what {@code nabu reproduce} found for this very jar. What cannot be found is written as {@code "unknown"}; nothing
  * is made up. Provenance that is not signed says what the files said, not who says so: it is signed with {@code nabu security sign}.
  */
 public final class Provenance {
@@ -118,7 +118,7 @@ public final class Provenance {
             throw new SupplyException(e.getMessage());
         }
         root.put("materials", materials);
-        root.put("reproducible", "not checked here: nabu reproduce checks it");
+        root.put("reproducible", Reproducibility.of(project, module.name(), jar).message());
 
         try {
             final var target = file(project, module.name());

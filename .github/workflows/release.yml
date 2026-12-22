@@ -1,8 +1,8 @@
 name: Release
 
 # A tag v<version> builds the release files on Linux (x86-64 and arm64), macOS (Apple Silicon) and Windows, tries them (install script, then a native build of a
-# small program) and publishes them as a GitHub release. Started by hand it only builds and tries, and keeps the files
-# as an artifact of the run.
+# small program) and publishes them as a GitHub release. Started by hand it builds and tries, keeps the files as an artifact of the run, and does a dry run of the signing of the
+# catalog of tools (the job publish runs, but its step Publish does not): the signed catalog is kept as the artifact dry-run-catalog, and nothing is published.
 on:
   push:
     tags: [ 'v*' ]
@@ -126,7 +126,6 @@ jobs:
           hit: ${{ steps.mavencache.outputs.hit }}
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -141,6 +140,12 @@ jobs:
           pattern: release-*
           path: release
           merge-multiple: true
+
+      - name: Version
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; else version="0.0.0-dev"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Checksums
         run: |
@@ -162,10 +167,15 @@ jobs:
           NABU_RELEASE_SIGNING_KEY: ${{ secrets.NABU_RELEASE_SIGNING_KEY }}
         run: |
           if [ -z "$NABU_RELEASE_SIGNING_KEY" ]; then
+            # a dry run that signs nothing would say nothing, so it fails; a release goes on without a catalog
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              echo "::error::The secret NABU_RELEASE_SIGNING_KEY is not set: the dry run of the signing of the catalog has nothing to sign with"
+              exit 1
+            fi
             echo "::warning::The secret NABU_RELEASE_SIGNING_KEY is not set: this release has no signed catalog of tools"
             exit 0
           fi
-          version="${GITHUB_REF_NAME#v}"
+          version="${{ steps.version.outputs.version }}"
           mkdir core signing
           unzip -q "release/nabu-$version.zip" -d core
           nabu=$(find core -path '*/bin/nabu' | head -n 1)
@@ -182,7 +192,20 @@ jobs:
           cp signing/catalog.toml signing/catalog.toml.nabu-sig release/
           ls -l release
 
+      - name: Keep the signed catalog (dry run)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dry-run-catalog
+          path: |
+            signing/catalog.toml
+            signing/catalog.toml.nabu-sig
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Publish
+        # only the push of a tag publishes, also when a run is started by hand on a tag
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

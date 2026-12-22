@@ -910,7 +910,20 @@ __attribute__((constructor(102))) static void nabu_gc_alloc_stats_init(void) {
     atexit(nabu_gc_alloc_stats_report);
 }
 
+/* NABU_GC_STRESS=<n>: a full collection at every n-th allocation (of the interpreter and the runtime), to find the objects that only the registers or a
+ * thread's stack hold, and the threads that do not register with the collector. Slow: n of a few tens (the interpreter allocates few collected objects). */
+static unsigned nabu_gc_stress_every = 0;
+static unsigned nabu_gc_stress_count = 0;
+static void nabu_gc_stress_report(void) { fprintf(stderr, "[nabu/gc] stress: %u allocations, a collection at every %u-th\n", nabu_gc_stress_count, nabu_gc_stress_every); }
+__attribute__((constructor(104))) static void nabu_gc_stress_init(void) {
+    const char *e = getenv("NABU_GC_STRESS");
+    if (e != NULL && atoi(e) > 0) { nabu_gc_stress_every = (unsigned) atoi(e); if (getenv("NABU_GC_STATS") != NULL) atexit(nabu_gc_stress_report); }
+}
+static inline void nabu_gc_stress_point(void) {
+    if (nabu_gc_stress_every != 0 && __atomic_add_fetch(&nabu_gc_stress_count, 1, __ATOMIC_RELAXED) % nabu_gc_stress_every == 0) GC_gcollect();
+}
 void *nabu_gc_alloc(size_t n) {
+    nabu_gc_stress_point();
     nabu_gc_alloc_bytes += n;
     if (nabu_prof_path != NULL) nabu_rprof_record(n);
     if (nabu_raw_kind >= 0) {
@@ -921,6 +934,7 @@ void *nabu_gc_alloc(size_t n) {
     return GC_malloc(n);
 }
 void *nabu_gc_alloc_atomic(size_t n) {
+    nabu_gc_stress_point();
     nabu_gc_alloc_bytes += n;
     if (nabu_prof_path != NULL) nabu_rprof_record(n);
     return nabu_raw_atomic_kind >= 0 ? GC_malloc_kind(n, nabu_raw_atomic_kind) : GC_malloc_atomic(n);

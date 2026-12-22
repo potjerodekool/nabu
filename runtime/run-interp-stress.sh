@@ -3,7 +3,8 @@
 # the machine is oversubscribed, with and without the JIT and with the collector. Every output must equal that of java.
 # POSIX only. Needs the fixtures of run-interp-jdk-tests.sh (run it first; they stay in ${TMPDIR:-/tmp}/nabu-interp-jdk-tests).
 # Usage: runtime/run-interp-stress.sh [rounds per test (default 20)] [copies at once (default 4)]
-# STRESS_TESTS="A B" and STRESS_MODES="plain gc jit" narrow it down.
+# STRESS_TESTS="A B" and STRESS_MODES="plain gc jit" narrow it down. The mode "gcs" (not run by default; slow) is the collector with a full
+# collection at every STRESS_GC_EVERY-th allocation (default 20, NABU_GC_STRESS of gc_boehm.c).
 set -u
 R="$(cd "$(dirname "$0")" && pwd)"
 O="${TMPDIR:-/tmp}/nabu-interp-jdk-tests"
@@ -33,11 +34,11 @@ for t in $TESTS; do
   [ "$HAVE_GC" = 1 ] && modes="$modes gc"
   [ -f "$JITLIB" ] && modes="$modes jit"
   for mode in ${STRESS_MODES:-$modes}; do
-    bin="$W/run_plain"; [ "$mode" = gc ] && bin="$W/run_gc"
+    bin="$W/run_plain"; { [ "$mode" = gc ] || [ "$mode" = gcs ]; } && bin="$W/run_gc"
     bad=0
     for r in $(seq 1 "$ROUNDS"); do
       for c in $(seq 1 "$COPIES"); do
-        if [ "$mode" = jit ]; then NABU_JIT_LIB="$JITLIB" NABU_JIT_THRESHOLD=5 one "$bin" "$t" "$mode" "$c" & else one "$bin" "$t" "$mode" "$c" & fi
+        if [ "$mode" = jit ]; then NABU_JIT_LIB="$JITLIB" NABU_JIT_THRESHOLD=5 one "$bin" "$t" "$mode" "$c" & elif [ "$mode" = gcs ]; then NABU_GC_STRESS="${STRESS_GC_EVERY:-20}" one "$bin" "$t" "$mode" "$c" & else one "$bin" "$t" "$mode" "$c" & fi
       done
       wait
       for c in $(seq 1 "$COPIES"); do

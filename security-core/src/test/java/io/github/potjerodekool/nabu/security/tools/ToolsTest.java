@@ -398,6 +398,86 @@ class ToolsTest {
         assertEquals(64, first.fingerprint().length());
     }
 
+    private static final String NABU_FINDINGS = "{\"format\":\"nabu-findings/1\",\"findings\":["
+            + "{\"ruleId\":\"X-1\",\"severity\":\"critical\",\"message\":\"bad thing\\nmore\",\"path\":\"/abs/elsewhere/../src/A.java\",\"line\":12,\"confidence\":\"HIGH\"},"
+            + "{\"ruleId\":\"X-2\",\"severity\":\"LOW\",\"message\":\"minor\",\"title\":\"Minor\"}]}";
+
+    @Test
+    void theOutputFormatOfTheCatalogDecidesWhichAdapterReadsIt() throws Exception {
+        final var found = installedFake(NABU_FINDINGS, 0, "", "output-format = \"nabu-findings\"\n").analyze(context());
+        assertTrue(found.isComplete(), found.incomplete().toString());
+        assertEquals(2, found.findings().size());
+        final var first = found.findings().get(0);
+        assertEquals("X-1", first.ruleId());
+        assertEquals(Severity.CRITICAL, first.severity());
+        assertEquals(io.github.potjerodekool.nabu.security.Confidence.HIGH, first.confidence());
+        assertEquals("bad thing", first.title());
+        assertEquals("abs/src/A.java", first.location().path(), "an absolute path is made relative, and .. cannot leave the project");
+        assertEquals(12, first.location().line());
+        assertEquals("Minor", found.findings().get(1).title());
+        assertNull(found.findings().get(1).location());
+        assertEquals("nabu-findings", store().find("fake").outputFormat());
+        installedFake(SARIF, 0, "", "");
+        assertEquals("sarif", store().find("fake").outputFormat());
+    }
+
+    @Test
+    void theNabuFindingsFormatHasNoDefaultsToHideBehind() throws Exception {
+        final var root = dir;
+        for (final var bad : List.of(
+                "{\"findings\":[]}",
+                "{\"format\":\"nabu-findings/2\",\"findings\":[]}",
+                "{\"format\":\"nabu-findings/1\"}",
+                "{\"format\":\"nabu-findings/1\",\"findings\":[1]}",
+                "{\"format\":\"nabu-findings/1\",\"findings\":[{\"ruleId\":\"a\",\"message\":\"m\"}]}",
+                "{\"format\":\"nabu-findings/1\",\"findings\":[{\"ruleId\":\"a\",\"message\":\"m\",\"severity\":\"SCARY\"}]}",
+                "{\"format\":\"nabu-findings/1\",\"findings\":[{\"severity\":\"LOW\",\"message\":\"m\"}]}",
+                "{\"format\":\"nabu-findings/1\",\"findings\":[{\"ruleId\":\"a\",\"message\":\"m\",\"severity\":\"LOW\",\"confidence\":\"SURE\"}]}")) {
+            assertThrows(ToolException.class, () -> NabuFindingsAdapter.parse(bad, "t", FindingCategory.CODE, root), bad);
+        }
+        assertEquals(0, NabuFindingsAdapter.parse("{\"format\":\"nabu-findings/1\",\"findings\":[]}", "t", FindingCategory.CODE, root).size());
+        // a secret keeps no original, and the text of a finding is cleaned of control characters
+        final var secret = NabuFindingsAdapter.parse("{\"format\":\"nabu-findings/1\",\"findings\":[{\"ruleId\":\"k\",\"severity\":\"HIGH\",\"message\":\"key \\u001b[31mred\"}]}",
+                "t", FindingCategory.SECRET, root).get(0);
+        assertNull(secret.originalResult());
+        assertFalse(secret.description().contains("\u001b"), secret.description());
+    }
+
+    private static final String SEMGREP = "{\"version\":\"1.99.0\",\"results\":["
+            + "{\"check_id\":\"java.lang.security.audit.crypto.use-of-md5\",\"path\":\"src/main/java/A.java\",\"start\":{\"line\":7,\"col\":3},\"end\":{\"line\":7,\"col\":20},"
+            + "\"extra\":{\"message\":\"Use of MD5\",\"severity\":\"WARNING\",\"lines\":\"MessageDigest.getInstance(\\\"MD5\\\")\",\"metadata\":{\"confidence\":\"HIGH\"}}},"
+            + "{\"check_id\":\"x.sql\",\"path\":\"B.java\",\"start\":{\"line\":3},\"extra\":{\"message\":\"SQL built from input\",\"severity\":\"ERROR\"}}],"
+            + "\"errors\":[],\"paths\":{\"scanned\":[\"A.java\"]}}";
+
+    @Test
+    void theJsonOfSemgrepIsReadAndARunWithErrorsIsIncomplete() throws Exception {
+        final var found = installedFake(SEMGREP, 0, "", "output-format = \"semgrep-json\"\n").analyze(context());
+        assertTrue(found.isComplete(), found.incomplete().toString());
+        assertEquals(2, found.findings().size());
+        assertEquals(Severity.MEDIUM, found.findings().get(0).severity());
+        assertEquals(io.github.potjerodekool.nabu.security.Confidence.HIGH, found.findings().get(0).confidence());
+        assertEquals("src/main/java/A.java", found.findings().get(0).location().path());
+        assertEquals(7, found.findings().get(0).location().line());
+        assertEquals(Severity.HIGH, found.findings().get(1).severity());
+        assertFalse(found.findings().get(0).originalResult().contains("MessageDigest"), "the matched code is not kept");
+
+        final var errors = SEMGREP.replace("\"errors\":[]", "\"errors\":[{\"message\":\"Syntax error at line 3\",\"level\":\"warn\"}]");
+        assertTrue(assertThrows(ToolException.class, () -> SemgrepJsonAdapter.parse(errors, "semgrep", FindingCategory.CODE, dir)).getMessage()
+                .contains("reported 1 error (it did not look at everything): Syntax error at line 3"));
+        assertThrows(ToolException.class, () -> SemgrepJsonAdapter.parse("{\"results\":[{\"check_id\":\"a\",\"extra\":{\"severity\":\"FATAL\"}}]}", "s", FindingCategory.CODE, dir));
+        assertThrows(ToolException.class, () -> SemgrepJsonAdapter.parse("{\"hello\":1}", "s", FindingCategory.CODE, dir));
+        assertThrows(ToolException.class, () -> SemgrepJsonAdapter.parse("[]", "s", FindingCategory.CODE, dir));
+    }
+
+    @Test
+    void anUnknownOutputFormatIsRefusedByTheCatalog() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        final var catalog = writeCatalog(catalogText("official", "fake", "1.0", artifact, "output-format = \"xml\"\n"));
+        final var e = assertThrows(ToolException.class, () -> Catalog.load(catalog, Set.of()));
+        assertTrue(e.getMessage().contains("output-format must be one of sarif, nabu-findings, semgrep-json"), e.getMessage());
+        assertThrows(ToolException.class, () -> OutputFormats.parse("xml", "{}", "t", FindingCategory.CODE, dir));
+    }
+
     @Test
     void whatIsNotInstalledOrDoesNotFinishIsIncompleteAndNeverAPass() throws Exception {
         final var missing = new ToolAnalysis("gitleaks", store(), new LocalProcessRuntime()).analyze(context());

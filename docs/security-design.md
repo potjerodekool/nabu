@@ -439,8 +439,16 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   registered as health checked. `--run-unisolated` exists only for `check`: **a gate never starts a tool that is not verified**, whatever was checked before. Tools installed before
   these fields existed have no hash to compare and no recorded health check: `check` says so and asks to reinstall. **Limits:** the comparison protects against a change after the install, not
   against a change in the same files by something that also rewrites `installed.json`; what the tool does when it runs is as before limited by the runtime, not by this check.
+- **Output formats.** `output-format` in a catalog entry is one of `sarif` (the default), `nabu-findings` and `semgrep-json`, kept in the registry, and `OutputFormats` picks the
+  adapter; every adapter treats the output as untrusted (limits, cleaned texts, relative paths, no original for secrets) and an output it cannot read is INCOMPLETE and never a pass.
+  `nabu-findings/1` is for a tool or a wrapper made for Nabu: `{"format": "nabu-findings/1", "findings": [{"ruleId", "severity", "message", "title"?, "path"?, "line"?, "confidence"?}]}`,
+  with **no defaults to hide behind**: a missing `ruleId` or `message`, and a `severity` that is missing or not CRITICAL/HIGH/MEDIUM/LOW/INFO, is an error for the whole output.
+  `semgrep-json` reads `semgrep --json` (ERROR is HIGH, WARNING MEDIUM, INFO LOW, the confidence from the metadata); **a run with `errors` (a file it could not parse, a rule that timed out)
+  did not look at everything and is INCOMPLETE**, and the matched code (`extra.lines`) is not kept. **There is no Semgrep entry in the catalog**: Semgrep is a Python package, not
+  one binary, so it needs another way to install, and the adapter was written from the documented output and is tested with that, **not with a run of Semgrep**. Not done: the JSON of
+  Trivy, and other formats.
 - **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the verified-community keyring, the revocation list and
-  provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the formats other than SARIF.
+  provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the JSON of Trivy and other formats.
 
 ## Security of Nabu Secure itself
 

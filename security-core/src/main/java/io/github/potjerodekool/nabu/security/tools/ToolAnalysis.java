@@ -83,7 +83,7 @@ public final class ToolAnalysis implements AnalysisProvider {
         final var category = category(tool.category());
         final var outDir = outputDirectory();
         try {
-            final var outFile = outDir.resolve("result.sarif");
+            final var outFile = outDir.resolve("result." + OutputFormats.extension(tool.outputFormat()));
             final var arguments = new ArrayList<String>();
             for (final var a : tool.command()) {
                 arguments.add(a.replace("{input}", context.projectRoot().toAbsolutePath().toString()).replace("{output}", outFile.toString()));
@@ -120,7 +120,7 @@ public final class ToolAnalysis implements AnalysisProvider {
                 }
                 text = result.stdout();
             }
-            return AnalysisResult.complete(SarifAdapter.parse(text, id, category, context.projectRoot()));
+            return AnalysisResult.complete(OutputFormats.parse(tool.outputFormat(), text, id, category, context.projectRoot()));
         } catch (final ToolException e) {
             return AnalysisResult.incomplete(e.getMessage());
         } catch (final IOException | RuntimeException e) {

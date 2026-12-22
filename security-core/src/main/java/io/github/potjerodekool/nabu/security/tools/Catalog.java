@@ -144,8 +144,8 @@ public final class Catalog {
             throw new ToolException(file.getFileName() + ": " + where + ".output is file, so the command needs {output}");
         }
         final var format = string(file, where + ".output-format", c.getOrElse("output-format", "sarif"), true);
-        if (!format.equals("sarif")) {
-            throw new ToolException(file.getFileName() + ": " + where + ".output-format must be sarif (the only adapter there is)");
+        if (!OutputFormats.known(format)) {
+            throw new ToolException(file.getFileName() + ": " + where + ".output-format must be one of " + String.join(", ", OutputFormats.NAMES));
         }
         final var versions = new ArrayList<ToolDefinition.Version>();
         for (final var v : list(file, where + ".version", c.get("version"))) {

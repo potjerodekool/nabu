@@ -1,0 +1,38 @@
+package io.github.potjerodekool.nabu.security.tools;
+
+import io.github.potjerodekool.nabu.security.FindingCategory;
+import io.github.potjerodekool.nabu.security.SecurityFinding;
+
+import java.nio.file.Path;
+import java.util.List;
+
+/**
+ * The formats of the output of a tool that Nabu can read ({@code output-format} in the catalog): {@code sarif} (SARIF 2.1), {@code nabu-findings} (the
+ * format of {@link NabuFindingsAdapter}, for a tool or a wrapper that is made for Nabu) and {@code semgrep-json} (the JSON of {@code semgrep --json}). Every
+ * adapter treats the output as untrusted input and throws a {@link ToolException} for what it cannot read, which makes a run INCOMPLETE and never a pass.
+ */
+public final class OutputFormats {
+
+    public static final List<String> NAMES = List.of("sarif", "nabu-findings", "semgrep-json");
+
+    private OutputFormats() {
+    }
+
+    public static boolean known(final String format) {
+        return NAMES.contains(format);
+    }
+
+    /** The extension of the file that a tool is asked to write. */
+    public static String extension(final String format) {
+        return format.equals("sarif") ? "sarif" : "json";
+    }
+
+    public static List<SecurityFinding> parse(final String format, final String text, final String tool, final FindingCategory category, final Path projectRoot) {
+        return switch (format == null ? "sarif" : format) {
+            case "sarif" -> SarifAdapter.parse(text, tool, category, projectRoot);
+            case "nabu-findings" -> NabuFindingsAdapter.parse(text, tool, category, projectRoot);
+            case "semgrep-json" -> SemgrepJsonAdapter.parse(text, tool, category, projectRoot);
+            default -> throw new ToolException(tool + ": the output format " + format + " is not one that Nabu reads (" + String.join(", ", NAMES) + ")");
+        };
+    }
+}

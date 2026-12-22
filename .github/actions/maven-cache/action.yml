@@ -20,8 +20,12 @@ runs:
       shell: bash
       run: |
         version=$(mvn -v | head -1 | awk '{print $3}')
-        echo "key=maven-${{ runner.os }}-${{ runner.arch }}-$version-${{ hashFiles('**/pom.xml') }}" >> "$GITHUB_OUTPUT"
-        echo "prefix=maven-${{ runner.os }}-${{ runner.arch }}-$version-" >> "$GITHUB_OUTPUT"
+        # One cache per workflow and job: a workflow that needs fewer plugins (the docs) must not make the cache
+        # of one that needs more (the tests): an exact hit is never saved again.
+        own="maven-${{ runner.os }}-${{ runner.arch }}-$version-${{ github.workflow }}-${{ github.job }}-"
+        own="${own//,/ }"
+        echo "key=$own${{ hashFiles('**/pom.xml') }}" >> "$GITHUB_OUTPUT"
+        printf 'prefix<<EOF\n%s\nmaven-${{ runner.os }}-${{ runner.arch }}-%s-\nEOF\n' "$own" "$version" >> "$GITHUB_OUTPUT"
     - name: Restore the Maven cache
       id: cache
       uses: actions/cache/restore@v4

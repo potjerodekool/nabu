@@ -184,12 +184,15 @@ public final class BuildGate {
         }
         final var context = new AnalysisContext(projectDirectory, phase, policy.toolsOffline());
         final var all = new ArrayList<SecurityFinding>();
-        for (final var analysis : List.of("sast", "secrets", "license-scan")) {
+        for (final var analysis : List.of("sast", "secrets", "license-scan", "dependency-scan")) {
             if (!policy.enabled(analysis)) {
                 continue;
             }
             final var tools = new java.util.TreeSet<>(policy.toolsFor(analysis));
             if (tools.isEmpty()) {
+                if (analysis.equals("dependency-scan")) {
+                    continue; // the gate has its own check of nabu.lock; a tool is an addition, and not having one is not worth a note
+                }
                 // said at the gates that count for a release, not at every build of a project that never named a tool
                 if (phase == GatePhase.RELEASE || phase == GatePhase.DEPLOYMENT) {
                     notes.add("analysis." + analysis + " is on, but tools." + analysis + " names no tool: nothing was run for it");

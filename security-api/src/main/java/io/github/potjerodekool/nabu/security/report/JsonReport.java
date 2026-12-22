@@ -30,6 +30,7 @@ public final class JsonReport {
         root.put("generatedAt", report.generatedAt().toString());
         root.put("outcome", report.outcome().name());
         root.put("incomplete", report.incomplete());
+        root.put("data", report.data());
         final var gates = new ArrayList<Object>();
         for (final GateResult gate : report.gates()) {
             final var g = new LinkedHashMap<String, Object>();

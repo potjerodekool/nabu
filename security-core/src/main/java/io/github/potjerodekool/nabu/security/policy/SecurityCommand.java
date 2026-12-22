@@ -43,6 +43,11 @@ public final class SecurityCommand {
                 return 1;
             }
         }
+        if (!args.isEmpty() && (args.get(0).equals("update") || args.get(0).equals("scan"))) {
+            return io.github.potjerodekool.nabu.security.osv.VulnerabilityCommand.run(args.get(0), args.subList(1, args.size()), out, err,
+                    nabuHome, environment, io.github.potjerodekool.nabu.security.osv.Fetcher.http(),
+                    java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS), nabuVersion());
+        }
         if (!args.isEmpty() && args.get(0).equals("sbom")) {
             return sbom(args.subList(1, args.size()), out, err);
         }
@@ -120,6 +125,11 @@ public final class SecurityCommand {
                 Usage: nabu security <command>
 
                   config effective [--project <dir>]   the settings that apply, each with the layer, file and line it comes from
+                  update [--from <zip|dir|file>] [--url <https url>] [--sha256 <hex>] [--data <dir>]
+                                                       fetches the OSV data of Maven (the only command that uses the network, and not with --from)
+                  scan [module] [--project <dir>] [--data <dir>] [--native] [--format json|sarif] [--output <file>]
+                                                       matches the components of the lock against the data, offline; says if the data is
+                                                       missing or too old (then the result is INCOMPLETE, not a pass)
                   sbom [module] [--project <dir>] [--native] [--output <file>]
                                                        the CycloneDX SBOM of a module, made from nabu.lock; --native adds what is linked
                                                        into an executable (also when module.toml has [native]); SOURCE_DATE_EPOCH sets the time

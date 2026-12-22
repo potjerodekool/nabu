@@ -81,4 +81,14 @@ class JsonReportTest {
     void theOutputIsTheSameEveryTime() {
         assertEquals(JsonReport.write(ReportFixtures.report(List.of())), JsonReport.write(ReportFixtures.report(List.of())));
     }
+
+    @Test
+    void theDataThatTheResultRestsOnIsInTheReport() {
+        final var report = new io.github.potjerodekool.nabu.security.SecurityReport("nabu", "1", java.time.Instant.parse("2026-12-22T10:00:00Z"),
+                List.of(), List.of(), List.of(), java.util.Map.of("vulnerability-data.age-days", "3"));
+        final var root = object(io.github.potjerodekool.nabu.security.MiniJson.parse(JsonReport.write(report)));
+        assertEquals("3", object(root.get("data")).get("vulnerability-data.age-days"));
+        final var sarif = object(io.github.potjerodekool.nabu.security.MiniJson.parse(SarifReport.write(report)));
+        assertEquals("3", object(object(object(array(sarif.get("runs")).get(0)).get("properties")).get("nabuData")).get("vulnerability-data.age-days"));
+    }
 }

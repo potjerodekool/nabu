@@ -50,7 +50,7 @@ class SecurityCommandTest {
     @Test
     void unknownCommandsAndOptionsAreExitCodeTwo() {
         assertEquals(2, run(List.of()).code());
-        assertEquals(2, run(List.of("scan")).code());
+        assertEquals(2, run(List.of("frobnicate")).code());
         assertEquals(2, run(List.of("config", "effective", "--bogus")).code());
         assertEquals(0, run(List.of("--help")).code());
     }

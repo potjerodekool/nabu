@@ -61,7 +61,7 @@ class GateToolsTest {
         Files.writeString(script, WINDOWS ? "@echo off\r\ntype \"%~dp0result.sarif\"\r\n" : "#!/bin/sh\ncat \"$(dirname \"$0\")/result.sarif\"\n");
         script.toFile().setExecutable(true);
         store.register(new ToolStore.Installed(id, "1.0", "test", "0".repeat(64), trust, NOW, name, true, id, "secret", false, network, !network,
-                List.of("{input}"), List.of(0), 20, List.of()));
+                List.of("{input}"), List.of("--config", "{config}"), List.of(0), 20, List.of()));
     }
 
     private Result gate(final Path project, final String... extra) {
@@ -206,6 +206,76 @@ class GateToolsTest {
         final var result = gate(project);
         assertEquals(1, result.code());
         assertTrue(result.out().contains("INCOMPLETE") && result.out().contains("nabu.tools.lock"), result.out());
+    }
+
+    /** A tool that finds a secret unless it is given {@code --config}, as a scanner would find nothing with the configuration of the organization. */
+    private void installConfigAware(final String id, final boolean takesConfig) throws Exception {
+        final var store = new ToolStore(dir.resolve("home").resolve("tools"));
+        final var directory = store.directory(id, "1.0", "test");
+        Files.createDirectories(directory);
+        Files.writeString(directory.resolve("finding.sarif"), FINDING);
+        Files.writeString(directory.resolve("nothing.sarif"), NOTHING);
+        final var name = WINDOWS ? "tool.cmd" : "tool";
+        final var script = directory.resolve(name);
+        Files.writeString(script, WINDOWS
+                ? "@echo off\r\necho %* | findstr /C:\"--config\" >nul\r\nif errorlevel 1 (type \"%~dp0finding.sarif\") else (type \"%~dp0nothing.sarif\")\r\n"
+                : "#!/bin/sh\ncase \"$*\" in *--config*) cat \"$(dirname \"$0\")/nothing.sarif\";; *) cat \"$(dirname \"$0\")/finding.sarif\";; esac\n");
+        script.toFile().setExecutable(true);
+        store.register(new ToolStore.Installed(id, "1.0", "test", "0".repeat(64), Trust.OFFICIAL, NOW, name, true, id, "secret", false, false, true,
+                List.of("{input}"), takesConfig ? List.of("--config", "{config}") : List.of(), List.of(0), 20, List.of()));
+    }
+
+    @Test
+    void theConfigurationOfThePolicyIsGivenToTheToolInsteadOfWhatTheProjectHas() throws Exception {
+        installConfigAware("fake", true);
+        Files.createDirectories(dir.resolve("home"));
+        Files.writeString(dir.resolve("home").resolve("fake-org.toml"), "# the rules of the organization\n");
+        Files.writeString(dir.resolve("home").resolve("org-policy.toml"),
+                "[security]\nformat = 1\nprofile = \"standard\"\n\n[security.tools]\nsecrets = [\"fake\"]\n\n[security.tools.config]\nfake = \"fake-org.toml\"\n");
+        final var project = project("[security]\n");
+        final var result = gate(project);
+        assertEquals(0, result.code(), result.err() + result.out());
+        assertTrue(result.out().contains("fake (secrets): used the configuration of the policy, "), result.out());
+        assertTrue(result.out().contains("fake-org.toml (sha256 ") && result.out().contains("not the one of the project"), result.out());
+
+        // without the configuration the tool finds the secret: the configuration is what is given to it
+        Files.delete(dir.resolve("home").resolve("org-policy.toml"));
+        assertEquals(1, gate(project("[security]\nprofile = \"standard\"\n\n[security.tools]\nsecrets = [\"fake\"]\n")).code());
+    }
+
+    @Test
+    void aConfigurationThatIsMissingOrThatTheToolCannotTakeMakesTheGateIncomplete() throws Exception {
+        installConfigAware("fake", true);
+        Files.createDirectories(dir.resolve("home"));
+        final var policy = "[security]\nprofile = \"standard\"\n\n[security.tools]\nsecrets = [\"fake\"]\n\n[security.tools.config]\nfake = \"nowhere.toml\"\n";
+        final var missing = gate(project(policy));
+        assertEquals(1, missing.code());
+        assertTrue(missing.out().contains("INCOMPLETE") && missing.out().contains("that the policy gives it does not exist"), missing.out());
+
+        installConfigAware("fake", false);
+        Files.writeString(dir.resolve("project").resolve("nowhere.toml"), "x = 1\n");
+        final var none = gate(dir.resolve("project"));
+        assertTrue(none.out().contains("this tool takes none (its catalog entry has no config-args)"), none.out());
+    }
+
+    @Test
+    void aProjectMayNotReplaceTheConfigurationOfTheOrganization() throws Exception {
+        installConfigAware("fake", true);
+        Files.createDirectories(dir.resolve("home"));
+        Files.writeString(dir.resolve("home").resolve("org-policy.toml"),
+                "[security]\nformat = 1\n\n[security.tools.config]\nfake = \"fake-org.toml\"\n");
+        final var result = gate(project("[security.tools.config]\nfake = \"mine.toml\"\n"));
+        assertEquals(1, result.code());
+        assertTrue((result.err() + result.out()).contains("weaker than"), result.err() + result.out());
+    }
+
+    @Test
+    void aToolConfigNeedsAToolIdAndAPath() throws Exception {
+        final var bad = gate(project("[security.tools.config]\n\"Bad Id\" = \"x.toml\"\n"));
+        assertEquals(1, bad.code());
+        assertTrue((bad.err() + bad.out()).contains("unknown key security.tools.config.Bad Id"), bad.err() + bad.out());
+        final var notPath = gate(project("[security.tools.config]\nfake = 3\n"));
+        assertTrue((notPath.err() + notPath.out()).contains("must be the path of a configuration file"), notPath.err() + notPath.out());
     }
 
     @Test

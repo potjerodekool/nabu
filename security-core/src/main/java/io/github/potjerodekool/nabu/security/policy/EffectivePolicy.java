@@ -103,6 +103,14 @@ public final class EffectivePolicy {
         return (Set<String>) get("tools." + analysis);
     }
 
+    /**
+     * The configuration file (absolute path) that the policy gives to a tool ({@code tools.config.<id>}), or null. The tool is run with it instead of
+     * what the project has; a lower layer may not change one that a higher layer gave.
+     */
+    public String toolConfig(final String id) {
+        return (String) values.get("tools.config." + id);
+    }
+
     /** True if the tools must work without the network (the default). */
     public boolean toolsOffline() {
         return (Boolean) get("tools.offline");

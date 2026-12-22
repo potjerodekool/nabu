@@ -392,8 +392,15 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   **Tested** on Windows with the real binary (`GitleaksTest`, skipped unless `-Dnabu.gitleaks.archive=<release archive of this platform>` is given): the hash in the
   catalog equals the real archive, `gitleaks version` passes the health check, a planted token is found at the right file and line and is not in the finding,
   a clean project has no findings, and the build gate blocks and passes accordingly. **Not tested:** the three `tar.gz` entries against the real archives
-  (the unpacking is tested with an archive made in the test); Gitleaks reads a `.gitleaks.toml` in the scanned project, so a project can allow
-  what it likes (the same as `.gitleaksignore`; a policy that must not allow this needs `--config` with a file of the organization, which the catalog entry does not have).
+  (the unpacking is tested with an archive made in the test). Without a configuration of the organization Gitleaks reads a `.gitleaks.toml` in the scanned project, so a project can allow what it likes (see the next point).
+- **Configuration of the organization for a tool.** `[security.tools.config]` gives a tool a configuration file (`tools.config.<id>`, with `<id>` of lower
+  case letters, digits, `_` and `-`): the path is relative to the policy file that names it and is kept as an absolute path. The tool is then run with the
+  `config-args` of its catalog entry (`{config}` is the path) **instead of what it finds in the project**, and the gate says which file was used, with its SHA-256 and the
+  layer that named it. A lower layer may not give another file than a higher one (like any weakening); a file that does not exist, or a tool whose entry
+  has no `config-args`, makes the gate INCOMPLETE. For Gitleaks the entry is `--config {config} --ignore-gitleaks-allow`, so a `.gitleaks.toml` of the
+  project and `gitleaks:allow` comments in the source no longer count: **what is allowed is decided by the organization.** The real Gitleaks test shows
+  both sides: with a project that allows its own secret the gate passes, with the configuration of the organization it blocks. The file itself is not
+  signed or pinned (its hash is in the report); a policy distributed as in the decisions of #230 carries it with the policy.
 - **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the verified-community keyring, the revocation list and
   provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the formats other than SARIF.
 

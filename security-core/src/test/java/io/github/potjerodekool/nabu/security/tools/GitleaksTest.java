@@ -120,6 +120,28 @@ class GitleaksTest {
         assertTrue(passed.out().contains("gitleaks (secrets): 0 findings"), passed.out());
     }
 
+    @Test
+    void theConfigurationOfTheOrganizationDecidesWhatIsAllowedNotTheProject() throws Exception {
+        install(archive());
+        // a project that allows its own secret: a .gitleaks.toml that skips the directory, and an allow comment in the source
+        final var project = projectWithSecret();
+        Files.writeString(project.resolve(".gitleaks.toml"), "[extend]\nuseDefault = true\n\n[allowlist]\npaths = ['''src/.*''']\n");
+        Files.writeString(project.resolve("src").resolve("C.java"), "class C { String t = \"" + TOKEN + "\"; // gitleaks:allow\n}\n");
+        final var policy = "[security]\nprofile = \"standard\"\n\n[security.tools]\nsecrets = [\"gitleaks\"]\n";
+        final var home = Files.createDirectories(dir.resolve("home"));
+
+        final var own = gate(project, policy);
+        assertEquals(0, own.code(), "without a configuration of the organization the project decides: " + own.out());
+        assertTrue(own.out().contains("gitleaks (secrets): 0 findings"), own.out());
+
+        Files.writeString(home.resolve("gitleaks-org.toml"), "title = \"organization\"\n\n[extend]\nuseDefault = true\n");
+        Files.writeString(home.resolve("org-policy.toml"), "[security]\nformat = 1\n\n[security.tools.config]\ngitleaks = \"gitleaks-org.toml\"\n");
+        final var org = gate(project, policy);
+        assertEquals(1, org.code(), org.out() + org.err());
+        assertTrue(org.out().contains("used the configuration of the policy") && org.out().contains("gitleaks-org.toml"), org.out());
+        assertTrue(org.out().contains("github-pat at src/A.java:2 (gitleaks)") && org.out().contains("github-pat at src/C.java:1 (gitleaks)"), org.out());
+    }
+
     private record Result(int code, String out, String err) {
     }
 

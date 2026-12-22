@@ -886,6 +886,9 @@ fn compile(jit: &mut Jit, code: &[u8], desc: &str, is_static: bool, max_locals: 
         let pcvar = b.declare_var(ptr);
         let pcp = b.ins().load(ptr, MemFlagsData::trusted(), args, (params.len() * 8) as i32);
         b.def_var(pcvar, pcp);
+        let recvar = b.declare_var(ptr);
+        let recp = b.ins().load(ptr, MemFlagsData::trusted(), args, (params.len() * 8 + 8) as i32);
+        b.def_var(recvar, recp);
         b.ins().jump(blocks[&0], &[]);
 
         let throw_fn = host.throw_arith as usize as i64;
@@ -903,6 +906,7 @@ fn compile(jit: &mut Jit, code: &[u8], desc: &str, is_static: bool, max_locals: 
             cp: cp as usize as i64,
             cur_pc: std::cell::Cell::new(0),
             pcvar,
+            recvar,
         };
         for (&start, &blk) in &blocks {
             b.switch_to_block(blk);
@@ -979,6 +983,8 @@ struct ExcCtx<'a> {
     cur_pc: std::cell::Cell<usize>,
     /// the address of the `pc` of the frame that the interpreter made for this call: stack traces get their line from it
     pcvar: Variable,
+    /// the address of the `rec` field of the frame (the innermost record of the calls of a method to itself)
+    recvar: Variable,
 }
 
 /// An exception is pending: go to the handler of the instruction being compiled that catches it, or leave the method.
@@ -1876,7 +1882,7 @@ fn emit(
                 st.pop()?;
                 return Some(false);
             }
-            let args_slot = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, ((n + 1) * 8) as u32, 3));
+            let args_slot = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, ((n + 4) * 8) as u32, 3));
             let res_slot = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
             let mut vals: Vec<Value> = Vec::with_capacity(n);
             for _ in 0..n {
@@ -1907,9 +1913,18 @@ fn emit(
                 b.switch_to_block(over_blk);
                 exc_exit(b, ex, ptr, cc);
                 b.switch_to_block(room_blk);
+                // the callee has no frame of its own: it writes its pc into a record that lives in this call's slot, chained to ours (stack traces)
                 let pcp_self = b.use_var(ex.pcvar);
-                b.ins().stack_store(ptr, pcp_self, args_slot, (n * 8) as i32);   // the callee has no frame of its own: it writes its pc into ours
+                let recp_self = b.use_var(ex.recvar);
+                let rec_addr = b.ins().stack_addr(ptr, args_slot, ((n + 2) * 8) as i32);
+                let zero32 = b.ins().iconst(types::I32, 0);
+                b.ins().stack_store(types::I32, zero32, args_slot, ((n + 2) * 8) as i32);
+                b.ins().stack_store(ptr, pcp_self, args_slot, ((n + 3) * 8) as i32);   // up
+                b.ins().stack_store(ptr, rec_addr, args_slot, (n * 8) as i32);          // the callee's pc pointer
+                b.ins().stack_store(ptr, recp_self, args_slot, ((n + 1) * 8) as i32);
+                b.ins().store(MemFlagsData::trusted(), rec_addr, recp_self, 0);    // *rec = the new innermost
                 let call = b.ins().call(self_ref, &[a]);
+                b.ins().store(MemFlagsData::trusted(), pcp_self, recp_self, 0);    // *rec = ours again, whether the callee returned or threw
                 let raw = b.inst_results(call)[0];
                 let pend = if let Some(pf) = host.pending_fn {
                     // threads in parallel: ask the host (every thread has its own); before that the global is the pending exception

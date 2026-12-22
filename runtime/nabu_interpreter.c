@@ -801,6 +801,9 @@ static char *interp_npe_text(void) { return npe_message(interp_cur_frame); }
 #define TRACE_DEPTH 128
 #define TRACE_SLOTS 32768
 typedef struct { void *exc; int n; struct { nabu_interp_method_t *m; int pc; } fr[TRACE_DEPTH]; } trace_rec_t;
+/* A call of a compiled method to itself has no frame of its own: the callee writes its pc into a record in the slot of the call, chained
+ * to the record of its caller (up). The frame made by jit_invoke ends the chain: its own pc is that of the outermost call. */
+typedef struct jit_rec { int pc; int pad; struct jit_rec *up; } jit_rec_t;
 static trace_rec_t *trace_tab[TRACE_SLOTS];
 /* 1 when the JDK declares the method native (a frame shown as Native Method): its class file says so. A native that stands in for bytecode is 0. */
 static int trace_is_jvm_native(nabu_interp_method_t *m) {
@@ -836,6 +839,11 @@ void nabu_interp_trace_capture(void *exc) {
             || (strcmp(f->method->name, "<init>") == 0 && exception_is(exc, f->method->class_name)))) continue;
         if (f->method != NULL && f->method->is_native && !trace_is_jvm_native(f->method)) continue;   /* a native that stands in for bytecode: the JVM shows Java code */
         skipping = 0;
+        if (f->jit_rec != NULL)   /* a compiled method that called itself: one frame per call, the innermost first */
+            for (jit_rec_t *jr = (jit_rec_t *)f->jit_rec; (void *)jr != (void *)&f->pc && jr != NULL && r->n < TRACE_DEPTH; jr = jr->up) {
+                r->fr[r->n].m = f->method; r->fr[r->n].pc = jr->pc; r->n++;
+            }
+        if (r->n >= TRACE_DEPTH) break;
         r->fr[r->n].m = f->method; r->fr[r->n].pc = f->pc; r->n++;
     }
     size_t k = trace_slot(exc);
@@ -863,6 +871,13 @@ int nabu_interp_stack_at(int idx, const char **cls, const char **method, const c
         if (m == NULL || m->name == NULL || m->class_name == NULL || strcmp(m->name, "$jit$synth") == 0) continue;
         if (m->is_native && !trace_is_jvm_native(m)) continue;
         if (strncmp(m->class_name, "java/lang/StackWalker", 21) == 0) continue;
+        if (f->jit_rec != NULL) {   /* the calls of a compiled method to itself, innermost first */
+            for (jit_rec_t *jr = (jit_rec_t *)f->jit_rec; (void *)jr != (void *)&f->pc && jr != NULL; jr = jr->up) {
+                if (idx-- > 0) continue;
+                *cls = m->class_name; *method = m->name; *desc = m->desc; *file = nabu_interp_source_file(m->class_name); *line = trace_line(m, jr->pc);
+                return 1;
+            }
+        }
         if (idx-- > 0) continue;
         *cls = m->class_name; *method = m->name; *desc = m->desc; *file = nabu_interp_source_file(m->class_name); *line = trace_line(m, f->pc);
         return 1;
@@ -1742,14 +1757,16 @@ void *nabu_jit_try_compile(nabu_interp_method_t *m) {
 #if 1   /* JIT: also on Windows */
 /* A call of a compiled method from the interpreter. */
 static void *jit_invoke(nabu_interp_method_t *m, void **args, int nargs) {
-    int64_t buf[66];
+    int64_t buf[68];
     const char *p = strchr(m->desc, '(');
     p = p != NULL ? p + 1 : m->desc;
     int n = 0;
     if ((m->access & 0x0008) == 0 && nargs > 0) { buf[n] = jit_pack('L', args != NULL ? args[0] : NULL); n++; }   /* this */
     for (char c; n < nargs && n < 64 && (c = jit_next_type(&p)) != 0; n++) buf[n] = jit_pack(c, args != NULL ? args[n] : NULL);
     nabu_interp_frame_t jf; memset(&jf, 0, sizeof jf);   /* the compiled code stores the pc of the instruction that may throw or call into jf.pc (after the arguments): the line of the trace */
+    jf.jit_rec = &jf.pc;   /* no call of the method to itself yet */
     buf[n < 64 ? n : 64] = (int64_t)(intptr_t)&jf.pc;
+    buf[(n < 64 ? n : 64) + 1] = (int64_t)(intptr_t)&jf.jit_rec;
     jf.method = m; jf.pc = -1; jf.caller = interp_cur_frame; interp_cur_frame = &jf;
     int64_t raw = ((int64_t (*)(const int64_t *))m->compiled_fn)(buf);
     interp_cur_frame = jf.caller;

@@ -20,6 +20,9 @@ offline = true
 output = "file"
 command = ["dir", "{input}", "--report-format", "sarif", "--report-path", "{output}", "--redact", "--no-banner", "--no-color", "--exit-code", "2", "--log-level", "error"]
 ok-exit-codes = [0, 2]
+# When the policy gives Gitleaks a configuration (tools.config.gitleaks), it is used instead of the .gitleaks.toml of the project, and the
+# "gitleaks:allow" comments in the source do not count: the organization decides what is allowed.
+config-args = ["--config", "{config}", "--ignore-gitleaks-allow"]
 health-check = ["version"]
 timeout-seconds = 600
 

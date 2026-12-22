@@ -22,11 +22,12 @@ final class Settings {
     /** The version of the format that this code reads and writes. */
     static final int FORMAT = 1;
 
-    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, TOOLS, CREDENTIAL }
+    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, TOOLS, CONFIG_FILE, CREDENTIAL }
 
     record Setting(String key, Kind kind, Object defaultValue) {
     }
 
+    private static final Pattern CONFIG_TOOL = Pattern.compile("[a-z0-9][a-z0-9_-]*");
     private static final Pattern CREDENTIAL_NAME = Pattern.compile("[A-Za-z0-9_-]+");
     private static final Pattern CREDENTIAL_REFERENCE = Pattern.compile("(env|keychain):[A-Za-z0-9_./-]+");
 
@@ -74,6 +75,9 @@ final class Settings {
         final var fixed = FIXED.get(key);
         if (fixed != null) {
             return fixed;
+        }
+        if (key.startsWith("tools.config.") && CONFIG_TOOL.matcher(key.substring("tools.config.".length())).matches()) {
+            return new Setting(key, Kind.CONFIG_FILE, null);
         }
         if (key.startsWith("credentials.") && CREDENTIAL_NAME.matcher(key.substring("credentials.".length())).matches()) {
             return new Setting(key, Kind.CREDENTIAL, null);
@@ -156,6 +160,13 @@ final class Settings {
                 }
                 return Set.copyOf(roles);
             }
+            case CONFIG_FILE -> {
+                if (raw instanceof String s && !s.isBlank()) {
+                    return s;
+                }
+                problem.add("must be the path of a configuration file, not " + show(raw));
+                return null;
+            }
             case CREDENTIAL -> {
                 if (raw instanceof String s && CREDENTIAL_REFERENCE.matcher(s).matches()) {
                     return s;
@@ -175,6 +186,7 @@ final class Settings {
     static boolean atLeastAsStrict(final Setting setting, final Object candidate, final Object floor) {
         return switch (setting.kind()) {
             case FORMAT, CREDENTIAL -> true;
+            case CONFIG_FILE -> candidate.equals(floor);
             case BOOLEAN -> !((Boolean) floor) || (Boolean) candidate;
             case PROFILE -> ((Profile) candidate).compareTo((Profile) floor) >= 0;
             case SEVERITIES -> ((Set<Severity>) candidate).containsAll((Set<Severity>) floor);

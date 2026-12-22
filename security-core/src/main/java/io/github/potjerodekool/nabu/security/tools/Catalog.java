@@ -35,7 +35,7 @@ public final class Catalog {
     private static final Pattern VERSION = Pattern.compile("[0-9A-Za-z][0-9A-Za-z._+-]{0,63}");
     private static final Set<String> TOP = Set.of("format", "tool");
     private static final Set<String> TOOL = Set.of("id", "name", "description", "trust", "license", "network", "offline", "category", "languages",
-            "file-types", "phases", "output-format", "output", "command", "ok-exit-codes", "health-check", "timeout-seconds", "env", "version");
+            "file-types", "phases", "output-format", "output", "command", "config-args", "ok-exit-codes", "health-check", "timeout-seconds", "env", "version");
     private static final Set<String> VERSION_KEYS = Set.of("version", "artifact");
     private static final Set<String> ARTIFACT = Set.of("platform", "url", "sha256", "size", "kind", "executable");
 
@@ -123,6 +123,14 @@ public final class Catalog {
                 throw new ToolException(file.getFileName() + ": " + where + ".command has " + argument + ": {input} and {output} are the only placeholders");
             }
         }
+        final var configArgs = strings(file, where + ".config-args", c.get("config-args"));
+        if (configArgs != null) {
+            for (final var argument : configArgs) {
+                if (argument.replace("{config}", "").contains("{") || argument.replace("{config}", "").contains("}") || argument.indexOf('\0') >= 0) {
+                    throw new ToolException(file.getFileName() + ": " + where + ".config-args has " + argument + ": {config} is the only placeholder");
+                }
+            }
+        }
         final var output = string(file, where + ".output", c.getOrElse("output", "stdout"), true);
         if (!output.equals("stdout") && !output.equals("file")) {
             throw new ToolException(file.getFileName() + ": " + where + ".output must be stdout or file");
@@ -164,7 +172,7 @@ public final class Catalog {
                 string(file, where + ".license", c.getOrElse("license", "unknown"), true), bool(file, where + ".network", c.getOrElse("network", false)),
                 bool(file, where + ".offline", c.getOrElse("offline", true)), string(file, where + ".category", c.getOrElse("category", "code"), true),
                 strings(file, where + ".languages", c.get("languages")), strings(file, where + ".file-types", c.get("file-types")),
-                strings(file, where + ".phases", c.get("phases")), format, output.equals("file"), command,
+                strings(file, where + ".phases", c.get("phases")), format, output.equals("file"), command, configArgs,
                 healthCheck == null ? List.of("--version") : healthCheck, List.copyOf(okCodes), t.intValue(),
                 strings(file, where + ".env", c.get("env")), List.copyOf(versions));
     }

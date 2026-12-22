@@ -15,12 +15,13 @@ import java.util.Locale;
  * @param command       the arguments after the executable; {@code {input}} is the directory to look at, {@code {output}} the result file
  * @param healthCheck   the arguments that show that the installed tool starts
  * @param okExitCodes   the exit codes that are not a failure (a scanner often exits with 1 when it has findings)
+ * @param configArgs   extra arguments for when the policy gives the tool a configuration file ({@code {config}} is its path); empty if the tool takes none
  * @param env           the names of environment variables that are passed on to the tool (a secret is passed by name, never by value on a
  *                      command line); all others are removed
  */
 public record ToolDefinition(String id, String name, String description, Trust trust, Trust declaredTrust, String license, boolean network,
                              boolean offline, String category, List<String> languages, List<String> fileTypes, List<String> phases,
-                             String outputFormat, boolean outputFile, List<String> command, List<String> healthCheck, List<Integer> okExitCodes,
+                             String outputFormat, boolean outputFile, List<String> command, List<String> configArgs, List<String> healthCheck, List<Integer> okExitCodes,
                              int timeoutSeconds, List<String> env, List<Version> versions) {
 
     public ToolDefinition {
@@ -28,6 +29,7 @@ public record ToolDefinition(String id, String name, String description, Trust t
         fileTypes = fileTypes == null ? List.of() : List.copyOf(fileTypes);
         phases = phases == null ? List.of() : List.copyOf(phases);
         env = env == null ? List.of() : List.copyOf(env);
+        configArgs = configArgs == null ? List.of() : List.copyOf(configArgs);
     }
 
     public record Version(String version, List<Artifact> artifacts) {

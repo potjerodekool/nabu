@@ -104,7 +104,9 @@ public final class PolicyParser {
                 if (value == null) {
                     throw new PolicyException(file, at(line) + "security." + key + " " + problem.get(0));
                 }
-                values.put(key, value);
+                // a configuration file is found relative to the policy file that names it, and from then on by its absolute path
+                values.put(key, setting.kind() == Settings.Kind.CONFIG_FILE
+                        ? file.toAbsolutePath().normalize().getParent().resolve((String) value).normalize().toString() : value);
             } else if (raw instanceof Config nested && isTableKey(key)) {
                 readTable(file, key, nested, lines, values, exemptions, exemptionLines);
             } else {
@@ -117,7 +119,7 @@ public final class PolicyParser {
     /** The keys that are tables with keys of their own. */
     private static boolean isTableKey(final String key) {
         return key.equals("analysis") || key.equals("gates") || key.equals("vulnerability-data") || key.equals("exception-policy")
-                || key.equals("dependencies") || key.equals("signing") || key.equals("tools")
+                || key.equals("dependencies") || key.equals("signing") || key.equals("tools") || key.equals("tools.config")
                 || key.equals("credentials") || (key.startsWith("gates.") && key.indexOf('.', 6) < 0);
     }
 

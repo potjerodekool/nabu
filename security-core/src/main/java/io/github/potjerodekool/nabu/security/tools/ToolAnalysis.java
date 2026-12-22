@@ -27,11 +27,18 @@ public final class ToolAnalysis implements AnalysisProvider {
     private final String id;
     private final ToolStore store;
     private final ToolRuntime runtime;
+    private final java.nio.file.Path configFile;
 
     public ToolAnalysis(final String id, final ToolStore store, final ToolRuntime runtime) {
+        this(id, store, runtime, null);
+    }
+
+    /** @param configFile the configuration that the policy gives the tool ({@code tools.config.<id>}), or null: the tool then uses what it finds itself */
+    public ToolAnalysis(final String id, final ToolStore store, final ToolRuntime runtime, final java.nio.file.Path configFile) {
         this.id = id;
         this.store = store;
         this.runtime = runtime;
+        this.configFile = configFile;
     }
 
     @Override
@@ -63,6 +70,12 @@ public final class ToolAnalysis implements AnalysisProvider {
         if (context.offline() && tool.network() && !tool.offline()) {
             return AnalysisResult.incomplete(id + " needs the network and this run is offline");
         }
+        if (configFile != null && !Files.isRegularFile(configFile)) {
+            return AnalysisResult.incomplete(id + ": the configuration " + configFile + " that the policy gives it does not exist");
+        }
+        if (configFile != null && tool.configArgs().isEmpty()) {
+            return AnalysisResult.incomplete(id + ": the policy gives it a configuration, and this tool takes none (its catalog entry has no config-args)");
+        }
         final var category = category(tool.category());
         final var outDir = outputDirectory();
         try {
@@ -70,6 +83,11 @@ public final class ToolAnalysis implements AnalysisProvider {
             final var arguments = new ArrayList<String>();
             for (final var a : tool.command()) {
                 arguments.add(a.replace("{input}", context.projectRoot().toAbsolutePath().toString()).replace("{output}", outFile.toString()));
+            }
+            if (configFile != null) {
+                for (final var a : tool.configArgs()) {
+                    arguments.add(a.replace("{config}", configFile.toAbsolutePath().toString()));
+                }
             }
             final ToolRuntime.RunResult result;
             try {

@@ -209,9 +209,14 @@ public final class BuildGate {
                     notes.add(id + " (" + analysis + "): not run, see above");
                     continue;
                 }
-                final var result = new ToolAnalysis(id, store, runtime).analyze(context);
+                final var config = policy.toolConfig(id);
+                final var result = new ToolAnalysis(id, store, runtime, config == null ? null : Path.of(config)).analyze(context);
                 incomplete.addAll(result.incomplete());
                 all.addAll(result.findings());
+                if (config != null) {
+                    notes.add(id + " (" + analysis + "): used the configuration of the policy, " + config + configHash(config) + " ("
+                            + policy.origin("tools.config." + id) + "), not the one of the project");
+                }
                 notes.add(id + " (" + analysis + "): " + result.findings().size() + " finding" + (result.findings().size() == 1 ? "" : "s")
                         + (result.isComplete() ? "" : ", incomplete"));
             }
@@ -296,6 +301,14 @@ public final class BuildGate {
                     failures.add(name + ": " + result.message() + " (gates.release.require-reproducible is on; nabu reproduce " + name + ")");
                 }
             }
+        }
+    }
+
+    private static String configHash(final String config) {
+        try {
+            return " (sha256 " + Signatures.sha256(Path.of(config)) + ")";
+        } catch (final IOException | RuntimeException e) {
+            return "";
         }
     }
 

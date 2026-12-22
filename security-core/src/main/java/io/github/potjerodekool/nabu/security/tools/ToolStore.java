@@ -30,10 +30,11 @@ public final class ToolStore {
      */
     public record Installed(String id, String version, String platform, String sha256, Trust trust, Instant installedAt, String executable,
                             boolean healthChecked, String name, String category, boolean outputFile, boolean network, boolean offline,
-                            List<String> command, List<Integer> okExitCodes, int timeoutSeconds, List<String> env) {
+                            List<String> command, List<String> configArgs, List<Integer> okExitCodes, int timeoutSeconds, List<String> env) {
 
         public Installed {
             command = List.copyOf(command);
+            configArgs = List.copyOf(configArgs);
             okExitCodes = List.copyOf(okExitCodes);
             env = List.copyOf(env);
         }
@@ -73,7 +74,7 @@ public final class ToolStore {
                 result.add(new Installed((String) m.get("id"), (String) m.get("version"), (String) m.get("platform"), (String) m.get("sha256"),
                         Trust.parse((String) m.get("trust")), Instant.parse((String) m.get("installedAt")), (String) m.get("executable"),
                         (Boolean) m.get("healthChecked"), (String) m.get("name"), (String) m.get("category"), (Boolean) m.get("outputFile"),
-                        (Boolean) m.get("network"), (Boolean) m.get("offline"), strings(m.get("command")), codes, ((Long) m.get("timeoutSeconds")).intValue(),
+                        (Boolean) m.get("network"), (Boolean) m.get("offline"), strings(m.get("command")), m.get("configArgs") == null ? List.<String>of() : strings(m.get("configArgs")), codes, ((Long) m.get("timeoutSeconds")).intValue(),
                         strings(m.get("env"))));
             }
             return result;
@@ -146,6 +147,7 @@ public final class ToolStore {
             m.put("network", t.network());
             m.put("offline", t.offline());
             m.put("command", t.command());
+            m.put("configArgs", t.configArgs());
             m.put("okExitCodes", t.okExitCodes());
             m.put("timeoutSeconds", t.timeoutSeconds());
             m.put("env", t.env());

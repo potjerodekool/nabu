@@ -26,6 +26,7 @@ import java.util.Map;
  *          --key &lt;ed25519:... | file&gt;   a key that may sign the catalog (also those of signing.trusted-keys of the project)
  *          --project &lt;dir&gt;
  * install: [--version &lt;v&gt;] [--accept-unverified &lt;sha256&gt;]
+ * check [id]: compares the executables with what was installed and starts their health check; --run-unisolated also starts one that is not verified
  * </pre>
  *
  * Exit code: 0, 1 (it could not be done; the reason is printed), 2 (the command line).
@@ -48,8 +49,8 @@ public final class ToolsCommand {
                           final Fetcher fetcher, final ToolRuntime runtime, final String platform, final Instant now, final String nabuVersion,
                           final java.util.Set<String> officialKeys) {
         final var sub = args.isEmpty() ? "list" : args.get(0);
-        if (!List.of("list", "search", "install", "uninstall", "update", "run", "pin", "unpin", "catalog").contains(sub)) {
-            err.println("nabu security tools: unknown command " + sub + " (list, search, install, uninstall, update, run, pin, unpin, catalog)");
+        if (!List.of("list", "search", "install", "uninstall", "update", "run", "pin", "unpin", "catalog", "check").contains(sub)) {
+            err.println("nabu security tools: unknown command " + sub + " (list, search, install, uninstall, update, run, pin, unpin, catalog, check)");
             return 2;
         }
         Path catalogFile = nabuHome.resolve("security").resolve("catalog.toml");
@@ -59,6 +60,7 @@ public final class ToolsCommand {
         String version = null;
         String accept = null;
         String url = null;
+        boolean runUnisolated = false;
         for (int i = 1; i < args.size(); i++) {
             final var arg = args.get(i);
             final boolean more = i + 1 < args.size();
@@ -77,6 +79,8 @@ public final class ToolsCommand {
                 version = args.get(++i);
             } else if (arg.equals("--url") && more) {
                 url = args.get(++i);
+            } else if (arg.equals("--run-unisolated")) {
+                runUnisolated = true;
             } else if (arg.equals("--accept-unverified") && more) {
                 accept = args.get(++i);
             } else if (!arg.startsWith("-")) {
@@ -90,12 +94,16 @@ public final class ToolsCommand {
             err.println("nabu security tools " + sub + ": --url is for catalog");
             return 2;
         }
-        final boolean needsId = !sub.equals("list") && !sub.equals("catalog") && !sub.equals("update") && !sub.equals("pin");
+        if (runUnisolated && !sub.equals("check")) {
+            err.println("nabu security tools " + sub + ": --run-unisolated is for check");
+            return 2;
+        }
+        final boolean needsId = !sub.equals("list") && !sub.equals("check") && !sub.equals("catalog") && !sub.equals("update") && !sub.equals("pin");
         if (needsId && positional.size() != 1) {
             err.println("nabu security tools " + sub + ": " + (sub.equals("search") ? "a text to search for" : "one tool id") + " is required");
             return 2;
         }
-        if ((positional.size() > 1 && !sub.equals("pin")) || ((sub.equals("list") || sub.equals("catalog")) && !positional.isEmpty())) {
+        if ((positional.size() > 1 && !sub.equals("pin")) || (sub.equals("check") && positional.size() > 1) || ((sub.equals("list") || sub.equals("catalog")) && !positional.isEmpty())) {
             err.println("nabu security tools " + sub + ": too many arguments");
             return 2;
         }
@@ -109,6 +117,9 @@ public final class ToolsCommand {
                 }
                 out.println("nabu security: removed " + id);
                 return 0;
+            }
+            if (sub.equals("check")) {
+                return check(positional.isEmpty() ? null : positional.get(0), runUnisolated, store, runtime, out, err);
             }
             final var revoked = new java.util.LinkedHashSet<String>();
             final var policy = Files.exists(project.resolve("project.toml")) ? PolicyFiles.load(project, nabuHome, environment) : null;
@@ -210,6 +221,34 @@ public final class ToolsCommand {
         } finally {
             ToolStore.deleteTree(directory);
         }
+    }
+
+    /**
+     * Compares the installed executables with what was installed and starts their health check. A tool that is not verified is started only with
+     * {@code --run-unisolated}. A tool that passes is registered as health checked. Exit code 1 if one has changed or does not start.
+     */
+    private static int check(final String only, final boolean runUnisolated, final ToolStore store, final ToolRuntime runtime, final PrintStream out,
+                             final PrintStream err) {
+        final var tools = store.installed().stream().filter(t -> only == null || t.id().equals(only)).toList();
+        if (tools.isEmpty()) {
+            (only == null ? out : err).println(only == null ? "nabu security: no tools are installed" : "nabu security: " + only + " is not installed");
+            return only == null ? 0 : 1;
+        }
+        boolean failed = false;
+        for (final var tool : tools) {
+            final var result = ToolCheck.check(store, runtime, tool, runUnisolated);
+            final var line = "nabu security: " + tool.id() + " " + tool.version() + " (" + tool.trust().lower() + "): " + result.status() + ": " + result.message();
+            if (result.status() == ToolCheck.Status.CHANGED || result.status() == ToolCheck.Status.FAILED) {
+                err.println(line);
+                failed = true;
+            } else {
+                out.println(line);
+                if (result.status() == ToolCheck.Status.OK && !tool.healthChecked()) {
+                    store.register(tool.withHealthChecked(true));
+                }
+            }
+        }
+        return failed ? 1 : 0;
     }
 
     private static int pin(final List<String> ids, final Path project, final ToolStore store, final String platform, final PrintStream out, final PrintStream err) {

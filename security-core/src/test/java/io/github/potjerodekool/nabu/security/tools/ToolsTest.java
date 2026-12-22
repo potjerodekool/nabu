@@ -234,6 +234,62 @@ class ToolsTest {
     }
 
     @Test
+    void theCheckStartsATrustedToolAndAToolThatIsNotVerifiedOnlyWhenAskedAfterComparingTheBytes() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var catalog = writeCatalog(catalogText("unverified", "fake", "1.0", artifact, ""));
+        assertEquals(0, command("install", "fake", "--catalog", catalog.toString(), "--accept-unverified", sha(artifact)).code());
+        final var installed = store().find("fake");
+        assertFalse(installed.healthChecked());
+        assertNotNull(installed.executableSha256());
+        assertFalse(installed.healthCheck().isEmpty());
+
+        // not started without being asked: the bytes are compared and said
+        final var not = command("check");
+        assertEquals(0, not.code(), not.err());
+        assertTrue(not.out().contains("NOT_STARTED") && not.out().contains("the executable is the installed one") && not.out().contains("--run-unisolated"), not.out());
+        assertFalse(store().find("fake").healthChecked());
+
+        // asked: it starts, and it is registered as health checked
+        final var started = command("check", "fake", "--run-unisolated");
+        assertEquals(0, started.code(), started.err());
+        assertTrue(started.out().contains(": OK: ") && started.out().contains("started without isolation, as asked"), started.out());
+        assertTrue(store().find("fake").healthChecked());
+
+        // changed after the install: not started, said, and exit code 1; the gate does not run it either
+        final var executable = store().executable(store().find("fake"));
+        Files.writeString(executable, "#!/bin/sh\necho changed\n");
+        final var changed = command("check", "fake", "--run-unisolated");
+        assertEquals(1, changed.code());
+        assertTrue(changed.err().contains("CHANGED") && changed.err().contains("has changed since it was installed"), changed.err());
+        final var analysis = new ToolAnalysis("fake", store(), new LocalProcessRuntime()).analyze(context());
+        assertTrue(analysis.incomplete().get(0).contains("has changed since it was installed") && analysis.incomplete().get(0).contains("it was not run"), analysis.incomplete().toString());
+
+        // gone
+        Files.delete(executable);
+        assertTrue(command("check", "fake").err().contains("is gone"));
+        assertEquals(1, command("check", "other").code());
+        assertEquals(2, command("check", "a", "b").code());
+        assertEquals(2, command("list", "--run-unisolated").code());
+    }
+
+    @Test
+    void theCheckOfATrustedToolStartsItAndAToolThatDoesNotStartFails() throws Exception {
+        installedFake(SARIF, 0, "", "");
+        final var ok = command("check");
+        assertEquals(0, ok.code(), ok.err());
+        assertTrue(ok.out().contains("fake 1.0 (official): OK: ") && !ok.out().contains("without isolation"), ok.out());
+
+        // a registry from before the hashes were recorded: said, and the tool still starts
+        final var old = store().find("fake");
+        store().register(new ToolStore.Installed(old.id(), old.version(), old.platform(), old.sha256(), old.trust(), old.installedAt(), old.executable(), true,
+                old.name(), old.category(), old.outputFile(), old.network(), old.offline(), old.command(), old.configArgs(), old.okExitCodes(), old.timeoutSeconds(), old.env()));
+        final var unknown = command("check", "fake");
+        assertEquals(1, unknown.code());
+        assertTrue(unknown.err().contains("its health check is not recorded"), unknown.err());
+    }
+
+    @Test
     void aToolThatDoesNotStartIsNotInstalled() throws Exception {
         // exits with 3 on --version
         final var out = new ByteArrayOutputStream();

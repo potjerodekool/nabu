@@ -64,6 +64,10 @@ public final class ToolAnalysis implements AnalysisProvider {
         if (tool == null) {
             return AnalysisResult.incomplete(id + " is not installed (nabu security tools install " + id + ")");
         }
+        final var changed = store.changedSinceInstall(tool);
+        if (changed != null) {
+            return AnalysisResult.incomplete(id + ": " + changed + "; it was not run");
+        }
         if (tool.trust().needsIsolation() && !runtime.isolates()) {
             return AnalysisResult.incomplete(id + " is not verified and the " + runtime.name() + " runtime does not isolate; it was not run");
         }

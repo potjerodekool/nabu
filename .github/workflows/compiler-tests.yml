@@ -23,15 +23,9 @@ jobs:
       with:
         distribution: 'temurin'
         java-version: '25'
-        cache: 'maven'
-    
-    - name: Diagnose the Maven cache
-      run: |
-        du -sh ~/.m2/repository || true
-        ls -la ~/.m2/repository/org/apache/maven/plugins/maven-clean-plugin/3.2.0/ || echo "clean plugin 3.2.0 is not in the cache"
-        cat ~/.m2/repository/org/apache/maven/plugins/maven-clean-plugin/3.2.0/_remote.repositories || true
-        ls ~/.m2/repository/org/apache/maven/plugins/ || true
-        mvn -v
+
+    - name: Maven cache
+      uses: ./.github/actions/maven-cache
 
     - name: Build project
       run: |

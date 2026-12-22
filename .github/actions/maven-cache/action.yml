@@ -1,0 +1,19 @@
+name: Maven cache
+description: >
+  Restores and saves ~/.m2/repository. The key has the version of Maven in it: the plugins that Maven binds to its lifecycle (clean, install, jar,
+  surefire ...) have the version of the Maven of the runner image, so a cache that was made by another Maven lacks them and every build
+  downloaded them again from Maven Central, which answers 429 (Too Many Requests) to the shared addresses of the runners. Use it after setup-java (without its cache option).
+runs:
+  using: composite
+  steps:
+    - name: Version of Maven
+      id: mvn
+      shell: bash
+      run: echo "version=$(mvn -v | head -1 | sed 's/[^0-9.]//g')" >> "$GITHUB_OUTPUT"
+    - name: Maven cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.m2/repository
+        key: maven-${{ runner.os }}-${{ steps.mvn.outputs.version }}-${{ hashFiles('**/pom.xml') }}
+        restore-keys: |
+          maven-${{ runner.os }}-${{ steps.mvn.outputs.version }}-

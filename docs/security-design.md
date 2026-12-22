@@ -25,7 +25,7 @@ Taken by the owner on 2026-12-22:
 | Modules | **Few modules, packages inside**: `security-api`, `security-core`, `security-tools`. Split later where a second user needs it. | The source document lists about 50 submodules; Nabu's modules are coarse (`build`, `tools`, `native-image`). |
 | Standalone use | **Later.** The core has no dependency on a Nabu build or on the compiler, so that a CLI or a plugin for other build systems can use it. | First `nabu build` and `nabu.lock`. |
 
-Still open: see [Open decisions](#open-decisions) (#230).
+Open decisions were written up as proposals: see [Decisions of #230](#decisions-of-230).
 
 ## Principles
 
@@ -358,16 +358,121 @@ Nabu Secure widens the attack surface: it processes external tools, plugins, cre
 The phases give a practical order, but the interfaces of later phases are prepared in the first where that costs little
 (for instance the plugin contract is designed before community plugins are opened).
 
-## Open decisions
+## Decisions of #230
 
-From section 18 of the source document, tracked in #230.
+Status of every decision below: **proposed on 2026-12-22, to be confirmed by the owner** (merging this change is the confirmation;
+a different answer changes the text here). Each one says what is decided, why, what it asks of the issue that depends on it, and
+what is deliberately left out. The first slice (#223 to #227) did not need any of them.
 
-| Topic | Direction | Still to decide |
-|---|---|---|
-| Standalone use | `nabu security` for builds that are not Nabu builds | which build systems and how deep (owner: later) |
-| Policy distribution | A Git repository and an optional central server | authentication, sync, offline behaviour, conflicts |
-| Remediation | A separate module | automatic fixes, dependency updates, pull requests, approval |
-| Policy language | Declarative and versioned | expressions, policy as code, validation (the TOML schema is decided in #224) |
-| Central server | Optional; local stays complete | API, multi-tenancy, authorization, storage |
-| Community trust | Official, Verified Community, Unverified Community | verification criteria, review process, revocation |
-| Taint/dataflow | A common model with a language adapter | IR contract, interprocedural analysis, precision |
+### Standalone use (after the first slice)
+
+- **Decision:** `nabu security` can scan a project that is not built by Nabu in two steps, and never runs the other build tool.
+  1. **`nabu security scan --sbom <file>`**: any CycloneDX JSON (made by Syft, `cyclonedx-maven-plugin`, `cargo cyclonedx`, ...) is
+     matched against the local data and judged by the same policy and gate. This works for every build system that can write an SBOM,
+     and costs the least: the matcher takes a list of components, and a Nabu build is just one source of that list.
+  2. **Lock files read directly**, in this order: `package-lock.json`, `Cargo.lock`, `gradle.lockfile`, `pom.xml` (only what it
+     declares, without the resolution that Maven does: the result is marked incomplete). Files that pin versions come first because
+     they need no resolver; CMake and others have no lock file and stay with step 1.
+- **Why:** the value is the policy, the gate and the data, not a second resolver for every ecosystem.
+- **Asks of the code:** the matcher knows Maven only; it needs the OSV ecosystems (npm, crates.io, PyPI, Go) and, for each, the
+  version order (SEMVER for npm and crates.io, PEP 440 for PyPI), and the update step needs to fetch their archives.
+- **Left out:** running `npm`, `mvn` or `gradle`; an inventory of C/C++ sources.
+
+### Policy distribution (needed by the policy work, which is done in its first form)
+
+- **Decision:** Nabu reads **a file**: `NABU_SECURITY_POLICY` or `~/.nabu/org-policy.toml` (as built in #224). How it gets there is
+  the organization's own tooling (a Git checkout, configuration management, a mounted share). A next step, when asked for, is
+  `nabu security policy sync <https url> --sha256 <hex>` or a signed file: the policy is signed with the key of #229 and
+  Nabu only takes a copy whose signature is valid for a trusted key.
+- **Authentication:** none in Nabu. A Git checkout or an HTTPS download uses the credentials of the system (credential helper,
+  `~/.netrc`); a credential is only ever a reference (`env:`, `keychain:`).
+- **Offline:** the last good copy is kept with the time it was fetched; a copy older than a limit in the policy itself is a
+  warning, never a reason to use no policy. **Conflicts do not arise:** the layers (organization, project, developer) have a floor and
+  the lower layer may only strengthen it.
+- **Left out:** a server that pushes policy; merging two organization files.
+
+### Remediation (after the gate issue; a separate issue when the first real findings are in)
+
+- **Decision:** a separate module (`security-remediation`), **plan first, apply only on request, never automatic by default**.
+  `nabu security fix --plan` lists what would change (the lowest fixed version of an advisory above the one in use, from the
+  `remediation` field of the finding) as a diff of `module.toml` or the lock; `--apply` writes it, builds and runs the tests, and leaves
+  the change uncommitted. Pull requests are made by the user's CI from that diff: Nabu does not hold a token to push.
+- **Approval:** the policy gets `remediation.auto = "none"` (default) or `"patch"` (only patch-version updates, only where the
+  tests pass); a major update is never applied without a person.
+- **Left out:** fixes of source code; updates of transitive dependencies that the module does not declare (the plan says which
+  declared dependency pulls it in).
+
+### Policy language
+
+- **Decision:** declarative TOML with a version (`format = 1`), **no expressions and no policy as code**. A file that is read at the
+  start of every build must not run anything. The conditions that exist are the ones in the schema: the phase, the severity, the module
+  (`scope = "module:<name>"`) and the exact fingerprint. If a need for more shows up, it is a closed list of predicates (severity,
+  component pattern, scope), added to the schema, and not a language.
+- **Validation:** the parser is the validation (unknown keys, types, floors, secrets as literals: done in #224). A JSON Schema of
+  the file, for editors, can be generated from the same `Settings` class when someone asks for it.
+- **Left out:** an expression language, imports between policy files, templates.
+
+### Central server
+
+- **Decision:** not built now; **the local use stays complete**. If it comes: it receives *reports* (the versioned JSON of #223, with
+  the state of the data) and serves policy and a mirror of the advisory data; it never receives source code or a list of
+  dependencies unless the policy of the organization says so. Authorization through OIDC of the organization, one tenant per
+  organization, PostgreSQL for storage.
+- **Why wait:** the local reports and the SBOM files already carry what a server would show; a server before two users need one is
+  a second product to secure.
+
+### Community trust (needed by #228)
+
+- **Decision:** three levels, as in the design:
+  - **Official:** in the catalog of a Nabu release, signed with the release key of Nabu, versions pinned by that release.
+  - **Verified community:** signed by a key in the keyring that Nabu maintains, after a review of: the source repository, how it is
+    built (reproducibly where the tool allows), the permissions it asks for (network, write access, environment) and its license.
+  - **Unverified community:** only with the consent of the user for this tool, this version and this hash; runs isolated; **never in
+    a mandatory gate** unless the policy names it.
+- **Revocation:** a signed revocation list in the catalog, checked when a tool is installed and when it is started; offline the last list
+  is used with its age shown, and past a limit (as for the vulnerability data) a mandatory check that uses a community tool is
+  INCOMPLETE.
+- **Signing proves origin and integrity, not that the tool is safe:** also official tools get the least privilege they need.
+
+### Taint and dataflow (phase 4)
+
+- **Decision:** not before the compiler can give a usable IR to an analysis. What is fixed now is the **contract**: the analysis is an
+  `AnalysisProvider` (#223) whose findings have `category = CODE`, a location and `confidence`; a flow found by the compiler's NHIR/SSA is
+  at most MEDIUM until its precision is measured; **"no flow found" is never reported as "safe"**.
+- **To decide with the first prototype:** the IR contract, whether it goes across method boundaries, which sources and sinks come
+  with Nabu. The prototype is one intraprocedural source-to-sink rule for one class of vulnerability (for example SQL built from a
+  request parameter), with its false positives counted on the petstore.
+
+### Storage
+
+- **Decided:** configuration in TOML. **Findings** as JSON (the format of #223); **SARIF** for tools. **Caches** as files behind one
+  class: SQLite was the direction, and #227 did not use it, because it needs a native library for every platform Nabu runs on and a
+  scan reads the data into memory anyway. SQLite can come back behind the same class if the data grows past what memory
+  holds. A central store is PostgreSQL (see the server above).
+
+### Audit log
+
+- **Decision:** `~/.nabu/security/audit.jsonl`, append-only and **hash-chained**: every line holds the SHA-256 of the line before it, so
+  that a change or a removal in the middle can be seen with `nabu security audit verify`. What is written: every gate run (phase,
+  outcome, hash of the effective policy, state of the data), every exception that was used, every tool install and update, every
+  signature made, and every time the hash of a policy file differs from the last run.
+- **Limit:** the user who owns the file can delete all of it; a chain makes changes visible, it does not prevent them. For a stronger
+  guarantee the lines go to a place the user cannot change (a log service of the organization): later, as a sink.
+- **Not in it:** secrets, file contents, source code.
+
+### Telemetry
+
+- **Decision:** none. Nabu Secure sends nothing. The only network use is the commands that say so (`nabu security update`,
+  and later the tool manager and policy sync), each of which names the address it uses. Any online lookup stays off by default and
+  needs an explicit setting.
+
+### Security of Nabu Secure itself
+
+- **Decision:** the project is checked with what it offers to others, in steps, as the steps exist:
+  1. now: CodeQL (SAST, already on every pull request), GitHub secret scanning and dependency review;
+  2. with the standalone scan (step 1 above): `nabu security scan --sbom` on the CycloneDX SBOM of the Maven build, as a CI job whose
+     INCOMPLETE and FAIL block a merge;
+  3. releases of Nabu are signed with the key of #229 and `verify-release.yml` checks the signature, the SBOM and the provenance;
+  4. the tool manager (#228) is reviewed against its own safety rules (no scripts from a definition, no secrets on a command line)
+     with tests that fail when one is broken.
+- **Left out:** a third-party audit; a bug bounty (not before there are users).

@@ -1,0 +1,5 @@
+# Public keys (ed25519:<base64>) or key ids (the 16 hex digits) that Nabu never trusts again, one per line, with the reason after a #.
+#
+# A signature of a revoked key is refused by every command and gate that checks signatures, also when the key is in signing.trusted-keys or in
+# official-keys.txt, and also for what it signed before: a key that leaked has signed anything. A key that is lost or leaked is put here in a new release
+# (and taken out of official-keys.txt); a project or an organization can revoke more with signing.revoked-keys in its policy. A revocation is never undone by a lower layer.

@@ -423,6 +423,14 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   published. **The release key** (id `12d497a42e16c578`) was made on 2026-12-22 on the owner's machine (the private key in `~/.nabu/release-signing/`, outside the repository) and its public key is in `official-keys.txt`. **Still needed from the owner:** the secret `NABU_RELEASE_SIGNING_KEY` in the settings of the repository (the three lines of the private key file); until it is set a release has no catalog. The workflow has not run
   (it runs on a tag), so the step is checked by reading and by the tests of the command, not by a release. There is no revocation of a key yet: a key that is lost is removed from
   `official-keys.txt` in the next release.
+- **Revoking keys.** A key that leaked or was lost is revoked, and a revocation wins over every list of trusted keys. `revoked-keys.txt` (a resource of this Nabu, next to
+  `official-keys.txt`; entries are the public key `ed25519:...` or its 16-digit key id, with a reason after `#`) is shipped with every release, and a policy can add
+  more with `signing.revoked-keys` (organization, project, developer: a lower layer may add and never remove, like `tools.*`). A signature of a revoked key has the status `REVOKED`
+  in `nabu security verify`, the build and release gates, and the catalog (`Catalog.load`, `nabu security tools catalog`, `install`, ...: a catalog of a revoked key is refused
+  by `catalog` and its tools are unverified again when it is read). It holds also for what the key signed **before** the revocation, because a leaked key has signed anything:
+  releases signed with it must be signed again. A revoked key is also taken out of `official-keys.txt`; the release workflow checks its signature with the `nabu` it just built,
+  so a revoked key stops a release. **Limits:** a revocation reaches a user only through a new release of Nabu (or the policy of their organization or project); there is no list that is
+  fetched at run time, no revocation by time (before/after), and no revocation in the signature files themselves.
 - **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the verified-community keyring, the revocation list and
   provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the formats other than SARIF.
 

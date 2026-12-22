@@ -32,7 +32,7 @@ public final class Signatures {
     }
 
     /** Why a file does or does not count as signed. */
-    public enum Status { VALID, MISSING, MALFORMED, CHANGED, BAD_SIGNATURE, UNTRUSTED }
+    public enum Status { VALID, MISSING, MALFORMED, CHANGED, BAD_SIGNATURE, UNTRUSTED, REVOKED }
 
     public record Result(Status status, String message, String keyId) {
 
@@ -74,6 +74,14 @@ public final class Signatures {
      * @param trusted   the public keys ({@code ed25519:...}) that count; with none, nothing is trusted
      */
     public static Result verify(final Path file, final Path signature, final Set<String> trusted) {
+        return verify(file, signature, trusted, Set.of());
+    }
+
+    /**
+     * @param revoked more revocations than those that come with this Nabu ({@link RevokedKeys#official()} always counts): a signature of such a key is
+     *                {@link Status#REVOKED}, whatever {@code trusted} says
+     */
+    public static Result verify(final Path file, final Path signature, final Set<String> trusted, final Set<String> revoked) {
         final var sig = signature != null ? signature : signatureFile(file);
         if (!Files.exists(file)) {
             return new Result(Status.MISSING, file + " does not exist", null);
@@ -101,6 +109,9 @@ public final class Signatures {
             return new Result(Status.MALFORMED, sig.getFileName() + " cannot be read as a signature", null);
         }
         final var keyId = KeyFiles.keyId(keyText);
+        if (RevokedKeys.contains(RevokedKeys.with(revoked), keyText)) {
+            return new Result(Status.REVOKED, "the signature of " + file.getFileName() + " is by key " + keyId + ", which has been revoked", keyId);
+        }
         try {
             if (!recorded.equals(sha256(file))) {
                 return new Result(Status.CHANGED, file.getFileName() + " is not the file that was signed (its SHA-256 differs)", keyId);

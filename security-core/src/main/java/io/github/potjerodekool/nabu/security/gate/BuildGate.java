@@ -280,7 +280,7 @@ public final class BuildGate {
                     files.add(provenanceFile);
                 }
                 for (final var file : files) {
-                    final var result = Signatures.verify(file, null, policy.trustedKeys());
+                    final var result = Signatures.verify(file, null, policy.trustedKeys(), policy.revokedKeys());
                     if (result.valid()) {
                         notes.add(result.message());
                         if (file.equals(sbomFile)) {

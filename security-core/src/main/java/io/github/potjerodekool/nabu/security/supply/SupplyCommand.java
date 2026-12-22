@@ -128,10 +128,15 @@ public final class SupplyCommand {
             return 2;
         }
         final var trusted = new ArrayList<String>(keys);
-        if (keys.isEmpty() && Files.exists(project.resolve("project.toml"))) {
-            trusted.addAll(PolicyFiles.load(project, nabuHome, environment).trustedKeys());
+        final var revoked = new LinkedHashSet<String>();
+        if (Files.exists(project.resolve("project.toml"))) {
+            final var policy = PolicyFiles.load(project, nabuHome, environment);
+            if (keys.isEmpty()) {
+                trusted.addAll(policy.trustedKeys());
+            }
+            revoked.addAll(policy.revokedKeys());   // a revocation of the policy counts also for the keys that are given
         }
-        final var result = Signatures.verify(file, signature, new LinkedHashSet<>(trusted));
+        final var result = Signatures.verify(file, signature, new LinkedHashSet<>(trusted), revoked);
         (result.valid() ? out : err).println("nabu security: " + result.status() + ": " + result.message());
         return result.valid() ? 0 : 1;
     }

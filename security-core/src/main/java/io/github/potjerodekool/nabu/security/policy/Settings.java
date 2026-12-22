@@ -22,7 +22,7 @@ final class Settings {
     /** The version of the format that this code reads and writes. */
     static final int FORMAT = 1;
 
-    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, TOOLS, CONFIG_FILE, CREDENTIAL }
+    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, TOOLS, REVOCATIONS, CONFIG_FILE, CREDENTIAL }
 
     record Setting(String key, Kind kind, Object defaultValue) {
     }
@@ -59,6 +59,7 @@ final class Settings {
         add("gates.release.require-reproducible", Kind.BOOLEAN, false);
         add("dependencies.allowed-repositories", Kind.NAMES, Set.of());
         add("signing.trusted-keys", Kind.NAMES, Set.of());
+        add("signing.revoked-keys", Kind.REVOCATIONS, Set.of());
         add("vulnerability-data.max-age-days", Kind.DAYS, 7);
         add("exception-policy.max-days", Kind.DAYS, 90);
         add("exception-policy.approver-roles", Kind.ROLES, Set.of());
@@ -145,8 +146,8 @@ final class Settings {
                 problem.add("must be a number of days from 1 to 36500, not " + show(raw));
                 return null;
             }
-            case ROLES, NAMES, TOOLS -> {
-                final var what = setting.kind() == Kind.ROLES ? "role name" : setting.kind() == Kind.TOOLS ? "tool id" : "text";
+            case ROLES, NAMES, TOOLS, REVOCATIONS -> {
+                final var what = setting.kind() == Kind.ROLES ? "role name" : setting.kind() == Kind.TOOLS ? "tool id" : setting.kind() == Kind.REVOCATIONS ? "key or key id" : "text";
                 if (!(raw instanceof List<?> list)) {
                     problem.add("must be a list of " + what + "s, not " + show(raw));
                     return null;
@@ -192,7 +193,7 @@ final class Settings {
             case PROFILE -> ((Profile) candidate).compareTo((Profile) floor) >= 0;
             case SEVERITIES -> ((Set<Severity>) candidate).containsAll((Set<Severity>) floor);
             case DAYS -> (Integer) candidate <= (Integer) floor;
-            case TOOLS -> ((Set<String>) candidate).containsAll((Set<String>) floor);
+            case TOOLS, REVOCATIONS -> ((Set<String>) candidate).containsAll((Set<String>) floor);
             case ROLES, NAMES -> {
                 final var higher = (Set<String>) floor;
                 final var lower = (Set<String>) candidate;

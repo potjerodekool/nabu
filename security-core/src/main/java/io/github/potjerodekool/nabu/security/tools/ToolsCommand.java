@@ -110,12 +110,17 @@ public final class ToolsCommand {
                 out.println("nabu security: removed " + id);
                 return 0;
             }
+            final var revoked = new java.util.LinkedHashSet<String>();
+            final var policy = Files.exists(project.resolve("project.toml")) ? PolicyFiles.load(project, nabuHome, environment) : null;
+            if (policy != null) {
+                revoked.addAll(policy.revokedKeys());   // a revocation of the policy counts also for the keys that are given
+            }
             if (sub.equals("catalog")) {
-                if (keys.isEmpty() && Files.exists(project.resolve("project.toml"))) {
-                    keys.addAll(PolicyFiles.load(project, nabuHome, environment).trustedKeys());
+                if (keys.isEmpty() && policy != null) {
+                    keys.addAll(policy.trustedKeys());
                 }
                 keys.addAll(officialKeys);
-                return fetchCatalog(url, nabuVersion, catalogFile, keys, fetcher, out, err);
+                return fetchCatalog(url, nabuVersion, catalogFile, keys, revoked, fetcher, out, err);
             }
             if (sub.equals("pin")) {
                 return pin(positional, project, store, platform, out, err);
@@ -133,15 +138,15 @@ public final class ToolsCommand {
             if (sub.equals("run")) {
                 return runTool(positional.get(0), project, store, runtime, out, err, environment);
             }
-            if (keys.isEmpty() && Files.exists(project.resolve("project.toml"))) {
-                keys.addAll(PolicyFiles.load(project, nabuHome, environment).trustedKeys());
+            if (keys.isEmpty() && policy != null) {
+                keys.addAll(policy.trustedKeys());
             }
             keys.addAll(officialKeys);
             if (!Files.isRegularFile(catalogFile)) {
                 err.println("nabu security: there is no catalog at " + catalogFile + " (give one with --catalog)");
                 return 1;
             }
-            final var catalog = Catalog.load(catalogFile, keys);
+            final var catalog = Catalog.load(catalogFile, keys, revoked);
             final var installed = new LinkedHashMap<String, String>();
             store.installed().forEach(i -> installed.put(i.id(), i.version()));
             return switch (sub) {
@@ -161,8 +166,8 @@ public final class ToolsCommand {
      * place <b>only if its signature is valid for a key that counts</b>; otherwise what is there stays as it was. The download is in a directory of its own, where the
      * files have the names they were signed with.
      */
-    private static int fetchCatalog(final String url, final String nabuVersion, final Path target, final java.util.Set<String> keys, final Fetcher fetcher,
-                                    final PrintStream out, final PrintStream err) {
+    private static int fetchCatalog(final String url, final String nabuVersion, final Path target, final java.util.Set<String> keys, final java.util.Set<String> revoked,
+                                    final Fetcher fetcher, final PrintStream out, final PrintStream err) {
         if (keys.isEmpty()) {
             err.println("nabu security: this Nabu has no key for the official catalog (official-keys.txt is empty) and none was given: give one with --key, or put it in signing.trusted-keys of the policy");
             return 1;
@@ -187,13 +192,13 @@ public final class ToolsCommand {
                 err.println("nabu security: cannot fetch the catalog from " + base + ": " + e.getMessage() + "; the catalog that is there stays as it is");
                 return 1;
             }
-            final var result = io.github.potjerodekool.nabu.security.supply.Signatures.verify(catalog, null, keys);
+            final var result = io.github.potjerodekool.nabu.security.supply.Signatures.verify(catalog, null, keys, revoked);
             if (!result.valid()) {
                 err.println("nabu security: the catalog from " + base + " is not accepted: " + result.status() + ": " + result.message()
                         + "; the catalog that is there stays as it is");
                 return 1;
             }
-            final var tools = Catalog.load(catalog, keys).tools().size();
+            final var tools = Catalog.load(catalog, keys, revoked).tools().size();
             Files.createDirectories(target.toAbsolutePath().getParent());
             Files.move(signature, target.resolveSibling(target.getFileName() + ".nabu-sig"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             Files.move(catalog, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);

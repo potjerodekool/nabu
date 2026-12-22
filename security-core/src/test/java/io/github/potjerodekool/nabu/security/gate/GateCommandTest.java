@@ -241,6 +241,21 @@ class GateCommandTest {
     }
 
     @Test
+    void aSignatureOfARevokedKeyFailsTheReleaseGateEvenWhenTheKeyIsTrusted() throws Exception {
+        final var keys = Files.createDirectories(dir.resolve("keys"));
+        final var own = io.github.potjerodekool.nabu.security.supply.KeyFiles.generate(keys.resolve("k.key"), keys.resolve("k.pub"), dir.resolve("project"));
+        final var project = fixedProject("[security]\n\n[security.gates.release]\nrequire-signature = true\nrequire-sbom = false\n\n"
+                + "[security.signing]\ntrusted-keys = [\"" + own + "\"]\nrevoked-keys = [\"" + io.github.potjerodekool.nabu.security.supply.KeyFiles.keyId(own) + "\"]\n");
+        final var jar = Files.createDirectories(project.resolve("core/target/nabu")).resolve("com.example.core-1.0.0.jar");
+        Files.writeString(jar, "jar bytes");
+        io.github.potjerodekool.nabu.security.supply.Signatures.sign(jar,
+                io.github.potjerodekool.nabu.security.supply.KeyFiles.loadPrivate(keys.resolve("k.key").toString(), project, Map.of()), NOW);
+        final var gate = run("gate", "release", "--project", project.toString());
+        assertEquals(1, gate.code());
+        assertTrue(gate.out().contains("revoked") && gate.out().contains("has been revoked"), gate.out());
+    }
+
+    @Test
     void onlyAllowedRepositoriesPassTheBuildGate() throws Exception {
         final var project = fixedProject("[repositories]\ncentral = \"https://repo.example.org/maven2\"\n\n[security]\nprofile = \"standard\"\n\n"
                 + "[security.dependencies]\nallowed-repositories = [\"https://repo.maven.apache.org/\"]\n");

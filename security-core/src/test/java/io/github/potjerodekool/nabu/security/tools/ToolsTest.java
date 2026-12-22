@@ -568,6 +568,29 @@ class ToolsTest {
     }
 
     @Test
+    void aCatalogOfARevokedKeyIsRefusedAndAnInstalledOneIsUntrustedAgain() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var key = serveRelease(artifact);
+        // the policy of the project (here: of the directory given with --project) revokes the official key
+        final var project = Files.createDirectories(dir.resolve("revoking"));
+        Files.writeString(project.resolve("project.toml"), "[workspace]\nmembers = []\n\n[security.signing]\nrevoked-keys = [\"" + KeyFiles.keyId(key) + "\"]\n");
+        final var refused = catalogCommand("1.2.3", Set.of(key), "--project", project.toString());
+        assertEquals(1, refused.code());
+        assertTrue(refused.err().contains("is not accepted") && refused.err().contains("REVOKED"), refused.err());
+        assertFalse(Files.exists(dir.resolve("home").resolve("security").resolve("catalog.toml")));
+
+        // without the revocation it is accepted; with it, the tools of the catalog are unverified again, so they are not installed without --accept-unverified
+        assertEquals(0, catalogCommand("1.2.3", Set.of(key)).code());
+        final var out = new ByteArrayOutputStream();
+        final var err = new ByteArrayOutputStream();
+        final var code = ToolsCommand.run(List.of("install", "fake", "--project", project.toString()), new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(err, true, StandardCharsets.UTF_8), dir.resolve("home"), Map.of(), fetcher(), new LocalProcessRuntime(), PLATFORM, NOW, "1.2.3", Set.of(key));
+        assertEquals(1, code, out.toString(StandardCharsets.UTF_8));
+        assertTrue(err.toString(StandardCharsets.UTF_8).contains("unverified"), err.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
     void withoutAKeyOrARelease() throws Exception {
         final var noKey = catalogCommand("1.2.3", Set.of());
         assertEquals(1, noKey.code());

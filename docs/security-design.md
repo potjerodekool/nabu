@@ -420,8 +420,7 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   as trusted, so a tool of the official catalog has the trust it declares. In `release.yml` the job `publish` signs the catalog with the secret
   `NABU_RELEASE_SIGNING_KEY` using the `nabu` of the release it has just built, **checks the signature against `official-keys.txt` (so that a wrong secret is found by the
   release and not by the users), and only then attaches both files**; without the secret the release gets no catalog and the log says so, and an unsigned catalog is never
-  published. **Not yet done, and needs the owner:** making the release key (`nabu security keygen`, the private key outside the repository), putting the public key in
-  `official-keys.txt`, and setting the secret in the repository settings; until then `official-keys.txt` is empty and `nabu security tools catalog` says so. The workflow has not run
+  published. **The release key** (id `12d497a42e16c578`) was made on 2026-12-22 on the owner's machine (the private key in `~/.nabu/release-signing/`, outside the repository) and its public key is in `official-keys.txt`. **Still needed from the owner:** the secret `NABU_RELEASE_SIGNING_KEY` in the settings of the repository (the three lines of the private key file); until it is set a release has no catalog. The workflow has not run
   (it runs on a tag), so the step is checked by reading and by the tests of the command, not by a release. There is no revocation of a key yet: a key that is lost is removed from
   `official-keys.txt` in the next release.
 - **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the verified-community keyring, the revocation list and

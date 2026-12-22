@@ -798,9 +798,10 @@ NABU_TLS_VAR(struct nabu_interp_frame *, interp_cur_frame, NULL)
 #define interp_cur_frame NABU_TLS(interp_cur_frame)
 #include "nabu_npe.h"
 static char *interp_npe_text(void) { return npe_message(interp_cur_frame); }
-#define TRACE_DEPTH 128
+#define TRACE_DEPTH 1024   /* the frames a trace keeps: MaxJavaStackTraceDepth of the JVM */
 #define TRACE_SLOTS 32768
-typedef struct { void *exc; int n; struct { nabu_interp_method_t *m; int pc; } fr[TRACE_DEPTH]; } trace_rec_t;
+typedef struct { nabu_interp_method_t *m; int pc; } trace_fr_t;
+typedef struct { void *exc; int n; trace_fr_t fr[]; } trace_rec_t;
 /* A call of a compiled method to itself has no frame of its own: the callee writes its pc into a record in the slot of the call, chained
  * to the record of its caller (up). The frame made by jit_invoke ends the chain: its own pc is that of the outermost call. */
 typedef struct jit_rec { int pc; int pad; struct jit_rec *up; } jit_rec_t;
@@ -826,13 +827,10 @@ static size_t trace_slot(void *exc) {
     }
     return empty != (size_t)-1 ? empty : k0;
 }
-void nabu_interp_trace_capture(void *exc) {
-    if (exc == NULL) return;
-    trace_rec_t *r = (trace_rec_t *)malloc(sizeof *r);
-    if (r == NULL) return;
-    r->exc = exc; r->n = 0;
-    int skipping = 1;
-    for (nabu_interp_frame_t *f = interp_cur_frame; f != NULL && r->n < TRACE_DEPTH; f = f->caller) {
+/* The frames of the trace of exc: written to out (when there is one), at most TRACE_DEPTH; the number of them. */
+static int trace_collect(void *exc, trace_fr_t *out) {
+    int n = 0, skipping = 1;
+    for (nabu_interp_frame_t *f = interp_cur_frame; f != NULL && n < TRACE_DEPTH; f = f->caller) {
         /* the constructors of the exception itself are no part of the trace (Throwable.fillInStackTrace skips them) */
         if (f->method != NULL && f->method->name != NULL && f->method->name[0] == '$' && strcmp(f->method->name, "$jit$synth") == 0) continue;   /* the glue of compiled code */
         if (skipping && f->method != NULL && f->method->name != NULL && (strcmp(f->method->name, "fillInStackTrace") == 0
@@ -840,12 +838,23 @@ void nabu_interp_trace_capture(void *exc) {
         if (f->method != NULL && f->method->is_native && !trace_is_jvm_native(f->method)) continue;   /* a native that stands in for bytecode: the JVM shows Java code */
         skipping = 0;
         if (f->jit_rec != NULL)   /* a compiled method that called itself: one frame per call, the innermost first */
-            for (jit_rec_t *jr = (jit_rec_t *)f->jit_rec; (void *)jr != (void *)&f->pc && jr != NULL && r->n < TRACE_DEPTH; jr = jr->up) {
-                r->fr[r->n].m = f->method; r->fr[r->n].pc = jr->pc; r->n++;
+            for (jit_rec_t *jr = (jit_rec_t *)f->jit_rec; (void *)jr != (void *)&f->pc && jr != NULL && n < TRACE_DEPTH; jr = jr->up) {
+                if (out != NULL) { out[n].m = f->method; out[n].pc = jr->pc; }
+                n++;
             }
-        if (r->n >= TRACE_DEPTH) break;
-        r->fr[r->n].m = f->method; r->fr[r->n].pc = f->pc; r->n++;
+        if (n >= TRACE_DEPTH) break;
+        if (out != NULL) { out[n].m = f->method; out[n].pc = f->pc; }
+        n++;
     }
+    return n;
+}
+void nabu_interp_trace_capture(void *exc) {
+    if (exc == NULL) return;
+    int n = trace_collect(exc, NULL);   /* counted first: a trace has as many frames as there are (the JVM keeps 1024), not a table of the maximum */
+    trace_rec_t *r = (trace_rec_t *)malloc(sizeof(trace_rec_t) + (size_t)n * sizeof(trace_fr_t));
+    if (r == NULL) return;
+    r->exc = exc;
+    r->n = trace_collect(exc, r->fr);
     size_t k = trace_slot(exc);
     free(trace_tab[k]); trace_tab[k] = r;
 }

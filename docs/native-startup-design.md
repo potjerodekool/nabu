@@ -123,6 +123,12 @@ petstore for Tomcat and logging). The executable is 71 MB (the petstore: 175 MB)
   `curl` to `/`: **224 ms**. The 90 ms before the runtime's clock are the start of the process and the load of the
   executable (the loader, the image, the heap of the collector).
 
+On **Linux** (WSL2 on the same machine, Ubuntu, gcc, the same classes and hints, 80 MB executable, `-Opt DEFAULT`
+built in 316 s; median of 14 runs after a first one of 291 ms): `Started Main in 0.118 seconds (process running for
+0.128)`, and **175 ms** from the start of the process until the first answer of `curl` to `/` (the loop of `curl` is
+part of that). So Linux under WSL2 is a little slower than Windows for Spring's own figure (0.118 against 0.092 s, over
+100 ms) and a little faster for the whole (175 against 224 ms). macOS is not measured.
+
 So under 100 ms is true for what Spring reports and not for what a user waits for (about 0.2 s). The petstore needs
 about 0.4 s (`-Opt DEFAULT`) for the same measure; the difference is JPA, Hibernate, H2 and springdoc, not the runtime.
 
@@ -134,4 +140,4 @@ is being substituted is given as it is now. The petstore did not hit this; a hel
 ## Not verified
 
 - A build of the current sources: all figures come from the executable of 27 November.
-- Linux and macOS.
+- macOS (Linux: measured under WSL2, not on bare metal).

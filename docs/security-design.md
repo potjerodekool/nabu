@@ -401,6 +401,17 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   project and `gitleaks:allow` comments in the source no longer count: **what is allowed is decided by the organization.** The real Gitleaks test shows
   both sides: with a project that allows its own secret the gate passes, with the configuration of the organization it blocks. The file itself is not
   signed or pinned (its hash is in the report); a policy distributed as in the decisions of #230 carries it with the policy.
+- **OSV-Scanner (the second real tool, and the first that needs the network).** The entry for OSV-Scanner 2.8.1 (`kind = "file"`: the release is the binary itself) has
+  `windows-x86_64`, `linux-x86_64`, `linux-aarch64` and `macos-aarch64`, with the hashes of the release. It runs `osv-scanner scan source -r <project> --format sarif`:
+  exit 0 nothing found, 1 vulnerabilities found, **128 nothing it can read (no lock file) and 127 its own failure are not ok codes, so a project it cannot read is
+  INCOMPLETE and never a pass.** It reads lock files and SBOMs of other ecosystems (npm, Cargo, Go, Python, Maven `pom.xml`, ...) and **not `nabu.lock`**: for a Nabu project the
+  own check of the build gate is the one that matters, and this tool is for repositories that have more than that. It asks api.osv.dev and deps.dev, so the entry says
+  `network = true`, and the gates run it only with `tools.offline = false`; the offline mode of the tool (cached databases) is not used. The severity comes from the
+  `security-severity` score in its SARIF, and the fingerprint of a finding includes its message (the package), so an exception for an advisory in one package does not hide
+  it in another. The entry has `config-args = ["--config", "{config}"]`: without the configuration of the organization a project can ignore any advisory in its own
+  `osv-scanner.toml`, which the real test shows. **Tested** on Windows with the real binary and the network (`OsvScannerTest`, skipped unless `-Dnabu.osvscanner.binary=<release file>` is given): the hash
+  equals the real file, `--version` is the health check, a package with known advisories gives findings of category VULNERABILITY with a CRITICAL among them, an offline run and a
+  directory without lock files are INCOMPLETE, and the configuration of the organization overrules the project's. **Not tested:** the three other platforms, and a gate run with it.
 - **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the verified-community keyring, the revocation list and
   provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the formats other than SARIF.
 

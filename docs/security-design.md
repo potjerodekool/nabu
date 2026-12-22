@@ -447,6 +447,11 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   did not look at everything and is INCOMPLETE**, and the matched code (`extra.lines`) is not kept. **There is no Semgrep entry in the catalog**: Semgrep is a Python package, not
   one binary, so it needs another way to install, and the adapter was written from the documented output and is tested with that, **not with a run of Semgrep**. Not done: the JSON of
   Trivy, and other formats.
+- **The real tools in CI.** `.github/workflows/security-tools.yml` runs `GitleaksTest` and `OsvScannerTest` with the real binaries on Linux x86-64 and arm64, macOS (Apple Silicon)
+  and Windows, when the catalog or the code of the tools changes (and by hand). `.github/scripts/fetch-catalog-artifact.py` downloads each file from the address in `security-catalog/catalog.toml`
+  (https only) and deletes it unless its SHA-256 and size are the catalog's, so the tests run with the bytes that the catalog names; a step then fails the job when a test was skipped, so
+  that a missing binary is never a green run. This covers the `tar.gz` entries of Gitleaks on Linux and macOS, which were untested before. OSV-Scanner uses the network (api.osv.dev; the name and version of one
+  public npm package). The other workflows have no binaries and skip these tests.
 - **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the verified-community keyring, the revocation list and
   provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the JSON of Trivy and other formats.
 

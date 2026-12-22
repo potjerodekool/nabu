@@ -828,6 +828,36 @@ class ToolsTest {
     // the command line
 
     @Test
+    void theConfigurationPinsAreReadAndWrittenStrictlyAndKeptWithTheToolPins() throws Exception {
+        final var project = Files.createDirectories(dir.resolve("cfg"));
+        final var hash = "ab".repeat(32);
+        ToolPins.empty().withConfig("gitleaks", hash).with(new ToolPins.Pin("gitleaks", "8.30.1", PLATFORM, "cd".repeat(32))).write(project);
+        final var text = Files.readString(project.resolve("nabu.tools.lock"));
+        assertTrue(text.contains("config gitleaks " + hash) && text.contains("tool gitleaks 8.30.1 " + PLATFORM), text);
+        final var read = ToolPins.read(project);
+        assertEquals(hash, read.config("gitleaks"));
+        assertNull(read.config("other"));
+        assertNull(read.withoutConfig("gitleaks").config("gitleaks"));
+        assertNull(read.without("gitleaks").config("gitleaks"), "unpinning a tool takes its configuration pin with it");
+        assertNull(read.configProblem("gitleaks", hash, true));
+        assertNull(read.configProblem("other", null, true));
+        assertTrue(read.configProblem("gitleaks", "00".repeat(32), false).contains("has changed since it was pinned"));
+        assertTrue(read.configProblem("gitleaks", null, false).contains("gives it none any more"));
+        assertTrue(ToolPins.empty().configProblem("gitleaks", hash, true).contains("is not pinned"));
+        assertNull(ToolPins.empty().configProblem("gitleaks", hash, false));
+
+        Files.writeString(project.resolve("nabu.tools.lock"), "format 1\nconfig gitleaks " + hash + "\nconfig gitleaks " + hash + "\n");
+        assertTrue(assertThrows(ToolException.class, () -> ToolPins.read(project)).getMessage().contains("is pinned twice"));
+        Files.writeString(project.resolve("nabu.tools.lock"), "format 1\nconfig gitleaks nothex\n");
+        assertTrue(assertThrows(ToolException.class, () -> ToolPins.read(project)).getMessage().contains("or config <id> <sha256>"));
+        // only a configuration pin is a pin: the file is kept, and removing it is deleting the file
+        ToolPins.empty().withConfig("gitleaks", hash).write(project);
+        assertTrue(Files.exists(project.resolve("nabu.tools.lock")));
+        ToolPins.empty().write(project);
+        assertFalse(Files.exists(project.resolve("nabu.tools.lock")));
+    }
+
+    @Test
     void theCommandLineIsChecked() {
         assertEquals(2, command("frobnicate").code());
         assertEquals(2, command("install").code());

@@ -452,6 +452,14 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   (https only) and deletes it unless its SHA-256 and size are the catalog's, so the tests run with the bytes that the catalog names; a step then fails the job when a test was skipped, so
   that a missing binary is never a green run. This covers the `tar.gz` entries of Gitleaks on Linux and macOS, which were untested before. OSV-Scanner uses the network (api.osv.dev; the name and version of one
   public npm package). The other workflows have no binaries and skip these tests.
+- **Pinning and signing the configuration of the organization.** `nabu security tools pin <id>` pins, besides the tool, the configuration that the policy gives it
+  (`tools.config.<id>`) as a line `config <id> <sha256>` in `nabu.tools.lock`; a pin of a configuration that the policy does not give any more is taken away by the next `pin`, and
+  `unpin` takes it with the tool. The build gate does not run a tool whose configuration **differs from the pin** (INCOMPLETE: "has changed since it was pinned", with the command that
+  pins the new one), nor one whose pinned configuration **the policy no longer gives** (a weaker setup is not accepted silently); with `tools.require-pinned` a configuration that is not
+  pinned is INCOMPLETE too. A change of the organization's rules therefore shows in the commit history of every project and no build changes meaning without one. **Signature:** a configuration
+  with a `<file>.nabu-sig` next to it (`nabu security sign <file>`) must have a valid one of a trusted, not revoked key (INCOMPLETE otherwise), and the new policy key
+  `tools.require-signed-config = true` (strictness like the other booleans: a lower layer cannot switch it off) requires one. **Limits:** the pin is in the project, so the project's own commit decides
+  to take a new configuration (that is the point: it is visible, not that it is prevented); a signature proves which key signed the bytes, not that the rules are good.
 - **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the verified-community keyring, the revocation list and
   provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the JSON of Trivy and other formats.
 

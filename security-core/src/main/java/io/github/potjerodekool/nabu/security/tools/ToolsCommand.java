@@ -134,7 +134,7 @@ public final class ToolsCommand {
                 return fetchCatalog(url, nabuVersion, catalogFile, keys, revoked, fetcher, out, err);
             }
             if (sub.equals("pin")) {
-                return pin(positional, project, store, platform, out, err);
+                return pin(positional, project, store, platform, policy, out, err);
             }
             if (sub.equals("unpin")) {
                 final var pins = ToolPins.read(project);
@@ -251,7 +251,8 @@ public final class ToolsCommand {
         return failed ? 1 : 0;
     }
 
-    private static int pin(final List<String> ids, final Path project, final ToolStore store, final String platform, final PrintStream out, final PrintStream err) {
+    private static int pin(final List<String> ids, final Path project, final ToolStore store, final String platform,
+                           final io.github.potjerodekool.nabu.security.policy.EffectivePolicy policy, final PrintStream out, final PrintStream err) {
         final var installed = store.installed();
         final var chosen = ids.isEmpty() ? installed : installed.stream().filter(i -> ids.contains(i.id())).toList();
         for (final var id : ids) {
@@ -272,6 +273,23 @@ public final class ToolsCommand {
             }
             pins = pins.with(new ToolPins.Pin(tool.id(), tool.version(), platform, tool.sha256()));
             out.println("nabu security: pinned " + tool.id() + " " + tool.version() + " for " + platform + " (sha256 " + tool.sha256() + ")");
+            // the configuration that the policy gives the tool is pinned with it; a pin of a configuration that the policy does not give any more is taken away
+            final var config = policy == null ? null : policy.toolConfig(tool.id());
+            if (config == null) {
+                if (pins.config(tool.id()) != null) {
+                    pins = pins.withoutConfig(tool.id());
+                    out.println("nabu security: the policy gives " + tool.id() + " no configuration; its configuration pin is removed");
+                }
+            } else {
+                try {
+                    final var hash = io.github.potjerodekool.nabu.security.supply.Signatures.sha256(Path.of(config));
+                    pins = pins.withConfig(tool.id(), hash);
+                    out.println("nabu security: pinned the configuration of " + tool.id() + ": " + config + " (sha256 " + hash + ")");
+                } catch (final java.io.IOException | RuntimeException e) {
+                    err.println("nabu security: cannot read the configuration " + config + " of " + tool.id() + ": " + e.getMessage() + " (not pinned)");
+                    return 1;
+                }
+            }
         }
         pins.write(project);
         return 0;

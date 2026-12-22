@@ -15,6 +15,10 @@ import io.github.potjerodekool.nabu.security.report.JsonReport;
 import io.github.potjerodekool.nabu.security.sbom.Bom;
 import io.github.potjerodekool.nabu.security.sbom.CycloneDx;
 import io.github.potjerodekool.nabu.security.sbom.SbomGenerator;
+import io.github.potjerodekool.nabu.security.supply.Provenance;
+import io.github.potjerodekool.nabu.security.supply.Signatures;
+import io.github.potjerodekool.tools.Parser;
+import io.github.potjerodekool.tools.ProjectException;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -83,7 +87,9 @@ public final class BuildGate {
         final var notes = new ArrayList<String>();
         final var data = new LinkedHashMap<String, String>();
 
+        final var failures = new ArrayList<String>();
         final var names = modules != null ? modules : SbomGenerator.moduleNames(projectDirectory);
+        allowedRepositories(projectDirectory, names, policy, failures);
         if (policy.enabled("dependency-scan")) {
             final var store = new OsvStore(VulnerabilityCommand.dataDirectory(nabuHome, environment, dataOverride));
             final var database = store.state().isEmpty() ? null : store.load();
@@ -124,10 +130,10 @@ public final class BuildGate {
             notes.add("the vulnerability check is switched off: analysis.dependency-scan is false (" + policy.origin("analysis.dependency-scan") + ")");
         }
         if (phase == GatePhase.RELEASE) {
-            release(projectDirectory, names, policy, toolVersion, now, incomplete, notes);
+            release(projectDirectory, names, policy, toolVersion, now, incomplete, notes, failures);
         }
 
-        final var judgement = GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes);
+        final var judgement = GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes, failures);
         final var report = new SecurityReport("nabu", toolVersion, now, judgement.findings(), List.of(judgement.gate()),
                 new ArrayList<>(incomplete), data);
         try {
@@ -136,31 +142,91 @@ public final class BuildGate {
             Files.writeString(file, JsonReport.write(report));
         } catch (final IOException e) {
             incomplete.add("the result could not be written to " + LAST_RESULT + ": " + e.getMessage());
-            return new Result(true, GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes), report, policy);
+            return new Result(true, GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes, failures), report, policy);
         }
         return new Result(true, judgement, report, policy);
     }
 
-    /** The release gate also needs the SBOM of the module (written next to the last result) and, if the policy asks, a signature. */
+    /**
+     * The release gate: the SBOM and the provenance of every module (made here when the policy asks for them and the policy does not ask for
+     * a signature; a signed file is never made again, because a new file would not be the one that was signed), and, if the policy asks
+     * for signatures, a valid signature of a trusted key on the jar, the SBOM and the provenance.
+     */
     private static void release(final Path projectDirectory, final List<String> names, final EffectivePolicy policy, final String toolVersion,
-                                final Instant now, final java.util.Set<String> incomplete, final List<String> notes) {
-        if (policy.requireSbom()) {
-            for (final var name : names) {
-                try {
+                                final Instant now, final java.util.Set<String> incomplete, final List<String> notes, final List<String> failures) {
+        final boolean signed = policy.requireSignature();
+        for (final var name : names) {
+            final var sbomFile = projectDirectory.resolve("target/nabu/security").resolve(name + ".cdx.json");
+            final var provenanceFile = Provenance.file(projectDirectory, name);
+            try {
+                if (policy.requireSbom() && !signed) {
                     final var bom = SbomGenerator.generate(projectDirectory, name, new SbomGenerator.Options(toolVersion, now, true, System.getProperty("os.name", "")));
-                    final var file = projectDirectory.resolve("target/nabu/security").resolve(name + ".cdx.json");
-                    Files.createDirectories(file.getParent());
-                    Files.writeString(file, CycloneDx.write(bom));
-                    notes.add("SBOM of " + name + ": " + projectDirectory.relativize(file).toString().replace('\\', '/')
+                    Files.createDirectories(sbomFile.getParent());
+                    Files.writeString(sbomFile, CycloneDx.write(bom));
+                    notes.add("SBOM of " + name + ": " + projectDirectory.relativize(sbomFile).toString().replace('\\', '/')
                             + (bom.incompleteComponents().isEmpty() ? "" : " (incomplete: " + bom.incompleteComponents().size() + " components, see nabu:incomplete)"));
-                } catch (final IOException | RuntimeException e) {
-                    incomplete.add("the SBOM of " + name + " could not be made: " + e.getMessage());
                 }
+                if (policy.requireProvenance() && !signed) {
+                    notes.add("provenance of " + name + ": " + projectDirectory.relativize(Provenance.write(projectDirectory, name, toolVersion, now,
+                            System.getenv())).toString().replace('\\', '/'));
+                }
+            } catch (final IOException | RuntimeException e) {
+                incomplete.add("the SBOM or provenance of " + name + " could not be made: " + e.getMessage());
+            }
+            if (signed) {
+                final var files = new ArrayList<Path>();
+                try {
+                    final var module = Parser.parseProject(projectDirectory.resolve("project.toml")).modules().stream()
+                            .filter(m -> m.name().equals(name)).findFirst().orElseThrow();
+                    files.add(module.directory().resolve("target/nabu").resolve(module.name() + "-" + module.version() + ".jar"));
+                } catch (final RuntimeException e) {
+                    incomplete.add("the jar of " + name + " could not be located: " + e.getMessage());
+                }
+                if (policy.requireSbom()) {
+                    files.add(sbomFile);
+                }
+                if (policy.requireProvenance()) {
+                    files.add(provenanceFile);
+                }
+                for (final var file : files) {
+                    final var result = Signatures.verify(file, null, policy.trustedKeys());
+                    if (result.valid()) {
+                        notes.add(result.message());
+                    } else {
+                        failures.add(name + ": " + result.status().name().toLowerCase(java.util.Locale.ROOT).replace('_', ' ') + ": " + result.message()
+                                + (result.status() == Signatures.Status.MISSING ? " (nabu security sbom, provenance and sign make them)" : ""));
+                    }
+                }
+            } else if (policy.requireProvenance() && !Files.exists(provenanceFile)) {
+                failures.add(name + ": no provenance");
             }
         }
-        if (policy.requireSignature()) {
-            incomplete.add("gates.release.require-signature is true (" + policy.origin("gates.release.require-signature")
-                    + ") and Nabu cannot sign or verify signatures yet (issue #229)");
+    }
+
+    /** Every repository that a module uses must be one of the allowed prefixes, when the policy names any. */
+    private static void allowedRepositories(final Path projectDirectory, final List<String> names, final EffectivePolicy policy,
+                                            final List<String> failures) {
+        final var allowed = policy.allowedRepositories();
+        if (allowed.isEmpty()) {
+            return;
+        }
+        try {
+            final var project = Parser.parseProject(projectDirectory.resolve("project.toml"));
+            final var used = new java.util.LinkedHashMap<String, String>();
+            project.repositories().forEach(r -> used.putIfAbsent(r.name(), r.url()));
+            for (final var module : project.modules()) {
+                if (names.contains(module.name())) {
+                    module.repositories().forEach(r -> used.putIfAbsent(r.name(), r.url()));
+                }
+            }
+            for (final var repository : used.entrySet()) {
+                if (allowed.stream().noneMatch(prefix -> repository.getValue().startsWith(prefix))) {
+                    failures.add("the repository " + repository.getKey() + " (" + repository.getValue() + ") is not allowed by dependencies.allowed-repositories ("
+                            + policy.origin("dependencies.allowed-repositories") + ")");
+                }
+            }
+        } catch (final ProjectException e) {
+            failures.add("the repositories cannot be checked: " + e.getMessage());
         }
     }
 

@@ -295,4 +295,23 @@ class BuildCommandTest {
         }
         assertFalse(Files.exists(ws.resolve("core/target/nabu")));
     }
+
+    // nabu reproduce
+
+    @Test
+    void reproduceBuildsTwiceFromCleanAndSaysPerModuleThatTheBytesAreTheSame() {
+        assertEquals(0, run("reproduce"), err() + out());
+        assertTrue(out().contains("ws.core: reproducible (two clean builds gave the same bytes)"), out());
+        assertTrue(out().contains("ws.app: reproducible (two clean builds gave the same bytes)"), out());
+        assertTrue(out().contains("2 modules: 2 reproducible, 0 not"), out());
+        assertTrue(out().contains("environment: java "), out());
+        assertTrue(Files.exists(ws.resolve("core/target/nabu/ws.core-1.0.jar")), "the second build is left in place");
+    }
+
+    @Test
+    void reproduceTakesModuleNames() {
+        assertEquals(0, run("reproduce", "ws.core"), err() + out());
+        assertTrue(out().contains("1 module: 1 reproducible, 0 not"), out());
+        assertFalse(out().contains("ws.app"), out());
+    }
 }

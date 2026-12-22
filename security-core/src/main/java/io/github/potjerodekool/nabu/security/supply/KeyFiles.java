@@ -1,0 +1,149 @@
+package io.github.potjerodekool.nabu.security.supply;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.X509EncodedKeySpec;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.Map;
+
+/**
+ * Ed25519 keys (the algorithm of the JDK, nothing to install). A private key is a text of three lines, {@code nabu-ed25519-private/1},
+ * the PKCS#8 key in base64 and the public key as {@code ed25519:<base64>}; a public key is the last line alone.
+ *
+ * <p><b>The private key is only ever read from a reference, and never from inside the project.</b> {@code env:NAME} is an environment
+ * variable that holds the text above; anything else is the path of a file. A file in the project directory, or in a directory that has
+ * a {@code .git}, is refused: a key there ends up in the repository. {@code keychain:NAME} is a reference that is not supported yet
+ * and says so. The key is not put in a message, not in the arguments of a command and not in an exception.
+ */
+public final class KeyFiles {
+
+    public static final String HEADER = "nabu-ed25519-private/1";
+    public static final String PUBLIC_PREFIX = "ed25519:";
+
+    private KeyFiles() {
+    }
+
+    /** A private key together with its public key. */
+    public record Pair(PrivateKey privateKey, String publicKey) {
+    }
+
+    /** Writes a new key pair: the private key to {@code privateFile} (readable by the owner only where the system has such rights). */
+    public static String generate(final Path privateFile, final Path publicFile, final Path projectDirectory) {
+        if (insideRepository(privateFile, projectDirectory)) {
+            throw new SupplyException("the private key must not be in the project or in a repository: " + privateFile
+                    + " (choose a place outside it, for example in your home directory)");
+        }
+        if (Files.exists(privateFile) || Files.exists(publicFile)) {
+            throw new SupplyException("not overwriting " + (Files.exists(privateFile) ? privateFile : publicFile));
+        }
+        try {
+            final var pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+            final var publicText = PUBLIC_PREFIX + Base64.getEncoder().encodeToString(pair.getPublic().getEncoded());
+            final var privateText = HEADER + "\n" + Base64.getEncoder().encodeToString(pair.getPrivate().getEncoded()) + "\n" + publicText + "\n";
+            Files.createDirectories(privateFile.toAbsolutePath().getParent());
+            try {
+                Files.createFile(privateFile, java.nio.file.attribute.PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+            } catch (final UnsupportedOperationException e) {
+                Files.createFile(privateFile);
+            }
+            Files.writeString(privateFile, privateText, StandardCharsets.UTF_8);
+            Files.createDirectories(publicFile.toAbsolutePath().getParent());
+            Files.writeString(publicFile, publicText + "\n", StandardCharsets.UTF_8);
+            return publicText;
+        } catch (final GeneralSecurityException | IOException e) {
+            throw new SupplyException("cannot write the key pair: " + e.getMessage());
+        }
+    }
+
+    public static Pair loadPrivate(final String reference, final Path projectDirectory, final Map<String, String> environment) {
+        final String text;
+        if (reference.startsWith("env:")) {
+            text = environment.get(reference.substring(4));
+            if (text == null || text.isBlank()) {
+                throw new SupplyException("the environment variable " + reference.substring(4) + " is not set");
+            }
+        } else if (reference.startsWith("keychain:")) {
+            throw new SupplyException("keychain: references are not supported yet; use env:NAME or the path of a key file outside the project");
+        } else {
+            final var file = Path.of(reference).toAbsolutePath();
+            if (insideRepository(file, projectDirectory)) {
+                throw new SupplyException("the key file " + file + " is in the project or in a repository; a key there is committed sooner or later. "
+                        + "Move it out of it.");
+            }
+            try {
+                text = Files.readString(file, StandardCharsets.UTF_8);
+            } catch (final IOException e) {
+                throw new SupplyException("cannot read the key file " + file + ": " + e.getMessage());
+            }
+        }
+        final var lines = text.strip().split("\\R");
+        if (lines.length != 3 || !lines[0].equals(HEADER) || !lines[2].startsWith(PUBLIC_PREFIX)) {
+            throw new SupplyException("the key is not a " + HEADER + " key (three lines); nothing of it is shown here");
+        }
+        try {
+            final var key = KeyFactory.getInstance("Ed25519").generatePrivate(new PKCS8EncodedKeySpec(Base64.getDecoder().decode(lines[1].strip())));
+            return new Pair(key, lines[2].strip());
+        } catch (final GeneralSecurityException | IllegalArgumentException e) {
+            throw new SupplyException("the key cannot be read as an Ed25519 key; nothing of it is shown here");
+        }
+    }
+
+    /** A public key from {@code ed25519:<base64>}, or from the file that has that text. */
+    public static String readPublic(final String textOrFile) {
+        var text = textOrFile.strip();
+        if (!text.startsWith(PUBLIC_PREFIX)) {
+            try {
+                text = Files.readString(Path.of(textOrFile), StandardCharsets.UTF_8).strip();
+            } catch (final IOException | RuntimeException e) {
+                throw new SupplyException("not a public key (" + PUBLIC_PREFIX + "<base64>) and not a file with one: " + textOrFile);
+            }
+        }
+        parsePublic(text);
+        return text;
+    }
+
+    public static PublicKey parsePublic(final String text) {
+        if (!text.startsWith(PUBLIC_PREFIX)) {
+            throw new SupplyException("a public key starts with " + PUBLIC_PREFIX);
+        }
+        try {
+            return KeyFactory.getInstance("Ed25519").generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(text.substring(PUBLIC_PREFIX.length()))));
+        } catch (final GeneralSecurityException | IllegalArgumentException e) {
+            throw new SupplyException("not an Ed25519 public key: " + text);
+        }
+    }
+
+    /** A short name for a key: the first 16 characters of the SHA-256 of the public key text. */
+    public static String keyId(final String publicText) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(publicText.getBytes(StandardCharsets.UTF_8))).substring(0, 16);
+        } catch (final GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** True if the file is in the project directory or below a directory that has a {@code .git} or a {@code project.toml}. */
+    static boolean insideRepository(final Path file, final Path projectDirectory) {
+        final var absolute = file.toAbsolutePath().normalize();
+        if (projectDirectory != null && absolute.startsWith(projectDirectory.toAbsolutePath().normalize())) {
+            return true;
+        }
+        for (var dir = absolute.getParent(); dir != null; dir = dir.getParent()) {
+            if (Files.exists(dir.resolve(".git")) || Files.exists(dir.resolve("project.toml"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

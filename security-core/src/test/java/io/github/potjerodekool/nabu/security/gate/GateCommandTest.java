@@ -89,17 +89,92 @@ class GateCommandTest {
         assertTrue(gate.out().contains("build gate: PASS"), gate.out());
     }
 
-    @Test
-    void theReleaseGateWritesTheSbomAndCannotVerifySignaturesYet() throws Exception {
-        final var project = project("[security]\nprofile = \"standard\"\n\n[security.gates.release]\nrequire-signature = true\n");
+    private Path fixedProject(final String security) throws Exception {
+        final var project = project(security);
         Files.writeString(project.resolve("nabu.lock"), Files.readString(project.resolve("nabu.lock")).replace("32.1.3-jre", "33.0"));
         data();
+        return project;
+    }
+
+    @Test
+    void theUnsignedReleaseGateWritesTheSbomAndTheProvenanceItIsAskedFor() throws Exception {
+        final var project = fixedProject("[security]\nprofile = \"standard\"\n\n[security.gates.release]\nrequire-provenance = true\n");
+        final var gate = run("gate", "release", "--project", project.toString());
+        assertEquals(0, gate.code(), gate.out() + gate.err());
+        assertTrue(gate.out().contains("release gate: PASS"), gate.out());
+        assertTrue(gate.out().contains("target/nabu/security/com.example.core.cdx.json"), gate.out());
+        assertTrue(gate.out().contains("target/nabu/security/com.example.core.provenance.json"), gate.out());
+        assertTrue(Files.exists(project.resolve("target/nabu/security/com.example.core.cdx.json")));
+        assertTrue(Files.exists(project.resolve("target/nabu/security/com.example.core.provenance.json")));
+    }
+
+    @Test
+    void whenSignaturesAreRequiredAMissingSignatureFailsTheReleaseGate() throws Exception {
+        final var project = fixedProject("[security]\nprofile = \"standard\"\n\n[security.gates.release]\nrequire-signature = true\n");
         final var gate = run("gate", "release", "--project", project.toString());
         assertEquals(1, gate.code());
-        assertTrue(gate.out().contains("release gate: INCOMPLETE (blocks)"), gate.out());
-        assertTrue(gate.out().contains("cannot sign or verify signatures yet"), gate.out());
-        assertTrue(gate.out().contains("target/nabu/security/com.example.core.cdx.json"), gate.out());
-        assertTrue(Files.exists(project.resolve("target/nabu/security/com.example.core.cdx.json")));
+        assertTrue(gate.out().contains("release gate: FAIL (blocks)"), gate.out());
+        assertTrue(gate.out().contains("missing") && gate.out().contains("does not exist"), gate.out());
+        // a signed file is never made again by the gate: it would not be the one that was signed
+        assertFalse(Files.exists(project.resolve("target/nabu/security/com.example.core.cdx.json")));
+    }
+
+    @Test
+    void aSignedReleaseWithATrustedKeyPassesAndATamperedJarFails() throws Exception {
+        final var keys = Files.createDirectories(dir.resolve("keys"));
+        final var publicKey = io.github.potjerodekool.nabu.security.supply.KeyFiles.generate(keys.resolve("k.key"), keys.resolve("k.pub"), dir.resolve("project"));
+        final var project = fixedProject("[security]\nprofile = \"standard\"\n\n[security.gates.release]\nrequire-signature = true\n"
+                + "require-provenance = true\n\n[security.signing]\ntrusted-keys = [\"" + publicKey + "\"]\n");
+        final var jar = Files.createDirectories(project.resolve("core/target/nabu")).resolve("com.example.core-1.0.0.jar");
+        Files.writeString(jar, "jar bytes");
+        final var bom = io.github.potjerodekool.nabu.security.sbom.SbomGenerator.generate(project, "com.example.core",
+                new io.github.potjerodekool.nabu.security.sbom.SbomGenerator.Options("0.1.0", NOW, true, "Linux"));
+        final var sbom = project.resolve("target/nabu/security/com.example.core.cdx.json");
+        Files.createDirectories(sbom.getParent());
+        Files.writeString(sbom, io.github.potjerodekool.nabu.security.sbom.CycloneDx.write(bom));
+        final var provenance = io.github.potjerodekool.nabu.security.supply.Provenance.write(project, "com.example.core", "0.1.0", NOW, Map.of());
+        final var key = io.github.potjerodekool.nabu.security.supply.KeyFiles.loadPrivate(keys.resolve("k.key").toString(), project, Map.of());
+        for (final var file : java.util.List.of(jar, sbom, provenance)) {
+            io.github.potjerodekool.nabu.security.supply.Signatures.sign(file, key, NOW);
+        }
+
+        final var pass = run("gate", "release", "--project", project.toString());
+        assertEquals(0, pass.code(), pass.out());
+        assertTrue(pass.out().contains("release gate: PASS"), pass.out());
+        assertTrue(pass.out().contains("com.example.core-1.0.0.jar is signed by key"), pass.out());
+
+        Files.writeString(jar, "tampered");
+        final var fail = run("gate", "release", "--project", project.toString());
+        assertEquals(1, fail.code());
+        assertTrue(fail.out().contains("changed") && fail.out().contains("is not the file that was signed"), fail.out());
+    }
+
+    @Test
+    void aSignatureOfAKeyThatIsNotTrustedFailsTheReleaseGate() throws Exception {
+        final var keys = Files.createDirectories(dir.resolve("keys"));
+        io.github.potjerodekool.nabu.security.supply.KeyFiles.generate(keys.resolve("k.key"), keys.resolve("k.pub"), dir.resolve("project"));
+        final var other = io.github.potjerodekool.nabu.security.supply.KeyFiles.generate(keys.resolve("o.key"), keys.resolve("o.pub"), dir.resolve("project"));
+        final var project = fixedProject("[security]\n\n[security.gates.release]\nrequire-signature = true\nrequire-sbom = false\n\n"
+                + "[security.signing]\ntrusted-keys = [\"" + other + "\"]\n");
+        final var jar = Files.createDirectories(project.resolve("core/target/nabu")).resolve("com.example.core-1.0.0.jar");
+        Files.writeString(jar, "jar bytes");
+        io.github.potjerodekool.nabu.security.supply.Signatures.sign(jar,
+                io.github.potjerodekool.nabu.security.supply.KeyFiles.loadPrivate(keys.resolve("k.key").toString(), project, Map.of()), NOW);
+        final var gate = run("gate", "release", "--project", project.toString());
+        assertEquals(1, gate.code());
+        assertTrue(gate.out().contains("untrusted") && gate.out().contains("which is not trusted"), gate.out());
+    }
+
+    @Test
+    void onlyAllowedRepositoriesPassTheBuildGate() throws Exception {
+        final var project = fixedProject("[repositories]\ncentral = \"https://repo.example.org/maven2\"\n\n[security]\nprofile = \"standard\"\n\n"
+                + "[security.dependencies]\nallowed-repositories = [\"https://repo.maven.apache.org/\"]\n");
+        final var gate = run("gate", "build", "--project", project.toString());
+        assertEquals(1, gate.code());
+        assertTrue(gate.out().contains("the repository central (https://repo.example.org/maven2) is not allowed by dependencies.allowed-repositories"), gate.out());
+
+        Files.writeString(project.resolve("project.toml"), Files.readString(project.resolve("project.toml")).replace("https://repo.maven.apache.org/", "https://repo.example.org/"));
+        assertEquals(0, run("gate", "build", "--project", project.toString()).code());
     }
 
     @Test

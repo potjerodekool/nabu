@@ -43,6 +43,10 @@ public final class SecurityCommand {
                 return 1;
             }
         }
+        if (!args.isEmpty() && List.of("keygen", "sign", "verify", "provenance").contains(args.get(0))) {
+            return io.github.potjerodekool.nabu.security.supply.SupplyCommand.run(args.get(0), args.subList(1, args.size()), out, err, nabuHome,
+                    environment, java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS), nabuVersion());
+        }
         if (!args.isEmpty() && (args.get(0).equals("gate") || args.get(0).equals("status"))) {
             return io.github.potjerodekool.nabu.security.gate.GateCommand.run(args.get(0), args.subList(1, args.size()), out, err, nabuHome,
                     environment, java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS), nabuVersion());
@@ -131,6 +135,11 @@ public final class SecurityCommand {
                   config effective [--project <dir>]   the settings that apply, each with the layer, file and line it comes from
                   gate build|release [--project <dir>] [--module <name>] [--data <dir>]
                                                        runs a gate on its own; exit code 1 if it blocks (nabu build does this itself)
+                  keygen --private <file> --public <file>   a new Ed25519 key pair (the private key outside the project)
+                  sign <file> --key <env:NAME | key file>   writes <file>.nabu-sig
+                  verify <file> [--sig <file>] [--key <ed25519:... | file>]...
+                                                       checks it against the keys given, or signing.trusted-keys of the policy
+                  provenance [module] [--project <dir>]     writes target/nabu/security/<module>.provenance.json
                   status [--project <dir>]             the result of the last gate
                   update [--from <zip|dir|file>] [--url <https url>] [--sha256 <hex>] [--data <dir>]
                                                        fetches the OSV data of Maven (the only command that uses the network, and not with --from)

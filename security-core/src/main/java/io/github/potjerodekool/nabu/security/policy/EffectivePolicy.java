@@ -76,6 +76,22 @@ public final class EffectivePolicy {
         return (Boolean) get("gates.release.require-signature");
     }
 
+    public boolean requireProvenance() {
+        return (Boolean) get("gates.release.require-provenance");
+    }
+
+    /** The prefixes of the repository urls that may be used; empty if every repository may. */
+    @SuppressWarnings("unchecked")
+    public Set<String> allowedRepositories() {
+        return (Set<String>) get("dependencies.allowed-repositories");
+    }
+
+    /** The public keys ({@code ed25519:<base64>}) whose signatures count; empty if there are none. */
+    @SuppressWarnings("unchecked")
+    public Set<String> trustedKeys() {
+        return (Set<String>) get("signing.trusted-keys");
+    }
+
     public int maxVulnerabilityDataAgeDays() {
         return (Integer) get("vulnerability-data.max-age-days");
     }

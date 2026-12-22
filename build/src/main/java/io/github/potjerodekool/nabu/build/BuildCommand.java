@@ -29,6 +29,7 @@ public final class BuildCommand {
               nabu test [module...] [options]    build the modules, then compile and run their tests (JUnit Platform; all modules, or those named)
               nabu run [module] [options] [-- args]   build the module, then run its main class (module.main) with the class path of its jar and dependencies
               nabu native [module] [options] [-- args]   build the module, then compile it to an executable with the native backend (args go to nabu native-image)
+              nabu reproduce [module...] [options]   build twice from a clean state and compare the jars: says per module if the same inputs gave the same bytes
               nabu clean [options]               remove target/nabu of every module (not nabu.lock)
               nabu deps [module] [options]       show the dependencies a module resolves to, as a tree
               nabu check [options]               read project.toml and the module.toml files and report what is wrong, without building
@@ -107,6 +108,7 @@ public final class BuildCommand {
                 case "test" -> build(parsed, true);
                 case "run" -> run(parsed);
                 case "native" -> nativeImage(parsed);
+                case "reproduce" -> reproduce(parsed);
                 case "clean" -> clean(parsed);
                 case "deps" -> deps(parsed);
                 case "check" -> check(parsed);
@@ -123,7 +125,7 @@ public final class BuildCommand {
             return null;
         }
         final String command = args.get(0);
-        if (!List.of("build", "test", "run", "native", "clean", "deps", "check").contains(command)) {
+        if (!List.of("build", "test", "run", "native", "clean", "deps", "check", "reproduce").contains(command)) {
             throw new IllegalArgumentException("unknown command: " + command);
         }
         final List<String> names = new ArrayList<>();
@@ -196,7 +198,7 @@ public final class BuildCommand {
                 }
             }
         }
-        if (!command.equals("build") && !command.equals("test") && !command.equals("run") && !command.equals("native") && !command.equals("deps") && !names.isEmpty()) {
+        if (!command.equals("build") && !command.equals("test") && !command.equals("run") && !command.equals("native") && !command.equals("deps") && !command.equals("reproduce") && !names.isEmpty()) {
             throw new IllegalArgumentException(command + " takes no module names (" + names + ")");
         }
         if ((command.equals("deps") || command.equals("run") || command.equals("native")) && names.size() > 1) {
@@ -346,6 +348,59 @@ public final class BuildCommand {
             }
         }
         return module;
+    }
+
+    /**
+     * Builds the modules, removes target/nabu of every module, builds them again and compares the two jars of every module, byte by byte
+     * and (when they differ) entry by entry. The environment of both builds is the same: what is recorded is what a reader needs to repeat
+     * it (JDK, system, SOURCE_DATE_EPOCH). Only the jars are compared: the native executables are not (they are the hard case, see the design).
+     */
+    private int reproduce(final Parsed parsed) {
+        final Path projectFile = projectFile(parsed);
+        final WorkspaceBuilder.Options options = new WorkspaceBuilder.Options(parsed.offline(), parsed.update(), parsed.locked(), parsed.release())
+                .withJobs(parsed.jobs()).withSelection(parsed.selection());
+        final WorkspaceBuilder.Outcome first = builder().build(projectFile, parsed.names(), options);
+        final Path copies;
+        final java.util.Map<String, Path> firstJars = new java.util.LinkedHashMap<>();
+        try {
+            copies = Files.createTempDirectory("nabu-reproduce");
+            for (final WorkspaceBuilder.ModuleOutcome m : first.modules()) {
+                final Path copy = copies.resolve(m.module() + ".jar");
+                Files.copy(m.jar(), copy);
+                firstJars.put(m.module(), copy);
+            }
+        } catch (final IOException e) {
+            throw new BuildException("cannot keep the first build: " + e.getMessage(), e);
+        }
+        try {
+            clean(parsed);
+            final WorkspaceBuilder.Outcome second = builder().build(projectFile, parsed.names(), options);
+            out.println("environment: java " + System.getProperty("java.version") + " (" + System.getProperty("java.vendor") + "), "
+                    + System.getProperty("os.name") + " " + System.getProperty("os.arch") + ", SOURCE_DATE_EPOCH "
+                    + (System.getenv("SOURCE_DATE_EPOCH") == null ? "not set" : System.getenv("SOURCE_DATE_EPOCH")));
+            int different = 0;
+            for (final WorkspaceBuilder.ModuleOutcome m : second.modules()) {
+                final List<String> differences = io.github.potjerodekool.nabu.security.supply.JarDiff.compare(firstJars.get(m.module()), m.jar());
+                if (differences.isEmpty()) {
+                    out.println(m.module() + ": reproducible (two clean builds gave the same bytes)");
+                } else {
+                    different++;
+                    out.println(m.module() + ": NOT reproducible:");
+                    differences.forEach(d -> out.println("    " + d));
+                }
+            }
+            final int modules = second.modules().size();
+            out.println(modules + (modules == 1 ? " module: " : " modules: ") + (modules - different) + " reproducible, " + different + " not");
+            return different == 0 ? 0 : 1;
+        } finally {
+            try (Stream<Path> walk = Files.walk(copies)) {
+                for (final Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+                    Files.delete(p);
+                }
+            } catch (final IOException e) {
+                // the copies are in the temporary directory; leaving them is harmless
+            }
+        }
     }
 
     private int clean(final Parsed parsed) {

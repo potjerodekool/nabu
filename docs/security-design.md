@@ -297,6 +297,41 @@ hardware or an external KMS, never a file in the repository) and `nabu security 
 revision, builder, tool versions, parameters, dependencies, result); and **reproducibility as a checked property**
 (build twice, compare, report the differences). Pinning versions alone is not called reproducible.
 
+### As built (#229)
+
+- **Signing.** `nabu security keygen --private <file> --public <file>`, `sign <file> --key <env:NAME | key file>`, `verify <file>
+  [--sig <file>] [--key <ed25519:... | file>]...`. Ed25519 (the JDK's own; nothing to install). A signature is `<file>.nabu-sig`, JSON with the
+  SHA-256 of the file, the time, the signing public key and the signature over `nabu-signature/1`, hash, file name and time. A valid
+  signature of a key that is not trusted is not valid: the keys that count are `signing.trusted-keys` of the policy (or `--key`);
+  with none, nothing is trusted. Results: VALID, MISSING, MALFORMED, CHANGED (the file is not what was signed), BAD_SIGNATURE, UNTRUSTED.
+- **Keys.** The private key is read only from a reference: `env:NAME` (the variable holds the three-line key text) or the path of a
+  file. A file in the project directory or below a directory with `.git` or `project.toml` is refused, and `keygen` will not write one
+  there. `keychain:NAME` is a recognized reference that says it is not supported yet. The key is not in an argument (only the
+  reference is), a message, an exception or the signature file; a key that cannot be read is reported without any of its content.
+- **Provenance.** `nabu security provenance [module]` writes `target/nabu/security/<module>.provenance.json` (`nabu-provenance/1`,
+  in the spirit of SLSA): the jar and its SHA-256, the Git revision and whether the tree was dirty, Nabu, JDK and system, `SOURCE_DATE_EPOCH`,
+  the hash of `nabu.lock` and every locked dependency with its hash. What cannot be found (no git) is written `unknown`.
+- **Reproducibility.** `nabu reproduce [module...]` builds, removes `target/nabu` of every module, builds again, and compares the jars of
+  every module byte for byte; when they differ it says which entries (content, time, order). It prints the JDK, the system and
+  `SOURCE_DATE_EPOCH` of both builds. The jars of Nabu are written in a fixed order with a fixed time, which the check confirms
+  on the test workspace.
+- **Release gate** (`nabu security gate release`): with `gates.release.require-sbom` the SBOM is written, and with `gates.release.
+  require-provenance` the provenance (a signed file is never rewritten by the gate: it would not be the one that was signed). With
+  `gates.release.require-signature` the jar, the SBOM and the provenance each need a VALID signature of a trusted key; anything else
+  is a FAIL that no severity set and no exception can turn into a warning (`GateEngine` has a list of failures for conditions of this kind).
+- **Allowed repositories.** `dependencies.allowed-repositories` is a list of url prefixes; every repository of the project and of the
+  modules that are checked must start with one (empty: any), in every gate. The settings follow the same rule as the approver roles:
+  a lower layer may narrow the list, never widen it.
+- **Not done:** verification of repository signatures (`.asc`, PGP) and a policy for artifacts without a checksum file (the build does
+  not tell the gate which artifacts had one, and PGP verification is a project of its own); Sigstore/Cosign and keys in the OS keychain,
+  a hardware token or a KMS (a file outside the repository or an environment variable for now); a check that a signed SBOM or
+  provenance is still current for the lock; the default repository when the project names none is not checked against the allowed list;
+  reproducibility of **native executables** (only the jars are compared; what makes two native images differ is not investigated) and
+  a check under another working directory or time; recording the parameters of a build beyond `SOURCE_DATE_EPOCH`.
+- **Algorithm.** Ed25519 was chosen because the JDK has it. A hook of the tooling pointed at an announcement (2 December 2026) that
+  names ML-DSA-87 for signatures; the JDK of this build has no ML-DSA, and the format names its algorithm (`"algorithm": "Ed25519"`),
+  so another one can be added without breaking the files that exist.
+
 ## Security of Nabu Secure itself
 
 Nabu Secure widens the attack surface: it processes external tools, plugins, credentials and project files.

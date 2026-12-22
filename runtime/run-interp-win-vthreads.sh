@@ -5,7 +5,7 @@ set -u
 R="$(cd "$(dirname "$0")" && pwd)"
 O="${TMPDIR:-/tmp}/nabu-interp-win"; rm -rf "$O"; mkdir -p "$O/classes" "$O/dev/jdkclasses/classes"
 javac --release 21 -d "$O/classes" "$R"/jtest21/VirtualThreadsTest.java || exit 1
-javac --release 17 -d "$O/classes" "$R"/jtest/PipeAvailableTest.java "$R"/jtest/WinProcessTest.java "$R"/jtest/SunMiscUnsafeTest.java "$R"/jtest/Jit*Test.java "$R"/jtest/ManyThreadsTest.java "$R"/jtest/StackOverflowTest.java "$R"/jtest/DeflaterTest.java || exit 1
+javac --release 17 -d "$O/classes" "$R"/jtest/PipeAvailableTest.java "$R"/jtest/WinProcessTest.java "$R"/jtest/SunMiscUnsafeTest.java "$R"/jtest/Jit*Test.java "$R"/jtest/ManyThreadsTest.java "$R"/jtest/StackOverflowTest.java "$R"/jtest/DeflaterTest.java "$R"/jtest/NetSelectorTest.java || exit 1
 JH="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
 jimage extract --dir "$O/x" --include 'regex:/java.base/.*' "$JH/lib/modules" || exit 1
 cp -r "$O"/x/java.base/* "$O/dev/jdkclasses/classes/"
@@ -32,6 +32,10 @@ if [ "$out_n" == "$out_j" ]; then echo "PASS SunMiscUnsafeTest on Windows"; else
 out_n=$(cd "$O" && NABU_DEV_DIR="$D/dev" NABU_CLASSPATH="$D/classes" NABU_JIT=0 timeout 120 ./test_run.exe "$D/classes/StackOverflowTest.class" StackOverflowTest 2>&1 | tr -d '\r')
 out_j=$(cd "$O" && java -cp classes StackOverflowTest 2>&1 | tr -d '\r')
 if [ "$out_n" == "$out_j" ]; then echo "PASS StackOverflowTest on Windows"; else echo "FAIL StackOverflowTest on Windows"; diff <(echo "$out_j") <(echo "$out_n"); exit 1; fi
+# sockets, the selector of the JDK on Windows (WEPoll) and the wakeup of a selector
+out_n=$(cd "$O" && NABU_DEV_DIR="$D/dev" NABU_CLASSPATH="$D/classes" NABU_JIT=0 timeout 120 ./test_run.exe "$D/classes/NetSelectorTest.class" NetSelectorTest 2>&1 | tr -d '\r')
+out_j=$(cd "$O" && java -cp classes NetSelectorTest 2>&1 | tr -d '\r')
+if [ "$out_n" == "$out_j" ]; then echo "PASS NetSelectorTest on Windows"; else echo "FAIL NetSelectorTest on Windows"; diff <(echo "$out_j") <(echo "$out_n"); exit 1; fi
 # Deflater on the zlib1.dll of the toolchain (there is none in a Windows system: the constructor throws then)
 if [ -f "$(dirname "$(command -v gcc)")/zlib1.dll" ]; then
   out_n=$(cd "$O" && NABU_DEV_DIR="$D/dev" NABU_CLASSPATH="$D/classes" NABU_JIT=0 timeout 120 ./test_run.exe "$D/classes/DeflaterTest.class" DeflaterTest 2>&1 | tr -d '\r')

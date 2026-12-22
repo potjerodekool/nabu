@@ -43,6 +43,9 @@ public final class SecurityCommand {
                 return 1;
             }
         }
+        if (!args.isEmpty() && args.get(0).equals("sbom")) {
+            return sbom(args.subList(1, args.size()), out, err);
+        }
         if (args.isEmpty() || args.get(0).equals("--help") || args.get(0).equals("-h") || args.get(0).equals("help")) {
             out.println(usage());
             return args.isEmpty() ? 2 : 0;
@@ -52,11 +55,74 @@ public final class SecurityCommand {
         return 2;
     }
 
+    /** {@code nabu security sbom [module] [--project <dir>] [--native] [--output <file>]}. */
+    private static int sbom(final List<String> args, final PrintStream out, final PrintStream err) {
+        Path project = Path.of("").toAbsolutePath();
+        Path output = null;
+        String module = null;
+        boolean nativeExecutable = false;
+        for (int i = 0; i < args.size(); i++) {
+            final var arg = args.get(i);
+            if (arg.equals("--project") && i + 1 < args.size()) {
+                project = Path.of(args.get(++i)).toAbsolutePath();
+            } else if (arg.equals("--output") && i + 1 < args.size()) {
+                output = Path.of(args.get(++i)).toAbsolutePath();
+            } else if (arg.equals("--native")) {
+                nativeExecutable = true;
+            } else if (!arg.startsWith("-") && module == null) {
+                module = arg;
+            } else {
+                err.println("nabu security: unknown option " + arg);
+                err.println(usage());
+                return 2;
+            }
+        }
+        try {
+            final var version = nabuVersion();
+            final var bom = io.github.potjerodekool.nabu.security.sbom.SbomGenerator.generate(project, module,
+                    new io.github.potjerodekool.nabu.security.sbom.SbomGenerator.Options(version, timestamp(System.getenv()), nativeExecutable,
+                            System.getProperty("os.name", "")));
+            final var json = io.github.potjerodekool.nabu.security.sbom.CycloneDx.write(bom);
+            if (output == null) {
+                out.print(json);
+            } else {
+                java.nio.file.Files.createDirectories(output.toAbsolutePath().getParent());
+                java.nio.file.Files.writeString(output, json);
+                out.println("nabu security: wrote " + output + " (" + bom.components().size() + " components"
+                        + (bom.incompleteComponents().isEmpty() ? "" : ", " + bom.incompleteComponents().size() + " incomplete") + ")");
+            }
+            return 0;
+        } catch (final io.github.potjerodekool.nabu.security.sbom.SbomException e) {
+            err.println("nabu security: " + e.getMessage());
+            return 1;
+        } catch (final java.io.IOException e) {
+            err.println("nabu security: cannot write the SBOM: " + e.getMessage());
+            return 1;
+        }
+    }
+
+    /** {@code SOURCE_DATE_EPOCH} (seconds) if it is set, so that builds can be reproducible; otherwise now, to the second. */
+    static java.time.Instant timestamp(final java.util.Map<String, String> environment) {
+        final var epoch = environment.get("SOURCE_DATE_EPOCH");
+        if (epoch != null && epoch.matches("\\d{1,12}")) {
+            return java.time.Instant.ofEpochSecond(Long.parseLong(epoch));
+        }
+        return java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+    }
+
+    private static String nabuVersion() {
+        final var v = SecurityCommand.class.getPackage().getImplementationVersion();
+        return v == null ? "unknown" : v;
+    }
+
     static String usage() {
         return """
                 Usage: nabu security <command>
 
                   config effective [--project <dir>]   the settings that apply, each with the layer, file and line it comes from
+                  sbom [module] [--project <dir>] [--native] [--output <file>]
+                                                       the CycloneDX SBOM of a module, made from nabu.lock; --native adds what is linked
+                                                       into an executable (also when module.toml has [native]); SOURCE_DATE_EPOCH sets the time
                 """;
     }
 }

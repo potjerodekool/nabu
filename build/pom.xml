@@ -32,6 +32,13 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
+            <!-- only to check that the SBOM reader reads the lock that this module writes (LockFormatCrossCheckTest) -->
+            <groupId>io.github.potjerodekool</groupId>
+            <artifactId>nabu-security-core</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <!-- only to check that Version orders like Maven does (VersionVersusMavenTest) -->
             <groupId>org.apache.maven</groupId>
             <artifactId>maven-artifact</artifactId>

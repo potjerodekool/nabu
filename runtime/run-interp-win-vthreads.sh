@@ -34,7 +34,7 @@ if command -v cargo >/dev/null 2>&1; then
   (cd "$R/jit" && cargo build --release -q 2>&1 | grep -v "^warning\|^ *|\|^ *-->\|^ *=\|^$\|^[0-9 ]*|" ) 
   JL="$(cygpath -m "$R/jit/target/release/nabu_jit.dll")"
   [ -f "$JL" ] || { echo "FAIL nabu_jit.dll was not built"; exit 1; }
-  for t in JitTest JitObjTest JitVirtTest JitNewTest JitTryTest JitSwitchTest JitStaticsTest JitThreadsTest JitClinitCatchTest JitHiddenStaticTest JitNpeMessageTest; do
+  for t in JitTest JitObjTest JitVirtTest JitNewTest JitTryTest JitLinesTest JitSwitchTest JitStaticsTest JitThreadsTest JitClinitCatchTest JitHiddenStaticTest JitNpeMessageTest; do
     out_j=$(cd "$O" && java -cp classes $t 2>&1 | tr -d '\r')
     out_n=$(cd "$O" && NABU_JIT_LIB="$JL" NABU_JIT_THRESHOLD=5 NABU_DEV_DIR="$D/dev" NABU_CLASSPATH="$D/classes" timeout 120 ./test_run.exe "$D/classes/$t.class" $t 2>&1 | tr -d '\r')
     if [ "$out_n" == "$out_j" ]; then echo "PASS $t with the JIT on Windows"; else echo "FAIL $t with the JIT on Windows"; diff <(echo "$out_j") <(echo "$out_n"); exit 1; fi

@@ -29,11 +29,12 @@ public final class ToolStore {
      * @param healthChecked    false if the health check was not run (a tool that is not verified is not started without isolation)
      * @param executableSha256 the SHA-256 of the executable as it was unpacked (null for a tool that was installed before this was recorded): what is run must be these bytes
      * @param healthCheck      the arguments that show that the tool starts (empty if not recorded)
+     * @param catalogKey       the id of the key that signed the catalog the tool was installed from (null if that catalog was not signed): whose list of revocations governs the tool
      */
     public record Installed(String id, String version, String platform, String sha256, Trust trust, Instant installedAt, String executable,
                             boolean healthChecked, String name, String category, boolean outputFile, boolean network, boolean offline,
                             List<String> command, List<String> configArgs, List<Integer> okExitCodes, int timeoutSeconds, List<String> env,
-                            String executableSha256, List<String> healthCheck, String outputFormat) {
+                            String executableSha256, List<String> healthCheck, String outputFormat, String catalogKey) {
 
         public Installed {
             command = List.copyOf(command);
@@ -50,7 +51,7 @@ public final class ToolStore {
                          final List<Integer> okExitCodes, final int timeoutSeconds, final List<String> env, final String executableSha256,
                          final List<String> healthCheck) {
             this(id, version, platform, sha256, trust, installedAt, executable, healthChecked, name, category, outputFile, network, offline, command,
-                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, "sarif");
+                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, "sarif", null);
         }
 
         public Installed(final String id, final String version, final String platform, final String sha256, final Trust trust, final Instant installedAt,
@@ -58,12 +59,12 @@ public final class ToolStore {
                          final boolean network, final boolean offline, final List<String> command, final List<String> configArgs,
                          final List<Integer> okExitCodes, final int timeoutSeconds, final List<String> env) {
             this(id, version, platform, sha256, trust, installedAt, executable, healthChecked, name, category, outputFile, network, offline, command,
-                    configArgs, okExitCodes, timeoutSeconds, env, null, List.of(), "sarif");
+                    configArgs, okExitCodes, timeoutSeconds, env, null, List.of(), "sarif", null);
         }
 
         public Installed withHealthChecked(final boolean checked) {
             return new Installed(id, version, platform, sha256, trust, installedAt, executable, checked, name, category, outputFile, network, offline, command,
-                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, outputFormat);
+                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, outputFormat, catalogKey);
         }
     }
 
@@ -103,7 +104,7 @@ public final class ToolStore {
                         (Boolean) m.get("healthChecked"), (String) m.get("name"), (String) m.get("category"), (Boolean) m.get("outputFile"),
                         (Boolean) m.get("network"), (Boolean) m.get("offline"), strings(m.get("command")), m.get("configArgs") == null ? List.<String>of() : strings(m.get("configArgs")), codes, ((Long) m.get("timeoutSeconds")).intValue(),
                         strings(m.get("env")), (String) m.get("executableSha256"), m.get("healthCheck") == null ? List.<String>of() : strings(m.get("healthCheck")),
-                        (String) m.get("outputFormat")));
+                        (String) m.get("outputFormat"), (String) m.get("catalogKey")));
             }
             return result;
         } catch (final IOException | RuntimeException e) {
@@ -216,6 +217,9 @@ public final class ToolStore {
             }
             m.put("healthCheck", t.healthCheck());
             m.put("outputFormat", t.outputFormat());
+            if (t.catalogKey() != null) {
+                m.put("catalogKey", t.catalogKey());
+            }
             tools.add(m);
         }
         final Map<String, Object> root = new LinkedHashMap<>();

@@ -795,6 +795,115 @@ class ToolsTest {
         assertTrue(Keyring.official().values().stream().allMatch(k -> k.startsWith("ed25519:")));
     }
 
+    private static String revoking(final String text, final String issued, final String revoked) {
+        return (issued == null ? "" : "issued = \"" + issued + "\"\n") + text + "\n" + revoked;
+    }
+
+    private static final String REVOKE_FAKE = "[[revoked]]\nid = \"fake\"\nversion = \"1.0\"\nreason = \"it sends the project to a server\"\ndate = \"2026-12-20\"\n";
+
+    @Test
+    void aSignedCatalogRevokesAToolAndItIsNeitherInstalledNorRunAnyMore() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        // installed from a catalog that revokes nothing
+        final var good = writeCatalog(revoking(catalogText("official", "fake", "1.0", artifact, ""), "2026-12-01T00:00:00Z", ""));
+        final var key = signCatalog(good);
+        assertEquals(0, command("install", "fake", "--catalog", good.toString(), "--key", key).code());
+        assertTrue(new ToolAnalysis("fake", store(), new LocalProcessRuntime()).analyze(context()).isComplete());
+
+        // a newer signed catalog of the same key revokes it
+        final var bad = writeCatalog(revoking(catalogText("official", "fake", "1.0", artifact, ""), "2026-12-21T00:00:00Z", REVOKE_FAKE));
+        final var key2 = signCatalog(bad);
+        final var listed = command("list", "--catalog", bad.toString(), "--key", key2);
+        assertEquals(0, listed.code(), listed.err());
+        assertTrue(listed.out().contains("revoked in this catalog:") && listed.out().contains("fake  1.0  since 2026-12-20  it sends the project to a server"), listed.out());
+        assertTrue(listed.out().contains("REVOKED: fake 1.0 is revoked since 2026-12-20: it sends the project to a server"), listed.out());
+        assertTrue(listed.out().contains("catalog issued 2026-12-21T00:00:00Z"), listed.out());
+
+        // the installed tool is not run, whatever the catalog of the gate says, and check says so
+        final var analysis = new ToolAnalysis("fake", store(), new LocalProcessRuntime()).analyze(context());
+        assertTrue(analysis.incomplete().get(0).contains("fake 1.0 is revoked since 2026-12-20") && analysis.incomplete().get(0).contains("it was not run"), analysis.incomplete().toString());
+        assertTrue(command("check", "fake").err().contains("is revoked since"));
+        assertEquals(1, command("run", "fake", "--project", dir.toString()).code());
+
+        // and it is not installed again
+        assertEquals(0, command("uninstall", "fake").code());
+        final var again = command("install", "fake", "--catalog", bad.toString(), "--key", key2);
+        assertEquals(1, again.code());
+        assertTrue(again.err().contains("fake 1.0 is revoked since 2026-12-20: it sends the project to a server; not installed"), again.err());
+        assertNull(store().find("fake"));
+    }
+
+    @Test
+    void aRevocationOfACatalogThatIsNotSignedIsNotUsedAndAnOlderListDoesNotReplaceANewerOne() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var unsigned = writeCatalog(revoking(catalogText("unverified", "fake", "1.0", artifact, ""), "2026-12-21T00:00:00Z", REVOKE_FAKE));
+        final var note = command("list", "--catalog", unsigned.toString());
+        assertTrue(note.err().contains("1 revocation in a catalog that is not signed by a trusted key are not used"), note.err());
+        assertTrue(new Revocations(store().root()).lists().isEmpty());
+        assertEquals(0, command("install", "fake", "--catalog", unsigned.toString(), "--accept-unverified", sha(artifact)).code());
+
+        // the newer list is kept when an older signed one is read afterwards (a copy of an old catalog does not undo a revocation)
+        final var newer = writeCatalog(revoking(catalogText("official", "fake", "1.0", artifact, ""), "2026-12-21T00:00:00Z", REVOKE_FAKE));
+        final var keys = Files.createDirectories(dir.resolve("keys"));
+        final var publicKey = KeyFiles.generate(keys.resolve("r.key"), keys.resolve("r.pub"), dir.resolve("project"));
+        final var privateKey = KeyFiles.loadPrivate(keys.resolve("r.key").toString(), dir.resolve("project"), Map.of());
+        Signatures.sign(newer, privateKey, NOW);
+        assertEquals(0, command("list", "--catalog", newer.toString(), "--key", publicKey).code());
+        final var older = dir.resolve("older.toml");
+        Files.writeString(older, revoking(catalogText("official", "fake", "1.0", artifact, ""), "2026-12-01T00:00:00Z", ""));
+        Signatures.sign(older, privateKey, NOW);
+        final var kept = command("list", "--catalog", older.toString(), "--key", publicKey);
+        assertTrue(kept.err().contains("is older than the one that is kept") && kept.err().contains("the kept one stays"), kept.err());
+        final var lists = new Revocations(store().root()).lists();
+        assertEquals(1, lists.size());
+        assertEquals(1, lists.get(0).entries().size());
+        assertEquals(Instant.parse("2026-12-21T00:00:00Z"), lists.get(0).issued());
+    }
+
+    @Test
+    void aPublisherOfTheKeyringCannotRevokeAnOfficialTool() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var official = writeCatalog(revoking(catalogText("official", "fake", "1.0", artifact, ""), "2026-12-01T00:00:00Z", ""));
+        final var officialKey = signCatalog(official);
+        assertEquals(0, command("install", "fake", "--catalog", official.toString(), "--key", officialKey).code());
+
+        final var community = dir.resolve("community.toml");
+        Files.writeString(community, revoking(catalogText("verified", "other", "1.0", artifact, ""), "2026-12-21T00:00:00Z", REVOKE_FAKE));
+        final var publisher = signCatalog(community);
+        final var project = publisherProject(publisher, null);
+        assertEquals(0, command("list", "--catalog", community.toString(), "--project", project.toString()).code());
+        assertEquals(2, new Revocations(store().root()).lists().size(), "the list of the publisher is kept next to that of the official catalog");
+        assertTrue(new ToolAnalysis("fake", store(), new LocalProcessRuntime()).analyze(context()).isComplete(), "but it does not reach an official tool");
+        // for a tool of a community catalog it does
+        assertNotNull(new Revocations(store().root()).find("fake", "1.0", Trust.VERIFIED, List.of()));
+        assertNull(new Revocations(store().root()).find("fake", "1.0", Trust.OFFICIAL, List.of()));
+    }
+
+    @Test
+    void aCatalogReadsItsIssuedTimeAndItsRevocationsStrictly() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        final var base = catalogText("official", "fake", "1.0", artifact, "");
+        for (final var bad : List.of(
+                revoking(base, "yesterday", ""),
+                revoking(base, null, "[[revoked]]\nid = \"fake\"\nreason = \"r\"\ndate = \"20 december\"\n"),
+                revoking(base, null, "[[revoked]]\nid = \"fake\"\ndate = \"2026-12-20\"\n"),
+                revoking(base, null, "[[revoked]]\nid = \"fake\"\nreason = \"r\"\ndate = \"2026-12-20\"\nsha256 = \"abc\"\n"),
+                revoking(base, null, "[[revoked]]\nid = \"Fake Tool\"\nreason = \"r\"\ndate = \"2026-12-20\"\n"),
+                revoking(base, null, "[[revoked]]\nid = \"fake\"\nreason = \"r\"\ndate = \"2026-12-20\"\nnote = \"x\"\n"))) {
+            final var file = writeCatalog(bad);
+            assertThrows(ToolException.class, () -> Catalog.load(file, Set.of()), bad);
+        }
+        final var good = writeCatalog(revoking(base, "2026-12-21T10:00:00Z", REVOKE_FAKE + "\n[[revoked]]\nid = \"other\"\nsha256 = \"" + "ab".repeat(32)
+                + "\"\nreason = \"bytes\"\ndate = \"2026-12-21\"\n"));
+        final var catalog = Catalog.load(good, Set.of());
+        assertEquals(Instant.parse("2026-12-21T10:00:00Z"), catalog.issued());
+        assertEquals(2, catalog.revocations().size());
+        assertNull(catalog.revocations().get(1).version());
+    }
+
     @Test
     void withoutAKeyOrARelease() throws Exception {
         final var noKey = catalogCommand("1.2.3", Set.of());

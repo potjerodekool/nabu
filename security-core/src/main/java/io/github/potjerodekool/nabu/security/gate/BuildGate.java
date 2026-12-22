@@ -212,6 +212,14 @@ public final class BuildGate {
                     notes.add(id + " (" + analysis + "): not run, see above");
                     continue;
                 }
+                // a tool of a community catalog needs a list of revoked tools that is not too old; the list itself is checked by the analysis
+                final var installedTool = store.find(id);
+                final var ageProblem = installedTool == null ? null : new io.github.potjerodekool.nabu.security.tools.Revocations(store.root()).ageProblem(installedTool, now, policy.toolsRevocationMaxAgeDays());
+                if (ageProblem != null) {
+                    incomplete.add(ageProblem + "; " + id + " was not run");
+                    notes.add(id + " (" + analysis + "): not run, see above");
+                    continue;
+                }
                 final var config = policy.toolConfig(id);
                 final var configProblem = configProblem(id, config, pins, policy);
                 if (configProblem != null) {

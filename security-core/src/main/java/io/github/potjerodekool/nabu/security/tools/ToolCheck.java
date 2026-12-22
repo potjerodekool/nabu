@@ -25,6 +25,10 @@ public final class ToolCheck {
     }
 
     public static Result check(final ToolStore store, final ToolRuntime runtime, final ToolStore.Installed tool, final boolean runUnisolated) {
+        final var revoked = new Revocations(store.root()).problem(tool);
+        if (revoked != null) {
+            return new Result(Status.FAILED, revoked);
+        }
         final var changed = store.changedSinceInstall(tool);
         if (changed != null) {
             return new Result(Status.CHANGED, changed);

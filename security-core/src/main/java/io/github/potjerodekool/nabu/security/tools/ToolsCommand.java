@@ -37,9 +37,19 @@ public final class ToolsCommand {
 
     public static int run(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome, final Map<String, String> environment,
                           final Fetcher fetcher, final ToolRuntime runtime, final String platform, final Instant now) {
+        return run(args, out, err, nabuHome, environment, fetcher, runtime, platform, now, "0.0.0-dev", OfficialKeys.keys());
+    }
+
+    /**
+     * @param nabuVersion  the version of this Nabu: {@code catalog} fetches the catalog that was published with it
+     * @param officialKeys the keys that sign the official catalog; they count besides the keys of {@code --key} and of the policy
+     */
+    public static int run(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome, final Map<String, String> environment,
+                          final Fetcher fetcher, final ToolRuntime runtime, final String platform, final Instant now, final String nabuVersion,
+                          final java.util.Set<String> officialKeys) {
         final var sub = args.isEmpty() ? "list" : args.get(0);
-        if (!List.of("list", "search", "install", "uninstall", "update", "run", "pin", "unpin").contains(sub)) {
-            err.println("nabu security tools: unknown command " + sub + " (list, search, install, uninstall, update, run, pin, unpin)");
+        if (!List.of("list", "search", "install", "uninstall", "update", "run", "pin", "unpin", "catalog").contains(sub)) {
+            err.println("nabu security tools: unknown command " + sub + " (list, search, install, uninstall, update, run, pin, unpin, catalog)");
             return 2;
         }
         Path catalogFile = nabuHome.resolve("security").resolve("catalog.toml");
@@ -48,6 +58,7 @@ public final class ToolsCommand {
         final var positional = new java.util.ArrayList<String>();
         String version = null;
         String accept = null;
+        String url = null;
         for (int i = 1; i < args.size(); i++) {
             final var arg = args.get(i);
             final boolean more = i + 1 < args.size();
@@ -64,6 +75,8 @@ public final class ToolsCommand {
                 }
             } else if (arg.equals("--version") && more) {
                 version = args.get(++i);
+            } else if (arg.equals("--url") && more) {
+                url = args.get(++i);
             } else if (arg.equals("--accept-unverified") && more) {
                 accept = args.get(++i);
             } else if (!arg.startsWith("-")) {
@@ -73,12 +86,16 @@ public final class ToolsCommand {
                 return 2;
             }
         }
-        final boolean needsId = !sub.equals("list") && !sub.equals("update") && !sub.equals("pin");
+        if (url != null && !sub.equals("catalog")) {
+            err.println("nabu security tools " + sub + ": --url is for catalog");
+            return 2;
+        }
+        final boolean needsId = !sub.equals("list") && !sub.equals("catalog") && !sub.equals("update") && !sub.equals("pin");
         if (needsId && positional.size() != 1) {
             err.println("nabu security tools " + sub + ": " + (sub.equals("search") ? "a text to search for" : "one tool id") + " is required");
             return 2;
         }
-        if ((positional.size() > 1 && !sub.equals("pin")) || (sub.equals("list") && !positional.isEmpty())) {
+        if ((positional.size() > 1 && !sub.equals("pin")) || ((sub.equals("list") || sub.equals("catalog")) && !positional.isEmpty())) {
             err.println("nabu security tools " + sub + ": too many arguments");
             return 2;
         }
@@ -92,6 +109,13 @@ public final class ToolsCommand {
                 }
                 out.println("nabu security: removed " + id);
                 return 0;
+            }
+            if (sub.equals("catalog")) {
+                if (keys.isEmpty() && Files.exists(project.resolve("project.toml"))) {
+                    keys.addAll(PolicyFiles.load(project, nabuHome, environment).trustedKeys());
+                }
+                keys.addAll(officialKeys);
+                return fetchCatalog(url, nabuVersion, catalogFile, keys, fetcher, out, err);
             }
             if (sub.equals("pin")) {
                 return pin(positional, project, store, platform, out, err);
@@ -112,6 +136,7 @@ public final class ToolsCommand {
             if (keys.isEmpty() && Files.exists(project.resolve("project.toml"))) {
                 keys.addAll(PolicyFiles.load(project, nabuHome, environment).trustedKeys());
             }
+            keys.addAll(officialKeys);
             if (!Files.isRegularFile(catalogFile)) {
                 err.println("nabu security: there is no catalog at " + catalogFile + " (give one with --catalog)");
                 return 1;
@@ -128,6 +153,57 @@ public final class ToolsCommand {
         } catch (final ToolException | PolicyException | SupplyException e) {
             err.println("nabu security: " + e.getMessage());
             return 1;
+        }
+    }
+
+    /**
+     * Fetches the catalog that was published with this version of Nabu ({@code catalog.toml} and {@code catalog.toml.nabu-sig} of its release) and puts it in
+     * place <b>only if its signature is valid for a key that counts</b>; otherwise what is there stays as it was. The download is in a directory of its own, where the
+     * files have the names they were signed with.
+     */
+    private static int fetchCatalog(final String url, final String nabuVersion, final Path target, final java.util.Set<String> keys, final Fetcher fetcher,
+                                    final PrintStream out, final PrintStream err) {
+        if (keys.isEmpty()) {
+            err.println("nabu security: this Nabu has no key for the official catalog (official-keys.txt is empty) and none was given: give one with --key, or put it in signing.trusted-keys of the policy");
+            return 1;
+        }
+        String base = url;
+        if (base == null) {
+            if (nabuVersion.equals("0.0.0-dev") || nabuVersion.contains("SNAPSHOT")) {
+                err.println("nabu security: this is a development build of Nabu (" + nabuVersion + "), which has no release to fetch a catalog from: give the address with --url");
+                return 1;
+            }
+            base = "https://github.com/potjerodekool/nabu/releases/download/v" + nabuVersion;
+        }
+        final var directory = target.toAbsolutePath().getParent().resolve(".catalog-download-" + System.nanoTime());
+        try {
+            Files.createDirectories(directory);
+            final var catalog = directory.resolve("catalog.toml");
+            final var signature = directory.resolve("catalog.toml.nabu-sig");
+            try {
+                fetcher.fetch(java.net.URI.create(base + "/catalog.toml"), catalog, null);
+                fetcher.fetch(java.net.URI.create(base + "/catalog.toml.nabu-sig"), signature, null);
+            } catch (final java.io.IOException e) {
+                err.println("nabu security: cannot fetch the catalog from " + base + ": " + e.getMessage() + "; the catalog that is there stays as it is");
+                return 1;
+            }
+            final var result = io.github.potjerodekool.nabu.security.supply.Signatures.verify(catalog, null, keys);
+            if (!result.valid()) {
+                err.println("nabu security: the catalog from " + base + " is not accepted: " + result.status() + ": " + result.message()
+                        + "; the catalog that is there stays as it is");
+                return 1;
+            }
+            final var tools = Catalog.load(catalog, keys).tools().size();
+            Files.createDirectories(target.toAbsolutePath().getParent());
+            Files.move(signature, target.resolveSibling(target.getFileName() + ".nabu-sig"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            Files.move(catalog, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            out.println("nabu security: catalog of " + base + " with " + tools + " tool" + (tools == 1 ? "" : "s") + " is in place at " + target + ": " + result.message());
+            return 0;
+        } catch (final java.io.IOException e) {
+            err.println("nabu security: cannot keep the catalog: " + e.getMessage());
+            return 1;
+        } finally {
+            ToolStore.deleteTree(directory);
         }
     }
 

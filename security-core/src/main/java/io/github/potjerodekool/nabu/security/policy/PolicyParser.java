@@ -117,7 +117,7 @@ public final class PolicyParser {
     /** The keys that are tables with keys of their own. */
     private static boolean isTableKey(final String key) {
         return key.equals("analysis") || key.equals("gates") || key.equals("vulnerability-data") || key.equals("exception-policy")
-                || key.equals("dependencies") || key.equals("signing")
+                || key.equals("dependencies") || key.equals("signing") || key.equals("tools")
                 || key.equals("credentials") || (key.startsWith("gates.") && key.indexOf('.', 6) < 0);
     }
 

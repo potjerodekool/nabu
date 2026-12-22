@@ -1,0 +1,166 @@
+package io.github.potjerodekool.nabu.security.gate;
+
+import io.github.potjerodekool.nabu.security.FindingCategory;
+import io.github.potjerodekool.nabu.security.Fingerprints;
+import io.github.potjerodekool.nabu.security.Location;
+import io.github.potjerodekool.nabu.security.osv.OsvStore;
+import io.github.potjerodekool.nabu.security.tools.Trust;
+import io.github.potjerodekool.nabu.security.tools.ToolStore;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** The gates and the tools of the policy: {@code tools.secrets} and the others hand an analysis to an installed tool. */
+class GateToolsTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-22T10:00:00Z");
+    private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase().contains("windows");
+    private static final String FINDING = "{\"runs\":[{\"results\":[{\"ruleId\":\"aws-key\",\"level\":\"error\",\"message\":{\"text\":\"a key\"},"
+            + "\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"src/Main.java\"},\"region\":{\"startLine\":3}}}]}]}]}";
+    private static final String NOTHING = "{\"runs\":[{\"results\":[]}]}";
+
+    @TempDir
+    Path dir;
+
+    private record Result(int code, String out, String err) {
+    }
+
+    private Path project(final String security) throws Exception {
+        final var project = Files.createDirectories(dir.resolve("project"));
+        Files.writeString(project.resolve("project.toml"), "[workspace]\nmembers = [\"core\"]\n\n" + security);
+        Files.createDirectories(project.resolve("core"));
+        Files.writeString(project.resolve("core").resolve("module.toml"), "[module]\nname = \"com.example.core\"\nversion = \"1.0.0\"\n");
+        Files.writeString(project.resolve("nabu.lock"), "format 1\n\nmodule com.example.core\ndeclared " + "a".repeat(64) + "\n"
+                + "artifact com.google.guava:guava:33.0 compile " + "1".repeat(64) + "\n");
+        final var record = dir.resolve("r.json");
+        Files.writeString(record, "{\"id\":\"GHSA-x\",\"affected\":[{\"package\":{\"ecosystem\":\"Maven\",\"name\":\"other:other\"},\"ranges\":[{\"type\":\"ECOSYSTEM\","
+                + "\"events\":[{\"introduced\":\"0\"},{\"fixed\":\"1\"}]}]}]}");
+        new OsvStore(dir.resolve("home").resolve("security").resolve("osv")).importOsv(record, "fixture", "", NOW);
+        return project;
+    }
+
+    /** Puts a tool in the store of the tool manager, as an install would, that prints {@code sarif} and exits with 0. */
+    private void install(final String id, final String sarif, final Trust trust, final boolean network) throws Exception {
+        final var store = new ToolStore(dir.resolve("home").resolve("tools"));
+        final var directory = store.directory(id, "1.0", "test");
+        Files.createDirectories(directory);
+        Files.writeString(directory.resolve("result.sarif"), sarif);
+        final var name = WINDOWS ? "tool.cmd" : "tool";
+        final var script = directory.resolve(name);
+        Files.writeString(script, WINDOWS ? "@echo off\r\ntype \"%~dp0result.sarif\"\r\n" : "#!/bin/sh\ncat \"$(dirname \"$0\")/result.sarif\"\n");
+        script.toFile().setExecutable(true);
+        store.register(new ToolStore.Installed(id, "1.0", "test", "0".repeat(64), trust, NOW, name, true, id, "secret", false, network, !network,
+                List.of("{input}"), List.of(0), 20, List.of()));
+    }
+
+    private Result gate(final Path project, final String... extra) {
+        final var out = new ByteArrayOutputStream();
+        final var err = new ByteArrayOutputStream();
+        final var args = new java.util.ArrayList<>(List.of("build", "--project", project.toString()));
+        args.addAll(List.of(extra));
+        final int code = GateCommand.run("gate", args, new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(err, true, StandardCharsets.UTF_8), dir.resolve("home"), Map.of(), NOW, "0.1.0");
+        return new Result(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
+    }
+
+    private static final String POLICY = "[security]\nprofile = \"standard\"\n\n[security.tools]\nsecrets = [\"fake\"]\n";
+
+    @Test
+    void aFindingOfAToolBlocksTheGateLikeAnyOther() throws Exception {
+        install("fake", FINDING, Trust.OFFICIAL, false);
+        final var result = gate(project(POLICY));
+        assertEquals(1, result.code(), result.err() + result.out());
+        assertTrue(result.out().contains("build gate: FAIL (blocks)"), result.out());
+        assertTrue(result.out().contains("aws-key at src/Main.java:3 (fake)"), result.out());
+        assertTrue(result.out().contains("fake (secrets): 1 finding"), result.out());
+    }
+
+    @Test
+    void aToolThatFindsNothingPasses() throws Exception {
+        install("fake", NOTHING, Trust.OFFICIAL, false);
+        final var result = gate(project(POLICY));
+        assertEquals(0, result.code(), result.err() + result.out());
+        assertTrue(result.out().contains("build gate: PASS") && result.out().contains("fake (secrets): 0 findings"), result.out());
+    }
+
+    @Test
+    void aToolThatIsNamedButNotInstalledMakesTheMandatoryGateIncompleteAndNeverAPass() throws Exception {
+        final var result = gate(project(POLICY));
+        assertEquals(1, result.code(), result.err() + result.out());
+        assertTrue(result.out().contains("INCOMPLETE") && result.out().contains("fake is not installed (nabu security tools install fake)"), result.out());
+    }
+
+    @Test
+    void aToolThatIsNotVerifiedIsNotRunByTheLocalRuntimeAndSoTheGateIsIncomplete() throws Exception {
+        install("fake", FINDING, Trust.UNVERIFIED, false);
+        final var result = gate(project(POLICY));
+        assertEquals(1, result.code());
+        assertTrue(result.out().contains("INCOMPLETE") && result.out().contains("does not isolate"), result.out());
+        assertTrue(!result.out().contains("aws-key"), "it was not run");
+    }
+
+    @Test
+    void aToolThatNeedsTheNetworkIsIncompleteUnlessThePolicyAllowsIt() throws Exception {
+        install("fake", NOTHING, Trust.OFFICIAL, true);
+        final var offline = gate(project(POLICY));
+        assertEquals(1, offline.code());
+        assertTrue(offline.out().contains("needs the network and this run is offline"), offline.out());
+        Files.writeString(dir.resolve("project").resolve("project.toml"), Files.readString(dir.resolve("project").resolve("project.toml")) + "offline = false\n");
+        assertEquals(0, gate(dir.resolve("project")).code());
+    }
+
+    @Test
+    void anAnalysisThatIsOnWithoutATooIsOnlyANoteAsBefore() throws Exception {
+        final var project = project("[security]\nprofile = \"standard\"\n");
+        final var quiet = gate(project);
+        assertEquals(0, quiet.code(), quiet.err() + quiet.out());
+        assertTrue(!quiet.out().contains("names no tool"), "a build does not repeat it");
+        final var args = new java.util.ArrayList<>(List.of("release", "--project", project.toString()));
+        final var out = new ByteArrayOutputStream();
+        GateCommand.run("gate", args, new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(new ByteArrayOutputStream()), dir.resolve("home"), Map.of(), NOW, "0.1.0");
+        final var result = new Result(0, out.toString(StandardCharsets.UTF_8), "");
+        assertTrue(result.out().contains("analysis.secrets is on, but tools.secrets names no tool: nothing was run for it"), result.out());
+        // and an analysis that is off does not run its tool
+        install("fake", FINDING, Trust.OFFICIAL, false);
+        final var off = gate(project("[security]\n\n[security.analysis]\nsecrets = false\n\n[security.tools]\nsecrets = [\"fake\"]\n"));
+        assertEquals(0, off.code(), off.out());
+    }
+
+    @Test
+    void anExceptionCoversAFindingOfAToolAndIsNotReportedUnused() throws Exception {
+        install("fake", FINDING, Trust.OFFICIAL, false);
+        final var fingerprint = Fingerprints.of(FindingCategory.SECRET, "aws-key", "fake", null, null, Location.of("src/Main.java"));
+        final var policy = POLICY + "\n[[security.exceptions]]\nfingerprint = \"" + fingerprint + "\"\nreason = \"a test key\"\nowner = \"team-a\"\nscope = \"project\"\n"
+                + "expires = 2027-01-15\n";
+        final var result = gate(project(policy));
+        assertEquals(0, result.code(), result.err() + result.out());
+        assertTrue(result.out().contains("build gate: PASS") || result.out().contains("build gate: WARN"), result.out());
+        assertTrue(!result.out().contains("matches no finding"), result.out());
+    }
+
+    @Test
+    void aLowerLayerMayAddToolsButNotRemoveThemFromTheOrganization() throws Exception {
+        Files.createDirectories(dir.resolve("home"));
+        Files.writeString(dir.resolve("home").resolve("org-policy.toml"), "[security]\nformat = 1\nprofile = \"standard\"\n\n[security.tools]\nsecrets = [\"fake\"]\n");
+        install("fake", NOTHING, Trust.OFFICIAL, false);
+        install("other", NOTHING, Trust.OFFICIAL, false);
+        final var more = gate(project("[security]\n\n[security.tools]\nsecrets = [\"fake\", \"other\"]\n"));
+        assertEquals(0, more.code(), more.err() + more.out());
+        assertTrue(more.out().contains("other (secrets)"), more.out());
+
+        final var fewer = gate(project("[security]\n\n[security.tools]\nsecrets = []\n"));
+        assertEquals(1, fewer.code());
+        assertTrue((fewer.err() + fewer.out()).contains("weaker than"), fewer.err() + fewer.out());
+    }
+}

@@ -369,8 +369,7 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   `security-severity` or else from the level; the result of the tool is kept in `originalResult`, **except for secrets** (it would hold the secret).
 - **Decided here:** a tool that is not installed shows up as INCOMPLETE (with the command that installs it); the first tools are Gitleaks (secrets, needs no
   language support) and OSV-Scanner or Semgrep.
-- **Not done:** a catalog of real tools and the publishing and signing of the official one; the gates do not call `ToolAnalysis` yet (the
-  policy keys `analysis.*` say what is wanted, but nothing connects them to an installed tool); pinning the tool versions in `nabu.lock`
+- **Not done:** a catalog of real tools and the publishing and signing of the official one; pinning the tool versions in `nabu.lock`
   (the registry pins what is installed on this machine); a container or sandbox runtime; the verified-community keyring, the revocation list and
   provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the formats other than SARIF.
 

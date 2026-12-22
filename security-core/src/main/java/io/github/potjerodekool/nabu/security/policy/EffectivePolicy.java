@@ -92,6 +92,17 @@ public final class EffectivePolicy {
         return (Set<String>) get("signing.trusted-keys");
     }
 
+    /** The ids of the installed tools that provide an analysis ({@code sast}, {@code secrets}, {@code license-scan}); a lower layer may add tools, never remove one. */
+    @SuppressWarnings("unchecked")
+    public Set<String> toolsFor(final String analysis) {
+        return (Set<String>) get("tools." + analysis);
+    }
+
+    /** True if the tools must work without the network (the default). */
+    public boolean toolsOffline() {
+        return (Boolean) get("tools.offline");
+    }
+
     public int maxVulnerabilityDataAgeDays() {
         return (Integer) get("vulnerability-data.max-age-days");
     }

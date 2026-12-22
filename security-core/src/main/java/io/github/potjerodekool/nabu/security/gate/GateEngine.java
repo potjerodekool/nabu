@@ -63,7 +63,10 @@ public final class GateEngine {
         }
         final var blockOn = policy.blockOn(phase);
         for (final var finding : findings) {
-            final var what = finding.severity() + " " + finding.vulnerabilityId() + " in " + finding.componentId()
+            final var subject = finding.vulnerabilityId() != null
+                    ? finding.vulnerabilityId() + " in " + finding.componentId()
+                    : finding.ruleId() + (finding.location() == null ? "" : " at " + finding.location()) + " (" + finding.sourceTool() + ")";
+            final var what = finding.severity() + " " + subject
                     + " [" + finding.fingerprint().substring(0, 12) + "]"
                     + (finding.remediation() == null ? "" : ": " + finding.remediation());
             if (finding.status() == FindingStatus.EXCEPTED) {

@@ -176,10 +176,15 @@ jobs:
             exit 0
           fi
           version="${{ steps.version.outputs.version }}"
-          mkdir core signing
-          unzip -q "release/nabu-$version.zip" -d core
-          nabu=$(find core -path '*/bin/nabu' | head -n 1)
-          chmod +x "$nabu"
+          mkdir signing
+          # the zip is a version of an installation (the launcher reads the file current and versions/<version>/lib), so it is laid out the way install.sh does
+          home="$RUNNER_TEMP/nabu-home"
+          mkdir -p "$home/versions/$version" "$home/bin"
+          unzip -q "release/nabu-$version.zip" -d "$home/versions/$version"
+          cp "$home/versions/$version/bin/nabu" "$home/bin/nabu"
+          chmod +x "$home/bin/nabu"
+          printf '%s' "$version" > "$home/current"
+          nabu="$home/bin/nabu"
           # the time of issue is part of the signed file: Nabu uses it to say how old the list of revoked tools in the catalog is
           { printf 'issued = "%s"\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; cat security-catalog/catalog.toml; } > signing/catalog.toml
           "$nabu" security sign signing/catalog.toml --key env:NABU_RELEASE_SIGNING_KEY --project signing

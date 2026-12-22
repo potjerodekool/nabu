@@ -19,7 +19,12 @@ import java.util.regex.Pattern;
  * # nabu.tools.lock: written by nabu security tools pin. Commit it.
  * format 1
  * tool gitleaks 8.18.4 linux-x86_64 &lt;sha256&gt;
+ * config gitleaks &lt;sha256&gt;
  * </pre>
+ *
+ * A {@code config} line pins the configuration that the policy gives a tool ({@code tools.config.<id>}, a file of the organization): the gate does not run the
+ * tool when that file has changed since it was pinned, so that a change of the organization's rules shows in the project's history, and a build does not
+ * change meaning without a commit.
  *
  * With a pin, every build uses the same tool: the gate does not run a tool whose installed version or hash differs from the pin (the gate
  * is INCOMPLETE, and says which command installs the right one), and {@code install} without a version installs the pinned one.
@@ -30,19 +35,39 @@ public final class ToolPins {
 
     private static final Pattern LINE = Pattern.compile("tool ([a-z0-9][a-z0-9._-]{0,63}) ([0-9A-Za-z][0-9A-Za-z._+-]{0,63}) ([a-z0-9_-]+) ([0-9a-f]{64})");
 
+    private static final Pattern CONFIG_LINE = Pattern.compile("config ([a-z0-9][a-z0-9._-]{0,63}) ([0-9a-f]{64})");
+
     public record Pin(String id, String version, String platform, String sha256) {
     }
 
     private final List<Pin> pins;
+    private final java.util.Map<String, String> configs;
 
-    private ToolPins(final List<Pin> pins) {
+    private ToolPins(final List<Pin> pins, final java.util.Map<String, String> configs) {
         this.pins = List.copyOf(pins);
+        this.configs = java.util.Map.copyOf(configs);
     }
 
     public static ToolPins empty() {
-        return new ToolPins(List.of());
+        return new ToolPins(List.of(), java.util.Map.of());
     }
 
+    /** The SHA-256 of the pinned configuration of a tool, or null. */
+    public String config(final String id) {
+        return configs.get(id);
+    }
+
+    public ToolPins withConfig(final String id, final String sha256) {
+        final var copy = new java.util.HashMap<>(configs);
+        copy.put(id, sha256);
+        return new ToolPins(pins, copy);
+    }
+
+    public ToolPins withoutConfig(final String id) {
+        final var copy = new java.util.HashMap<>(configs);
+        copy.remove(id);
+        return new ToolPins(pins, copy);
+    }
     public List<Pin> pins() {
         return pins;
     }
@@ -60,6 +85,7 @@ public final class ToolPins {
             throw new ToolException("cannot read " + file + ": " + e.getMessage());
         }
         final var result = new ArrayList<Pin>();
+        final var configs = new java.util.HashMap<String, String>();
         boolean format = false;
         int number = 0;
         for (final var raw : lines) {
@@ -72,9 +98,16 @@ public final class ToolPins {
                 format = true;
                 continue;
             }
+            final var c = CONFIG_LINE.matcher(line);
+            if (c.matches()) {
+                if (configs.putIfAbsent(c.group(1), c.group(2)) != null) {
+                    throw new ToolException(FILE + ":" + number + ": the configuration of " + c.group(1) + " is pinned twice");
+                }
+                continue;
+            }
             final var m = LINE.matcher(line);
             if (!m.matches()) {
-                throw new ToolException(FILE + ":" + number + ": cannot read \"" + line + "\" (expected: tool <id> <version> <platform> <sha256>)");
+                throw new ToolException(FILE + ":" + number + ": cannot read \"" + line + "\" (expected: tool <id> <version> <platform> <sha256>, or config <id> <sha256>)");
             }
             final var pin = new Pin(m.group(1), m.group(2), m.group(3), m.group(4));
             if (result.stream().anyMatch(p -> p.id().equals(pin.id()) && p.platform().equals(pin.platform()))) {
@@ -92,7 +125,7 @@ public final class ToolPins {
                 throw new ToolException(FILE + ": " + pin.id() + " is pinned to " + other + " and " + pin.version() + "; a tool has one version in a project");
             }
         }
-        return new ToolPins(result);
+        return new ToolPins(result, configs);
     }
 
     public boolean pinsTool(final String id) {
@@ -117,12 +150,12 @@ public final class ToolPins {
             }
         }
         result.add(pin);
-        return new ToolPins(result);
+        return new ToolPins(result, configs);
     }
 
     /** A copy without the pins of this tool. */
     public ToolPins without(final String id) {
-        return new ToolPins(pins.stream().filter(p -> !p.id().equals(id)).toList());
+        return new ToolPins(pins.stream().filter(p -> !p.id().equals(id)).toList(), configs).withoutConfig(id);
     }
 
     public void write(final Path projectDirectory) {
@@ -130,9 +163,11 @@ public final class ToolPins {
         pins.stream().sorted(Comparator.comparing(Pin::id).thenComparing(Pin::platform))
                 .forEach(p -> text.append("tool ").append(p.id()).append(' ').append(p.version()).append(' ').append(p.platform()).append(' ')
                         .append(p.sha256()).append('\n'));
+        configs.entrySet().stream().sorted(java.util.Map.Entry.comparingByKey())
+                .forEach(e -> text.append("config ").append(e.getKey()).append(' ').append(e.getValue()).append('\n'));
         final var file = projectDirectory.resolve(FILE);
         try {
-            if (pins.isEmpty()) {
+            if (pins.isEmpty() && configs.isEmpty()) {
                 Files.deleteIfExists(file);
                 return;
             }
@@ -142,6 +177,24 @@ public final class ToolPins {
         } catch (final IOException e) {
             throw new ToolException("cannot write " + file + ": " + e.getMessage());
         }
+    }
+
+    /**
+     * What keeps a tool from being run with the configuration that the policy gives it, or null.
+     *
+     * @param configHash   the SHA-256 of the configuration file of the policy, or null if the policy gives the tool none
+     * @param requirePinned {@code tools.require-pinned}: a configuration that the policy gives must then be pinned
+     */
+    public String configProblem(final String id, final String configHash, final boolean requirePinned) {
+        final var pinned = configs.get(id);
+        if (configHash == null) {
+            return pinned == null ? null : "the configuration of " + id + " is pinned in " + FILE + ", and the policy gives it none any more (nabu security tools pin " + id + " takes the pin away)";
+        }
+        if (pinned == null) {
+            return requirePinned ? "the configuration of " + id + " that the policy gives is not pinned in " + FILE + " and tools.require-pinned is on (nabu security tools pin " + id + ")" : null;
+        }
+        return pinned.equals(configHash) ? null : "the configuration of " + id + " that the policy gives has changed since it was pinned (sha256 " + configHash
+                + ", pinned " + pinned + " in " + FILE + "); nabu security tools pin " + id + " pins the new one";
     }
 
     /**

@@ -213,6 +213,12 @@ public final class BuildGate {
                     continue;
                 }
                 final var config = policy.toolConfig(id);
+                final var configProblem = configProblem(id, config, pins, policy);
+                if (configProblem != null) {
+                    incomplete.add(configProblem + "; " + id + " was not run");
+                    notes.add(id + " (" + analysis + "): not run, see above");
+                    continue;
+                }
                 final var result = new ToolAnalysis(id, store, runtime, config == null ? null : Path.of(config)).analyze(context);
                 incomplete.addAll(result.incomplete());
                 all.addAll(result.findings());
@@ -305,6 +311,36 @@ public final class BuildGate {
                 }
             }
         }
+    }
+
+    /** What is wrong with the configuration that the policy gives a tool (pin, signature), or null. A configuration that does not exist is said by the analysis itself. */
+    private static String configProblem(final String id, final String config, final ToolPins pins, final EffectivePolicy policy) {
+        String hash = null;
+        if (config != null && Files.isRegularFile(Path.of(config))) {
+            try {
+                hash = Signatures.sha256(Path.of(config));
+            } catch (final IOException e) {
+                return id + ": cannot read the configuration " + config + ": " + e.getMessage();
+            }
+        }
+        if (config != null && hash == null) {
+            return null;
+        }
+        final var pin = pins.configProblem(id, hash, policy.toolsRequirePinned());
+        if (pin != null) {
+            return pin;
+        }
+        if (config != null) {
+            final var file = Path.of(config);
+            if (policy.toolsRequireSignedConfig() || Files.exists(Signatures.signatureFile(file))) {
+                final var result = Signatures.verify(file, null, policy.trustedKeys(), policy.revokedKeys());
+                if (!result.valid()) {
+                    return "the configuration of " + id + " that the policy gives is not signed by a trusted key: " + result.status().name().toLowerCase(java.util.Locale.ROOT)
+                            + ": " + result.message() + (result.status() == Signatures.Status.MISSING ? " (nabu security sign " + config + ")" : "");
+                }
+            }
+        }
+        return null;
     }
 
     private static String configHash(final String config) {

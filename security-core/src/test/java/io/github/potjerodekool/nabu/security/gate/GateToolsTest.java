@@ -19,6 +19,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The gates and the tools of the policy: {@code tools.secrets} and the others hand an analysis to an installed tool. */
@@ -241,6 +243,116 @@ class GateToolsTest {
         // without the configuration the tool finds the secret: the configuration is what is given to it
         Files.delete(dir.resolve("home").resolve("org-policy.toml"));
         assertEquals(1, gate(project("[security]\nprofile = \"standard\"\n\n[security.tools]\nsecrets = [\"fake\"]\n")).code());
+    }
+
+    private static final String ORG = "[security]\nformat = 1\nprofile = \"standard\"\n\n[security.tools]\nsecrets = [\"fake\"]\n\n[security.tools.config]\nfake = \"fake-org.toml\"\n";
+
+    private Path orgConfig(final String org, final String config) throws Exception {
+        installConfigAware("fake", true);
+        Files.createDirectories(dir.resolve("home"));
+        final var file = dir.resolve("home").resolve("fake-org.toml");
+        Files.writeString(file, config);
+        Files.writeString(dir.resolve("home").resolve("org-policy.toml"), org);
+        return file;
+    }
+
+    private Result toolsCommand(final String... args) {
+        final var out = new ByteArrayOutputStream();
+        final var err = new ByteArrayOutputStream();
+        final int code = io.github.potjerodekool.nabu.security.tools.ToolsCommand.run(List.of(args), new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(err, true, StandardCharsets.UTF_8), dir.resolve("home"), Map.of(), null, new io.github.potjerodekool.nabu.security.tools.LocalProcessRuntime(),
+                io.github.potjerodekool.nabu.security.tools.Installer.currentPlatform(), NOW);
+        return new Result(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void thePinCommandPinsTheConfigurationOfThePolicyAndAChangeOfItStopsTheTool() throws Exception {
+        final var file = orgConfig(ORG, "# rules 1\n");
+        final var project = project("[security]\n");
+        final var pinned = toolsCommand("pin", "fake", "--project", project.toString());
+        assertEquals(0, pinned.code(), pinned.err());
+        assertTrue(pinned.out().contains("pinned the configuration of fake: ") && pinned.out().contains("fake-org.toml"), pinned.out());
+        final var lock = Files.readString(project.resolve("nabu.tools.lock"));
+        assertTrue(lock.contains("config fake " + io.github.potjerodekool.nabu.security.supply.Signatures.sha256(file)), lock);
+        assertEquals(0, gate(project).code(), "as pinned it runs");
+
+        // the organization changes its rules: the project has not pinned them
+        Files.writeString(file, "# rules 2\n");
+        final var changed = gate(project);
+        assertEquals(1, changed.code(), changed.out());
+        assertTrue(changed.out().contains("INCOMPLETE") && changed.out().contains("has changed since it was pinned") && changed.out().contains("fake was not run"), changed.out());
+        assertFalse(changed.out().contains("aws-key"), "it was not run");
+
+        // pinned again, it runs
+        assertEquals(0, toolsCommand("pin", "fake", "--project", project.toString()).code());
+        assertEquals(0, gate(project).code());
+
+        // the policy gives no configuration any more: pinned, so that is not accepted silently
+        Files.writeString(dir.resolve("home").resolve("org-policy.toml"), ORG.replace("\n[security.tools.config]\nfake = \"fake-org.toml\"\n", ""));
+        final var gone = gate(project);
+        assertEquals(1, gone.code(), gone.out());
+        assertTrue(gone.out().contains("the policy gives it none any more"), gone.out());
+        final var taken = toolsCommand("pin", "fake", "--project", project.toString());
+        assertTrue(taken.out().contains("its configuration pin is removed"), taken.out());
+        assertFalse(Files.readString(project.resolve("nabu.tools.lock")).contains("config fake"));
+        assertEquals(1, gate(project).code(), "without the configuration the tool finds the secret again");
+    }
+
+    @Test
+    void whenPinsAreRequiredTheConfigurationMustBePinnedToo() throws Exception {
+        orgConfig(ORG.replace("[security.tools]\n", "[security.tools]\nrequire-pinned = true\n"), "# rules\n");
+        final var project = project("[security]\n");
+        final var unpinned = gate(project);
+        assertEquals(1, unpinned.code(), unpinned.out());
+        assertTrue(unpinned.out().contains("is not pinned in nabu.tools.lock") || unpinned.out().contains("the configuration of fake that the policy gives is not pinned"), unpinned.out());
+    }
+
+    @Test
+    void theConfigurationCanBeRequiredToBeSignedByATrustedKeyAndASignatureThatIsThereMustBeValid() throws Exception {
+        final var keys = Files.createDirectories(dir.resolve("keys"));
+        final var publicKey = io.github.potjerodekool.nabu.security.supply.KeyFiles.generate(keys.resolve("k.key"), keys.resolve("k.pub"), dir.resolve("project"));
+        final var org = ORG.replace("[security.tools]\n", "[security.tools]\nrequire-signed-config = true\n") + "\n[security.signing]\ntrusted-keys = [\"" + publicKey + "\"]\n";
+        final var file = orgConfig(org, "# rules\n");
+        final var project = project("[security]\n");
+
+        final var missing = gate(project);
+        assertEquals(1, missing.code(), missing.out());
+        assertTrue(missing.out().contains("is not signed by a trusted key: missing") && missing.out().contains("nabu security sign"), missing.out());
+
+        final var key = io.github.potjerodekool.nabu.security.supply.KeyFiles.loadPrivate(keys.resolve("k.key").toString(), project, Map.of());
+        io.github.potjerodekool.nabu.security.supply.Signatures.sign(file, key, NOW);
+        assertEquals(0, gate(project).code(), "signed");
+
+        Files.writeString(file, "# rules, changed after the signature\n");
+        final var changed = gate(project);
+        assertEquals(1, changed.code(), changed.out());
+        assertTrue(changed.out().contains("changed") && changed.out().contains("is not the file that was signed"), changed.out());
+
+        // revoked
+        Files.writeString(file, "# rules\n");
+        io.github.potjerodekool.nabu.security.supply.Signatures.sign(file, key, NOW);
+        assertEquals(0, gate(project).code());
+        Files.writeString(dir.resolve("home").resolve("org-policy.toml"), org + "\n[security.signing]\n".replace("\n[security.signing]\n", "") );
+        final var revoking = org.replace("trusted-keys = [", "revoked-keys = [\"" + io.github.potjerodekool.nabu.security.supply.KeyFiles.keyId(publicKey) + "\"]\ntrusted-keys = [");
+        Files.writeString(dir.resolve("home").resolve("org-policy.toml"), revoking);
+        final var revoked = gate(project);
+        assertEquals(1, revoked.code(), revoked.out());
+        assertTrue(revoked.out().contains("revoked"), revoked.out());
+    }
+
+    @Test
+    void aSignatureThatIsThereIsCheckedEvenWhenItIsNotRequired() throws Exception {
+        final var keys = Files.createDirectories(dir.resolve("keys"));
+        final var other = io.github.potjerodekool.nabu.security.supply.KeyFiles.generate(keys.resolve("o.key"), keys.resolve("o.pub"), dir.resolve("project"));
+        final var file = orgConfig(ORG, "# rules\n");
+        final var project = project("[security]\n");
+        assertEquals(0, gate(project).code(), "no signature, none required");
+        io.github.potjerodekool.nabu.security.supply.Signatures.sign(file,
+                io.github.potjerodekool.nabu.security.supply.KeyFiles.loadPrivate(keys.resolve("o.key").toString(), project, Map.of()), NOW);
+        final var untrusted = gate(project);
+        assertEquals(1, untrusted.code(), untrusted.out());
+        assertTrue(untrusted.out().contains("is not signed by a trusted key: untrusted"), untrusted.out());
+        assertNotNull(other);
     }
 
     @Test

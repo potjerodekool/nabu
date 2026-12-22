@@ -127,6 +127,11 @@ public final class EffectivePolicy {
         return (Boolean) get("tools.require-pinned");
     }
 
+    /** True if the configuration that the policy gives a tool must have a valid signature ({@code <file>.nabu-sig}) of a trusted key. */
+    public boolean toolsRequireSignedConfig() {
+        return (Boolean) get("tools.require-signed-config");
+    }
+
     public int maxVulnerabilityDataAgeDays() {
         return (Integer) get("vulnerability-data.max-age-days");
     }

@@ -76,7 +76,9 @@ public final class SarifAdapter {
         final var short_ = rule.get("shortDescription") instanceof Map<?, ?> m && JsonReader.object(m).get("text") instanceof String t ? clean(t, 200) : null;
         final var severity = severity(r, rule, category);
         final var location = location(r, projectRoot);
-        final var fingerprint = Fingerprints.of(category, ruleId, tool, null, null, location);
+        // a scanner of dependencies reports one rule (an advisory) for every package it is in: the package is in the message, and it belongs in the fingerprint,
+        // so that an exception for the advisory in one package does not hide it in another
+        final var fingerprint = Fingerprints.of(category, ruleId, tool, null, category == FindingCategory.VULNERABILITY ? message : null, location);
         final String original = category == FindingCategory.SECRET ? null : clean(Json.write(r), MAX_ORIGINAL);
         return new SecurityFinding(tool + "-" + index, ruleId, category, severity, Confidence.MEDIUM, short_ != null ? short_ : firstLine(message), message,
                 location, null, null, tool, fingerprint, List.of(), FindingStatus.OPEN, null, original);

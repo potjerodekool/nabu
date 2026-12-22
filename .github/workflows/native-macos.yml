@@ -53,7 +53,9 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '25'
-          cache: 'maven'
+
+      - name: Maven cache
+        uses: ./.github/actions/maven-cache
 
       - name: Boehm GC
         run: brew install bdw-gc

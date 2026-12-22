@@ -35,7 +35,9 @@ jobs:
       with:
         distribution: 'temurin'
         java-version: "${{ inputs.java || '25' }}"
-        cache: 'maven'
+
+    - name: Maven cache
+      uses: ./.github/actions/maven-cache
 
     - name: Install native toolchain
       run: |

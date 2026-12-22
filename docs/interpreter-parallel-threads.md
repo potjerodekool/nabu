@@ -245,4 +245,23 @@ A compiled method that calls itself goes straight to the machine code and has no
 
 ## The depth of a trace
 
-A trace kept at most 128 frames (a fixed table in every record); the JVM keeps 1024 (`MaxJavaStackTraceDepth`). `TRACE_DEPTH` is 1024 now, and the record has as many frames as the stack has (the stack is walked twice, first to count): an exception that is made in a shallow stack costs what it did. `DeepTraceTest` (recursion of 1500 and 5000 levels, and a StackOverflowError, in a thread because the main thread of Windows has a small stack) equals java, interpreted and compiled. A thread that java starts through `Thread.run` has one frame less than here at the end of its trace (a frame of the way the interpreter starts a thread); that was not touched.
+A trace kept at most 128 frames (a fixed table in every record); the JVM keeps 1024 (`MaxJavaStackTraceDepth`). `TRACE_DEPTH` is 1024 now, and the record has as many frames as the stack has (the stack is walked twice, first to count): an exception that is made in a shallow stack costs what it did. `DeepTraceTest` (recursion of 1500 and 5000 levels, and a StackOverflowError, in a thread because the main thread of Windows has a small stack) equals java, interpreted and compiled.
+
+### Hidden frames
+
+The JVM leaves the methods with `@jdk.internal.vm.annotation.Hidden` out of a trace and out of a StackWalker: `Thread.runWith` (so a thread ends in `Thread.run`), the continuation of a virtual thread (`VirtualThread$VThreadContinuation$1.run`, `Continuation.enter0`, `enter`). The class loader reads the annotation (`annot_has_type`) into `method->hidden`, and `trace_collect` and `nabu_interp_stack_at` skip those frames; `ThreadTraceTest` compares a platform thread and a virtual one with java. What stays different: a frame of the JDK prints as `java.base/java.lang.Thread.run` in java, with its module (the runtime has the classes of java.base in one directory, no modules), and without a continuation (a runtime without Boehm) a virtual thread is a `BoundVirtualThread`.
+
+## Windows: what differs from java
+
+`runtime/run-interp-win-vthreads.sh` compares the interpreter with java on Windows. Of 118 test programs 90 give the same output, and the 28 that differ are no bugs of the runtime but the host or things the runtime does not have (checked by running java with `-Duser.language=en -Duser.country=US -Dstdout.encoding=UTF-8`, which makes 15 of them equal):
+
+- the default locale and the encoding of standard output: java follows the host (Dutch, and the Windows code page when the output is a pipe), the runtime is en_US and UTF-8 always (`user.language` and the other properties of `nabu_classfile.c`);
+- the data of other locales (`jdk.localedata`: French, German months and number formats), which the runtime does not have;
+- sockets: `nabu_net.h` is for Linux and macOS, on Windows `new ServerSocket(0)` fails with "Not bound" (`ApiConcurrencyTest`, `MissingPiecesTest`);
+- programs that are no tests of their own (`Helper`, `JarService`), that need a jar or a resource (`JarLoadTest`, `ModulePiecesTest`, `SpringSupportTest`), standard input (`SystemInTest`, `PipeAvailableTest`), a benchmark (`JitJdkBench`), and the line of the warning of `sun.misc.Unsafe` that has the code source in java (`SunMiscUnsafeTest`).
+
+Three differences were bugs and are fixed: `Deflater` found no zlib (it loads `zlib1.dll` or `libz.dll` now, as Linux loads `libz.so.1`; a Windows without one still throws), the main thread of a Windows program has the 1 MB stack of its file (`-Wl,--stack,67108864` in the link of the test program and of the programs of `Linker`; the interpreter raises the limit of a Linux process itself), and a short string could be taken for an array (below).
+
+### A short string over the memory of an array
+
+Strings are C strings without a header. With a collector `nabu_interp_array_desc` tells an array from anything else by its header: a length, and an element size in the low byte of the next word. A string of three characters or fewer fills only the first word of an allocation that the collector gave back without clearing it, and the next word was still the header of the array that lived there before: `":" + line` printed as `[Ljava.io.ObjectStreamField;@...`, about once in a hundred runs under load on Windows (`ThreadTraceTest`, `JitClinitCatchTest`). `interp_text_alloc` (`nabu_interp_mem.h`) clears the first 8 bytes of every string; 500 runs of `ThreadTraceTest` at 16 at a time gave the output of java every time.

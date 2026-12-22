@@ -836,6 +836,7 @@ static int trace_collect(void *exc, trace_fr_t *out) {
         if (skipping && f->method != NULL && f->method->name != NULL && (strcmp(f->method->name, "fillInStackTrace") == 0
             || (strcmp(f->method->name, "<init>") == 0 && exception_is(exc, f->method->class_name)))) continue;
         if (f->method != NULL && f->method->is_native && !trace_is_jvm_native(f->method)) continue;   /* a native that stands in for bytecode: the JVM shows Java code */
+        if (f->method != NULL && f->method->hidden) continue;   /* @Hidden (Thread.runWith, Continuation.enter ...): the JVM leaves it out */
         skipping = 0;
         if (f->jit_rec != NULL)   /* a compiled method that called itself: one frame per call, the innermost first */
             for (jit_rec_t *jr = (jit_rec_t *)f->jit_rec; (void *)jr != (void *)&f->pc && jr != NULL && n < TRACE_DEPTH; jr = jr->up) {
@@ -880,6 +881,7 @@ int nabu_interp_stack_at(int idx, const char **cls, const char **method, const c
         if (m == NULL || m->name == NULL || m->class_name == NULL || strcmp(m->name, "$jit$synth") == 0) continue;
         if (m->is_native && !trace_is_jvm_native(m)) continue;
         if (strncmp(m->class_name, "java/lang/StackWalker", 21) == 0) continue;
+        if (m->hidden) continue;
         if (f->jit_rec != NULL) {   /* the calls of a compiled method to itself, innermost first */
             for (jit_rec_t *jr = (jit_rec_t *)f->jit_rec; (void *)jr != (void *)&f->pc && jr != NULL; jr = jr->up) {
                 if (idx-- > 0) continue;

@@ -8549,6 +8549,16 @@ static const unsigned char *annot_skip_value(const unsigned char *p) {
         default: return p + 3;
     }
 }
+/* Whether a RuntimeVisibleAnnotations attribute has the annotation of the given type descriptor (jdk.internal.vm.annotation.Hidden: the JVM leaves the method out of a stack trace). */
+static int annot_has_type(nabu_cp *cp, const unsigned char *p, const char *desc) {
+    int n = (int)rd_u2(p); p += 2;
+    for (int i = 0; i < n; i++) {
+        char *t = nabu_cp_utf8(cp, rd_u2(p));
+        if (t != NULL && strcmp(t, desc) == 0) return 1;
+        p = annot_skip_annotation(p);
+    }
+    return 0;
+}
 /* The Java value of an element_value; ret is the descriptor of what it is (the return type of the annotation method), for arrays. */
 static void *annot_decode_value(nabu_cp *cp, const unsigned char **pp, const char *ret) {
     const unsigned char *p = *pp;
@@ -10401,6 +10411,7 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
         int code_len = 0;
         int max_stack = 16, max_locals = 16;
         int line_n_tmp = 0; unsigned short *line_pc_tmp = NULL, *line_no_tmp = NULL;
+        int hidden_tmp = 0;
         int saved_et_count = 0;
         const unsigned char *saved_exc_ptr = NULL;
         for (int a = 0; a < attr_count; a++) {
@@ -10442,6 +10453,7 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
                 p += alen;
             } else if (attr_name != NULL && strcmp(attr_name, "RuntimeVisibleAnnotations") == 0 && mname != NULL && mdesc != NULL) {
                 annot_store(this_class_name, "m", mname, mdesc, cp, p, alen);
+                if (annot_has_type(cp, p, "Ljdk/internal/vm/annotation/Hidden;")) hidden_tmp = 1;
                 p += alen;
             } else if (attr_name != NULL && strcmp(attr_name, "RuntimeVisibleTypeAnnotations") == 0 && mname != NULL && mdesc != NULL) {
                 annot_store(this_class_name, "t", mname, mdesc, cp, p, alen);
@@ -10479,7 +10491,7 @@ static int nabu_classfile_load_bytes(unsigned char *buf, int64_t sz, const char 
         m->is_native = 0;
         m->native_fn = NULL;
         m->const_pool = cp; /* share cp (owned by class; leaked per class but fine) */
-        m->line_n = line_n_tmp; m->line_pc = line_pc_tmp; m->line_no = line_no_tmp;
+        m->line_n = line_n_tmp; m->line_pc = line_pc_tmp; m->line_no = line_no_tmp; m->hidden = hidden_tmp;
 
         /* Patch bytecode: resolve invoke* and getstatic/putstatic etc. */
         if (code_bytes != NULL) {

@@ -87,6 +87,9 @@ if [ "$java_out" == "$rc_out" ]; then echo "PASS RecordTest"; else echo "FAIL Re
 java_out=$(cd "$O" && java -cp classes PatternSwitchTest 2>&1)
 ps_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/PatternSwitchTest.class" PatternSwitchTest 2>&1)
 if [ "$java_out" == "$ps_out" ]; then echo "PASS PatternSwitchTest"; else echo "FAIL PatternSwitchTest"; diff <(echo "$java_out") <(echo "$ps_out"); fail=1; fi
+java_out=$(cd "$O" && java -cp classes ThreadTraceTest 2>&1)
+tt_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/ThreadTraceTest.class" ThreadTraceTest 2>&1)
+if [ "$java_out" == "$tt_out" ]; then echo "PASS ThreadTraceTest"; else echo "FAIL ThreadTraceTest"; diff <(echo "$java_out") <(echo "$tt_out"); fail=1; fi
 java_out=$(cd "$O" && java -cp classes EnumSwitchTest 2>&1)
 es_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/EnumSwitchTest.class" EnumSwitchTest 2>&1)
 if [ "$java_out" == "$es_out" ]; then echo "PASS EnumSwitchTest"; else echo "FAIL EnumSwitchTest"; diff <(echo "$java_out") <(echo "$es_out"); fail=1; fi

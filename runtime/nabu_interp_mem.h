@@ -35,11 +35,18 @@ static inline void *interp_array_alloc(size_t n, int refs) {
     if (p != NULL) memset(p, 0, n);
     return p;
 }
-/* a string that is collected when nothing refers to it (not cleared) */
-static inline void *interp_string_alloc(size_t n) { return nabu_gc_alloc_atomic(n); }
+/* A string that is collected when nothing refers to it. Its first 8 bytes are cleared (a block holds 16 at least): the header of an
+ * array is that, and a short string over the memory of a freed array has the stale header behind its text, which made an
+ * array of it for nabu_interp_array_desc (":10" became "[Ljava.io.ObjectStreamField;@..." about once in a hundred runs on Windows). */
+static inline void *interp_text_alloc(size_t n) {
+    char *c = (char *)nabu_gc_alloc_atomic(n < 8 ? 8 : n);
+    if (c != NULL) memset(c, 0, 8);
+    return c;
+}
+static inline void *interp_string_alloc(size_t n) { return interp_text_alloc(n); }
 static inline char *interp_string_dup(const char *s) {
     size_t n = strlen(s) + 1;
-    char *c = (char *)nabu_gc_alloc_atomic(n);
+    char *c = (char *)interp_text_alloc(n);
     if (c != NULL) memcpy(c, s, n);
     return c;
 }
@@ -57,7 +64,7 @@ static inline void *interp_realloc(void *p, size_t n) {
 static inline char *interp_strndup(const char *s, size_t max) {
     size_t n = 0;
     while (n < max && s[n] != 0) n++;
-    char *c = (char *)(nabu_interp_str_mode() ? nabu_gc_alloc_atomic(n + 1) : nabu_gc_alloc_pinned(n + 1));
+    char *c = (char *)(nabu_interp_str_mode() ? interp_text_alloc(n + 1) : nabu_gc_alloc_pinned(n + 1));
     if (c != NULL) { memcpy(c, s, n); c[n] = 0; }
     return c;
 }

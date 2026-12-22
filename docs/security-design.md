@@ -431,6 +431,14 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   releases signed with it must be signed again. A revoked key is also taken out of `official-keys.txt`; the release workflow checks its signature with the `nabu` it just built,
   so a revoked key stops a release. **Limits:** a revocation reaches a user only through a new release of Nabu (or the policy of their organization or project); there is no list that is
   fetched at run time, no revocation by time (before/after), and no revocation in the signature files themselves.
+- **Checking installed tools (`nabu security tools check [id] [--run-unisolated]`).** The registry now records the SHA-256 of the executable **as it was unpacked**
+  (`executableSha256`; for an archive that differs from the hash of the download) and the health-check arguments. `check` compares the executable on disk with it
+  (`CHANGED` when it differs or is gone, exit code 1) and then starts the health check. **Every run of a tool does the comparison too**: a tool whose executable has changed since the
+  install is INCOMPLETE in a gate and is not started. A tool that is not verified is still not started in a runtime that does not isolate (the local one): `check` says
+  `NOT_STARTED` for it, after the comparison, and starts it only with `--run-unisolated`, an explicit decision per run, for the bytes the user accepted by hash; a tool that passes is
+  registered as health checked. `--run-unisolated` exists only for `check`: **a gate never starts a tool that is not verified**, whatever was checked before. Tools installed before
+  these fields existed have no hash to compare and no recorded health check: `check` says so and asks to reinstall. **Limits:** the comparison protects against a change after the install, not
+  against a change in the same files by something that also rewrites `installed.json`; what the tool does when it runs is as before limited by the runtime, not by this check.
 - **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the verified-community keyring, the revocation list and
   provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the formats other than SARIF.
 

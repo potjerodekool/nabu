@@ -26,17 +26,34 @@ public final class ToolStore {
     /**
      * The part of the definition that a run needs.
      *
-     * @param healthChecked false if the health check was not run (a tool that is not verified is not started without isolation)
+     * @param healthChecked    false if the health check was not run (a tool that is not verified is not started without isolation)
+     * @param executableSha256 the SHA-256 of the executable as it was unpacked (null for a tool that was installed before this was recorded): what is run must be these bytes
+     * @param healthCheck      the arguments that show that the tool starts (empty if not recorded)
      */
     public record Installed(String id, String version, String platform, String sha256, Trust trust, Instant installedAt, String executable,
                             boolean healthChecked, String name, String category, boolean outputFile, boolean network, boolean offline,
-                            List<String> command, List<String> configArgs, List<Integer> okExitCodes, int timeoutSeconds, List<String> env) {
+                            List<String> command, List<String> configArgs, List<Integer> okExitCodes, int timeoutSeconds, List<String> env,
+                            String executableSha256, List<String> healthCheck) {
 
         public Installed {
             command = List.copyOf(command);
             configArgs = List.copyOf(configArgs);
             okExitCodes = List.copyOf(okExitCodes);
             env = List.copyOf(env);
+            healthCheck = List.copyOf(healthCheck);
+        }
+
+        public Installed(final String id, final String version, final String platform, final String sha256, final Trust trust, final Instant installedAt,
+                         final String executable, final boolean healthChecked, final String name, final String category, final boolean outputFile,
+                         final boolean network, final boolean offline, final List<String> command, final List<String> configArgs,
+                         final List<Integer> okExitCodes, final int timeoutSeconds, final List<String> env) {
+            this(id, version, platform, sha256, trust, installedAt, executable, healthChecked, name, category, outputFile, network, offline, command,
+                    configArgs, okExitCodes, timeoutSeconds, env, null, List.of());
+        }
+
+        public Installed withHealthChecked(final boolean checked) {
+            return new Installed(id, version, platform, sha256, trust, installedAt, executable, checked, name, category, outputFile, network, offline, command,
+                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck);
         }
     }
 
@@ -75,7 +92,7 @@ public final class ToolStore {
                         Trust.parse((String) m.get("trust")), Instant.parse((String) m.get("installedAt")), (String) m.get("executable"),
                         (Boolean) m.get("healthChecked"), (String) m.get("name"), (String) m.get("category"), (Boolean) m.get("outputFile"),
                         (Boolean) m.get("network"), (Boolean) m.get("offline"), strings(m.get("command")), m.get("configArgs") == null ? List.<String>of() : strings(m.get("configArgs")), codes, ((Long) m.get("timeoutSeconds")).intValue(),
-                        strings(m.get("env"))));
+                        strings(m.get("env")), (String) m.get("executableSha256"), m.get("healthCheck") == null ? List.<String>of() : strings(m.get("healthCheck"))));
             }
             return result;
         } catch (final IOException | RuntimeException e) {
@@ -97,6 +114,38 @@ public final class ToolStore {
             throw new ToolException("the registry names an executable outside " + root + ": " + tool.executable());
         }
         return path;
+    }
+
+    /**
+     * Whether the executable on disk is the one that was installed.
+     *
+     * @return null if it is (or if the hash was not recorded: {@link #hashRecorded}); otherwise what is wrong
+     */
+    public String changedSinceInstall(final Installed tool) {
+        final Path path;
+        try {
+            path = executable(tool);
+        } catch (final ToolException e) {
+            return e.getMessage();
+        }
+        if (!Files.isRegularFile(path)) {
+            return "the executable " + path + " is gone";
+        }
+        if (tool.executableSha256() == null) {
+            return null;
+        }
+        try {
+            final var actual = io.github.potjerodekool.nabu.security.supply.Signatures.sha256(path);
+            return actual.equals(tool.executableSha256()) ? null
+                    : "the executable " + path.getFileName() + " has changed since it was installed (sha256 " + actual + ", installed " + tool.executableSha256() + "); reinstall it";
+        } catch (final IOException e) {
+            return "cannot read the executable " + path + ": " + e.getMessage();
+        }
+    }
+
+    /** False for a tool that was installed before the hash of the executable was recorded: its executable cannot be compared. */
+    public static boolean hashRecorded(final Installed tool) {
+        return tool.executableSha256() != null;
     }
 
     public void register(final Installed tool) {
@@ -151,6 +200,10 @@ public final class ToolStore {
             m.put("okExitCodes", t.okExitCodes());
             m.put("timeoutSeconds", t.timeoutSeconds());
             m.put("env", t.env());
+            if (t.executableSha256() != null) {
+                m.put("executableSha256", t.executableSha256());
+            }
+            m.put("healthCheck", t.healthCheck());
             tools.add(m);
         }
         final Map<String, Object> root = new LinkedHashMap<>();

@@ -99,7 +99,8 @@ public final class Installer {
             makeExecutable(executable);
             final boolean checked = healthCheck(tool, executable);
             final var installed = new ToolStore.Installed(tool.id(), chosen, platform, artifact.sha256(), tool.trust(), now, artifact.executable(), checked,
-                    tool.name(), tool.category(), tool.outputFile(), tool.network(), tool.offline(), tool.command(), tool.configArgs(), tool.okExitCodes(), tool.timeoutSeconds(), tool.env());
+                    tool.name(), tool.category(), tool.outputFile(), tool.network(), tool.offline(), tool.command(), tool.configArgs(), tool.okExitCodes(), tool.timeoutSeconds(), tool.env(),
+                    io.github.potjerodekool.nabu.security.supply.Signatures.sha256(executable), tool.healthCheck());
             store.register(installed);
             return installed;
         } catch (final IOException | RuntimeException e) {

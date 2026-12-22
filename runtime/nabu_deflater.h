@@ -1,10 +1,13 @@
 /* java.util.zip.Deflater on the zlib of the system, loaded when the first Deflater is made: the output is that of the JDK, byte for byte,
- * and nothing needs zlib to build. Without one (Windows) the constructor throws. Header-only: every function is static. */
+ * and nothing needs zlib to build. Without one the constructor throws. On Windows that is zlib1.dll (or libz.dll), found as any dll is:
+ * next to the program or on the PATH (MinGW and Git for Windows have one). Header-only: every function is static. */
 #ifndef NABU_DEFLATER_H
 #define NABU_DEFLATER_H
 #include <stdint.h>
 #include <stdlib.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <dlfcn.h>
 #endif
 
@@ -26,26 +29,32 @@ static struct {
     int (*end)(nabu_zstream *);
 } nabu_z;
 
+#ifdef _WIN32
+#define NABU_Z_SYM(h, n) ((void *)GetProcAddress((HMODULE)(h), (n)))
+#else
+#define NABU_Z_SYM(h, n) dlsym((h), (n))
+#endif
 static int nabu_zlib_load(void) {
     if (nabu_z.tried) return nabu_z.ok;
     nabu_z.tried = 1;
-#ifndef _WIN32
-#ifdef __APPLE__
+#if defined(_WIN32)
+    void *h = (void *)LoadLibraryA("zlib1.dll");
+    if (h == NULL) h = (void *)LoadLibraryA("libz.dll");
+#elif defined(__APPLE__)
     void *h = dlopen("libz.dylib", RTLD_NOW | RTLD_LOCAL);
 #else
     void *h = dlopen("libz.so.1", RTLD_NOW | RTLD_LOCAL);
 #endif
     if (h == NULL) return 0;
-    *(void **)&nabu_z.version = dlsym(h, "zlibVersion");
-    *(void **)&nabu_z.init = dlsym(h, "deflateInit2_");
-    *(void **)&nabu_z.deflate = dlsym(h, "deflate");
-    *(void **)&nabu_z.params = dlsym(h, "deflateParams");
-    *(void **)&nabu_z.set_dictionary = dlsym(h, "deflateSetDictionary");
-    *(void **)&nabu_z.reset = dlsym(h, "deflateReset");
-    *(void **)&nabu_z.end = dlsym(h, "deflateEnd");
+    *(void **)&nabu_z.version = NABU_Z_SYM(h, "zlibVersion");
+    *(void **)&nabu_z.init = NABU_Z_SYM(h, "deflateInit2_");
+    *(void **)&nabu_z.deflate = NABU_Z_SYM(h, "deflate");
+    *(void **)&nabu_z.params = NABU_Z_SYM(h, "deflateParams");
+    *(void **)&nabu_z.set_dictionary = NABU_Z_SYM(h, "deflateSetDictionary");
+    *(void **)&nabu_z.reset = NABU_Z_SYM(h, "deflateReset");
+    *(void **)&nabu_z.end = NABU_Z_SYM(h, "deflateEnd");
     nabu_z.ok = nabu_z.version != NULL && nabu_z.init != NULL && nabu_z.deflate != NULL && nabu_z.params != NULL
         && nabu_z.set_dictionary != NULL && nabu_z.reset != NULL && nabu_z.end != NULL;
-#endif
     return nabu_z.ok;
 }
 

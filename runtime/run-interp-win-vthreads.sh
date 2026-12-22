@@ -5,14 +5,14 @@ set -u
 R="$(cd "$(dirname "$0")" && pwd)"
 O="${TMPDIR:-/tmp}/nabu-interp-win"; rm -rf "$O"; mkdir -p "$O/classes" "$O/dev/jdkclasses/classes"
 javac --release 21 -d "$O/classes" "$R"/jtest21/VirtualThreadsTest.java || exit 1
-javac --release 17 -d "$O/classes" "$R"/jtest/PipeAvailableTest.java "$R"/jtest/WinProcessTest.java "$R"/jtest/SunMiscUnsafeTest.java "$R"/jtest/Jit*Test.java "$R"/jtest/ManyThreadsTest.java || exit 1
+javac --release 17 -d "$O/classes" "$R"/jtest/PipeAvailableTest.java "$R"/jtest/WinProcessTest.java "$R"/jtest/SunMiscUnsafeTest.java "$R"/jtest/Jit*Test.java "$R"/jtest/ManyThreadsTest.java "$R"/jtest/StackOverflowTest.java "$R"/jtest/DeflaterTest.java || exit 1
 JH="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
 jimage extract --dir "$O/x" --include 'regex:/java.base/.*' "$JH/lib/modules" || exit 1
 cp -r "$O"/x/java.base/* "$O/dev/jdkclasses/classes/"
 jimage extract --dir "$O/xu" --include 'regex:/jdk.unsupported/.*' "$JH/lib/modules" && cp -r "$O"/xu/jdk.unsupported/* "$O/dev/jdkclasses/classes/"   # sun.misc.Unsafe
 gcc -w -O1 -fno-strict-aliasing -DNABU_GC_BOEHM -DNABU_VENDORED_GC -I"$R/bdwgc/include" -I"$R/bdwgc/include/gc" -I"$R" \
     -o "$O/test_run.exe" "$R/test_run.c" "$R/nabu_runtime.c" "$R/gc_boehm.c" "$R/gc_bdwgc.c" "$R/nabu_interpreter.c" \
-    "$R/nabu_classfile.c" "$R/test_stubs.c" -lws2_32 -lbcrypt -lm || exit 1
+    "$R/nabu_classfile.c" "$R/test_stubs.c" -lws2_32 -lbcrypt -lm -Wl,--stack,67108864 || exit 1
 D="$(cygpath -m "$O")"
 out_n=$(cd "$O" && NABU_DEV_DIR="$D/dev" NABU_CLASSPATH="$D/classes" NABU_JIT=0 timeout 300 ./test_run.exe "$D/classes/VirtualThreadsTest.class" VirtualThreadsTest 2>&1 | tr -d '\r')
 out_j=$(cd "$O" && java -cp classes VirtualThreadsTest 2>&1 | tr -d '\r')
@@ -28,6 +28,16 @@ if [ "$out_n" == "$out_j" ]; then echo "PASS WinProcessTest on Windows"; else ec
 out_n=$(cd "$O" && NABU_DEV_DIR="$D/dev" NABU_CLASSPATH="$D/classes" NABU_JIT=0 timeout 120 ./test_run.exe "$D/classes/SunMiscUnsafeTest.class" SunMiscUnsafeTest 2>&1 | tr -d '\r' | grep -v "WARNING\|warning")
 out_j=$(cd "$O" && java -cp classes SunMiscUnsafeTest 2>&1 | tr -d '\r' | grep -v "WARNING\|warning")
 if [ "$out_n" == "$out_j" ]; then echo "PASS SunMiscUnsafeTest on Windows"; else echo "FAIL SunMiscUnsafeTest on Windows"; diff <(echo "$out_j") <(echo "$out_n"); exit 1; fi
+# deep recursion on the main thread (a Windows program has the stack its file says: the exe is linked with 64 MB) and the StackOverflowError
+out_n=$(cd "$O" && NABU_DEV_DIR="$D/dev" NABU_CLASSPATH="$D/classes" NABU_JIT=0 timeout 120 ./test_run.exe "$D/classes/StackOverflowTest.class" StackOverflowTest 2>&1 | tr -d '\r')
+out_j=$(cd "$O" && java -cp classes StackOverflowTest 2>&1 | tr -d '\r')
+if [ "$out_n" == "$out_j" ]; then echo "PASS StackOverflowTest on Windows"; else echo "FAIL StackOverflowTest on Windows"; diff <(echo "$out_j") <(echo "$out_n"); exit 1; fi
+# Deflater on the zlib1.dll of the toolchain (there is none in a Windows system: the constructor throws then)
+if [ -f "$(dirname "$(command -v gcc)")/zlib1.dll" ]; then
+  out_n=$(cd "$O" && NABU_DEV_DIR="$D/dev" NABU_CLASSPATH="$D/classes" NABU_JIT=0 timeout 120 ./test_run.exe "$D/classes/DeflaterTest.class" DeflaterTest 2>&1 | tr -d '\r')
+  out_j=$(cd "$O" && java -cp classes DeflaterTest 2>&1 | tr -d '\r')
+  if [ "$out_n" == "$out_j" ]; then echo "PASS DeflaterTest on Windows"; else echo "FAIL DeflaterTest on Windows"; diff <(echo "$out_j") <(echo "$out_n"); exit 1; fi
+fi
 # the JIT (nabu_jit.dll, Cranelift, built with cargo): the same output as java, and the methods really are compiled.
 # NABU_WIN_JIT=1 (the CI job) makes a missing cargo an error; without it the tests are skipped.
 if command -v cargo >/dev/null 2>&1; then

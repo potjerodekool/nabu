@@ -128,6 +128,9 @@ public class Linker {
                 addGcLibraries(cmd, gcStrategy);
                 // Winsock: java.net and the NIO channels of the runtime (jcl_lite.c).
                 cmd.add("-lws2_32");
+                // The main thread runs Java too, and a Windows program has the stack its file says (1 MB): the 64 MB that
+                // the interpreter asks of a Linux process (nabu_interp_init), reserved here, committed as it is used.
+                cmd.add("-Wl,--stack," + (64L << 20));
                 if (linkStatic()) {
                     // The MinGW runtime (libgcc, libwinpthread, libstdc++) inside the executable: it then runs
                     // without the toolchain's bin directory on the PATH, and an older libwinpthread-1.dll that comes

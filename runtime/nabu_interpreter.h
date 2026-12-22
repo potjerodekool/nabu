@@ -64,6 +64,8 @@ typedef struct nabu_interp_method {
     nabu_bootstrap_methods_t *bootstrap_methods;
     /* The LineNumberTable: pc of the first instruction of a line and the line (for stack traces). */
     int line_n;
+    /* @Hidden (jdk.internal.vm.annotation): left out of a stack trace, as the JVM does. */
+    int hidden;
     unsigned short *line_pc;
     unsigned short *line_no;
     /* Exception table (for try/catch). */

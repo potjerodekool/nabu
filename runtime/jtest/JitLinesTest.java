@@ -75,6 +75,6 @@ public class JitLinesTest {
         probe("div", JitLinesTest::div, 3, 3);
         probe("npe", JitLinesTest::npe, 1, 3);
         probe("caller", JitLinesTest::outer, 2, 4);
-        probe("rec", JitLinesTest::rec, 3, 1);   // the frames of a method that calls itself are not in a compiled trace (yet): only the first
+        probe("rec", JitLinesTest::rec, 3, 6);
     }
 }

@@ -115,6 +115,8 @@ typedef struct nabu_interp_frame {
     /* Resultaat van de laatste nested call (int of object). */
     void *result;
     int has_result;
+    /* Frame of compiled code (jit_invoke): the innermost record of the calls of the method to itself (see jit_rec_t), &pc when there is none. */
+    void *jit_rec;
 } nabu_interp_frame_t;
 
 /* Initialisatie van de interpreter (registries). */

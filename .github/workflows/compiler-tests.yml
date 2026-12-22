@@ -23,8 +23,10 @@ jobs:
       with:
         distribution: 'temurin'
         java-version: '25'
-        cache: 'maven'
-    
+
+    - name: Maven cache
+      uses: ./.github/actions/maven-cache
+
     - name: Build project
       run: |
         mvn -B clean install -DskipTests -pl compiler,compiler-test -am

@@ -3,7 +3,10 @@ name: Security tools (real binaries)
 # Runs the tests of Nabu Secure that start the real tools of security-catalog/catalog.toml (Gitleaks, OSV-Scanner) on Linux (x86-64 and arm64), macOS (Apple Silicon)
 # and Windows. The binaries are downloaded from the address in the catalog and checked against its hash and size before a test sees them (.github/scripts/fetch-catalog-artifact.py).
 # OSV-Scanner uses the network: it sends the name and version of one public npm package of the test to api.osv.dev.
-# It runs when the catalog or the code of the tools changes, and by hand. These tests are skipped in the other workflows, which have no binaries.
+# It runs when the catalog or the code of the tools changes, by hand, and once a week.
+# macOS is not run for a pull request: the hosted macOS arm64 runners are short of capacity, and a job that gets no runner is cancelled after 15 minutes without a test having
+# run (it happened on 3 of 4 pull requests). A pull request runs Linux x86-64, Linux arm64 and Windows; macOS runs by hand and every Monday, so a change that breaks only macOS is found within
+# a week. These tests are skipped in the other workflows, which have no binaries.
 on:
   pull_request:
     branches: [ main ]
@@ -13,6 +16,8 @@ on:
       - '.github/scripts/fetch-catalog-artifact.py'
       - '.github/workflows/security-tools.yml'
   workflow_dispatch:
+  schedule:
+    - cron: '0 5 * * 1'
 
 permissions:
   contents: read
@@ -22,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest ]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","ubuntu-24.04-arm","windows-latest"]' || '["ubuntu-latest","ubuntu-24.04-arm","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:

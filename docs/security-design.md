@@ -452,6 +452,9 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   (https only) and deletes it unless its SHA-256 and size are the catalog's, so the tests run with the bytes that the catalog names; a step then fails the job when a test was skipped, so
   that a missing binary is never a green run. This covers the `tar.gz` entries of Gitleaks on Linux and macOS, which were untested before. OSV-Scanner uses the network (api.osv.dev; the name and version of one
   public npm package). The other workflows have no binaries and skip these tests.
+  **macOS runs weekly, not for every pull request:** the hosted macOS arm64 runners are short of capacity (GitHub says so in an annotation), and a job that gets no runner is cancelled after 15
+  minutes with no test run: that happened on 3 of the 4 pull requests that ran it (28 macOS jobs since October: 8 cancelled without a runner, several that waited 5 or 10 minutes). A pull request
+  runs Linux x86-64, Linux arm64 and Windows; macOS runs by hand and on Mondays at 05:00 UTC, so a change that breaks only macOS shows within a week, and not before a merge.
 - **Pinning and signing the configuration of the organization.** `nabu security tools pin <id>` pins, besides the tool, the configuration that the policy gives it
   (`tools.config.<id>`) as a line `config <id> <sha256>` in `nabu.tools.lock`; a pin of a configuration that the policy does not give any more is taken away by the next `pin`, and
   `unpin` takes it with the tool. The build gate does not run a tool whose configuration **differs from the pin** (INCOMPLETE: "has changed since it was pinned", with the command that

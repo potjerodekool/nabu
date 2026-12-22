@@ -857,8 +857,11 @@ public final class BytecodeReachabilityCompiler {
             for (final var insn : m.instructions.toArray()) {
                 if (insn instanceof org.objectweb.asm.tree.MethodInsnNode call
                         && call.getOpcode() == Opcodes.INVOKESPECIAL && "init".equals(call.name)) {
-                    for (ClassNode owner = loader.apply(call.owner); owner != null;
-                         owner = owner.superName == null ? null : loader.apply(owner.superName)) {
+                    // The class itself is the one that is being substituted: loading it again would substitute it
+                    // again, and so on without end (a class whose method {@code init} calls a private {@code init}).
+                    for (ClassNode owner = call.owner.equals(classNode.name) ? classNode : loader.apply(call.owner); owner != null;
+                         owner = owner.superName == null ? null
+                                 : owner.superName.equals(classNode.name) ? classNode : loader.apply(owner.superName)) {
                         if (owner.methods.stream().anyMatch(x -> x.name.equals(call.name) && x.desc.equals(call.desc))) {
                             call.owner = owner.name;
                             break;
@@ -2417,8 +2420,19 @@ public final class BytecodeReachabilityCompiler {
 
     /** A class from the class path with the substitutions applied; not cached (the rewriters may load nest members). */
     private ClassNode loadSubstituted(final String name) {
-        return substitute(classLoader.load(name), this::loadSubstituted);
+        // A class that is being substituted and asked for again (through the super.init of a class that it calls) is
+        // given as it is: substituting it again would never end (a StackOverflowError in a Spring Boot hello world).
+        if (!substituting.add(name)) {
+            return classLoader.load(name);
+        }
+        try {
+            return substitute(classLoader.load(name), this::loadSubstituted);
+        } finally {
+            substituting.remove(name);
+        }
     }
+
+    private final java.util.Set<String> substituting = new java.util.HashSet<>();
 
     /** Runtime-zichtbare annotaties, voor de reflectie-metadata (zie {@link IRAnnotation}). */
     private static List<IRAnnotation> irAnnotations(final List<AnnotationNode> annotations) {

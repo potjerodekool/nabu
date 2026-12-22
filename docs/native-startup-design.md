@@ -111,8 +111,25 @@ Target for the petstore: **at most 500 ms**, which is the Windows figure of Graa
 build takes about 13 minutes (`-Opt NONE`: about 5); the executable is 175 MB instead of 241 MB. All step figures
 above are `-Opt NONE`.
 
-The 100 ms criterion stays for a Spring Boot hello world. It has not been measured with Nabu; that needs a small demo
-project.
+## The Spring Boot hello world (2026-12-22)
+
+Measured with a small demo (`incurbation/hello-demo`, next to the petstore: `spring-boot-starter-webmvc` only, one
+`@RestController` that returns `Hello, world`, Spring AOT, `-Opt DEFAULT`, no PGO, Windows, the reflection hints of the
+petstore for Tomcat and logging). The executable is 71 MB (the petstore: 175 MB).
+
+- Spring's own line: `Started Main in 0.092 seconds (process running for 0.111)`. Spring's clock is the start of the
+  runtime, so **the figure that the 100 ms goal is about is reached** for a hello world.
+- From the creation of the process until that line: **201 ms** (median of 15 runs); until the first answer of
+  `curl` to `/`: **224 ms**. The 90 ms before the runtime's clock are the start of the process and the load of the
+  executable (the loader, the image, the heap of the collector).
+
+So under 100 ms is true for what Spring reports and not for what a user waits for (about 0.2 s). The petstore needs
+about 0.4 s (`-Opt DEFAULT`) for the same measure; the difference is JPA, Hibernate, H2 and springdoc, not the runtime.
+
+Building it found a fault of the compiler: `BytecodeReachabilityCompiler.loadSubstituted` could ask for a class that it
+was substituting already (through the `super.init` rewrite of a class that calls another class's `init`), and
+recursed without end (`StackOverflowError`, 340 frames of `substitute`/`loadSubstituted`/`resolveSuperInit`). A class that
+is being substituted is given as it is now. The petstore did not hit this; a hello world with fewer providers did.
 
 ## Not verified
 

@@ -3,13 +3,13 @@ package io.github.potjerodekool.nabu.security.report;
 import java.util.List;
 import java.util.Map;
 
-/** A small JSON writer: maps (in the order they were put), lists, strings, numbers, booleans and null, indented with two spaces. */
-final class Json {
+/** A small JSON writer (public for the other modules of Nabu Secure, which write documents too): maps (in the order they were put), lists, strings, numbers, booleans and null, indented with two spaces. */
+public final class Json {
 
     private Json() {
     }
 
-    static String write(final Object value) {
+    public static String write(final Object value) {
         final var out = new StringBuilder();
         write(out, value, 0);
         out.append('\n');

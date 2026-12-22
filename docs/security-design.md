@@ -176,6 +176,30 @@ or vendored code (the native runtime has vendored components, see `THIRD-PARTY-N
 native image, resources copied from elsewhere. A component whose origin cannot be established reliably is marked, not
 left out. SPDX comes after CycloneDX.
 
+### As built (#226, module `security-core`)
+
+`nabu security sbom [module] [--project <dir>] [--native] [--output <file>]` writes CycloneDX **1.5 JSON** for one module (the module
+may be left out when the project has one). Checked on the lock of the petstore demo: 130 components.
+
+- **From the lock.** Every artifact of the module's entry in `nabu.lock` is a component with its SHA-256, a package URL
+  (`pkg:maven/...`, with `classifier` and `type` when they are not the default), and a scope (`compile` and `runtime` are `required`,
+  `provided` is `optional`, `test` is `excluded`; the original scope is in `nabu:scope`). What the lock keeps under
+  `<module>:processors` and `<module>:junit-console` is in the SBOM as `excluded`, with `nabu:purpose`. The modules of the workspace
+  that the module depends on are components marked `nabu:origin = workspace`.
+- **A flat graph.** The lock is a list in class path order, so the module depends on every component and nothing is said about what
+  depends on what (`nabu:graph = flat` in the metadata).
+- **Incomplete is said.** With `--native` (or a `[native]` table in `module.toml`) the SBOM also lists what is in a native executable and
+  not in the lock: the C runtime of Nabu (version of Nabu), the JDK classes that are compiled in, `libgc`, `libgcc` and, on Windows,
+  `libwinpthread` (from the toolchain of the build machine). The last four have **no version**: it is not recorded anywhere. They
+  carry `nabu:incomplete` with the reason and are in a composition with the aggregate `incomplete`; the metadata says how many.
+- **Repeatable.** The serial number is derived from the content, and the time is `SOURCE_DATE_EPOCH` when it is set, so that the same
+  inputs give the same document.
+- **The reader of the lock is Nabu Secure's own** (it may not depend on the build); `LockFormatCrossCheckTest` in the build module
+  writes a lock with the build's class and reads it with this reader.
+- **Not done:** SPDX; the SBOM is not checked against the module's *current* `module.toml` (a lock that is out of date gives an SBOM of
+  the old lock: run `nabu build` first); the per-jar contents of a native image (which classes of which jar are reachable); resources and
+  shaded code inside a module's own jar; licenses of the locked components (the lock has none).
+
 ## Vulnerability intelligence (issue #227)
 
 A local database (SQLite) of normalized advisories, starting with OSV, which has version ranges per ecosystem. The

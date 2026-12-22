@@ -127,6 +127,12 @@ public final class EffectivePolicy {
         return (Boolean) get("tools.require-pinned");
     }
 
+    /** Public keys ({@code ed25519:<base64>}) of publishers whose catalogs count as verified at most, besides those of the keyring that comes with Nabu; a lower layer may only narrow it. */
+    @SuppressWarnings("unchecked")
+    public Set<String> publisherKeys() {
+        return (Set<String>) get("tools.publisher-keys");
+    }
+
     /** True if the configuration that the policy gives a tool must have a valid signature ({@code <file>.nabu-sig}) of a trusted key. */
     public boolean toolsRequireSignedConfig() {
         return (Boolean) get("tools.require-signed-config");

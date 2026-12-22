@@ -460,7 +460,15 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   with a `<file>.nabu-sig` next to it (`nabu security sign <file>`) must have a valid one of a trusted, not revoked key (INCOMPLETE otherwise), and the new policy key
   `tools.require-signed-config = true` (strictness like the other booleans: a lower layer cannot switch it off) requires one. **Limits:** the pin is in the project, so the project's own commit decides
   to take a new configuration (that is the point: it is visible, not that it is prevented); a signature proves which key signed the bytes, not that the rules are good.
-- **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the verified-community keyring, the revocation list and
+- **The keyring of community publishers.** Trust now has a ceiling that comes from the signature of the catalog: a key that is trusted (official keys, `signing.trusted-keys`, `--key`) allows
+  OFFICIAL, **a key of the keyring allows VERIFIED at most, and anything else UNVERIFIED**; a tool is never more than its ceiling, whatever it declares, so a community catalog cannot make
+  a tool official. The keyring is `community-keyring.txt` of this Nabu (`<name> <ed25519:key>  # the review`; empty: no publisher has been reviewed yet, and an entry is made only in a
+  pull request that names the review of #230: repository, build, permissions, license) plus `tools.publisher-keys` of a policy (NAMES: a lower layer may only narrow it). A revoked key
+  counts for neither list, and a changed or unsigned catalog is unverified as before. A VERIFIED tool installs without `--accept-unverified`, is health checked, can be pinned and **runs in the local runtime**
+  (only UNVERIFIED needs isolation). `nabu security tools keyring` shows which keys count for what (official, publishers, revoked), and `list` says when a catalog counts as verified at most.
+  **Not done:** the review process itself and a first publisher, and the revocation list inside a catalog (decision of #230: a signed list that is checked at install and at start, with an age
+  limit); a revocation reaches users as in "Revoking keys".
+- **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the review of a first publisher for the keyring, the revocation list inside a catalog and
   provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the JSON of Trivy and other formats.
 
 ## Security of Nabu Secure itself

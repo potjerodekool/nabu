@@ -41,10 +41,17 @@ public final class Catalog {
 
     private final List<ToolDefinition> tools;
     private final Signatures.Result signature;
+    private final Trust ceiling;
 
-    private Catalog(final List<ToolDefinition> tools, final Signatures.Result signature) {
+    private Catalog(final List<ToolDefinition> tools, final Signatures.Result signature, final Trust ceiling) {
         this.tools = List.copyOf(tools);
         this.signature = signature;
+        this.ceiling = ceiling;
+    }
+
+    /** The highest trust that the signature of the catalog allows: OFFICIAL (a trusted key), VERIFIED (a publisher of the keyring) or UNVERIFIED. */
+    public Trust ceiling() {
+        return ceiling;
     }
 
     public List<ToolDefinition> tools() {
@@ -77,13 +84,30 @@ public final class Catalog {
 
     /** @param revokedKeys keys (besides those that come with Nabu) whose signature does not count, also if they are in {@code trustedKeys} */
     public static Catalog load(final Path file, final Set<String> trustedKeys, final Set<String> revokedKeys) {
+        return load(file, trustedKeys, revokedKeys, Set.of());
+    }
+
+    /**
+     * @param publisherKeys the keys of the publishers of the keyring: a catalog that only one of these signed has its tools counted as {@link Trust#VERIFIED} at most,
+     *                      whatever they declare. A key that is also in {@code trustedKeys} counts as trusted, and a revoked key counts for neither.
+     */
+    public static Catalog load(final Path file, final Set<String> trustedKeys, final Set<String> revokedKeys, final Set<String> publisherKeys) {
         final String text;
         try {
             text = Files.readString(file, StandardCharsets.UTF_8);
         } catch (final IOException e) {
             throw new ToolException("cannot read the catalog " + file + ": " + e.getMessage());
         }
-        final var signature = Signatures.verify(file, null, trustedKeys, revokedKeys);
+        var signature = Signatures.verify(file, null, trustedKeys, revokedKeys);
+        var ceiling = signature.valid() ? Trust.OFFICIAL : Trust.UNVERIFIED;
+        if (!signature.valid() && !publisherKeys.isEmpty()
+                && signature.status() == Signatures.Status.UNTRUSTED) {
+            final var byPublisher = Signatures.verify(file, null, publisherKeys, revokedKeys);
+            if (byPublisher.valid()) {
+                signature = byPublisher;
+                ceiling = Trust.VERIFIED;
+            }
+        }
         final Config root;
         try {
             root = Config.of(LinkedHashMap::new, TomlFormat.instance());
@@ -98,16 +122,16 @@ public final class Catalog {
         final var tools = new ArrayList<ToolDefinition>();
         final var ids = new java.util.HashSet<String>();
         for (final var item : list(file, "tool", root.get("tool"))) {
-            final var tool = tool(file, asConfig(file, "tool", item), signature.valid());
+            final var tool = tool(file, asConfig(file, "tool", item), ceiling);
             if (!ids.add(tool.id())) {
                 throw new ToolException(file.getFileName() + ": the tool " + tool.id() + " is defined twice");
             }
             tools.add(tool);
         }
-        return new Catalog(tools, signature);
+        return new Catalog(tools, signature, ceiling);
     }
 
-    private static ToolDefinition tool(final Path file, final Config c, final boolean signed) {
+    private static ToolDefinition tool(final Path file, final Config c, final Trust ceiling) {
         check(file, "tool", c, TOOL);
         final var id = string(file, "tool.id", c.get("id"), true);
         if (!ID.matcher(id).matches()) {
@@ -171,7 +195,8 @@ public final class Catalog {
             throw new ToolException(file.getFileName() + ": " + where + ".timeout-seconds must be 1 to 86400");
         }
         final var healthCheck = strings(file, where + ".health-check", c.get("health-check"));
-        final var trust = signed ? declared : Trust.UNVERIFIED;
+        // the signature of the catalog is the most that a tool can be: a definition never gives itself more
+        final var trust = declared.ordinal() >= ceiling.ordinal() ? declared : ceiling;
         return new ToolDefinition(id, string(file, where + ".name", c.getOrElse("name", id), true),
                 string(file, where + ".description", c.getOrElse("description", ""), false), trust, declared,
                 string(file, where + ".license", c.getOrElse("license", "unknown"), true), bool(file, where + ".network", c.getOrElse("network", false)),
@@ -275,7 +300,8 @@ public final class Catalog {
     /** For the commands: what a definition says, one line. */
     public static String describe(final ToolDefinition t, final Map<String, String> installed) {
         return t.id() + "  " + t.versions().stream().map(ToolDefinition.Version::version).toList() + "  " + t.trust().name().toLowerCase(Locale.ROOT)
-                + (t.trust() != t.declaredTrust() ? " (declared " + t.declaredTrust().name().toLowerCase(Locale.ROOT) + ", the catalog is not signed by a trusted key)" : "")
+                + (t.trust() != t.declaredTrust() ? " (declared " + t.declaredTrust().name().toLowerCase(Locale.ROOT)
+                + (t.trust() == Trust.VERIFIED ? ", the catalog is signed by a publisher of the keyring: verified at most)" : ", the catalog is not signed by a trusted key)") : "")
                 + "  " + t.license() + "  " + (t.network() ? "needs network" : "no network") + "  " + t.name()
                 + (installed.containsKey(t.id()) ? "  [installed " + installed.get(t.id()) + "]" : "");
     }

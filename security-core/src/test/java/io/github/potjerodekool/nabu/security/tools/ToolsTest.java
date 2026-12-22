@@ -726,6 +726,75 @@ class ToolsTest {
         assertTrue(err.toString(StandardCharsets.UTF_8).contains("unverified"), err.toString(StandardCharsets.UTF_8));
     }
 
+    private Path publisherProject(final String publisherKey, final String revokedKey) throws IOException {
+        final var project = Files.createDirectories(dir.resolve("publishing"));
+        Files.writeString(project.resolve("project.toml"), "[workspace]\nmembers = []\n\n[security.tools]\npublisher-keys = [\"" + publisherKey + "\"]\n"
+                + (revokedKey == null ? "" : "\n[security.signing]\nrevoked-keys = [\"" + revokedKey + "\"]\n"));
+        return project;
+    }
+
+    @Test
+    void aCatalogOfAPublisherOfTheKeyringIsVerifiedAtMostAndNeverOfficial() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var catalog = writeCatalog(catalogText("official", "fake", "1.0", artifact, ""));
+        final var publisher = signCatalog(catalog);
+        final var project = publisherProject(publisher, null);
+
+        // without the keyring: unverified, as before
+        assertTrue(command("list", "--catalog", catalog.toString()).out().contains("NOT signed by a trusted key"));
+        // with it: verified at most, whatever the catalog declares
+        final var list = command("list", "--catalog", catalog.toString(), "--project", project.toString());
+        assertTrue(list.out().contains("a publisher of the keyring: no tool counts as more than verified"), list.out());
+        assertTrue(list.out().contains("fake  [1.0]  verified (declared official, the catalog is signed by a publisher of the keyring: verified at most)"), list.out());
+
+        // a verified tool installs without --accept-unverified, is health checked and runs in the local runtime
+        final var install = command("install", "fake", "--catalog", catalog.toString(), "--project", project.toString());
+        assertEquals(0, install.code(), install.err());
+        assertTrue(install.out().contains("(verified, sha256") && install.out().contains("health check passed"), install.out());
+        assertEquals(Trust.VERIFIED, store().find("fake").trust());
+        assertTrue(new ToolAnalysis("fake", store(), new LocalProcessRuntime()).analyze(context()).isComplete());
+
+        // a key that is trusted as well counts as trusted: official
+        final var both = command("list", "--catalog", catalog.toString(), "--project", project.toString(), "--key", publisher);
+        assertTrue(both.out().contains("catalog: signed by a trusted key") && both.out().contains("  official  "), both.out());
+    }
+
+    @Test
+    void aPublisherThatIsRevokedOrAnotherKeyMakesEverythingUnverifiedAgain() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        final var catalog = writeCatalog(catalogText("verified", "fake", "1.0", artifact, ""));
+        final var publisher = signCatalog(catalog);
+
+        final var revoked = command("list", "--catalog", catalog.toString(), "--project", publisherProject(publisher, KeyFiles.keyId(publisher)).toString());
+        assertTrue(revoked.out().contains("NOT signed by a trusted key (REVOKED)"), revoked.out());
+        assertTrue(revoked.out().contains("unverified"), revoked.out());
+
+        final var other = command("list", "--catalog", catalog.toString(), "--project", publisherProject("ed25519:" + "A".repeat(10), null).toString());
+        assertTrue(other.out().contains("NOT signed by a trusted key (UNTRUSTED)"), other.out());
+
+        // a catalog that was changed after the publisher signed it
+        Files.writeString(catalog, Files.readString(catalog) + "\n# changed\n");
+        final var changed = command("list", "--catalog", catalog.toString(), "--project", publisherProject(publisher, null).toString());
+        assertTrue(changed.out().contains("NOT signed by a trusted key (CHANGED)"), changed.out());
+    }
+
+    @Test
+    void theKeyringCommandSaysWhichKeysCountForWhat() throws Exception {
+        final var project = publisherProject("ed25519:MCowBQYDK2VwAyEAUqEr6bDvUEPhTZkcLpPePVnoSCW+GLVzs0xMHnZ459c=", null);
+        final var out = new ByteArrayOutputStream();
+        final var code = ToolsCommand.run(List.of("keyring", "--project", project.toString()), new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(new ByteArrayOutputStream()), dir.resolve("home"), Map.of(), fetcher(), new LocalProcessRuntime(), PLATFORM, NOW, "1.2.3",
+                Set.of("ed25519:MCowBQYDK2VwAyEAUqEr6bDvUEPhTZkcLpPePVnoSCW+GLVzs0xMHnZ459c="));
+        assertEquals(0, code);
+        final var text = out.toString(StandardCharsets.UTF_8);
+        assertTrue(text.contains("keys that make a catalog official") && text.contains("12d497a42e16c578"), text);
+        assertTrue(text.contains("publishers whose catalogs make tools verified at most") && text.contains("(policy)"), text);
+        assertTrue(text.contains("revoked (revoked-keys.txt"), text);
+        assertEquals(2, command("keyring", "extra").code());
+        assertTrue(Keyring.official().values().stream().allMatch(k -> k.startsWith("ed25519:")));
+    }
+
     @Test
     void withoutAKeyOrARelease() throws Exception {
         final var noKey = catalogCommand("1.2.3", Set.of());

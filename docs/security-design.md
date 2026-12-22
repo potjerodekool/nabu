@@ -480,6 +480,10 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   with no list, no issue date or a list that is too old it says which. The key of the catalog is recorded with the tool (`catalogKey`) for that. An official tool needs no fresh list, and a tool that is
   not verified is not run without isolation anyway. **Limits:** it is as fresh as the last catalog that was read (`nabu security tools catalog` or `list --catalog`); nothing is fetched by itself,
   and a revocation of a key (not of a tool) is still as in "Revoking keys". The release workflow now stamps `issued` when it signs the catalog.
+- **Dry run of the signing of the catalog.** Started by hand (`workflow_dispatch`), `release.yml` also runs the job `publish` up to the signing: it signs the catalog with the secret, checks the signature against
+  `official-keys.txt` and keeps `catalog.toml` and `catalog.toml.nabu-sig` as the artifact `dry-run-catalog` (7 days). **Only the push of a tag runs the step Publish**, also when a run is started by hand on a tag.
+  Without the secret a dry run fails (it has nothing to sign with), while a release goes on without a catalog and a warning. The version of such a run is `0.0.0-dev`, the way the build job names its files. What
+  the dry run does not show is the fetch by `nabu security tools catalog` from a published release (that needs one), nor a run on a tag.
 - **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the review of a first publisher for the keyring and
   provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the JSON of Trivy and other formats.
 

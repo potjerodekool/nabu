@@ -211,6 +211,36 @@ old (`maxAgeDays`).
 Matching is local: no source code and no list of dependencies leaves the machine. An online API lookup is off by default.
 Reachability, when it comes, only orders findings: no path found never means safe.
 
+### As built (#227, module `security-core`, package `osv`)
+
+- **`nabu security update [--from <zip|dir|file>] [--url <https url>] [--sha256 <hex>] [--data <dir>]`** puts the OSV records of the
+  Maven ecosystem into a local database (default `~/.nabu/security/osv`, or `NABU_SECURITY_DATA`). Without `--from` it downloads
+  `https://osv-vulnerabilities.storage.googleapis.com/Maven/all.zip`: only `https` (`http` to the loopback address only, so that the
+  downloader itself can be tested), to `<file>.part`, resumed with a `Range` request, the size checked against `Content-Length`, the
+  SHA-256 computed and checked against `--sha256` when given. **It is the only command that uses the network**; `scan` never does.
+  A source is replaced as a whole and the state is written last, so a failed update leaves the old database in place.
+- **`nabu security scan [module] [--project <dir>] [--data <dir>] [--native] [--format json|sarif] [--output <file>]`** makes the SBOM of
+  the module (#226), matches it against the database and writes the report (findings, what is incomplete, and under `data` the state of
+  the database: the source, the url, when it was fetched, the number of records, the SHA-256 of the archive and the age in days). No gate
+  yet (#225): the outcome is PASS only when nothing is incomplete.
+- **What is in the database.** One normalized advisory per line (`advisories-osv.jsonl`) and `state.json`; every advisory keeps its
+  source, its id and aliases, and the SHA-256 of the record as received, which is also in the finding. Two sources would be two
+  records: nothing is merged. Only advisories with a Maven package are kept; ranges of type GIT are not.
+- **Matching** follows the OSV rules (`versions`, and the events `introduced`, `fixed`, `last_affected` in order of version) with the
+  version order of Maven (a copy of the build's `Version`; `VersionCrossCheckTest` compares the two). Remediation is the lowest `fixed`
+  version above the one in use, or the statement that the advisory names none.
+- **Severity** is the CVSS v3 base score of the record (computed here, bands of the specification); without a vector that can be scored
+  (v2, v4, none) the word that GitHub puts in `database_specific`; without that MEDIUM, and the finding says that this is an assumption.
+- **INCOMPLETE and not PASS** when: there is no database; the database is older than `vulnerability-data.max-age-days` of the policy
+  (default 7; the findings it does have are still reported); or components cannot be matched because they are not Maven packages with
+  a version (the native parts without a version of #226). A database that cannot be read is an error, never an empty database.
+- **Deviation from the issue: no SQLite.** It needs a native library for every platform Nabu runs on, and a scan reads and indexes the
+  data in memory anyway; so the database is plain files, private to `OsvStore`, which can be replaced later.
+- **Not done:** NVD, GitHub and vendor advisories; online lookup (off, nothing is sent); an incremental update (the archive is
+  downloaded in full each time, about the size of the OSV Maven bucket); SEMVER ranges are compared in the order of Maven, which is
+  the same for the versions that semantic versioning allows; reachability; storing SBOMs per release and matching them again (a
+  separate issue); a signature on the archive (OSV publishes none: the checksum is of what was received, not proof of origin; #229).
+
 ## Tools and runtimes (issue #228, not in the first slice)
 
 The contract is designed early so that tools can be added without changing the core; the integrations follow the first

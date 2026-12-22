@@ -73,6 +73,11 @@ public final class SarifReport {
         final var run = new LinkedHashMap<String, Object>();
         run.put("tool", tool);
         run.put("invocations", List.of(invocation));
+        if (!report.data().isEmpty()) {
+            final var runProperties = new LinkedHashMap<String, Object>();
+            runProperties.put("nabuData", report.data());
+            run.put("properties", runProperties);
+        }
         run.put("results", results);
 
         final var root = new LinkedHashMap<String, Object>();

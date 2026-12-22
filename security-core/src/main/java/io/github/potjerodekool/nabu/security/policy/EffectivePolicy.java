@@ -1,0 +1,115 @@
+package io.github.potjerodekool.nabu.security.policy;
+
+import io.github.potjerodekool.nabu.security.GatePhase;
+import io.github.potjerodekool.nabu.security.Severity;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+
+/**
+ * The configuration that applies, after the layers have been put together: for every setting its value and where it comes from. The
+ * values have the types of their settings ({@code Boolean}, {@link Profile}, a set of {@link Severity}, {@code Integer}, a set of
+ * role names, a text for a credential).
+ */
+public final class EffectivePolicy {
+
+    /** An exception together with the layer that it was in. */
+    public record SourcedExemption(Exemption exemption, Origin origin) {
+    }
+
+    private final Map<String, Object> values;
+    private final Map<String, Origin> origins;
+    private final List<SourcedExemption> exemptions;
+
+    EffectivePolicy(final Map<String, Object> values, final Map<String, Origin> origins, final List<SourcedExemption> exemptions) {
+        this.values = new TreeMap<>(values);
+        this.origins = new TreeMap<>(origins);
+        this.exemptions = List.copyOf(exemptions);
+    }
+
+    /** The keys that have a value, in alphabetical order. */
+    public Set<String> keys() {
+        return values.keySet();
+    }
+
+    public Object get(final String key) {
+        if (!values.containsKey(key)) {
+            throw new IllegalArgumentException("no such setting: " + key);
+        }
+        return values.get(key);
+    }
+
+    public Origin origin(final String key) {
+        final var origin = origins.get(key);
+        if (origin == null) {
+            throw new IllegalArgumentException("no such setting: " + key);
+        }
+        return origin;
+    }
+
+    public Profile profile() {
+        return (Profile) get("profile");
+    }
+
+    public boolean enabled(final String analysis) {
+        return (Boolean) get("analysis." + analysis);
+    }
+
+    @SuppressWarnings("unchecked")
+    public Set<Severity> blockOn(final GatePhase phase) {
+        return (Set<Severity>) get("gates." + phase.name().toLowerCase(Locale.ROOT) + ".block-on");
+    }
+
+    public boolean mandatory(final GatePhase phase) {
+        return (Boolean) get("gates." + phase.name().toLowerCase(Locale.ROOT) + ".mandatory");
+    }
+
+    public boolean requireSbom() {
+        return (Boolean) get("gates.release.require-sbom");
+    }
+
+    public boolean requireSignature() {
+        return (Boolean) get("gates.release.require-signature");
+    }
+
+    public int maxVulnerabilityDataAgeDays() {
+        return (Integer) get("vulnerability-data.max-age-days");
+    }
+
+    public int maxExceptionDays() {
+        return (Integer) get("exception-policy.max-days");
+    }
+
+    @SuppressWarnings("unchecked")
+    public Set<String> approverRoles() {
+        return (Set<String>) get("exception-policy.approver-roles");
+    }
+
+    /** The exceptions of the organization and the project, in the order of the layers and the files. */
+    public List<SourcedExemption> exemptions() {
+        return exemptions;
+    }
+
+    /** One line per setting, {@code key = value  # where it comes from}, for {@code nabu security config effective}. */
+    public String describe() {
+        final var lines = new ArrayList<String>();
+        var width = 0;
+        for (final var key : values.keySet()) {
+            width = Math.max(width, key.length() + 3 + Settings.show(values.get(key)).length());
+        }
+        for (final var key : values.keySet()) {
+            final var left = key + " = " + Settings.show(values.get(key));
+            lines.add(left + " ".repeat(width - left.length()) + "  # " + origins.get(key));
+        }
+        for (final var sourced : exemptions) {
+            final var e = sourced.exemption();
+            lines.add("exception " + e.fingerprint().substring(0, 12) + " scope " + e.scope() + " until " + e.expires() + " owner " + e.owner()
+                    + "  # " + sourced.origin());
+        }
+        return String.join("\n", lines) + "\n";
+    }
+}

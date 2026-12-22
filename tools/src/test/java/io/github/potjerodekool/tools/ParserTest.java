@@ -15,6 +15,15 @@ import static org.junit.jupiter.api.Assertions.*;
 class ParserTest {
 
     @Test
+    void aSecurityTableInProjectTomlIsAllowedAndNotReadHere(@org.junit.jupiter.api.io.TempDir final java.nio.file.Path dir) throws java.io.IOException {
+        final var file = dir.resolve("project.toml");
+        java.nio.file.Files.writeString(file, "[java]\nmin = 21\n\n[security]\nprofile = \"strict\"\n");
+        assertEquals(21, Parser.parseProject(file).jdk().minimalVersion());
+        java.nio.file.Files.writeString(file, "[securty]\nprofile = \"strict\"\n");
+        assertThrows(ProjectException.class, () -> Parser.parseProject(file));
+    }
+
+    @Test
     void parseProject() {
         final var project = Parser.parseProject(Paths.get("src/test/resources/project.toml"));
         final var moduleNames = project.modules().stream()

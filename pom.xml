@@ -101,6 +101,7 @@
         <module>tools</module>
         <module>build</module>
         <module>security-api</module>
+        <module>security-core</module>
     </modules>
 
     <repositories>

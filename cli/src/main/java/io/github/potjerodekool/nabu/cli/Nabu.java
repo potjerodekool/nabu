@@ -12,6 +12,7 @@ public final class Nabu {
 
     private static final String NATIVE_IMAGE = "io.github.potjerodekool.nabu.nativeimage.NativeImage";
     private static final String BUILD = "io.github.potjerodekool.nabu.build.BuildCommand";
+    private static final String SECURITY = "io.github.potjerodekool.nabu.security.policy.SecurityCommand";
 
     private final Settings settings;
     private final PrintStream out;
@@ -39,6 +40,7 @@ public final class Nabu {
             case "self-update" -> selfUpdate(rest);
             case "native-image" -> nativeImage(rest);
             case "build", "test", "run", "native", "clean", "deps", "check" -> invokeBuild(args);
+            case "security" -> invokeSecurity(rest);
             default -> {
                 err.println("nabu: unknown command: " + args.get(0));
                 err.println(usage());
@@ -63,6 +65,7 @@ public final class Nabu {
                   clean              remove what build made (target/nabu)
                   deps [module]      show the dependencies a module resolves to
                   check              read project.toml and the module.toml files and report what is wrong
+                  security ...       security policy (see: nabu security --help)
                 """;
     }
 
@@ -151,6 +154,29 @@ public final class Nabu {
             return 1;
         } catch (final NoSuchMethodException e) {
             err.println("nabu: the build commands do not fit this nabu (" + e.getMessage() + "); run: nabu self-update");
+            return 1;
+        }
+        try {
+            return (Integer) run.invoke(null, args, out, err);
+        } catch (final InvocationTargetException e) {
+            err.println("nabu: " + e.getCause());
+            return 1;
+        } catch (final IllegalAccessException e) {
+            err.println("nabu: " + e);
+            return 1;
+        }
+    }
+
+    /** {@code nabu security ...}: {@code SecurityCommand.run(List, PrintStream, PrintStream)}, the arguments are those after {@code security}. */
+    private int invokeSecurity(final List<String> args) {
+        final Method run;
+        try {
+            run = Class.forName(SECURITY).getMethod("run", List.class, PrintStream.class, PrintStream.class);
+        } catch (final ClassNotFoundException | NoClassDefFoundError e) {
+            err.println("nabu: the security commands are not part of this installation; run: nabu self-update");
+            return 1;
+        } catch (final NoSuchMethodException e) {
+            err.println("nabu: the security commands do not fit this nabu (" + e.getMessage() + "); run: nabu self-update");
             return 1;
         }
         try {

@@ -1,0 +1,213 @@
+package io.github.potjerodekool.nabu.security.policy;
+
+import io.github.potjerodekool.nabu.security.GatePhase;
+import io.github.potjerodekool.nabu.security.Severity;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Pattern;
+
+/**
+ * The schema of {@code [security]}: which keys exist, what type a value has, what the default is, and when a value is not weaker than
+ * another (the rule that a lower layer may not relax a higher one). Keys are written here without the {@code security.} prefix.
+ */
+final class Settings {
+
+    /** The version of the format that this code reads and writes. */
+    static final int FORMAT = 1;
+
+    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, CREDENTIAL }
+
+    record Setting(String key, Kind kind, Object defaultValue) {
+    }
+
+    private static final Pattern CREDENTIAL_NAME = Pattern.compile("[A-Za-z0-9_-]+");
+    private static final Pattern CREDENTIAL_REFERENCE = Pattern.compile("(env|keychain):[A-Za-z0-9_./-]+");
+
+    private static final Map<String, Setting> FIXED = new LinkedHashMap<>();
+
+    static {
+        add("format", Kind.FORMAT, FORMAT);
+        add("profile", Kind.PROFILE, Profile.STANDARD);
+        add("analysis.sast", Kind.BOOLEAN, false);
+        add("analysis.secrets", Kind.BOOLEAN, true);
+        add("analysis.dependency-scan", Kind.BOOLEAN, true);
+        add("analysis.license-scan", Kind.BOOLEAN, false);
+        add("analysis.sbom", Kind.BOOLEAN, true);
+        for (final var phase : GatePhase.values()) {
+            final var name = phase.name().toLowerCase(Locale.ROOT);
+            add("gates." + name + ".block-on", Kind.SEVERITIES,
+                    phase == GatePhase.DEVELOPMENT ? Set.of(Severity.CRITICAL) : Set.of(Severity.CRITICAL, Severity.HIGH));
+            add("gates." + name + ".mandatory", Kind.BOOLEAN, phase != GatePhase.DEVELOPMENT);
+        }
+        add("gates.release.require-sbom", Kind.BOOLEAN, true);
+        add("gates.release.require-signature", Kind.BOOLEAN, false);
+        add("vulnerability-data.max-age-days", Kind.DAYS, 7);
+        add("exception-policy.max-days", Kind.DAYS, 90);
+        add("exception-policy.approver-roles", Kind.ROLES, Set.of());
+    }
+
+    private Settings() {
+    }
+
+    private static void add(final String key, final Kind kind, final Object defaultValue) {
+        FIXED.put(key, new Setting(key, kind, defaultValue));
+    }
+
+    /** The setting of this key, or null if there is none. A credential has a name of its own: {@code credentials.<name>}. */
+    static Setting find(final String key) {
+        final var fixed = FIXED.get(key);
+        if (fixed != null) {
+            return fixed;
+        }
+        if (key.startsWith("credentials.") && CREDENTIAL_NAME.matcher(key.substring("credentials.".length())).matches()) {
+            return new Setting(key, Kind.CREDENTIAL, null);
+        }
+        return null;
+    }
+
+    static Map<String, Object> defaults() {
+        final var result = new LinkedHashMap<String, Object>();
+        for (final var setting : FIXED.values()) {
+            result.put(setting.key(), setting.defaultValue());
+        }
+        return result;
+    }
+
+    static Set<String> keys() {
+        return new TreeSet<>(FIXED.keySet());
+    }
+
+    /** Reads a value of the TOML file as the type of the setting; returns null and fills {@code problem} if it does not fit. */
+    static Object convert(final Setting setting, final Object raw, final List<String> problem) {
+        switch (setting.kind()) {
+            case FORMAT -> {
+                if (raw instanceof Number n && n.intValue() == FORMAT && n.doubleValue() == FORMAT) {
+                    return FORMAT;
+                }
+                problem.add("must be " + FORMAT + " (this version of Nabu reads format " + FORMAT + " only), not " + show(raw));
+                return null;
+            }
+            case BOOLEAN -> {
+                if (raw instanceof Boolean) {
+                    return raw;
+                }
+                problem.add("must be true or false, not " + show(raw));
+                return null;
+            }
+            case PROFILE -> {
+                final var profile = raw instanceof String s ? Profile.parse(s) : null;
+                if (profile == null) {
+                    problem.add("must be one of basic, standard, strict, not " + show(raw));
+                }
+                return profile;
+            }
+            case SEVERITIES -> {
+                if (!(raw instanceof List<?> list)) {
+                    problem.add("must be a list of severities (" + allSeverities() + "), not " + show(raw));
+                    return null;
+                }
+                final var severities = new TreeSet<Severity>();
+                for (final var item : list) {
+                    final var severity = item instanceof String s ? severity(s) : null;
+                    if (severity == null) {
+                        problem.add("has " + show(item) + ", which is not a severity (" + allSeverities() + ")");
+                        return null;
+                    }
+                    severities.add(severity);
+                }
+                return Set.copyOf(severities);
+            }
+            case DAYS -> {
+                if (raw instanceof Number n && n.longValue() >= 1 && n.longValue() <= 36500 && n.doubleValue() == n.longValue()) {
+                    return n.intValue();
+                }
+                problem.add("must be a number of days from 1 to 36500, not " + show(raw));
+                return null;
+            }
+            case ROLES -> {
+                if (!(raw instanceof List<?> list)) {
+                    problem.add("must be a list of role names, not " + show(raw));
+                    return null;
+                }
+                final var roles = new TreeSet<String>();
+                for (final var item : list) {
+                    if (!(item instanceof String s) || s.isBlank()) {
+                        problem.add("has " + show(item) + ", which is not a role name");
+                        return null;
+                    }
+                    roles.add(s);
+                }
+                return Set.copyOf(roles);
+            }
+            case CREDENTIAL -> {
+                if (raw instanceof String s && CREDENTIAL_REFERENCE.matcher(s).matches()) {
+                    return s;
+                }
+                problem.add("must be a reference to the secret (env:NAME or keychain:NAME), not the secret itself");
+                return null;
+            }
+            default -> throw new IllegalStateException();
+        }
+    }
+
+    /**
+     * True if {@code candidate} asks for at least as much as {@code floor}: a lower layer may only give such a value where a higher layer
+     * has set one.
+     */
+    @SuppressWarnings("unchecked")
+    static boolean atLeastAsStrict(final Setting setting, final Object candidate, final Object floor) {
+        return switch (setting.kind()) {
+            case FORMAT, CREDENTIAL -> true;
+            case BOOLEAN -> !((Boolean) floor) || (Boolean) candidate;
+            case PROFILE -> ((Profile) candidate).compareTo((Profile) floor) >= 0;
+            case SEVERITIES -> ((Set<Severity>) candidate).containsAll((Set<Severity>) floor);
+            case DAYS -> (Integer) candidate <= (Integer) floor;
+            case ROLES -> {
+                final var higher = (Set<String>) floor;
+                final var lower = (Set<String>) candidate;
+                yield higher.isEmpty() || (!lower.isEmpty() && higher.containsAll(lower));
+            }
+        };
+    }
+
+    static String show(final Object value) {
+        if (value == null) {
+            return "nothing";
+        }
+        if (value instanceof Profile p) {
+            return p.toml();
+        }
+        if (value instanceof Set<?> set) {
+            final var items = new ArrayList<String>();
+            for (final var item : set) {
+                items.add(String.valueOf(item));
+            }
+            java.util.Collections.sort(items);
+            return items.toString();
+        }
+        if (value instanceof String s) {
+            return "\"" + s + "\"";
+        }
+        return String.valueOf(value);
+    }
+
+    private static Severity severity(final String text) {
+        for (final var severity : Severity.values()) {
+            if (severity.name().equalsIgnoreCase(text)) {
+                return severity;
+            }
+        }
+        return null;
+    }
+
+    private static String allSeverities() {
+        return Arrays.toString(Severity.values());
+    }
+}

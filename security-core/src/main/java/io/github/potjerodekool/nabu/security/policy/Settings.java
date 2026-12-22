@@ -54,6 +54,7 @@ final class Settings {
         add("gates.release.require-sbom", Kind.BOOLEAN, true);
         add("gates.release.require-signature", Kind.BOOLEAN, false);
         add("gates.release.require-provenance", Kind.BOOLEAN, false);
+        add("gates.release.require-reproducible", Kind.BOOLEAN, false);
         add("dependencies.allowed-repositories", Kind.NAMES, Set.of());
         add("signing.trusted-keys", Kind.NAMES, Set.of());
         add("vulnerability-data.max-age-days", Kind.DAYS, 7);

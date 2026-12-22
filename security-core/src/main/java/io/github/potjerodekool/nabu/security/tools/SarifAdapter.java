@@ -74,7 +74,7 @@ public final class SarifAdapter {
         final var rule = rules.getOrDefault(ruleId, Map.of());
         final var message = r.get("message") instanceof Map<?, ?> m && JsonReader.object(m).get("text") instanceof String t ? clean(t, MAX_TEXT) : ruleId;
         final var short_ = rule.get("shortDescription") instanceof Map<?, ?> m && JsonReader.object(m).get("text") instanceof String t ? clean(t, 200) : null;
-        final var severity = severity(r, rule);
+        final var severity = severity(r, rule, category);
         final var location = location(r, projectRoot);
         final var fingerprint = Fingerprints.of(category, ruleId, tool, null, null, location);
         final String original = category == FindingCategory.SECRET ? null : clean(Json.write(r), MAX_ORIGINAL);
@@ -82,13 +82,15 @@ public final class SarifAdapter {
                 location, null, null, tool, fingerprint, List.of(), FindingStatus.OPEN, null, original);
     }
 
-    private static Severity severity(final Map<String, Object> result, final Map<String, Object> rule) {
+    private static Severity severity(final Map<String, Object> result, final Map<String, Object> rule, final FindingCategory category) {
         final var number = number(result, rule);
         if (number >= 0) {
             return number >= 9.0 ? Severity.CRITICAL : number >= 7.0 ? Severity.HIGH : number >= 4.0 ? Severity.MEDIUM : number > 0 ? Severity.LOW : Severity.INFO;
         }
+        // a secret that a scanner found, without a level of its own (Gitleaks gives none), is serious: HIGH, and not the MEDIUM of an unknown level
         final var level = result.get("level") instanceof String s ? s
-                : rule.get("defaultConfiguration") instanceof Map<?, ?> d && JsonReader.object(d).get("level") instanceof String s ? s : "warning";
+                : rule.get("defaultConfiguration") instanceof Map<?, ?> d && JsonReader.object(d).get("level") instanceof String s ? s
+                : category == FindingCategory.SECRET ? "error" : "warning";
         return switch (level) {
             case "error" -> Severity.HIGH;
             case "warning" -> Severity.MEDIUM;

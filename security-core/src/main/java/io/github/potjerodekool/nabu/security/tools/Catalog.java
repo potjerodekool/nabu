@@ -186,8 +186,8 @@ public final class Catalog {
                 throw new ToolException(file.getFileName() + ": " + where + " " + platform + " needs a sha256 of 64 hexadecimal characters; an artifact without a hash is not accepted");
             }
             final var kind = string(file, where + " kind", ac.getOrElse("kind", "file"), true);
-            if (!kind.equals("file") && !kind.equals("zip")) {
-                throw new ToolException(file.getFileName() + ": " + where + " " + platform + " kind must be file or zip");
+            if (!kind.equals("file") && !kind.equals("zip") && !kind.equals("tar.gz")) {
+                throw new ToolException(file.getFileName() + ": " + where + " " + platform + " kind must be file, zip or tar.gz");
             }
             final var executable = string(file, where + " executable", ac.get("executable"), true);
             if (executable.startsWith("/") || executable.startsWith("\\") || executable.contains("..") || executable.contains(":")) {

@@ -1,0 +1,444 @@
+package io.github.potjerodekool.nabu.security.tools;
+
+import io.github.potjerodekool.nabu.security.AnalysisContext;
+import io.github.potjerodekool.nabu.security.FindingCategory;
+import io.github.potjerodekool.nabu.security.GatePhase;
+import io.github.potjerodekool.nabu.security.Severity;
+import io.github.potjerodekool.nabu.security.osv.Fetcher;
+import io.github.potjerodekool.nabu.security.supply.KeyFiles;
+import io.github.potjerodekool.nabu.security.supply.Signatures;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ToolsTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-22T10:00:00Z");
+    private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase().contains("windows");
+    private static final String PLATFORM = Installer.currentPlatform();
+    private static final String SARIF = "{\"version\":\"2.1.0\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"fake\",\"rules\":[{\"id\":\"R1\","
+            + "\"shortDescription\":{\"text\":\"Hard coded key\"},\"properties\":{\"security-severity\":\"9.5\"}}]}},\"results\":["
+            + "{\"ruleId\":\"R1\",\"message\":{\"text\":\"a key in the code\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"src/Main.java\"},\"region\":{\"startLine\":7}}}]},"
+            + "{\"ruleId\":\"R2\",\"level\":\"note\",\"message\":{\"text\":\"minor\"},\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"../../etc/passwd\"}}}]}]}]}";
+
+    @TempDir
+    Path dir;
+
+    private final Map<String, byte[]> served = new HashMap<>();
+    private int keyCount;
+
+    private Fetcher fetcher() {
+        return (uri, target, expected) -> {
+            final var bytes = served.get(uri.toString());
+            if (bytes == null) {
+                throw new IOException("404 " + uri);
+            }
+            Files.createDirectories(target.toAbsolutePath().getParent());
+            Files.write(target, bytes);
+            return Signatures.sha256(target);
+        };
+    }
+
+    /** A zip with a script as the tool: {@code --version} answers, anything else prints the SARIF file next to the script and exits with {@code exit}. */
+    private byte[] fakeTool(final String sarif, final int exit, final String extra) throws IOException {
+        final var out = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(out)) {
+            zip.putNextEntry(new ZipEntry(WINDOWS ? "fake.cmd" : "fake"));
+            final var script = WINDOWS
+                    ? "@echo off\r\nif \"%1\"==\"--version\" (\r\n echo fake 1.0\r\n exit /b 0\r\n)\r\n" + extra + "type \"%~dp0result.sarif\"\r\nexit /b " + exit + "\r\n"
+                    : "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo fake 1.0; exit 0; fi\n" + extra + "cat \"$(dirname \"$0\")/result.sarif\"\nexit " + exit + "\n";
+            zip.write(script.getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+            zip.putNextEntry(new ZipEntry("result.sarif"));
+            zip.write(sarif.getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        return out.toByteArray();
+    }
+
+    private String catalogText(final String trust, final String id, final String version, final byte[] artifact, final String extra) {
+        return "format = 1\n\n[[tool]]\nid = \"" + id + "\"\nname = \"Fake scanner\"\ncategory = \"code\"\nlicense = \"MIT\"\ntrust = \"" + trust + "\"\n"
+                + "command = [\"scan\", \"{input}\"]\nok-exit-codes = [0, 1]\ntimeout-seconds = 20\n" + extra
+                + "\n[[tool.version]]\nversion = \"" + version + "\"\n\n[[tool.version.artifact]]\nplatform = \"" + PLATFORM + "\"\n"
+                + "url = \"https://tools.example.org/" + id + "-" + version + ".zip\"\nsha256 = \"" + sha(artifact) + "\"\nsize = " + artifact.length + "\nkind = \"zip\"\n"
+                + "executable = \"" + (WINDOWS ? "fake.cmd" : "fake") + "\"\n";
+    }
+
+    private static String sha(final byte[] bytes) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (final java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private Path writeCatalog(final String text) throws IOException {
+        final var file = dir.resolve("catalog.toml");
+        Files.writeString(file, text);
+        return file;
+    }
+
+    /** Signs the catalog with a new key and returns the public key. */
+    private String signCatalog(final Path catalog) throws IOException {
+        final var keys = Files.createDirectories(dir.resolve("keys"));
+        final var name = "c" + (++keyCount);
+        final var publicKey = KeyFiles.generate(keys.resolve(name + ".key"), keys.resolve(name + ".pub"), dir.resolve("project"));
+        Signatures.sign(catalog, KeyFiles.loadPrivate(keys.resolve(name + ".key").toString(), dir.resolve("project"), Map.of()), NOW);
+        return publicKey;
+    }
+
+    private record Out(int code, String out, String err) {
+    }
+
+    private Out command(final ToolRuntime runtime, final String... args) {
+        final var out = new ByteArrayOutputStream();
+        final var err = new ByteArrayOutputStream();
+        final int code = ToolsCommand.run(List.of(args), new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8),
+                dir.resolve("home"), Map.of(), fetcher(), runtime, PLATFORM, NOW);
+        return new Out(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
+    }
+
+    private Out command(final String... args) {
+        return command(new LocalProcessRuntime(), args);
+    }
+
+    private ToolStore store() {
+        return new ToolStore(dir.resolve("home").resolve("tools"));
+    }
+
+    // the catalog
+
+    @Test
+    void anUnsignedCatalogMakesEveryToolUnverifiedAndASignedOneKeepsItsTrust() throws Exception {
+        final var artifact = fakeTool(SARIF, 1, "");
+        final var file = writeCatalog(catalogText("official", "fake", "1.0", artifact, ""));
+        final var unsigned = Catalog.load(file, Set.of());
+        assertFalse(unsigned.signed());
+        assertEquals(Trust.UNVERIFIED, unsigned.find("fake").trust());
+        assertEquals(Trust.OFFICIAL, unsigned.find("fake").declaredTrust());
+
+        final var key = signCatalog(file);
+        assertEquals(Trust.OFFICIAL, Catalog.load(file, Set.of(key)).find("fake").trust());
+        // a valid signature of a key that is not trusted does not count
+        assertEquals(Trust.UNVERIFIED, Catalog.load(file, Set.of("ed25519:AAAA")).find("fake").trust());
+        // a catalog that was changed after it was signed does not count
+        Files.writeString(file, Files.readString(file) + "\n# changed\n");
+        assertEquals(Trust.UNVERIFIED, Catalog.load(file, Set.of(key)).find("fake").trust());
+    }
+
+    @Test
+    void aCatalogIsReadStrictly() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        final var good = catalogText("verified", "fake", "1.0", artifact, "");
+        assertNotNull(Catalog.load(writeCatalog(good), Set.of()));
+        final var cases = Map.of(
+                "unknown key", good.replace("license = \"MIT\"", "license = \"MIT\"\nscript = \"curl x | sh\""),
+                "no hash", good.replace("sha256 = \"" + sha(artifact) + "\"", "sha256 = \"abc\""),
+                "bad placeholder", good.replace("{input}", "{home}"),
+                "executable outside", good.replace("executable = \"" + (WINDOWS ? "fake.cmd" : "fake") + "\"", "executable = \"../evil\""),
+                "output file without placeholder", good.replace("trust = \"verified\"", "trust = \"verified\"\noutput = \"file\""),
+                "bad trust", good.replace("verified", "trusted-by-me"),
+                "format", good.replace("format = 1", "format = 2"),
+                "no version", good.substring(0, good.indexOf("[[tool.version]]")));
+        for (final var entry : cases.entrySet()) {
+            final var file = writeCatalog(entry.getValue());
+            assertThrows(ToolException.class, () -> Catalog.load(file, Set.of()), entry.getKey());
+        }
+        final var twice = good + "\n" + good.substring(good.indexOf("[[tool]]"));
+        assertThrows(ToolException.class, () -> Catalog.load(writeCatalog(twice), Set.of()));
+    }
+
+    // install
+
+    @Test
+    void aToolIsInstalledFromALocalCatalogWithAHashCheckAndRuns() throws Exception {
+        final var artifact = fakeTool(SARIF, 1, "");
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var catalog = writeCatalog(catalogText("official", "fake", "1.0", artifact, ""));
+        final var key = signCatalog(catalog);
+
+        final var install = command("install", "fake", "--catalog", catalog.toString(), "--key", key);
+        assertEquals(0, install.code(), install.err() + install.out());
+        assertTrue(install.out().contains("installed fake 1.0 (official, sha256 " + sha(artifact) + "), health check passed"), install.out());
+        final var installed = store().find("fake");
+        assertNotNull(installed);
+        assertTrue(installed.healthChecked());
+        assertTrue(Files.isRegularFile(store().executable(installed)));
+
+        final var list = command("list", "--catalog", catalog.toString(), "--key", key);
+        assertTrue(list.out().contains("signed by a trusted key") && list.out().contains("[installed 1.0]"), list.out());
+        assertTrue(command("search", "scanner", "--catalog", catalog.toString(), "--key", key).out().contains("1 tool found"));
+
+        final var run = command("run", "fake", "--project", dir.toString());
+        assertEquals(0, run.code(), run.err() + run.out());
+        assertTrue(run.out().contains("CRITICAL R1 src/Main.java:7 Hard coded key"), run.out());
+        assertTrue(run.out().contains("LOW R2 etc/passwd minor"), run.out());
+        assertTrue(run.out().contains("2 findings"), run.out());
+    }
+
+    @Test
+    void aTamperedArtifactIsRefusedAndNothingStaysBehind() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        final var tampered = fakeTool(SARIF, 0, "echo tampered\r\n");
+        served.put("https://tools.example.org/fake-1.0.zip", tampered);
+        final var catalog = writeCatalog(catalogText("official", "fake", "1.0", artifact, ""));
+        final var key = signCatalog(catalog);
+
+        final var install = command("install", "fake", "--catalog", catalog.toString(), "--key", key);
+        assertEquals(1, install.code());
+        assertTrue(install.err().contains("the download has the hash " + sha(tampered) + ", the catalog says " + sha(artifact) + "; not installed"), install.err());
+        assertNull(store().find("fake"));
+        assertFalse(Files.exists(store().root().resolve("fake")), "no half install");
+    }
+
+    @Test
+    void aToolThatIsNotVerifiedNeedsTheConsentOfTheUserForTheExactBytesAndIsNotStartedWithoutIsolation() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var catalog = writeCatalog(catalogText("unverified", "fake", "1.0", artifact, ""));
+
+        final var refused = command("install", "fake", "--catalog", catalog.toString());
+        assertEquals(1, refused.code());
+        assertTrue(refused.err().contains("is not verified") && refused.err().contains("--accept-unverified " + sha(artifact)), refused.err());
+        assertEquals(1, command("install", "fake", "--catalog", catalog.toString(), "--accept-unverified", "0".repeat(64)).code());
+
+        final var accepted = command("install", "fake", "--catalog", catalog.toString(), "--accept-unverified", sha(artifact));
+        assertEquals(0, accepted.code(), accepted.err());
+        assertTrue(accepted.out().contains("health check NOT run"), accepted.out());
+        assertFalse(store().find("fake").healthChecked());
+
+        // the local runtime does not isolate, so a tool that is not verified is not run in it: the gate would be INCOMPLETE
+        final var run = command("run", "fake", "--project", dir.toString());
+        assertEquals(1, run.code());
+        assertTrue(run.err().contains("INCOMPLETE: fake is not verified and the local process runtime does not isolate"), run.err());
+    }
+
+    @Test
+    void aToolThatDoesNotStartIsNotInstalled() throws Exception {
+        // exits with 3 on --version
+        final var out = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(out)) {
+            zip.putNextEntry(new ZipEntry(WINDOWS ? "fake.cmd" : "fake"));
+            zip.write((WINDOWS ? "@echo off\r\nexit /b 3\r\n" : "#!/bin/sh\nexit 3\n").getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        final var artifact = out.toByteArray();
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var catalog = writeCatalog(catalogText("official", "fake", "1.0", artifact, ""));
+        final var key = signCatalog(catalog);
+        final var install = command("install", "fake", "--catalog", catalog.toString(), "--key", key);
+        assertEquals(1, install.code());
+        assertTrue(install.err().contains("does not start (exit code 3)"), install.err());
+        assertNull(store().find("fake"));
+    }
+
+    @Test
+    void anArchiveCannotWriteOutsideTheInstallDirectory() throws Exception {
+        final var out = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(out)) {
+            zip.putNextEntry(new ZipEntry("../../escaped.txt"));
+            zip.write("x".getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        final var artifact = out.toByteArray();
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var catalog = writeCatalog(catalogText("official", "fake", "1.0", artifact, ""));
+        final var key = signCatalog(catalog);
+        final var install = command("install", "fake", "--catalog", catalog.toString(), "--key", key);
+        assertEquals(1, install.code());
+        assertTrue(install.err().contains("outside the install directory"), install.err());
+        assertFalse(Files.exists(dir.resolve("home").resolve("escaped.txt")));
+    }
+
+    @Test
+    void onlyHttpsSourcesAreAllowed() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        final var catalog = writeCatalog(catalogText("official", "fake", "1.0", artifact, "").replace("https://tools.example.org", "http://tools.example.org"));
+        final var key = signCatalog(catalog);
+        final var install = command("install", "fake", "--catalog", catalog.toString(), "--key", key);
+        assertEquals(1, install.code());
+        assertTrue(install.err().contains("is not an allowed source"), install.err());
+    }
+
+    @Test
+    void updateInstallsTheNewerVersionAndUninstallRemovesTheTool() throws Exception {
+        final var v1 = fakeTool(SARIF, 0, "");
+        final var v2 = fakeTool(SARIF, 1, "");
+        served.put("https://tools.example.org/fake-1.0.zip", v1);
+        served.put("https://tools.example.org/fake-1.10.zip", v2);
+        final var first = writeCatalog(catalogText("official", "fake", "1.0", v1, ""));
+        final var key = signCatalog(first);
+        assertEquals(0, command("install", "fake", "--catalog", first.toString(), "--key", key).code());
+        assertEquals("1.0", store().find("fake").version());
+
+        final var second = dir.resolve("catalog2.toml");
+        final var text = catalogText("official", "fake", "1.0", v1, "") + "\n[[tool.version]]\nversion = \"1.10\"\n\n[[tool.version.artifact]]\nplatform = \"" + PLATFORM
+                + "\"\nurl = \"https://tools.example.org/fake-1.10.zip\"\nsha256 = \"" + sha(v2) + "\"\nkind = \"zip\"\nexecutable = \"" + (WINDOWS ? "fake.cmd" : "fake") + "\"\n";
+        Files.writeString(second, text);
+        final var key2 = signCatalog(second);
+        final var update = command("update", "--catalog", second.toString(), "--key", key2);
+        assertEquals(0, update.code(), update.err());
+        assertTrue(update.out().contains("updated fake 1.0 -> 1.10"), update.out());
+        assertEquals("1.10", store().find("fake").version(), "1.10 is higher than 1.0 and not lower than 1.9");
+        assertTrue(command("update", "--catalog", second.toString(), "--key", key2).out().contains("fake 1.10 is the latest"));
+
+        assertEquals(0, command("uninstall", "fake").code());
+        assertNull(store().find("fake"));
+        assertFalse(Files.exists(store().root().resolve("fake")));
+        assertEquals(1, command("uninstall", "fake").code());
+    }
+
+    // running
+
+    private ToolAnalysis installedFake(final String sarif, final int exit, final String extra, final String catalogExtra) throws Exception {
+        final var artifact = fakeTool(sarif, exit, extra);
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var catalog = writeCatalog(catalogText("official", "fake", "1.0", artifact, catalogExtra));
+        final var key = signCatalog(catalog);
+        final var install = command("install", "fake", "--catalog", catalog.toString(), "--key", key);
+        assertEquals(0, install.code(), install.err());
+        return new ToolAnalysis("fake", store(), new LocalProcessRuntime());
+    }
+
+    private AnalysisContext context() {
+        return new AnalysisContext(dir, GatePhase.DEVELOPMENT, false);
+    }
+
+    @Test
+    void theSarifOfAToolBecomesFindingsWithTheOriginalKept() throws Exception {
+        final var result = installedFake(SARIF, 1, "", "").analyze(context());
+        assertTrue(result.isComplete(), result.incomplete().toString());
+        assertEquals(2, result.findings().size());
+        final var first = result.findings().get(0);
+        assertEquals("R1", first.ruleId());
+        assertEquals(Severity.CRITICAL, first.severity());
+        assertEquals(FindingCategory.CODE, first.category());
+        assertEquals("fake", first.sourceTool());
+        assertEquals("src/Main.java", first.location().path());
+        assertEquals(7, first.location().line());
+        assertTrue(first.originalResult().contains("a key in the code"));
+        assertEquals(Severity.LOW, result.findings().get(1).severity());
+        assertEquals("etc/passwd", result.findings().get(1).location().path(), "a path outside the project is cut to the part inside");
+        assertEquals(64, first.fingerprint().length());
+    }
+
+    @Test
+    void whatIsNotInstalledOrDoesNotFinishIsIncompleteAndNeverAPass() throws Exception {
+        final var missing = new ToolAnalysis("gitleaks", store(), new LocalProcessRuntime()).analyze(context());
+        assertFalse(missing.isComplete());
+        assertTrue(missing.incomplete().get(0).contains("gitleaks is not installed (nabu security tools install gitleaks)"), missing.incomplete().toString());
+        assertTrue(missing.findings().isEmpty());
+
+        assertTrue(installedFake(SARIF, 5, "", "").analyze(context()).incomplete().get(0).contains("exited with 5"));
+        assertTrue(installedFake("not json at all", 0, "", "").analyze(context()).incomplete().get(0).contains("the output is not JSON"));
+        assertTrue(installedFake("{\"hello\":1}", 0, "", "").analyze(context()).incomplete().get(0).contains("not SARIF"));
+    }
+
+    @Test
+    void aToolThatRunsTooLongIsStopped() throws Exception {
+        final var sleep = WINDOWS ? "ping -n 30 127.0.0.1 >nul\r\n" : "sleep 30\n";
+        final var analysis = installedFake(SARIF, 0, sleep, "").analyze(context());
+        assertTrue(analysis.incomplete().get(0).contains("did not finish in 20 seconds and was stopped"), analysis.incomplete().toString());
+    }
+
+    @Test
+    void aToolThatNeedsTheNetworkIsNotRunOffline() throws Exception {
+        final var analysis = installedFake(SARIF, 0, "", "network = true\noffline = false\n");
+        final var result = analysis.analyze(new AnalysisContext(dir, GatePhase.BUILD, true));
+        assertTrue(result.incomplete().get(0).contains("needs the network and this run is offline"), result.incomplete().toString());
+        assertTrue(analysis.analyze(new AnalysisContext(dir, GatePhase.BUILD, false)).isComplete());
+    }
+
+    @Test
+    void theFindingsOfASecretScannerNeverKeepTheOriginalResult() {
+        final var sarif = "{\"runs\":[{\"results\":[{\"ruleId\":\"aws-key\",\"message\":{\"text\":\"found AKIAEXAMPLE\"},\"locations\":[]}]}]}";
+        final var findings = SarifAdapter.parse(sarif, "gitleaks", FindingCategory.SECRET, dir);
+        assertEquals(1, findings.size());
+        assertNull(findings.get(0).originalResult(), "the secret must not end up in a report");
+    }
+
+    @Test
+    void theOutputOfAToolIsCleanedAndItsPathsAreRelative() {
+        final var sarif = "{\"runs\":[{\"results\":[{\"ruleId\":\"x\",\"message\":{\"text\":\"bad\\u001b[31m text\"},\"locations\":[{\"physicalLocation\":"
+                + "{\"artifactLocation\":{\"uri\":\"" + dir.toString().replace("\\", "\\\\") + "/src/A.java\"},\"region\":{\"startLine\":-4}}}]}]}]}";
+        final var finding = SarifAdapter.parse(sarif, "t", FindingCategory.CODE, dir).get(0);
+        assertEquals("bad [31m text", finding.description());
+        assertEquals("src/A.java", finding.location().path());
+        assertEquals(0, finding.location().line());
+        assertEquals("a/b.txt", SarifAdapter.relative("file:///a/./b.txt", Path.of("/z")));
+        assertEquals("unknown", SarifAdapter.relative("..", Path.of("/z")));
+    }
+
+    @Test
+    void theSeverityComesFromTheScoreOrElseFromTheLevel() {
+        final var sarif = "{\"runs\":[{\"results\":[{\"ruleId\":\"a\",\"level\":\"error\",\"message\":{\"text\":\"m\"}},{\"ruleId\":\"b\",\"level\":\"warning\",\"message\":{\"text\":\"m\"}},"
+                + "{\"ruleId\":\"c\",\"level\":\"error\",\"properties\":{\"security-severity\":\"4.5\"},\"message\":{\"text\":\"m\"}},{\"ruleId\":\"d\",\"level\":\"none\",\"message\":{\"text\":\"m\"}}]}]}";
+        final var severities = SarifAdapter.parse(sarif, "t", FindingCategory.CODE, dir).stream().map(f -> f.severity()).toList();
+        assertEquals(List.of(Severity.HIGH, Severity.MEDIUM, Severity.MEDIUM, Severity.INFO), severities);
+    }
+
+    // the runtime
+
+    @Test
+    void theLocalRuntimeHandsOnOnlyTheVariablesThatAreNamedAndRemovesItsWorkDirectory() throws Exception {
+        final var script = dir.resolve(WINDOWS ? "env.cmd" : "env.sh");
+        Files.writeString(script, WINDOWS ? "@echo off\r\necho secret=[%NABU_SECRET%] other=[%NABU_OTHER%] cwd=%CD%\r\n"
+                : "#!/bin/sh\necho \"secret=[$NABU_SECRET] other=[$NABU_OTHER] cwd=$PWD\"\n");
+        script.toFile().setExecutable(true);
+        final var runtime = new LocalProcessRuntime(Map.of("NABU_SECRET", "hunter2", "NABU_OTHER", "leaked", "PATH", System.getenv().getOrDefault("PATH", ""),
+                "SystemRoot", System.getenv().getOrDefault("SystemRoot", "")));
+        final var without = runtime.run(new ToolRuntime.RunRequest(script, List.of(), List.of(), 20, 10000));
+        assertEquals(0, without.exitCode());
+        assertFalse(without.stdout().contains("hunter2") || without.stdout().contains("leaked"), without.stdout());
+        final var with = runtime.run(new ToolRuntime.RunRequest(script, List.of(), List.of("NABU_SECRET"), 20, 10000));
+        assertTrue(with.stdout().contains("secret=[hunter2]") && with.stdout().contains("other=[") && !with.stdout().contains("leaked"), with.stdout());
+        final var cwd = with.stdout().substring(with.stdout().indexOf("cwd=") + 4).trim();
+        assertFalse(Files.exists(Path.of(cwd)), "the work directory is removed afterwards");
+        assertFalse(runtime.isolates());
+    }
+
+    @Test
+    void theOutputIsCutOffAtTheLimitWithoutBlockingTheTool() throws Exception {
+        final var script = dir.resolve(WINDOWS ? "big.cmd" : "big.sh");
+        Files.writeString(script, WINDOWS ? "@echo off\r\nfor /L %%i in (1,1,3000) do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\r\n"
+                : "#!/bin/sh\ni=0\nwhile [ $i -lt 3000 ]; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; i=$((i+1)); done\n");
+        script.toFile().setExecutable(true);
+        final var result = new LocalProcessRuntime().run(new ToolRuntime.RunRequest(script, List.of(), List.of(), 60, 1000));
+        assertTrue(result.truncated());
+        assertEquals(1000, result.stdout().length());
+        assertEquals(0, result.exitCode());
+    }
+
+    // the command line
+
+    @Test
+    void theCommandLineIsChecked() {
+        assertEquals(2, command("frobnicate").code());
+        assertEquals(2, command("install").code());
+        assertEquals(2, command("install", "a", "b").code());
+        assertEquals(2, command("list", "--nope").code());
+        final var noCatalog = command("list");
+        assertEquals(1, noCatalog.code());
+        assertTrue(noCatalog.err().contains("there is no catalog at"), noCatalog.err());
+    }
+}

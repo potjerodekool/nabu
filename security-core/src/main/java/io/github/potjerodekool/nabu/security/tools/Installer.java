@@ -1,0 +1,181 @@
+package io.github.potjerodekool.nabu.security.tools;
+
+import io.github.potjerodekool.nabu.security.osv.Fetcher;
+import io.github.potjerodekool.nabu.security.supply.Signatures;
+
+import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermission;
+import java.time.Instant;
+import java.util.Locale;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+/**
+ * Installs a tool from a catalog, in the steps of the design: check the platform, resolve the version, download from an allowed source
+ * ({@link Fetcher#allowed}), verify the hash (twice: the downloader and here, on the bytes that are used), unpack without trusting the
+ * names in the archive, run the health check, and only then register it. Whatever goes wrong removes what was made, so that a half
+ * install is never active. <b>Nothing in a definition is run</b> except the executable of the verified artifact, with the arguments of
+ * the definition and no shell.
+ */
+public final class Installer {
+
+    private static final long MAX_UNPACKED = 2L * 1024 * 1024 * 1024;
+
+    private final ToolStore store;
+    private final Fetcher fetcher;
+    private final ToolRuntime runtime;
+    private final String platform;
+
+    public Installer(final ToolStore store, final Fetcher fetcher, final ToolRuntime runtime, final String platform) {
+        this.store = store;
+        this.fetcher = fetcher;
+        this.runtime = runtime;
+        this.platform = platform;
+    }
+
+    /** {@code windows-x86_64}, {@code linux-aarch64}, {@code macos-aarch64}, ... */
+    public static String currentPlatform() {
+        final var os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        final var arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
+        final var name = os.contains("win") ? "windows" : os.contains("mac") ? "macos" : "linux";
+        final var cpu = arch.equals("amd64") || arch.equals("x86_64") ? "x86_64" : arch.equals("arm64") || arch.equals("aarch64") ? "aarch64" : arch;
+        return name + "-" + cpu;
+    }
+
+    /**
+     * @param version        the version to install, or null for the highest one that has an artifact for this platform
+     * @param acceptUnverified the SHA-256 of the artifact that the user accepts for a tool that is not verified (null: none); it must be
+     *                       the hash in the catalog, so that consent is for these bytes and not for whatever the catalog says later
+     */
+    public ToolStore.Installed install(final ToolDefinition tool, final String version, final String acceptUnverified, final Instant now) {
+        final var chosen = version != null ? version : tool.versionsFor(platform).stream().findFirst().orElse(null);
+        if (chosen == null) {
+            throw new ToolException(tool.id() + " has no version for " + platform + " (it has: " + tool.versions().stream().map(ToolDefinition.Version::version).toList() + ")");
+        }
+        final var def = tool.version(chosen);
+        if (def == null) {
+            throw new ToolException(tool.id() + " has no version " + chosen + " (it has: " + tool.versions().stream().map(ToolDefinition.Version::version).toList() + ")");
+        }
+        final var artifact = def.forPlatform(platform);
+        if (artifact == null) {
+            throw new ToolException(tool.id() + " " + chosen + " is not made for " + platform);
+        }
+        if (tool.trust() == Trust.UNVERIFIED && !artifact.sha256().equals(acceptUnverified)) {
+            throw new ToolException(tool.id() + " is not verified" + (tool.declaredTrust() != Trust.UNVERIFIED ? " (the catalog says " + tool.declaredTrust().lower()
+                    + ", but it is not signed by a trusted key)" : "") + ". To install it anyway, accept these exact bytes with --accept-unverified " + artifact.sha256());
+        }
+        final var uri = URI.create(artifact.url());
+        if (!Fetcher.allowed(uri)) {
+            throw new ToolException(tool.id() + ": " + artifact.url() + " is not an allowed source (https only)");
+        }
+        final var target = store.directory(tool.id(), chosen, platform);
+        final var downloads = store.root().resolve(".download");
+        final var file = downloads.resolve(tool.id() + "-" + chosen + ".part-" + System.nanoTime());
+        try {
+            Files.createDirectories(downloads);
+            final var reported = fetcher.fetch(uri, file, artifact.sha256());
+            final var actual = Signatures.sha256(file);
+            if (!actual.equals(artifact.sha256()) || (reported != null && !reported.equals(artifact.sha256()))) {
+                throw new ToolException(tool.id() + " " + chosen + ": the download has the hash " + actual + ", the catalog says " + artifact.sha256() + "; not installed");
+            }
+            if (artifact.size() >= 0 && Files.size(file) != artifact.size()) {
+                throw new ToolException(tool.id() + " " + chosen + ": the download is " + Files.size(file) + " bytes, the catalog says " + artifact.size() + "; not installed");
+            }
+            if (Files.exists(target)) {
+                ToolStore.deleteTree(target);
+            }
+            Files.createDirectories(target);
+            unpack(file, artifact, target);
+            final var executable = target.resolve(artifact.executable()).normalize();
+            if (!executable.startsWith(target) || !Files.isRegularFile(executable)) {
+                throw new ToolException(tool.id() + " " + chosen + ": the executable " + artifact.executable() + " is not in the artifact");
+            }
+            makeExecutable(executable);
+            final boolean checked = healthCheck(tool, executable);
+            final var installed = new ToolStore.Installed(tool.id(), chosen, platform, artifact.sha256(), tool.trust(), now, artifact.executable(), checked,
+                    tool.name(), tool.category(), tool.outputFile(), tool.network(), tool.offline(), tool.command(), tool.okExitCodes(), tool.timeoutSeconds(), tool.env());
+            store.register(installed);
+            return installed;
+        } catch (final IOException | RuntimeException e) {
+            if (Files.exists(target)) {
+                ToolStore.deleteTree(target);
+            }
+            if (e instanceof ToolException te) {
+                throw te;
+            }
+            throw new ToolException(tool.id() + " " + chosen + " could not be installed: " + e.getMessage());
+        } finally {
+            try {
+                Files.deleteIfExists(file);
+                Files.deleteIfExists(file.resolveSibling(file.getFileName() + ".part"));
+            } catch (final IOException e) {
+                // a leftover download is in .download and is overwritten by the next one
+            }
+        }
+    }
+
+    /** @return true if the check ran and passed, false if it was not run (a tool that needs isolation is not started in a runtime without it) */
+    private boolean healthCheck(final ToolDefinition tool, final Path executable) {
+        if (tool.trust().needsIsolation() && !runtime.isolates()) {
+            return false;
+        }
+        final var result = runtime.run(new ToolRuntime.RunRequest(executable, tool.healthCheck(), java.util.List.of(), 60, 65536));
+        if (result.timedOut() || result.exitCode() != 0) {
+            throw new ToolException(tool.id() + " does not start (" + (result.timedOut() ? "no answer in 60 seconds" : "exit code " + result.exitCode())
+                    + ") with " + String.join(" ", tool.healthCheck()) + "; not installed");
+        }
+        return true;
+    }
+
+    private static void unpack(final Path file, final ToolDefinition.Artifact artifact, final Path target) throws IOException {
+        if (artifact.kind().equals("file")) {
+            final var executable = target.resolve(artifact.executable()).normalize();
+            if (!executable.startsWith(target)) {
+                throw new ToolException("the executable " + artifact.executable() + " is outside the install directory");
+            }
+            Files.createDirectories(executable.getParent());
+            Files.copy(file, executable, StandardCopyOption.REPLACE_EXISTING);
+            return;
+        }
+        long total = 0;
+        try (var zip = new ZipInputStream(Files.newInputStream(file))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                final var out = target.resolve(entry.getName()).normalize();
+                if (!out.startsWith(target)) {
+                    throw new ToolException("the archive has an entry outside the install directory: " + entry.getName());
+                }
+                if (entry.isDirectory()) {
+                    Files.createDirectories(out);
+                    continue;
+                }
+                Files.createDirectories(out.getParent());
+                try (var os = Files.newOutputStream(out)) {
+                    final var buffer = new byte[16384];
+                    int n;
+                    while ((n = zip.read(buffer)) > 0) {
+                        total += n;
+                        if (total > MAX_UNPACKED) {
+                            throw new ToolException("the archive is larger than " + MAX_UNPACKED + " bytes unpacked");
+                        }
+                        os.write(buffer, 0, n);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void makeExecutable(final Path file) {
+        try {
+            Files.setPosixFilePermissions(file, Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE,
+                    PosixFilePermission.GROUP_READ, PosixFilePermission.GROUP_EXECUTE, PosixFilePermission.OTHERS_READ, PosixFilePermission.OTHERS_EXECUTE));
+        } catch (final UnsupportedOperationException | IOException e) {
+            // not a POSIX file system: the file can be run as it is
+        }
+    }
+}

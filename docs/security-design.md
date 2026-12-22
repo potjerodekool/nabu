@@ -381,6 +381,19 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   leaves pinned tools alone (install the new version, then `pin`). The gates do not run a tool whose installed version or hash differs from
   its pin, or that is pinned only for other platforms: **INCOMPLETE**, with the command that installs the right one. A file that cannot be read
   is INCOMPLETE too. `tools.require-pinned` (default false; a lower layer may only turn it on) makes a named tool without a pin INCOMPLETE.
+- **Gitleaks (the first real tool).** `security-catalog/catalog.toml` is the source of the official catalog (a release signs it with the release key; the
+  file in the repository is not signed, so a tool in it counts as unverified until it is). The entry for Gitleaks 8.30.1 has the artifacts for
+  `windows-x86_64` (zip), `linux-x86_64`, `linux-aarch64` and `macos-aarch64` (`tar.gz`, a kind the installer now unpacks with the same rules as a
+  zip, and without links or devices), each with the SHA-256 from the checksums file of the release. It runs `gitleaks dir <project> --report-format sarif
+  --redact --exit-code 2`: 0 is nothing found, 2 is secrets found, 1 is a failure of the tool itself (so a failure is INCOMPLETE and not a finding), and
+  `--redact` keeps the secret out of the result. A secret without a level in the SARIF counts as HIGH, so that the default `block-on` of the build gate blocks it.
+  To use it: `nabu security tools install gitleaks --catalog security-catalog/catalog.toml` (after signing the catalog, or with `--accept-unverified <sha256>`
+  and a runtime that isolates), `nabu security tools pin gitleaks`, and `tools.secrets = ["gitleaks"]` in the policy.
+  **Tested** on Windows with the real binary (`GitleaksTest`, skipped unless `-Dnabu.gitleaks.archive=<release archive of this platform>` is given): the hash in the
+  catalog equals the real archive, `gitleaks version` passes the health check, a planted token is found at the right file and line and is not in the finding,
+  a clean project has no findings, and the build gate blocks and passes accordingly. **Not tested:** the three `tar.gz` entries against the real archives
+  (the unpacking is tested with an archive made in the test); Gitleaks reads a `.gitleaks.toml` in the scanned project, so a project can allow
+  what it likes (the same as `.gitleaksignore`; a policy that must not allow this needs `--config` with a file of the organization, which the catalog entry does not have).
 - **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the verified-community keyring, the revocation list and
   provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the formats other than SARIF.
 

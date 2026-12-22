@@ -5,6 +5,7 @@ import io.github.potjerodekool.nabu.security.supply.Signatures;
 
 import java.io.IOException;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -142,6 +143,10 @@ public final class Installer {
             Files.copy(file, executable, StandardCopyOption.REPLACE_EXISTING);
             return;
         }
+        if (artifact.kind().equals("tar.gz")) {
+            untar(file, target);
+            return;
+        }
         long total = 0;
         try (var zip = new ZipInputStream(Files.newInputStream(file))) {
             ZipEntry entry;
@@ -167,6 +172,107 @@ public final class Installer {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Unpacks a {@code .tar.gz} (ustar, with GNU long names and pax headers skipped). Links and devices are refused, an entry outside the
+     * install directory is an error, and the unpacked size is limited like that of a zip.
+     */
+    private static void untar(final Path file, final Path target) throws IOException {
+        long total = 0;
+        try (var in = new java.util.zip.GZIPInputStream(Files.newInputStream(file))) {
+            final var header = new byte[512];
+            String longName = null;
+            while (in.readNBytes(header, 0, 512) == 512) {
+                if (isZero(header)) {
+                    break;
+                }
+                final var size = octal(header, 124, 12);
+                final char type = header[156] == 0 ? '0' : (char) header[156];
+                var name = text(header, 0, 100);
+                final var prefix = text(header, 345, 155);
+                if (!prefix.isEmpty() && text(header, 257, 5).equals("ustar")) {
+                    name = prefix + "/" + name;
+                }
+                if (type == 'L') {
+                    longName = new String(in.readNBytes((int) size), StandardCharsets.UTF_8).replace("\0", "");
+                    skipPadding(in, size);
+                    continue;
+                }
+                if (type == 'x' || type == 'g') {
+                    in.readNBytes((int) size);
+                    skipPadding(in, size);
+                    continue;
+                }
+                if (longName != null) {
+                    name = longName;
+                    longName = null;
+                }
+                if (type == '1' || type == '2' || type == '3' || type == '4' || type == '6') {
+                    throw new ToolException("the archive has a link or a device (" + name + "), which is not unpacked");
+                }
+                final var out = target.resolve(name).normalize();
+                if (!out.startsWith(target)) {
+                    throw new ToolException("the archive has an entry outside the install directory: " + name);
+                }
+                if (type == '5') {
+                    Files.createDirectories(out);
+                    continue;
+                }
+                Files.createDirectories(out.getParent());
+                total += size;
+                if (total > MAX_UNPACKED) {
+                    throw new ToolException("the archive is larger than " + MAX_UNPACKED + " bytes unpacked");
+                }
+                try (var os = Files.newOutputStream(out)) {
+                    long left = size;
+                    final var buffer = new byte[16384];
+                    while (left > 0) {
+                        final int n = in.read(buffer, 0, (int) Math.min(buffer.length, left));
+                        if (n < 0) {
+                            throw new ToolException("the archive ends in the middle of " + name);
+                        }
+                        os.write(buffer, 0, n);
+                        left -= n;
+                    }
+                }
+                skipPadding(in, size);
+            }
+        }
+    }
+
+    private static void skipPadding(final java.io.InputStream in, final long size) throws IOException {
+        final long padding = (512 - size % 512) % 512;
+        in.readNBytes((int) padding);
+    }
+
+    private static boolean isZero(final byte[] block) {
+        for (final var b : block) {
+            if (b != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String text(final byte[] block, final int from, final int length) {
+        int end = from;
+        while (end < from + length && block[end] != 0) {
+            end++;
+        }
+        return new String(block, from, end - from, StandardCharsets.UTF_8);
+    }
+
+    private static long octal(final byte[] block, final int from, final int length) {
+        final var text = text(block, from, length).strip();
+        if (text.isEmpty()) {
+            return 0;
+        }
+        try {
+            return Long.parseLong(text, 8);
+        } catch (final NumberFormatException e) {
+            throw new ToolException("the archive has a size that cannot be read: " + text);
         }
     }
 

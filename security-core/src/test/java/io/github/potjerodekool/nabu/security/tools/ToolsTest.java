@@ -429,6 +429,68 @@ class ToolsTest {
         assertEquals(0, result.exitCode());
     }
 
+    // tar.gz
+
+    /** A minimal ustar archive, gzipped: {@code entries} are name to bytes; a name that ends in {@code @} is a symbolic link to the text. */
+    private static byte[] tarGz(final Map<String, byte[]> entries) throws IOException {
+        final var tar = new ByteArrayOutputStream();
+        for (final var entry : entries.entrySet()) {
+            final var header = new byte[512];
+            final boolean link = entry.getKey().endsWith("@");
+            final var name = link ? entry.getKey().substring(0, entry.getKey().length() - 1) : entry.getKey();
+            System.arraycopy(name.getBytes(StandardCharsets.UTF_8), 0, header, 0, name.length());
+            System.arraycopy(String.format("%011o", entry.getValue().length).getBytes(StandardCharsets.US_ASCII), 0, header, 124, 11);
+            header[156] = (byte) (link ? '2' : '0');
+            System.arraycopy("ustar".getBytes(StandardCharsets.US_ASCII), 0, header, 257, 5);
+            tar.write(header);
+            tar.write(entry.getValue());
+            tar.write(new byte[(512 - entry.getValue().length % 512) % 512]);
+        }
+        tar.write(new byte[1024]);
+        final var out = new ByteArrayOutputStream();
+        try (var gz = new java.util.zip.GZIPOutputStream(out)) {
+            gz.write(tar.toByteArray());
+        }
+        return out.toByteArray();
+    }
+
+    private Out installTarGz(final byte[] archive) throws Exception {
+        served.put("https://tools.example.org/fake-1.0.zip", archive);
+        final var text = catalogText("official", "fake", "1.0", archive, "").replace("kind = \"zip\"", "kind = \"tar.gz\"");
+        final var catalog = writeCatalog(text);
+        final var key = signCatalog(catalog);
+        return command("install", "fake", "--catalog", catalog.toString(), "--key", key);
+    }
+
+    @Test
+    void aTarGzIsUnpackedAndTheToolRuns() throws Exception {
+        final var zip = fakeTool(SARIF, 0, "");
+        final var entries = new java.util.LinkedHashMap<String, byte[]>();
+        try (var in = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(zip))) {
+            java.util.zip.ZipEntry e;
+            while ((e = in.getNextEntry()) != null) {
+                entries.put(e.getName(), in.readAllBytes());
+            }
+        }
+        final var install = installTarGz(tarGz(entries));
+        assertEquals(0, install.code(), install.err());
+        assertTrue(install.out().contains("health check passed"), install.out());
+        assertEquals(2, new ToolAnalysis("fake", store(), new LocalProcessRuntime()).analyze(context()).findings().size());
+    }
+
+    @Test
+    void aTarGzCannotLeaveTheInstallDirectoryOrHoldALink() throws Exception {
+        final var outside = installTarGz(tarGz(Map.of("../../escaped.txt", "x".getBytes(StandardCharsets.UTF_8))));
+        assertEquals(1, outside.code());
+        assertTrue(outside.err().contains("outside the install directory"), outside.err());
+        assertFalse(Files.exists(dir.resolve("home").resolve("escaped.txt")));
+
+        final var link = installTarGz(tarGz(Map.of("evil@", "/etc/passwd".getBytes(StandardCharsets.UTF_8))));
+        assertEquals(1, link.code());
+        assertTrue(link.err().contains("has a link or a device"), link.err());
+        assertNull(store().find("fake"));
+    }
+
     // pins
 
     private Path projectDirectory() throws IOException {

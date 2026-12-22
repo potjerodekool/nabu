@@ -97,6 +97,12 @@ public final class EffectivePolicy {
         return (Set<String>) get("signing.trusted-keys");
     }
 
+    /** Keys ({@code ed25519:<base64>} or a key id) that are not trusted, besides those that come with Nabu; a lower layer may add, never remove one. */
+    @SuppressWarnings("unchecked")
+    public Set<String> revokedKeys() {
+        return (Set<String>) get("signing.revoked-keys");
+    }
+
     /** The ids of the installed tools that provide an analysis ({@code sast}, {@code secrets}, {@code license-scan}); a lower layer may add tools, never remove one. */
     @SuppressWarnings("unchecked")
     public Set<String> toolsFor(final String analysis) {

@@ -130,6 +130,32 @@ class SupplyTest {
     }
 
     @Test
+    void aRevokedKeyIsNotTrustedAnyMoreByKeyOrByIdAndNotEvenWhenItIsGivenAsTrusted() throws Exception {
+        setUp();
+        final var publicKey = keygen();
+        final var file = Files.writeString(dir.resolve("core.cdx.json"), "{\"bomFormat\":\"CycloneDX\"}");
+        assertEquals(0, command("sign", Map.of(), file.toString(), "--key", keys.resolve("release.key").toString(), "--project", project.toString()).code());
+        assertEquals(0, command("verify", Map.of(), file.toString(), "--key", publicKey).code());
+
+        // the policy of the project revokes the key (by the key itself, or by its id); --key does not bring it back
+        for (final var revoked : List.of(publicKey, KeyFiles.keyId(publicKey))) {
+            Files.writeString(project.resolve("project.toml"), "[workspace]\nmembers = [\"core\"]\n\n[security.signing]\nrevoked-keys = [\"" + revoked + "\"]\n");
+            final var result = command("verify", Map.of(), file.toString(), "--key", publicKey, "--project", project.toString());
+            assertEquals(1, result.code(), result.out());
+            assertTrue(result.err().startsWith("nabu security: REVOKED: ") && result.err().contains("has been revoked"), result.err());
+        }
+        // another key is not touched by it
+        Files.writeString(project.resolve("project.toml"), "[workspace]\nmembers = [\"core\"]\n\n[security.signing]\nrevoked-keys = [\"0000000000000000\"]\n");
+        assertEquals(0, command("verify", Map.of(), file.toString(), "--key", publicKey, "--project", project.toString()).code());
+    }
+
+    @Test
+    void theRevocationsThatComeWithNabuAreWellFormedAndAreAddedTo() {
+        assertTrue(RevokedKeys.official().stream().allMatch(k -> k.startsWith("ed25519:") || k.matches("[0-9a-f]{16}")));
+        assertEquals(java.util.Set.of("x", "y"), RevokedKeys.with(java.util.Set.of("x", "y")).stream().filter(k -> k.length() == 1).collect(java.util.stream.Collectors.toSet()));
+    }
+
+    @Test
     void aMissingSignatureIsSaid() throws Exception {
         setUp();
         final var jar = Files.writeString(dir.resolve("core.jar"), "jar bytes");

@@ -103,6 +103,18 @@ class PolicyResolverTest {
     }
 
     @Test
+    void aRevocationOfKeysIsAddedToByALowerLayerAndNeverTakenAway() {
+        final var org = organization(dir.resolve("o"), "[security.signing]\nrevoked-keys = [\"aaaaaaaaaaaaaaaa\"]\n");
+        final var more = project(dir.resolve("p"), "[security.signing]\nrevoked-keys = [\"aaaaaaaaaaaaaaaa\", \"bbbbbbbbbbbbbbbb\"]\n");
+        assertEquals(Set.of("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"), PolicyResolver.resolve(List.of(org, more)).revokedKeys());
+        final var fewer = project(dir.resolve("q"), "[security.signing]\nrevoked-keys = [\"bbbbbbbbbbbbbbbb\"]\n");
+        final var e = assertThrows(PolicyException.class, () -> PolicyResolver.resolve(List.of(org, fewer)));
+        assertTrue(e.getMessage().contains("security.signing.revoked-keys"), e.getMessage());
+        final var none = project(dir.resolve("r"), "profile = \"strict\"\n");
+        assertEquals(Set.of("aaaaaaaaaaaaaaaa"), PolicyResolver.resolve(List.of(org, none)).revokedKeys());
+    }
+
+    @Test
     void theDeveloperIsHeldToTheProjectToo() {
         final var project = project(dir.resolve("p"), "profile = \"strict\"\n");
         final var developer = developer(dir.resolve("d"), "profile = \"basic\"\n");

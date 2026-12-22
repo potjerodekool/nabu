@@ -72,13 +72,18 @@ public final class Catalog {
 
     /** @param trustedKeys the public keys whose signature of the catalog counts */
     public static Catalog load(final Path file, final Set<String> trustedKeys) {
+        return load(file, trustedKeys, Set.of());
+    }
+
+    /** @param revokedKeys keys (besides those that come with Nabu) whose signature does not count, also if they are in {@code trustedKeys} */
+    public static Catalog load(final Path file, final Set<String> trustedKeys, final Set<String> revokedKeys) {
         final String text;
         try {
             text = Files.readString(file, StandardCharsets.UTF_8);
         } catch (final IOException e) {
             throw new ToolException("cannot read the catalog " + file + ": " + e.getMessage());
         }
-        final var signature = Signatures.verify(file, null, trustedKeys);
+        final var signature = Signatures.verify(file, null, trustedKeys, revokedKeys);
         final Config root;
         try {
             root = Config.of(LinkedHashMap::new, TomlFormat.instance());

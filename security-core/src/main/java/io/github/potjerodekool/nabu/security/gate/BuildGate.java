@@ -18,7 +18,10 @@ import io.github.potjerodekool.nabu.security.sbom.CycloneDx;
 import io.github.potjerodekool.nabu.security.sbom.SbomGenerator;
 import io.github.potjerodekool.nabu.security.supply.Provenance;
 import io.github.potjerodekool.nabu.security.supply.Signatures;
+import io.github.potjerodekool.nabu.security.tools.Installer;
 import io.github.potjerodekool.nabu.security.tools.LocalProcessRuntime;
+import io.github.potjerodekool.nabu.security.tools.ToolException;
+import io.github.potjerodekool.nabu.security.tools.ToolPins;
 import io.github.potjerodekool.nabu.security.tools.ToolAnalysis;
 import io.github.potjerodekool.nabu.security.tools.ToolRuntime;
 import io.github.potjerodekool.nabu.security.tools.ToolStore;
@@ -171,6 +174,13 @@ public final class BuildGate {
                                       final java.util.Set<String> incomplete, final List<ExemptionEvaluation.Problem> problems,
                                       final List<String> notes, final java.util.Set<String> toolFingerprints) {
         final var store = new ToolStore(nabuHome.resolve("tools"));
+        final ToolPins pins;
+        try {
+            pins = ToolPins.read(projectDirectory);
+        } catch (final ToolException e) {
+            incomplete.add(e.getMessage());
+            return;
+        }
         final var context = new AnalysisContext(projectDirectory, phase, policy.toolsOffline());
         final var all = new ArrayList<SecurityFinding>();
         for (final var analysis : List.of("sast", "secrets", "license-scan")) {
@@ -186,6 +196,18 @@ public final class BuildGate {
                 continue;
             }
             for (final var id : tools) {
+                final String pinProblem;
+                try {
+                    pinProblem = pins.problem(store.find(id), id, Installer.currentPlatform(), policy.toolsRequirePinned());
+                } catch (final ToolException e) {
+                    incomplete.add(id + ": " + e.getMessage());
+                    continue;
+                }
+                if (pinProblem != null) {
+                    incomplete.add(pinProblem + "; it was not run");
+                    notes.add(id + " (" + analysis + "): not run, see above");
+                    continue;
+                }
                 final var result = new ToolAnalysis(id, store, runtime).analyze(context);
                 incomplete.addAll(result.incomplete());
                 all.addAll(result.findings());

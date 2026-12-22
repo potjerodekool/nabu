@@ -429,6 +429,94 @@ class ToolsTest {
         assertEquals(0, result.exitCode());
     }
 
+    // pins
+
+    private Path projectDirectory() throws IOException {
+        return Files.createDirectories(dir.resolve("project"));
+    }
+
+    @Test
+    void pinWritesTheInstalledVersionsAndHashesAndUnpinRemovesThem() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var catalog = writeCatalog(catalogText("official", "fake", "1.0", artifact, ""));
+        final var key = signCatalog(catalog);
+        final var project = projectDirectory();
+        assertEquals(1, command("pin", "--project", project.toString()).code(), "nothing installed");
+        assertEquals(0, command("install", "fake", "--catalog", catalog.toString(), "--key", key).code());
+        assertEquals(1, command("pin", "other", "--project", project.toString()).code());
+
+        final var pin = command("pin", "--project", project.toString());
+        assertEquals(0, pin.code(), pin.err());
+        assertTrue(pin.out().contains("pinned fake 1.0 for " + PLATFORM + " (sha256 " + sha(artifact) + ")"), pin.out());
+        assertEquals("# nabu.tools.lock: written by nabu security tools pin. Commit it.\nformat 1\ntool fake 1.0 " + PLATFORM + " " + sha(artifact) + "\n",
+                Files.readString(project.resolve("nabu.tools.lock")));
+        assertTrue(command("list", "--catalog", catalog.toString(), "--key", key, "--project", project.toString()).out().contains("[pinned 1.0]"));
+
+        assertEquals(0, command("unpin", "fake", "--project", project.toString()).code());
+        assertFalse(Files.exists(project.resolve("nabu.tools.lock")));
+        assertEquals(1, command("unpin", "fake", "--project", project.toString()).code());
+    }
+
+    @Test
+    void installWithoutAVersionInstallsThePinnedOneAndRefusesOtherBytes() throws Exception {
+        final var v1 = fakeTool(SARIF, 0, "");
+        final var v2 = fakeTool(SARIF, 1, "");
+        served.put("https://tools.example.org/fake-1.0.zip", v1);
+        served.put("https://tools.example.org/fake-1.10.zip", v2);
+        final var project = projectDirectory();
+        Files.writeString(project.resolve("nabu.tools.lock"), "format 1\ntool fake 1.0 " + PLATFORM + " " + sha(v1) + "\n");
+        final var both = catalogText("official", "fake", "1.0", v1, "") + "\n[[tool.version]]\nversion = \"1.10\"\n\n[[tool.version.artifact]]\nplatform = \"" + PLATFORM
+                + "\"\nurl = \"https://tools.example.org/fake-1.10.zip\"\nsha256 = \"" + sha(v2) + "\"\nkind = \"zip\"\nexecutable = \"" + (WINDOWS ? "fake.cmd" : "fake") + "\"\n";
+        final var catalog = writeCatalog(both);
+        final var key = signCatalog(catalog);
+
+        assertEquals(0, command("install", "fake", "--catalog", catalog.toString(), "--key", key, "--project", project.toString()).code());
+        assertEquals("1.0", store().find("fake").version(), "the pin wins over the highest version");
+
+        // an explicit other version is possible, and says that the gates will not use it until it is pinned
+        final var other = command("install", "fake", "--version", "1.10", "--catalog", catalog.toString(), "--key", key, "--project", project.toString());
+        assertEquals(0, other.code(), other.err());
+        assertTrue(other.out().contains("pins fake 1.0; the gates will not run 1.10 until you run nabu security tools pin fake"), other.out());
+
+        // update leaves a pinned tool alone
+        final var update = command("update", "--catalog", catalog.toString(), "--key", key, "--project", project.toString());
+        assertTrue(update.out().contains("is pinned in nabu.tools.lock; left as it is"), update.out());
+
+        // the catalog has other bytes for the pinned version than the pin
+        final var changed = fakeTool(SARIF, 0, "echo changed\r\n");
+        served.put("https://tools.example.org/fake-1.0.zip", changed);
+        final var catalog2 = dir.resolve("catalog2.toml");
+        Files.writeString(catalog2, catalogText("official", "fake", "1.0", changed, ""));
+        final var key2 = signCatalog(catalog2);
+        final var refused = command("install", "fake", "--catalog", catalog2.toString(), "--key", key2, "--project", project.toString());
+        assertEquals(1, refused.code());
+        assertTrue(refused.err().contains("is pinned with the hash " + sha(v1)) && refused.err().contains("has other bytes (" + sha(changed) + ")"), refused.err());
+    }
+
+    @Test
+    void thePinFileIsReadStrictly() throws Exception {
+        final var project = projectDirectory();
+        final var hash = "a".repeat(64);
+        final var cases = Map.of(
+                "no format", "tool fake 1.0 linux-x86_64 " + hash + "\n",
+                "bad line", "format 1\ntool fake 1.0\n",
+                "bad hash", "format 1\ntool fake 1.0 linux-x86_64 abc\n",
+                "twice", "format 1\ntool fake 1.0 linux-x86_64 " + hash + "\ntool fake 1.0 linux-x86_64 " + hash + "\n",
+                "two versions", "format 1\ntool fake 1.0 linux-x86_64 " + hash + "\ntool fake 2.0 macos-aarch64 " + hash + "\n");
+        for (final var entry : cases.entrySet()) {
+            Files.writeString(project.resolve("nabu.tools.lock"), entry.getValue());
+            assertThrows(ToolException.class, () -> ToolPins.read(project), entry.getKey());
+        }
+        Files.writeString(project.resolve("nabu.tools.lock"), "# comment\nformat 1\n\ntool fake 1.0 linux-x86_64 " + hash + "\ntool fake 1.0 macos-aarch64 " + hash + "\n");
+        final var pins = ToolPins.read(project);
+        assertEquals(2, pins.pins().size());
+        assertEquals("1.0", pins.version("fake"));
+        // pinning another version of the tool drops the pins of the old version on other platforms
+        final var moved = pins.with(new ToolPins.Pin("fake", "1.1", "linux-x86_64", "b".repeat(64)));
+        assertEquals(1, moved.pins().size());
+    }
+
     // the command line
 
     @Test

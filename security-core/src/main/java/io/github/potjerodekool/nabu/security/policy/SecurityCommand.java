@@ -145,9 +145,10 @@ public final class SecurityCommand {
                   verify <file> [--sig <file>] [--key <ed25519:... | file>]...
                                                        checks it against the keys given, or signing.trusted-keys of the policy
                   provenance [module] [--project <dir>]     writes target/nabu/security/<module>.provenance.json
-                  tools [list] | search <text> | install <id> [--version <v>] [--accept-unverified <sha256>] | uninstall <id> | update [id] | run <id>
+                  tools [list] | search <text> | install <id> [--version <v>] [--accept-unverified <sha256>] | uninstall <id> | update [id] | run <id> | pin [id...] | unpin <id>
                        [--catalog <file>] [--key <ed25519:... | file>] [--project <dir>]
-                                                       external tools from a catalog (hash checked, in ~/.nabu/tools); run <id> shows what one finds
+                                                       external tools from a catalog (hash checked, in ~/.nabu/tools); run <id> shows what one finds;
+                                                       pin writes the installed versions to nabu.tools.lock of the project
                   status [--project <dir>]             the result of the last gate
                   update [--from <zip|dir|file>] [--url <https url>] [--sha256 <hex>] [--data <dir>]
                                                        fetches the OSV data of Maven (uses the network, and not with --from; so does tools install)

@@ -38,8 +38,8 @@ public final class ToolsCommand {
     public static int run(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome, final Map<String, String> environment,
                           final Fetcher fetcher, final ToolRuntime runtime, final String platform, final Instant now) {
         final var sub = args.isEmpty() ? "list" : args.get(0);
-        if (!List.of("list", "search", "install", "uninstall", "update", "run").contains(sub)) {
-            err.println("nabu security tools: unknown command " + sub + " (list, search, install, uninstall, update, run)");
+        if (!List.of("list", "search", "install", "uninstall", "update", "run", "pin", "unpin").contains(sub)) {
+            err.println("nabu security tools: unknown command " + sub + " (list, search, install, uninstall, update, run, pin, unpin)");
             return 2;
         }
         Path catalogFile = nabuHome.resolve("security").resolve("catalog.toml");
@@ -73,12 +73,12 @@ public final class ToolsCommand {
                 return 2;
             }
         }
-        final boolean needsId = !sub.equals("list") && !sub.equals("update");
+        final boolean needsId = !sub.equals("list") && !sub.equals("update") && !sub.equals("pin");
         if (needsId && positional.size() != 1) {
             err.println("nabu security tools " + sub + ": " + (sub.equals("search") ? "a text to search for" : "one tool id") + " is required");
             return 2;
         }
-        if (positional.size() > 1 || (sub.equals("list") && !positional.isEmpty())) {
+        if ((positional.size() > 1 && !sub.equals("pin")) || (sub.equals("list") && !positional.isEmpty())) {
             err.println("nabu security tools " + sub + ": too many arguments");
             return 2;
         }
@@ -91,6 +91,19 @@ public final class ToolsCommand {
                     return 1;
                 }
                 out.println("nabu security: removed " + id);
+                return 0;
+            }
+            if (sub.equals("pin")) {
+                return pin(positional, project, store, platform, out, err);
+            }
+            if (sub.equals("unpin")) {
+                final var pins = ToolPins.read(project);
+                if (!pins.pinsTool(positional.get(0))) {
+                    err.println("nabu security: " + positional.get(0) + " is not pinned in " + ToolPins.FILE);
+                    return 1;
+                }
+                pins.without(positional.get(0)).write(project);
+                out.println("nabu security: " + positional.get(0) + " is no longer pinned");
                 return 0;
             }
             if (sub.equals("run")) {
@@ -107,10 +120,10 @@ public final class ToolsCommand {
             final var installed = new LinkedHashMap<String, String>();
             store.installed().forEach(i -> installed.put(i.id(), i.version()));
             return switch (sub) {
-                case "list" -> list(catalog, installed, store, out);
+                case "list" -> list(catalog, installed, store, ToolPins.read(project), out);
                 case "search" -> search(catalog, positional.get(0), installed, out);
-                case "install" -> install(catalog, positional.get(0), version, accept, store, fetcher, runtime, platform, now, out, err);
-                default -> update(catalog, positional.isEmpty() ? null : positional.get(0), store, fetcher, runtime, platform, now, out, err);
+                case "install" -> install(catalog, positional.get(0), version, accept, store, fetcher, runtime, platform, now, ToolPins.read(project), out, err);
+                default -> update(catalog, positional.isEmpty() ? null : positional.get(0), store, fetcher, runtime, platform, now, ToolPins.read(project), out, err);
             };
         } catch (final ToolException | PolicyException | SupplyException e) {
             err.println("nabu security: " + e.getMessage());
@@ -118,9 +131,35 @@ public final class ToolsCommand {
         }
     }
 
-    private static int list(final Catalog catalog, final Map<String, String> installed, final ToolStore store, final PrintStream out) {
+    private static int pin(final List<String> ids, final Path project, final ToolStore store, final String platform, final PrintStream out, final PrintStream err) {
+        final var installed = store.installed();
+        final var chosen = ids.isEmpty() ? installed : installed.stream().filter(i -> ids.contains(i.id())).toList();
+        for (final var id : ids) {
+            if (installed.stream().noneMatch(i -> i.id().equals(id))) {
+                err.println("nabu security: " + id + " is not installed, so it cannot be pinned");
+                return 1;
+            }
+        }
+        if (chosen.isEmpty()) {
+            err.println("nabu security: no tool is installed, so there is nothing to pin");
+            return 1;
+        }
+        var pins = ToolPins.read(project);
+        for (final var tool : chosen) {
+            if (tool.trust() == Trust.UNVERIFIED) {
+                err.println("nabu security: " + tool.id() + " is not verified; a pin would make a project depend on a tool that the gates do not run (not pinned)");
+                continue;
+            }
+            pins = pins.with(new ToolPins.Pin(tool.id(), tool.version(), platform, tool.sha256()));
+            out.println("nabu security: pinned " + tool.id() + " " + tool.version() + " for " + platform + " (sha256 " + tool.sha256() + ")");
+        }
+        pins.write(project);
+        return 0;
+    }
+
+    private static int list(final Catalog catalog, final Map<String, String> installed, final ToolStore store, final ToolPins pins, final PrintStream out) {
         out.println("catalog: " + (catalog.signed() ? "signed by a trusted key" : "NOT signed by a trusted key (" + catalog.signature().status() + "): every tool counts as unverified"));
-        catalog.tools().forEach(t -> out.println("  " + Catalog.describe(t, installed)));
+        catalog.tools().forEach(t -> out.println("  " + Catalog.describe(t, installed) + (pins.pinsTool(t.id()) ? "  [pinned " + pins.version(t.id()) + "]" : "")));
         for (final var i : store.installed()) {
             if (catalog.find(i.id()) == null) {
                 out.println("  " + i.id() + "  " + i.version() + "  installed, not in this catalog  " + i.trust().lower());
@@ -137,24 +176,42 @@ public final class ToolsCommand {
     }
 
     private static int install(final Catalog catalog, final String id, final String version, final String accept, final ToolStore store, final Fetcher fetcher,
-                               final ToolRuntime runtime, final String platform, final Instant now, final PrintStream out, final PrintStream err) {
+                               final ToolRuntime runtime, final String platform, final Instant now, final ToolPins pins, final PrintStream out, final PrintStream err) {
         final var tool = catalog.find(id);
         if (tool == null) {
             err.println("nabu security: " + id + " is not in the catalog");
             return 1;
         }
-        final var installed = new Installer(store, fetcher, runtime, platform).install(tool, version, accept, now);
+        final var wanted = version != null ? version : pins.version(id);
+        final var pin = pins.find(id, platform);
+        if (pin != null && wanted != null && wanted.equals(pin.version())) {
+            final var artifact = tool.version(wanted) == null ? null : tool.version(wanted).forPlatform(platform);
+            if (artifact == null || !artifact.sha256().equals(pin.sha256())) {
+                throw new ToolException(id + " " + wanted + " is pinned with the hash " + pin.sha256() + " in " + ToolPins.FILE + ", and the catalog "
+                        + (artifact == null ? "has no such version for " + platform : "has other bytes (" + artifact.sha256() + ")") + "; not installed");
+            }
+        }
+        final var installed = new Installer(store, fetcher, runtime, platform).install(tool, wanted, accept, now);
+        if (pins.pinsTool(id) && !installed.version().equals(pins.version(id))) {
+            out.println("nabu security: note: " + ToolPins.FILE + " pins " + id + " " + pins.version(id) + "; the gates will not run " + installed.version()
+                    + " until you run nabu security tools pin " + id);
+        }
         out.println("nabu security: installed " + installed.id() + " " + installed.version() + " (" + installed.trust().lower() + ", sha256 " + installed.sha256() + ")"
                 + (installed.healthChecked() ? ", health check passed" : ", health check NOT run: the tool is not verified and the " + runtime.name() + " runtime does not isolate"));
         return 0;
     }
 
     private static int update(final Catalog catalog, final String only, final ToolStore store, final Fetcher fetcher, final ToolRuntime runtime,
-                              final String platform, final Instant now, final PrintStream out, final PrintStream err) {
+                              final String platform, final Instant now, final ToolPins pins, final PrintStream out, final PrintStream err) {
         int failed = 0;
         int updated = 0;
         for (final var i : store.installed()) {
             if (only != null && !i.id().equals(only)) {
+                continue;
+            }
+            if (pins.pinsTool(i.id())) {
+                out.println("nabu security: " + i.id() + " " + i.version() + " is pinned in " + ToolPins.FILE + "; left as it is (install a version, then nabu security tools pin "
+                        + i.id() + ")");
                 continue;
             }
             final var tool = catalog.find(i.id());

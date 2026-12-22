@@ -1,8 +1,9 @@
 # The public keys (ed25519:<base64>) that sign the official catalog of tools, one per line.
 #
 # A catalog that has a valid signature of one of these keys keeps the trust levels it declares (nabu security tools catalog fetches the one of the
-# Nabu release that is running); one without is read, but every tool in it is unverified. This list is empty until the release key has been made:
+# Nabu release that is running); one without is read, but every tool in it is unverified. The release key (id 12d497a42e16c578) is below. A new one is made with:
 #   nabu security keygen --private <file outside the repository> --public release.pub
 # Put the text of release.pub here, keep the private key as the secret NABU_RELEASE_SIGNING_KEY of the repository (its three lines), and a release
 # signs and publishes security-catalog/catalog.toml as catalog.toml and catalog.toml.nabu-sig. Keep an old key here while releases signed with it are in use;
 # a key that is lost or leaked is removed in the next release (there is no revocation list yet).
+ed25519:MCowBQYDK2VwAyEAUqEr6bDvUEPhTZkcLpPePVnoSCW+GLVzs0xMHnZ459c=

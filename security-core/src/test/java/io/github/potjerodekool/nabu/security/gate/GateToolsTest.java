@@ -149,6 +149,65 @@ class GateToolsTest {
         assertTrue(!result.out().contains("matches no finding"), result.out());
     }
 
+    private void pin(final Path project, final String version, final String hash) throws Exception {
+        Files.writeString(project.resolve("nabu.tools.lock"), "format 1\ntool fake " + version + " " + io.github.potjerodekool.nabu.security.tools.Installer.currentPlatform()
+                + " " + hash + "\n");
+    }
+
+    @Test
+    void aToolThatDiffersFromItsPinIsNotRunAndTheGateIsIncomplete() throws Exception {
+        install("fake", FINDING, Trust.OFFICIAL, false);
+        final var project = project(POLICY);
+        pin(project, "0.9", "0".repeat(64));
+        final var version = gate(project);
+        assertEquals(1, version.code());
+        assertTrue(version.out().contains("fake 1.0 is installed, but nabu.tools.lock pins 0.9 (nabu security tools install fake --version 0.9); it was not run"), version.out());
+        assertTrue(!version.out().contains("aws-key"), "not run");
+
+        pin(project, "1.0", "1".repeat(64));
+        final var hash = gate(project);
+        assertEquals(1, hash.code());
+        assertTrue(hash.out().contains("with the hash " + "0".repeat(64) + ", but nabu.tools.lock pins " + "1".repeat(64)), hash.out());
+    }
+
+    @Test
+    void aToolThatMatchesItsPinRuns() throws Exception {
+        install("fake", NOTHING, Trust.OFFICIAL, false);
+        final var project = project(POLICY);
+        pin(project, "1.0", "0".repeat(64));
+        final var result = gate(project);
+        assertEquals(0, result.code(), result.err() + result.out());
+        assertTrue(result.out().contains("fake (secrets): 0 findings"), result.out());
+    }
+
+    @Test
+    void whenPinsAreRequiredAToolWithoutAPinOrForThisPlatformIsIncomplete() throws Exception {
+        install("fake", NOTHING, Trust.OFFICIAL, false);
+        final var project = project(POLICY + "require-pinned = true\n");
+        final var none = gate(project);
+        assertEquals(1, none.code());
+        assertTrue(none.out().contains("fake is not pinned in nabu.tools.lock and tools.require-pinned is on (nabu security tools pin fake)"), none.out());
+
+        Files.writeString(project.resolve("nabu.tools.lock"), "format 1\ntool fake 1.0 other-platform " + "0".repeat(64) + "\n");
+        final var other = gate(project);
+        assertTrue(other.out().contains("pinned to 1.0 in nabu.tools.lock, but not for"), other.out());
+
+        // without the requirement an unpinned tool just runs, as before
+        Files.delete(project.resolve("nabu.tools.lock"));
+        Files.writeString(project.resolve("project.toml"), Files.readString(project.resolve("project.toml")).replace("require-pinned = true", "require-pinned = false"));
+        assertEquals(0, gate(project).code());
+    }
+
+    @Test
+    void aPinFileThatCannotBeReadIsIncomplete() throws Exception {
+        install("fake", NOTHING, Trust.OFFICIAL, false);
+        final var project = project(POLICY);
+        Files.writeString(project.resolve("nabu.tools.lock"), "nonsense\n");
+        final var result = gate(project);
+        assertEquals(1, result.code());
+        assertTrue(result.out().contains("INCOMPLETE") && result.out().contains("nabu.tools.lock"), result.out());
+    }
+
     @Test
     void aLowerLayerMayAddToolsButNotRemoveThemFromTheOrganization() throws Exception {
         Files.createDirectories(dir.resolve("home"));

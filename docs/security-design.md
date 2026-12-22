@@ -369,8 +369,14 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   `security-severity` or else from the level; the result of the tool is kept in `originalResult`, **except for secrets** (it would hold the secret).
 - **Decided here:** a tool that is not installed shows up as INCOMPLETE (with the command that installs it); the first tools are Gitleaks (secrets, needs no
   language support) and OSV-Scanner or Semgrep.
-- **Not done:** a catalog of real tools and the publishing and signing of the official one; pinning the tool versions in `nabu.lock`
-  (the registry pins what is installed on this machine); a container or sandbox runtime; the verified-community keyring, the revocation list and
+- **Pinning (third step of #228).** `nabu.tools.lock` next to `nabu.lock` (a file of its own, because `nabu build` writes `nabu.lock` again at every
+  build; commit it): `tool <id> <version> <platform> <sha256>`, one line per tool and platform, read strictly (a tool has one version in a project).
+  `nabu security tools pin [id...]` writes the installed, verified tools (a tool that is not verified is not pinned), `unpin <id>` removes
+  them; `install` without `--version` installs the pinned version and refuses a catalog that has other bytes for it than the pin; `update`
+  leaves pinned tools alone (install the new version, then `pin`). The gates do not run a tool whose installed version or hash differs from
+  its pin, or that is pinned only for other platforms: **INCOMPLETE**, with the command that installs the right one. A file that cannot be read
+  is INCOMPLETE too. `tools.require-pinned` (default false; a lower layer may only turn it on) makes a named tool without a pin INCOMPLETE.
+- **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the verified-community keyring, the revocation list and
   provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the formats other than SARIF.
 
 ## Security of Nabu Secure itself

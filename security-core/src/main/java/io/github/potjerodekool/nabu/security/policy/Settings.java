@@ -50,6 +50,7 @@ final class Settings {
         add("tools.secrets", Kind.TOOLS, Set.of());
         add("tools.license-scan", Kind.TOOLS, Set.of());
         add("tools.offline", Kind.BOOLEAN, true);
+        add("tools.require-pinned", Kind.BOOLEAN, false);
         add("gates.release.require-sbom", Kind.BOOLEAN, true);
         add("gates.release.require-signature", Kind.BOOLEAN, false);
         add("gates.release.require-provenance", Kind.BOOLEAN, false);

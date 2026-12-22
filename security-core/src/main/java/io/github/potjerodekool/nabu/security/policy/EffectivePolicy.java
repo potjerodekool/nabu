@@ -103,6 +103,11 @@ public final class EffectivePolicy {
         return (Boolean) get("tools.offline");
     }
 
+    /** True if a tool that the policy names must be pinned in {@code nabu.tools.lock}. */
+    public boolean toolsRequirePinned() {
+        return (Boolean) get("tools.require-pinned");
+    }
+
     public int maxVulnerabilityDataAgeDays() {
         return (Integer) get("vulnerability-data.max-age-days");
     }

@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.security.gate;
 
+import io.github.potjerodekool.nabu.security.AnalysisContext;
 import io.github.potjerodekool.nabu.security.FindingStatus;
 import io.github.potjerodekool.nabu.security.GatePhase;
 import io.github.potjerodekool.nabu.security.SecurityFinding;
@@ -17,6 +18,10 @@ import io.github.potjerodekool.nabu.security.sbom.CycloneDx;
 import io.github.potjerodekool.nabu.security.sbom.SbomGenerator;
 import io.github.potjerodekool.nabu.security.supply.Provenance;
 import io.github.potjerodekool.nabu.security.supply.Signatures;
+import io.github.potjerodekool.nabu.security.tools.LocalProcessRuntime;
+import io.github.potjerodekool.nabu.security.tools.ToolAnalysis;
+import io.github.potjerodekool.nabu.security.tools.ToolRuntime;
+import io.github.potjerodekool.nabu.security.tools.ToolStore;
 import io.github.potjerodekool.tools.Parser;
 import io.github.potjerodekool.tools.ProjectException;
 
@@ -76,6 +81,13 @@ public final class BuildGate {
      */
     public static Result run(final Path projectDirectory, final List<String> modules, final GatePhase phase, final Path nabuHome,
                              final Map<String, String> environment, final Path dataOverride, final String toolVersion, final Instant now) {
+        return run(projectDirectory, modules, phase, nabuHome, environment, dataOverride, toolVersion, now, new LocalProcessRuntime());
+    }
+
+    /** @param runtime where the external tools of the policy run */
+    public static Result run(final Path projectDirectory, final List<String> modules, final GatePhase phase, final Path nabuHome,
+                             final Map<String, String> environment, final Path dataOverride, final String toolVersion, final Instant now,
+                             final ToolRuntime runtime) {
         final var layers = PolicyFiles.layers(projectDirectory, nabuHome, environment);
         if (layers.isEmpty()) {
             return Result.inactive();
@@ -90,6 +102,8 @@ public final class BuildGate {
         final var failures = new ArrayList<String>();
         final var names = modules != null ? modules : SbomGenerator.moduleNames(projectDirectory);
         allowedRepositories(projectDirectory, names, policy, failures);
+        final var toolFingerprints = new java.util.HashSet<String>();
+        externalTools(projectDirectory, phase, nabuHome, policy, runtime, now, findings, incomplete, problems, notes, toolFingerprints);
         if (policy.enabled("dependency-scan")) {
             final var store = new OsvStore(VulnerabilityCommand.dataDirectory(nabuHome, environment, dataOverride));
             final var database = store.state().isEmpty() ? null : store.load();
@@ -119,7 +133,7 @@ public final class BuildGate {
             }
             // an exception is unused only if no module of this check has the finding
             for (final var entry : unusedByExemption.entrySet()) {
-                if (entry.getValue() == names.size()) {
+                if (entry.getValue() == names.size() && !toolFingerprints.contains(unusedMessage.get(entry.getKey()).exemption().exemption().fingerprint())) {
                     problems.add(unusedMessage.get(entry.getKey()));
                 }
             }
@@ -145,6 +159,52 @@ public final class BuildGate {
             return new Result(true, GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes, failures), report, policy);
         }
         return new Result(true, judgement, report, policy);
+    }
+
+    /**
+     * The analyses that the policy hands to installed tools ({@code tools.sast}, {@code tools.secrets}, {@code tools.license-scan}). An analysis
+     * that is switched on and names tools runs each of them on the project; <b>a tool that is not installed, that cannot run here or that fails
+     * makes the gate INCOMPLETE, never a pass</b>. An analysis that is on and names no tool is only a note: nothing runs, and the report says so.
+     */
+    private static void externalTools(final Path projectDirectory, final GatePhase phase, final Path nabuHome, final EffectivePolicy policy,
+                                      final ToolRuntime runtime, final Instant now, final List<SecurityFinding> findings,
+                                      final java.util.Set<String> incomplete, final List<ExemptionEvaluation.Problem> problems,
+                                      final List<String> notes, final java.util.Set<String> toolFingerprints) {
+        final var store = new ToolStore(nabuHome.resolve("tools"));
+        final var context = new AnalysisContext(projectDirectory, phase, policy.toolsOffline());
+        final var all = new ArrayList<SecurityFinding>();
+        for (final var analysis : List.of("sast", "secrets", "license-scan")) {
+            if (!policy.enabled(analysis)) {
+                continue;
+            }
+            final var tools = new java.util.TreeSet<>(policy.toolsFor(analysis));
+            if (tools.isEmpty()) {
+                // said at the gates that count for a release, not at every build of a project that never named a tool
+                if (phase == GatePhase.RELEASE || phase == GatePhase.DEPLOYMENT) {
+                    notes.add("analysis." + analysis + " is on, but tools." + analysis + " names no tool: nothing was run for it");
+                }
+                continue;
+            }
+            for (final var id : tools) {
+                final var result = new ToolAnalysis(id, store, runtime).analyze(context);
+                incomplete.addAll(result.incomplete());
+                all.addAll(result.findings());
+                notes.add(id + " (" + analysis + "): " + result.findings().size() + " finding" + (result.findings().size() == 1 ? "" : "s")
+                        + (result.isComplete() ? "" : ", incomplete"));
+            }
+        }
+        if (all.isEmpty()) {
+            return;
+        }
+        final var evaluation = ExemptionEvaluation.evaluate(policy, all, "project", now.atZone(ZoneOffset.UTC).toLocalDate());
+        findings.addAll(evaluation.findings());
+        all.forEach(f -> toolFingerprints.add(f.fingerprint()));
+        for (final var problem : evaluation.problems()) {
+            if (problem.kind() != ExemptionEvaluation.Kind.UNUSED
+                    && problems.stream().noneMatch(p -> p.exemption() == problem.exemption() && p.kind() == problem.kind())) {
+                problems.add(problem);
+            }
+        }
     }
 
     /**

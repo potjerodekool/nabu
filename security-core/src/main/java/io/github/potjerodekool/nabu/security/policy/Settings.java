@@ -22,7 +22,7 @@ final class Settings {
     /** The version of the format that this code reads and writes. */
     static final int FORMAT = 1;
 
-    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, CREDENTIAL }
+    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, TOOLS, CREDENTIAL }
 
     record Setting(String key, Kind kind, Object defaultValue) {
     }
@@ -46,6 +46,10 @@ final class Settings {
                     phase == GatePhase.DEVELOPMENT ? Set.of(Severity.CRITICAL) : Set.of(Severity.CRITICAL, Severity.HIGH));
             add("gates." + name + ".mandatory", Kind.BOOLEAN, phase != GatePhase.DEVELOPMENT);
         }
+        add("tools.sast", Kind.TOOLS, Set.of());
+        add("tools.secrets", Kind.TOOLS, Set.of());
+        add("tools.license-scan", Kind.TOOLS, Set.of());
+        add("tools.offline", Kind.BOOLEAN, true);
         add("gates.release.require-sbom", Kind.BOOLEAN, true);
         add("gates.release.require-signature", Kind.BOOLEAN, false);
         add("gates.release.require-provenance", Kind.BOOLEAN, false);
@@ -134,8 +138,8 @@ final class Settings {
                 problem.add("must be a number of days from 1 to 36500, not " + show(raw));
                 return null;
             }
-            case ROLES, NAMES -> {
-                final var what = setting.kind() == Kind.ROLES ? "role name" : "text";
+            case ROLES, NAMES, TOOLS -> {
+                final var what = setting.kind() == Kind.ROLES ? "role name" : setting.kind() == Kind.TOOLS ? "tool id" : "text";
                 if (!(raw instanceof List<?> list)) {
                     problem.add("must be a list of " + what + "s, not " + show(raw));
                     return null;
@@ -173,6 +177,7 @@ final class Settings {
             case PROFILE -> ((Profile) candidate).compareTo((Profile) floor) >= 0;
             case SEVERITIES -> ((Set<Severity>) candidate).containsAll((Set<Severity>) floor);
             case DAYS -> (Integer) candidate <= (Integer) floor;
+            case TOOLS -> ((Set<String>) candidate).containsAll((Set<String>) floor);
             case ROLES, NAMES -> {
                 final var higher = (Set<String>) floor;
                 final var lower = (Set<String>) candidate;

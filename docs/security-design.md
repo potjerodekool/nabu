@@ -332,6 +332,48 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   names ML-DSA-87 for signatures; the JDK of this build has no ML-DSA, and the format names its algorithm (`"algorithm": "Ed25519"`),
   so another one can be added without breaking the files that exist.
 
+### As built (#228)
+
+The contract, the catalog, the installer, the local runtime and the SARIF adapter. No real tool is in a catalog yet: the first ones (Gitleaks,
+then OSV-Scanner or Semgrep) are catalog entries plus a test against the real binary, which needs a signed catalog and downloads.
+
+- **Commands.** `nabu security tools [list]`, `search <text>`, `install <id> [--version v] [--accept-unverified <sha256>]`, `uninstall <id>`,
+  `update [id]`, `run <id>`; `--catalog <file>` (default `~/.nabu/security/catalog.toml`), `--key` (a key that may sign the catalog; the keys of
+  `signing.trusted-keys` count too), `--project`. Tools live in `~/.nabu/tools/<id>/<version>/<platform>/`; `installed.json` says which version is
+  active, the hash it was checked against, the trust level and what a run needs, so a run does not need the catalog.
+- **Catalog.** A TOML file (`format = 1`, `[[tool]]`, `[[tool.version]]`, `[[tool.version.artifact]]`), read strictly. A tool has: id, name,
+  license, category, trust, whether it needs the network or works offline, `command` (the arguments only), `output` (`stdout` or `file`),
+  `ok-exit-codes`, `timeout-seconds`, `health-check`, the names of environment variables it may receive, and per version and platform a
+  url, a **sha256 (required)**, an optional size, a kind (`file` or `zip`) and the executable. **A definition has no script:** the only
+  placeholders in `command` are `{input}` (the project) and `{output}` (a result file in a directory that is removed afterwards); the
+  executable comes from the verified artifact, is a relative path without `..`, and no shell is involved.
+- **Where the catalog is signed.** With the key of #229 (`nabu security sign catalog.toml`); the catalog has the trust it declares only if its
+  signature is valid for a trusted key, otherwise **every tool in it is unverified**, whatever it says. The official catalog is meant to
+  be published with the Nabu releases and signed with the release key (decision of #230); that publishing is not built.
+- **Install.** Platform check, version (the highest with an artifact for the platform, ordered as the versions of the build, so 1.10 is above
+  1.9), source (`https` only), download, **hash checked twice** (by the downloader and on the bytes that are used) and the size,
+  unpack (an entry outside the directory is an error), the executable, the **health check**, and only then the registry. A failure removes
+  what was made; the active version never changes to something half installed. A tool that is not verified needs `--accept-unverified
+  <sha256>` with the hash of the catalog (consent for these bytes, not for what the catalog says later), and its health check is **not run**
+  while the runtime does not isolate; `update` does not carry that consent over to a new version.
+- **Runtime.** `ToolRuntime` has `isolates()`, so that a container or sandbox runtime can be added behind it without a product in the interface.
+  `LocalProcessRuntime` enforces: no shell, a clean environment (the system variables a process needs, a work directory as `HOME` and `TEMP`,
+  and only the variables the definition names: a secret is passed by name and is never an argument), no standard input, a time limit that
+  also stops the child processes, a limit on what is kept of the output without blocking the tool, a work directory that is removed, and a
+  refusal to run as root. It **cannot** enforce: network off, a read-only input, memory and CPU limits. It says so (`isolates() == false`), and a tool
+  that is not verified is therefore **not run** in it.
+- **Analysis.** `ToolAnalysis` is an `AnalysisProvider`. It never throws for the tool: not installed, needs isolation, needs the network while
+  the run is offline, an exit code that is not an ok one, a timeout, output over the limit and output that is not SARIF are all `incomplete`
+  reasons, so a mandatory gate is INCOMPLETE and never a silent pass. `SarifAdapter` treats the output as untrusted: size and number of
+  results limited, control characters removed, texts shortened, paths relative to the project and never outside it, severity from
+  `security-severity` or else from the level; the result of the tool is kept in `originalResult`, **except for secrets** (it would hold the secret).
+- **Decided here:** a tool that is not installed shows up as INCOMPLETE (with the command that installs it); the first tools are Gitleaks (secrets, needs no
+  language support) and OSV-Scanner or Semgrep.
+- **Not done:** a catalog of real tools and the publishing and signing of the official one; the gates do not call `ToolAnalysis` yet (the
+  policy keys `analysis.*` say what is wanted, but nothing connects them to an installed tool); pinning the tool versions in `nabu.lock`
+  (the registry pins what is installed on this machine); a container or sandbox runtime; the verified-community keyring, the revocation list and
+  provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the formats other than SARIF.
+
 ## Security of Nabu Secure itself
 
 Nabu Secure widens the attack surface: it processes external tools, plugins, credentials and project files.

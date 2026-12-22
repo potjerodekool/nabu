@@ -56,6 +56,11 @@ public final class SecurityCommand {
                     nabuHome, environment, io.github.potjerodekool.nabu.security.osv.Fetcher.http(),
                     java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS), nabuVersion());
         }
+        if (!args.isEmpty() && args.get(0).equals("tools")) {
+            return io.github.potjerodekool.nabu.security.tools.ToolsCommand.run(args.subList(1, args.size()), out, err, nabuHome, environment,
+                    io.github.potjerodekool.nabu.security.osv.Fetcher.http(), new io.github.potjerodekool.nabu.security.tools.LocalProcessRuntime(),
+                    io.github.potjerodekool.nabu.security.tools.Installer.currentPlatform(), java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
+        }
         if (!args.isEmpty() && args.get(0).equals("sbom")) {
             return sbom(args.subList(1, args.size()), out, err);
         }
@@ -140,9 +145,12 @@ public final class SecurityCommand {
                   verify <file> [--sig <file>] [--key <ed25519:... | file>]...
                                                        checks it against the keys given, or signing.trusted-keys of the policy
                   provenance [module] [--project <dir>]     writes target/nabu/security/<module>.provenance.json
+                  tools [list] | search <text> | install <id> [--version <v>] [--accept-unverified <sha256>] | uninstall <id> | update [id] | run <id>
+                       [--catalog <file>] [--key <ed25519:... | file>] [--project <dir>]
+                                                       external tools from a catalog (hash checked, in ~/.nabu/tools); run <id> shows what one finds
                   status [--project <dir>]             the result of the last gate
                   update [--from <zip|dir|file>] [--url <https url>] [--sha256 <hex>] [--data <dir>]
-                                                       fetches the OSV data of Maven (the only command that uses the network, and not with --from)
+                                                       fetches the OSV data of Maven (uses the network, and not with --from; so does tools install)
                   scan [module] [--project <dir>] [--data <dir>] [--native] [--format json|sarif] [--output <file>]
                                                        matches the components of the lock against the data, offline; says if the data is
                                                        missing or too old (then the result is INCOMPLETE, not a pass)

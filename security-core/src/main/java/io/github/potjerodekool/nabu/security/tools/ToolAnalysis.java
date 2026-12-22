@@ -1,0 +1,131 @@
+package io.github.potjerodekool.nabu.security.tools;
+
+import io.github.potjerodekool.nabu.security.AnalysisCapabilities;
+import io.github.potjerodekool.nabu.security.AnalysisContext;
+import io.github.potjerodekool.nabu.security.AnalysisProvider;
+import io.github.potjerodekool.nabu.security.AnalysisResult;
+import io.github.potjerodekool.nabu.security.FindingCategory;
+import io.github.potjerodekool.nabu.security.GatePhase;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * An installed tool as an {@link AnalysisProvider}. It never throws for a problem of the tool: <b>everything that keeps the tool from
+ * giving a full answer is an {@code incomplete} reason</b> (not installed, needs isolation that the runtime lacks, needs the network
+ * while the run is offline, exit code that is not an ok one, timed out, output cut off, output that is not SARIF), so that a mandatory
+ * gate is INCOMPLETE and never silently passes.
+ */
+public final class ToolAnalysis implements AnalysisProvider {
+
+    private static final int MAX_OUTPUT = 32 * 1024 * 1024;
+
+    private final String id;
+    private final ToolStore store;
+    private final ToolRuntime runtime;
+
+    public ToolAnalysis(final String id, final ToolStore store, final ToolRuntime runtime) {
+        this.id = id;
+        this.store = store;
+        this.runtime = runtime;
+    }
+
+    @Override
+    public String id() {
+        return id;
+    }
+
+    @Override
+    public AnalysisCapabilities capabilities() {
+        final var tool = store.find(id);
+        return new AnalysisCapabilities(Set.of(), Set.of(), Set.of(GatePhase.values()), Set.of(id), tool == null ? Set.of() : Set.of(tool.platform()),
+                tool != null && tool.offline());
+    }
+
+    @Override
+    public AnalysisResult analyze(final AnalysisContext context) {
+        final ToolStore.Installed tool;
+        try {
+            tool = store.find(id);
+        } catch (final ToolException e) {
+            return AnalysisResult.incomplete(id + ": " + e.getMessage());
+        }
+        if (tool == null) {
+            return AnalysisResult.incomplete(id + " is not installed (nabu security tools install " + id + ")");
+        }
+        if (tool.trust().needsIsolation() && !runtime.isolates()) {
+            return AnalysisResult.incomplete(id + " is not verified and the " + runtime.name() + " runtime does not isolate; it was not run");
+        }
+        if (context.offline() && tool.network() && !tool.offline()) {
+            return AnalysisResult.incomplete(id + " needs the network and this run is offline");
+        }
+        final var category = category(tool.category());
+        final var outDir = outputDirectory();
+        try {
+            final var outFile = outDir.resolve("result.sarif");
+            final var arguments = new ArrayList<String>();
+            for (final var a : tool.command()) {
+                arguments.add(a.replace("{input}", context.projectRoot().toAbsolutePath().toString()).replace("{output}", outFile.toString()));
+            }
+            final ToolRuntime.RunResult result;
+            try {
+                result = runtime.run(new ToolRuntime.RunRequest(store.executable(tool), arguments, tool.env(), tool.timeoutSeconds(), MAX_OUTPUT));
+            } catch (final ToolException e) {
+                return AnalysisResult.incomplete(id + ": " + e.getMessage());
+            }
+            if (result.timedOut()) {
+                return AnalysisResult.incomplete(id + " did not finish in " + tool.timeoutSeconds() + " seconds and was stopped");
+            }
+            if (!tool.okExitCodes().contains(result.exitCode())) {
+                return AnalysisResult.incomplete(id + " exited with " + result.exitCode() + (result.stderr().isBlank() ? "" : ": " + SarifAdapter.clean(firstLine(result.stderr()), 300)));
+            }
+            final String text;
+            if (tool.outputFile()) {
+                if (!Files.isRegularFile(outFile)) {
+                    return AnalysisResult.incomplete(id + " did not write its result");
+                }
+                if (Files.size(outFile) > MAX_OUTPUT) {
+                    return AnalysisResult.incomplete(id + " wrote more than " + MAX_OUTPUT + " bytes; the result is not used");
+                }
+                text = Files.readString(outFile, StandardCharsets.UTF_8);
+            } else {
+                if (result.truncated()) {
+                    return AnalysisResult.incomplete(id + " wrote more than " + MAX_OUTPUT + " bytes; the result is not used");
+                }
+                text = result.stdout();
+            }
+            return AnalysisResult.complete(SarifAdapter.parse(text, id, category, context.projectRoot()));
+        } catch (final ToolException e) {
+            return AnalysisResult.incomplete(e.getMessage());
+        } catch (final IOException | RuntimeException e) {
+            return AnalysisResult.incomplete(id + ": " + e.getMessage());
+        } finally {
+            ToolStore.deleteTree(outDir);
+        }
+    }
+
+    private static java.nio.file.Path outputDirectory() {
+        try {
+            return Files.createTempDirectory("nabu-tool-out");
+        } catch (final IOException e) {
+            throw new ToolException("cannot make an output directory: " + e.getMessage());
+        }
+    }
+
+    private static String firstLine(final String text) {
+        final var i = text.indexOf('\n');
+        return i < 0 ? text.trim() : text.substring(0, i).trim();
+    }
+
+    private static FindingCategory category(final String name) {
+        try {
+            return FindingCategory.valueOf(name.toUpperCase(Locale.ROOT));
+        } catch (final IllegalArgumentException e) {
+            return FindingCategory.CODE;
+        }
+    }
+}

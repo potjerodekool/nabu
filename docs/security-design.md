@@ -1,0 +1,234 @@
+# Nabu Secure: design
+
+Status: **proposal** (epic #231). Written 2026-12-22 from the architecture design "Nabu Secure" of 2026-12-20 (concept
+1.0, in Dutch), with the decisions of the owner of the same day. Nothing of this is built yet. The idea counts; the
+implementation may differ from the source document, and where it does, this document says so.
+
+## Summary
+
+Nabu Secure is a security layer for the Nabu ecosystem. A developer should be able to build safer software without
+installing, configuring and maintaining a number of separate security products. Nabu gives one way to run security
+checks, to set policy, to gate a build and to report, and it covers the supply chain (what goes into a build and what
+comes out of it).
+
+Nabu **orchestrates** existing tools and adds its own analyses where that is useful. All results become **one finding
+model**. A policy engine judges the findings; a gate engine decides whether a phase of the software lifecycle may go on.
+
+## Decisions
+
+Taken by the owner on 2026-12-22:
+
+| Topic | Decision | Why |
+|---|---|---|
+| First slice | **A core of our own on top of `nabu.lock`**: SBOM, dependency verification, vulnerability matching against local OSV data, the finding model and the build gate. External scanners come after it, behind a contract that is designed now. | `nabu.lock` already has every resolved artifact with its SHA-256, so the first useful result needs no external tool. |
+| Configuration format | **TOML**: a `[security]` section in `project.toml` and an organization policy file in TOML. | The source document uses YAML; Nabu uses TOML for `project.toml`, `module.toml` and `nabu.lock`. One format for the ecosystem. |
+| Modules | **Few modules, packages inside**: `security-api`, `security-core`, `security-tools`. Split later where a second user needs it. | The source document lists about 50 submodules; Nabu's modules are coarse (`build`, `tools`, `native-image`). |
+| Standalone use | **Later.** The core has no dependency on a Nabu build or on the compiler, so that a CLI or a plugin for other build systems can use it. | First `nabu build` and `nabu.lock`. |
+
+Still open: see [Open decisions](#open-decisions) (#230).
+
+## Principles
+
+These are decided; every later issue follows them.
+
+- **Secure by default.** A new project gets safe settings; an organization can enforce minimums.
+- **Language agnostic.** Universal checks (secrets, dependencies, licenses, containers) need no language support; analyses
+  that need a language or the compiler's IR are separate.
+- **Tool independence.** The core has no compile-time dependency on a scanner. A tool is a replaceable executor.
+- **Uniform findings.** Every tool's output is translated to one model; the original result is kept for audit.
+- **Policy separate from tools.** A tool detects; Nabu judges the finding and decides about gates.
+- **Fail closed for mandatory checks.** A mandatory check that could not run gives `INCOMPLETE`, never a silent `PASS`.
+- **Privacy by design.** No source code and no credentials go to an external service without explicit configuration and
+  consent. For each tool it is visible what it sends.
+- **Offline-capable.** Local checks and earlier fetched intelligence stay usable without a network; the age of the data is
+  always shown, and an offline scan on outdated data is not presented as a current, full check.
+- **Extensible but controlled.** Plugins are possible but isolated and run under an explicit trust model.
+- **Auditable.** Configuration, tool versions, decisions, exceptions and release evidence can be traced.
+
+## Where it fits in Nabu
+
+```
+nabu build / nabu test        nabu security ...  (CLI)          IDE / CI later
+        |                              |
+        +----------- security-core ----+          orchestrator, policy engine, gate engine,
+                          |                        SBOM, intelligence, reports
+                    security-api                   contracts and model (no dependency on the build or compiler)
+                          |
+                    security-tools                 adapters to external scanners, tool manager, runtimes (later)
+```
+
+What `nabu build` already gives (`docs/plan-nabu-build.md`) and Nabu Secure uses:
+
+- `nabu.lock` with every resolved artifact and its SHA-256; `--locked` (no resolving, no writing); a changed hash is an error.
+- A repository client that accepts only https (localhost excepted) and does not fall through to another repository after a
+  checksum mismatch.
+- An offline mode and a local cache (`~/.nabu/repository`).
+
+The build calls the gate; the gate and the policy are not part of the compiler. The compiler may later give extra
+analysis input (AST, semantic model, NHIR/SSA, bytecode, native binaries), but **must never become a required dependency
+of the security core**.
+
+## Model (issue #223)
+
+`SecurityFinding`: id, ruleId, category (vulnerability, code, secret, license, configuration, supply chain), severity
+(INFO, LOW, MEDIUM, HIGH, CRITICAL), confidence, title, description, location, componentId, vulnerabilityId,
+sourceTool, **fingerprint** (stable between scans, so a finding can be followed and an exception can name it),
+references and status. Later: exploitability, reachability and remediation.
+
+`GateOutcome`:
+
+| Outcome | Meaning |
+|---|---|
+| `PASS` | All mandatory conditions are met. |
+| `WARN` | There are findings that do not block. |
+| `FAIL` | A mandatory condition is not met. |
+| `INCOMPLETE` | A required check could not run completely (a missing scanner, an outdated mandatory database, a failed analysis). **Not a PASS**; policy says how it is treated, and for a mandatory check it fails the gate. |
+
+`AnalysisProvider` (id, capabilities, `analyze(context)`) is the contract for an analysis, whether it is built in or an
+adapter to an external tool. Capabilities state languages, file types, phases, needed tools, platforms and offline ability.
+
+Reports: JSON, and SARIF for static-analysis findings. SBOMs (CycloneDX, SPDX) are another kind of document with another
+purpose; they are not SARIF.
+
+## Configuration and policy (issue #224)
+
+Layers, from the weakest to the strongest:
+
+| Layer | Role | May it weaken the layer above? |
+|---|---|---|
+| Nabu defaults | Safe base settings. | n/a |
+| Organization policy | Minimum requirements, mandatory checks, central rules. | n/a |
+| Project policy (`project.toml`, `[security]`) | Project additions and stricter rules. | No |
+| Developer preferences | Local preferences, extra checks. | No |
+
+The resolver computes the **effective security configuration**; every setting can be traced to the file and line it
+comes from (`nabu security config effective`). A project cannot switch off or relax an organization requirement.
+
+Exceptions have a reason, an owner, a scope and an **expiry date**; they are traced in the audit information. An exception
+for one finding never exempts other findings or later versions. An expired exception is evaluated again and can fail a
+gate. Which roles may approve an exception is a policy setting.
+
+Credentials are never in project files or in the repository history: a secret setting is a reference to an environment
+variable or the OS keychain, and a literal is refused.
+
+An illustration (not a schema; the formal schema, with types, validation, versioning, merge behaviour and error handling,
+is part of #224):
+
+```toml
+# project.toml
+[security]
+profile = "strict"
+
+[security.analysis]
+sast = true
+secrets = true
+dependency-scan = true
+
+[security.gates.build]
+block-on = ["CRITICAL", "HIGH", "MEDIUM"]
+```
+
+## Gates (issue #225)
+
+Four phases: **development** (fast feedback), **build** (full check of the software and its dependencies), **release**
+(evidence that the artifact can be trusted) and **deployment** (artifact and target environment). Only the build gate is
+in the first slice.
+
+- A mandatory gate cannot be skipped by another command: `nabu build`, `nabu test`, a daemon build and `--locked` all go
+  through the same lifecycle step. Switching a gate off is a policy change, not a flag.
+- A failed gate fails the build with the reason; `INCOMPLETE` for a mandatory check fails it too, with what could not run.
+- The orchestrator uses the cache: an analysis is skipped when its inputs did not change and the stored result is still
+  valid (including the age of the vulnerability data).
+
+Lifecycle extension points, from the source document: dependency resolution (verification, vulnerability scan, license
+scan), source analysis (secrets, SAST, language analyzers), compilation (compiler security checks, IR analysis, hardening
+validation), artifact analysis (binary scan, SBOM), build gate, release (signing, provenance) and deployment (artifact
+verification, environment scan, deployment gate). The first slice builds the dependency, SBOM and build-gate steps; the
+others are named, not built.
+
+## SBOM (issue #226)
+
+Nabu makes a CycloneDX SBOM itself from `nabu.lock` and the build: every locked artifact with the same hash as the lock,
+scopes, the module and the compiler and tool versions. It says **where the inventory is incomplete**: statically linked
+or vendored code (the native runtime has vendored components, see `THIRD-PARTY-NOTICES.md`), JDK classes compiled into a
+native image, resources copied from elsewhere. A component whose origin cannot be established reliably is marked, not
+left out. SPDX comes after CycloneDX.
+
+## Vulnerability intelligence (issue #227)
+
+A local database (SQLite) of normalized advisories, starting with OSV, which has version ranges per ecosystem. The
+source, the download time and the provenance of every record stay next to the normalized data; conflicting version ranges
+or CVSS scores stay visible, and no single source is presented as the truth. `nabu security update` fetches the data;
+nothing else needs the network. The database age and state are always in the report, and the policy sets how old is too
+old (`maxAgeDays`).
+
+Matching is local: no source code and no list of dependencies leaves the machine. An online API lookup is off by default.
+Reachability, when it comes, only orders findings: no path found never means safe.
+
+## Tools and runtimes (issue #228, not in the first slice)
+
+The contract is designed early so that tools can be added without changing the core; the integrations follow the first
+slice (candidates: Gitleaks for secrets, OSV-Scanner or Semgrep, then Trivy, Syft, Cosign, Checkov, and for native code
+the Clang static analyzer, sanitizers and fuzzers).
+
+- A **catalog** of tool definitions with metadata, versions per platform, download location, **hash and signature**,
+  license, permissions, network need, offline ability, capabilities and formats. A definition never runs arbitrary
+  scripts with the user's rights.
+- **Install steps:** check platform and runtime, resolve an allowed version by policy, download from an allowed source,
+  verify checksum, signature and provenance, install into `~/.nabu/tools`, register, health check, activate. Tool versions
+  are pinned so that builds use the same tools every time.
+- **Runtimes:** a local process first, a container runtime later, behind an abstraction that is not tied to Docker.
+  Nabu Secure keeps working without a container runtime. An untrusted community tool runs isolated.
+- **Runtime safety:** no root, no privileged containers, no Docker socket; read-only input and a separate output
+  directory; secrets by reference, never on a command line or in a log; network off unless the tool needs it; CPU, memory,
+  process and time limits; clean-up afterwards; tool output is validated as untrusted input.
+- **Trust levels:** Official, Verified Community, Unverified Community (explicit consent, isolation, a clear warning).
+  Signing proves origin and integrity, not that a plugin is safe; official plugins also get least privilege.
+
+## Supply chain (issue #229)
+
+On top of what `nabu build` does: allowed repositories per policy, a policy for modules without a checksum file,
+verification of repository signatures where published; signing of release artifacts and SBOMs (keys in the OS keychain,
+hardware or an external KMS, never a file in the repository) and `nabu security verify`; build attestation (source
+revision, builder, tool versions, parameters, dependencies, result); and **reproducibility as a checked property**
+(build twice, compare, report the differences). Pinning versions alone is not called reproducible.
+
+## Security of Nabu Secure itself
+
+Nabu Secure widens the attack surface: it processes external tools, plugins, credentials and project files.
+
+- Sign catalog metadata and verify tool artifacts; pin versions and use reproducible install manifests.
+- Run plugins with minimal rights, in a process separate from the core, with limited file system and network access.
+- Prevent secret leakage through process arguments, logs and crash dumps.
+- Treat tool output as untrusted input.
+- Protect policy and audit data against unauthorized change; audit log append-only with integrity protection.
+- Make updates verifiable and recoverable.
+- Check Nabu Secure itself with SAST, dependency scanning, secrets scanning and supply-chain checks.
+
+## Phases
+
+| Phase | Scope | Issues |
+|---|---|---|
+| 1. Foundation (first slice) | API, finding model, JSON/SARIF reports, policy and configuration, gate engine, orchestrator | #223, #224, #225 |
+| 2. Our own supply-chain core | SBOM from `nabu.lock`, offline OSV intelligence, matching | #226, #227 |
+| 3. Tools and supply chain | tool manager and runtimes, first adapters, dependency verification, signing, provenance, reproducibility | #228, #229 |
+| 4. Native and compiler security | AST/IR analysis, dataflow/taint, Clang, sanitizers, fuzzing, binary scanning, hardening | later |
+| 5. Organization and governance | organization policy distribution, a central server, a community catalog, plugin signing, audit | later |
+| 6. Release and deployment | release/deployment gates, container and Kubernetes integration, continuous monitoring | later |
+
+The phases give a practical order, but the interfaces of later phases are prepared in the first where that costs little
+(for instance the plugin contract is designed before community plugins are opened).
+
+## Open decisions
+
+From section 18 of the source document, tracked in #230.
+
+| Topic | Direction | Still to decide |
+|---|---|---|
+| Standalone use | `nabu security` for builds that are not Nabu builds | which build systems and how deep (owner: later) |
+| Policy distribution | A Git repository and an optional central server | authentication, sync, offline behaviour, conflicts |
+| Remediation | A separate module | automatic fixes, dependency updates, pull requests, approval |
+| Policy language | Declarative and versioned | expressions, policy as code, validation (the TOML schema is decided in #224) |
+| Central server | Optional; local stays complete | API, multi-tenancy, authorization, storage |
+| Community trust | Official, Verified Community, Unverified Community | verification criteria, review process, revocation |
+| Taint/dataflow | A common model with a language adapter | IR contract, interprocedural analysis, precision |

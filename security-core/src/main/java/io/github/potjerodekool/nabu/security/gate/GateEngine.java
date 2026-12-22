@@ -45,8 +45,22 @@ public final class GateEngine {
      */
     public static Judgement judge(final EffectivePolicy policy, final GatePhase phase, final List<SecurityFinding> findings,
                                   final List<String> incomplete, final List<ExemptionEvaluation.Problem> problems, final List<String> notes) {
+        return judge(policy, phase, findings, incomplete, problems, notes, List.of());
+    }
+
+    /**
+     * @param failures conditions that are not met and that no severity set and no exception can turn into a warning: a repository that
+     *                 is not allowed, a signature that is missing or does not verify
+     */
+    public static Judgement judge(final EffectivePolicy policy, final GatePhase phase, final List<SecurityFinding> findings,
+                                  final List<String> incomplete, final List<ExemptionEvaluation.Problem> problems, final List<String> notes,
+                                  final List<String> failures) {
         final var reasons = new ArrayList<String>();
         var outcome = GateOutcome.PASS;
+        for (final var failure : failures) {
+            outcome = outcome.combine(GateOutcome.FAIL);
+            reasons.add("FAIL: " + failure);
+        }
         final var blockOn = policy.blockOn(phase);
         for (final var finding : findings) {
             final var what = finding.severity() + " " + finding.vulnerabilityId() + " in " + finding.componentId()

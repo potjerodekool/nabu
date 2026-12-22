@@ -22,7 +22,7 @@ final class Settings {
     /** The version of the format that this code reads and writes. */
     static final int FORMAT = 1;
 
-    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, CREDENTIAL }
+    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, CREDENTIAL }
 
     record Setting(String key, Kind kind, Object defaultValue) {
     }
@@ -48,6 +48,9 @@ final class Settings {
         }
         add("gates.release.require-sbom", Kind.BOOLEAN, true);
         add("gates.release.require-signature", Kind.BOOLEAN, false);
+        add("gates.release.require-provenance", Kind.BOOLEAN, false);
+        add("dependencies.allowed-repositories", Kind.NAMES, Set.of());
+        add("signing.trusted-keys", Kind.NAMES, Set.of());
         add("vulnerability-data.max-age-days", Kind.DAYS, 7);
         add("exception-policy.max-days", Kind.DAYS, 90);
         add("exception-policy.approver-roles", Kind.ROLES, Set.of());
@@ -131,15 +134,16 @@ final class Settings {
                 problem.add("must be a number of days from 1 to 36500, not " + show(raw));
                 return null;
             }
-            case ROLES -> {
+            case ROLES, NAMES -> {
+                final var what = setting.kind() == Kind.ROLES ? "role name" : "text";
                 if (!(raw instanceof List<?> list)) {
-                    problem.add("must be a list of role names, not " + show(raw));
+                    problem.add("must be a list of " + what + "s, not " + show(raw));
                     return null;
                 }
                 final var roles = new TreeSet<String>();
                 for (final var item : list) {
                     if (!(item instanceof String s) || s.isBlank()) {
-                        problem.add("has " + show(item) + ", which is not a role name");
+                        problem.add("has " + show(item) + ", which is not a " + what);
                         return null;
                     }
                     roles.add(s);
@@ -169,7 +173,7 @@ final class Settings {
             case PROFILE -> ((Profile) candidate).compareTo((Profile) floor) >= 0;
             case SEVERITIES -> ((Set<Severity>) candidate).containsAll((Set<Severity>) floor);
             case DAYS -> (Integer) candidate <= (Integer) floor;
-            case ROLES -> {
+            case ROLES, NAMES -> {
                 final var higher = (Set<String>) floor;
                 final var lower = (Set<String>) candidate;
                 yield higher.isEmpty() || (!lower.isEmpty() && higher.containsAll(lower));

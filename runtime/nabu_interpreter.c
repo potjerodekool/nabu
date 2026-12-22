@@ -610,6 +610,16 @@ const char *nabu_interp_array_desc(const void *p) {
      * (w[1]: its low byte 1, 2, 4 or 8, the low half below 2^31) can look like the element size of an array: on Windows, where the address
      * space of a process starts at a random place, about one run in a hundred made every object of the program an array. A known class is no array. */
     if (nabu_compiled_type_name(p) != NULL) return NULL;
+#ifdef NABU_GC_BOEHM
+    /* An array is a block of the collector that its length fits in. What else has a header that looks like one (a closure, whose first word
+     * is a pointer: its low half is a length of some megabytes, its high half has a low byte of 1, 2, 4 or 8 in one run in sixty on Windows,
+     * where the address space starts at a random place) is not: "[Ljava.io.ObjectStreamField; cannot be cast to Supplier" about once in
+     * a hundred runs. A pointer that is no block of the collector (an array of the C library) has only the header to go by. */
+    {
+        void *base = GC_base((void *)p);
+        if (base != NULL && (base != p || (size_t)8 + (size_t)(uint32_t)w[0] * (size_t)es > GC_size(base))) return NULL;
+    }
+#endif
     return nabu_array_type_name((int32_t)((uint32_t)w[1] >> 8));
 }
 /* "[" + the class name as the constant pool gives it ("java/lang/String" or "[I") */

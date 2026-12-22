@@ -15,6 +15,8 @@
 #include <ctype.h>
 #include <math.h>
 #ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <direct.h>
 #ifndef strtok_r

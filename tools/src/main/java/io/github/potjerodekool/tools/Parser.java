@@ -34,7 +34,8 @@ public final class Parser {
     public static Project parseProject(final Path path) {
         try {
             final var config = read(path);
-            checkKeys(path, "", config, Set.of("workspace", "java", "repositories", "dependency-management"));
+            // "security" is read by Nabu Secure (security-core), not here: only its presence is allowed
+            checkKeys(path, "", config, Set.of("workspace", "java", "repositories", "dependency-management", "security"));
 
             final var project = new MutableProject();
             if (config.contains("workspace")) {

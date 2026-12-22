@@ -128,6 +128,28 @@ dependency-scan = true
 block-on = ["CRITICAL", "HIGH", "MEDIUM"]
 ```
 
+### As built (#224, module `security-core`)
+
+- **Files.** The organization policy is `~/.nabu/org-policy.toml`, or the file named by `NABU_SECURITY_POLICY`; it has `[security]`
+  only and `format = 1` (a file without a format, or with another one, is refused). The project policy is the `[security]` table of
+  `project.toml` (the build ignores it; it only allows the table). The developer's preferences are `~/.nabu/security.toml`, in the
+  form of the organization file. How the organization file gets onto a machine (a Git repository, a download checked against a hash)
+  is not part of the resolver, which reads a file.
+- **The floor.** Nabu's defaults can be changed by any layer. What the organization, project or developer layer has set is a floor for
+  the layers below it: a lower layer can switch on, block more, shorten limits and narrow the approvers, and cannot do the opposite.
+  The error names both values and both files (and the line).
+- **Settings.** `profile` (basic, standard, strict), `analysis.{sast,secrets,dependency-scan,license-scan,sbom}`,
+  `gates.<phase>.{block-on,mandatory}` for development, build, release and deployment, `gates.release.{require-sbom,
+  require-signature}`, `vulnerability-data.max-age-days`, `exception-policy.{max-days,approver-roles}`, `credentials.<name>`.
+  An unknown key is an error with its line. `nabu security config effective [--project <dir>]` prints every setting with its origin.
+- **Exceptions** are `[[security.exceptions]]` with `fingerprint` (the 64 characters of one finding: no wildcard), `reason`, `owner`,
+  `scope` (`project` or `module:<name>`), `expires` (a date) and `approved-by`. They are in the organization or the project policy;
+  the developer's file may not have them (they would relax the gates of the project). An exception is applied only if it has not
+  expired, lasts no longer than `exception-policy.max-days` from today and, when the organization names `approver-roles`, has one of
+  them. The ones that are not applied (expired, too long, not approved, or matching no finding) are returned as problems, so that the
+  gate (#225) can fail on them; the last day still counts.
+- **Credentials** are references (`env:NAME`, `keychain:NAME`); a literal secret is refused and its value is not repeated in the message.
+
 ## Gates (issue #225)
 
 Four phases: **development** (fast feedback), **build** (full check of the software and its dependencies), **release**

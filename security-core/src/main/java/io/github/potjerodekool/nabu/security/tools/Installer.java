@@ -54,6 +54,14 @@ public final class Installer {
      *                       the hash in the catalog, so that consent is for these bytes and not for whatever the catalog says later
      */
     public ToolStore.Installed install(final ToolDefinition tool, final String version, final String acceptUnverified, final Instant now) {
+        return install(tool, version, acceptUnverified, null, now);
+    }
+
+    /**
+     * @param catalogKey the id of the key that signed the catalog (null if it is not signed): recorded with the tool, because its list of revocations governs it.
+     *                   <b>A tool, version or artifact that a list of revoked tools names is not installed.</b>
+     */
+    public ToolStore.Installed install(final ToolDefinition tool, final String version, final String acceptUnverified, final String catalogKey, final Instant now) {
         final var chosen = version != null ? version : tool.versionsFor(platform).stream().findFirst().orElse(null);
         if (chosen == null) {
             throw new ToolException(tool.id() + " has no version for " + platform + " (it has: " + tool.versions().stream().map(ToolDefinition.Version::version).toList() + ")");
@@ -65,6 +73,11 @@ public final class Installer {
         final var artifact = def.forPlatform(platform);
         if (artifact == null) {
             throw new ToolException(tool.id() + " " + chosen + " is not made for " + platform);
+        }
+        final var revoked = new Revocations(store.root()).find(tool.id(), chosen, tool.trust(), java.util.List.of(artifact.sha256()));
+        if (revoked != null) {
+            throw new ToolException(Revocations.message(tool.id(), chosen, revoked).replace(" (nabu security tools uninstall " + tool.id() + ", or install a version that is not revoked)", "")
+                    + "; not installed");
         }
         if (tool.trust() == Trust.UNVERIFIED && !artifact.sha256().equals(acceptUnverified)) {
             throw new ToolException(tool.id() + " is not verified" + (tool.declaredTrust() != Trust.UNVERIFIED ? " (the catalog says " + tool.declaredTrust().lower()
@@ -100,7 +113,7 @@ public final class Installer {
             final boolean checked = healthCheck(tool, executable);
             final var installed = new ToolStore.Installed(tool.id(), chosen, platform, artifact.sha256(), tool.trust(), now, artifact.executable(), checked,
                     tool.name(), tool.category(), tool.outputFile(), tool.network(), tool.offline(), tool.command(), tool.configArgs(), tool.okExitCodes(), tool.timeoutSeconds(), tool.env(),
-                    io.github.potjerodekool.nabu.security.supply.Signatures.sha256(executable), tool.healthCheck(), tool.outputFormat());
+                    io.github.potjerodekool.nabu.security.supply.Signatures.sha256(executable), tool.healthCheck(), tool.outputFormat(), catalogKey);
             store.register(installed);
             return installed;
         } catch (final IOException | RuntimeException e) {

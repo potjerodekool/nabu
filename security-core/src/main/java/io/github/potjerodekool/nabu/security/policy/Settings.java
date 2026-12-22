@@ -55,6 +55,7 @@ final class Settings {
         add("tools.require-pinned", Kind.BOOLEAN, false);
         add("tools.require-signed-config", Kind.BOOLEAN, false);
         add("tools.publisher-keys", Kind.NAMES, Set.of());
+        add("tools.revocation-max-age-days", Kind.DAYS, 30);
         add("gates.release.require-sbom", Kind.BOOLEAN, true);
         add("gates.release.require-signature", Kind.BOOLEAN, false);
         add("gates.release.require-provenance", Kind.BOOLEAN, false);

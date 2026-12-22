@@ -127,6 +127,11 @@ public final class EffectivePolicy {
         return (Boolean) get("tools.require-pinned");
     }
 
+    /** How old (in days) the list of revoked tools of a community catalog may be for a tool of it to run in a gate; a lower layer may only make it smaller. */
+    public int toolsRevocationMaxAgeDays() {
+        return (Integer) get("tools.revocation-max-age-days");
+    }
+
     /** Public keys ({@code ed25519:<base64>}) of publishers whose catalogs count as verified at most, besides those of the keyring that comes with Nabu; a lower layer may only narrow it. */
     @SuppressWarnings("unchecked")
     public Set<String> publisherKeys() {

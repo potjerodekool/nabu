@@ -468,7 +468,16 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   (only UNVERIFIED needs isolation). `nabu security tools keyring` shows which keys count for what (official, publishers, revoked), and `list` says when a catalog counts as verified at most.
   **Not done:** the review process itself and a first publisher, and the revocation list inside a catalog (decision of #230: a signed list that is checked at install and at start, with an age
   limit); a revocation reaches users as in "Revoking keys".
-- **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the review of a first publisher for the keyring, the revocation list inside a catalog and
+- **The list of revoked tools in a catalog.** A catalog can have `issued = "<time>"` (the release stamps it into the file it signs) and `[[revoked]]` entries (`id`, optional `version` and
+  `sha256`, `reason`, `date`; strict like the rest). `Revocations` (`revocations.json` in the store of the tools) keeps the last list of every signing key, **only from a signed catalog**
+  (a catalog that is not signed has no say, and `list` says that its revocations are not used), and **never an older one in place of a newer one** (reading an old copy of the catalog does not
+  undo a revocation). It is checked **when a tool is installed** (a revoked tool, version or artifact hash is refused, and `update` takes the newest version that is not revoked) and
+  **when it is started** (a gate, `tools run` and `check`: INCOMPLETE, never a pass), also offline. A list of a publisher of the keyring **cannot revoke an official tool**. A **verified tool of a
+  community catalog** also needs a list of its catalog that is not older than `tools.revocation-max-age-days` (default 30; a lower layer can only make it smaller), or a gate that uses it is INCOMPLETE:
+  with no list, no issue date or a list that is too old it says which. The key of the catalog is recorded with the tool (`catalogKey`) for that. An official tool needs no fresh list, and a tool that is
+  not verified is not run without isolation anyway. **Limits:** it is as fresh as the last catalog that was read (`nabu security tools catalog` or `list --catalog`); nothing is fetched by itself,
+  and a revocation of a key (not of a tool) is still as in "Revoking keys". The release workflow now stamps `issued` when it signs the catalog.
+- **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the review of a first publisher for the keyring and
   provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the JSON of Trivy and other formats.
 
 ## Security of Nabu Secure itself

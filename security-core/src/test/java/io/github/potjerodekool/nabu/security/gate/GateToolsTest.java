@@ -355,6 +355,50 @@ class GateToolsTest {
         assertNotNull(other);
     }
 
+    /** A tool of a community catalog (verified), with the key of that catalog, and the list of revoked tools of that key issued at {@code issued} (null: no list). */
+    private void installCommunity(final String issued) throws Exception {
+        install("fake", FINDING, Trust.VERIFIED, false);
+        final var store = new ToolStore(dir.resolve("home").resolve("tools"));
+        final var tool = store.find("fake");
+        store.register(new ToolStore.Installed(tool.id(), tool.version(), tool.platform(), tool.sha256(), tool.trust(), tool.installedAt(), tool.executable(), true,
+                tool.name(), tool.category(), tool.outputFile(), tool.network(), tool.offline(), tool.command(), tool.configArgs(), tool.okExitCodes(), tool.timeoutSeconds(),
+                tool.env(), null, List.of(), "sarif", "abcdabcdabcdabcd"));
+        Files.deleteIfExists(store.root().resolve("revocations.json"));
+        if (issued != null) {
+            Files.writeString(store.root().resolve("revocations.json"), "{\"format\":1,\"lists\":[{\"keyId\":\"abcdabcdabcdabcd\",\"ceiling\":\"verified\","
+                    + "\"issued\":\"" + issued + "\",\"recordedAt\":\"" + issued + "\",\"entries\":[]}]}");
+        }
+    }
+
+    @Test
+    void aToolOfACommunityCatalogNeedsAListOfRevokedToolsThatIsNotTooOld() throws Exception {
+        final var project = project(POLICY);
+        // NOW is 2026-12-22: a list of the 10th is 12 days old, within the 30 days of the default
+        installCommunity("2026-12-10T00:00:00Z");
+        final var fresh = gate(project);
+        assertEquals(1, fresh.code(), "the tool finds a secret: it ran");
+        assertTrue(fresh.out().contains("aws-key"), fresh.out());
+
+        installCommunity("2026-10-01T00:00:00Z");
+        final var old = gate(project);
+        assertEquals(1, old.code());
+        assertTrue(old.out().contains("INCOMPLETE") && old.out().contains("is 82 days old") && old.out().contains("tools.revocation-max-age-days is 30") && !old.out().contains("aws-key"), old.out());
+
+        // the policy can make the limit smaller
+        installCommunity("2026-12-10T00:00:00Z");
+        final var strict = gate(project(POLICY + "revocation-max-age-days = 7\n"));
+        assertTrue(strict.out().contains("is 12 days old") && strict.out().contains("is 7"), strict.out());
+
+        installCommunity(null);
+        final var none = gate(project);
+        assertTrue(none.out().contains("no list of revoked tools is known of the catalog that fake came from"), none.out());
+
+        // an official tool needs none
+        install("fake", FINDING, Trust.OFFICIAL, false);
+        final var official = gate(project);
+        assertTrue(official.out().contains("aws-key") && !official.out().contains("revoked tools"), official.out());
+    }
+
     @Test
     void aConfigurationThatIsMissingOrThatTheToolCannotTakeMakesTheGateIncomplete() throws Exception {
         installConfigAware("fake", true);

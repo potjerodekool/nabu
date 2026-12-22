@@ -33,7 +33,8 @@ public final class Catalog {
     private static final Pattern ID = Pattern.compile("[a-z0-9][a-z0-9._-]{0,63}");
     private static final Pattern SHA = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern VERSION = Pattern.compile("[0-9A-Za-z][0-9A-Za-z._+-]{0,63}");
-    private static final Set<String> TOP = Set.of("format", "tool");
+    private static final Set<String> TOP = Set.of("format", "tool", "issued", "revoked");
+    private static final Set<String> REVOKED = Set.of("id", "version", "sha256", "reason", "date");
     private static final Set<String> TOOL = Set.of("id", "name", "description", "trust", "license", "network", "offline", "category", "languages",
             "file-types", "phases", "output-format", "output", "command", "config-args", "ok-exit-codes", "health-check", "timeout-seconds", "env", "version");
     private static final Set<String> VERSION_KEYS = Set.of("version", "artifact");
@@ -42,11 +43,33 @@ public final class Catalog {
     private final List<ToolDefinition> tools;
     private final Signatures.Result signature;
     private final Trust ceiling;
+    private final java.time.Instant issued;
+    private final List<Revocation> revocations;
 
-    private Catalog(final List<ToolDefinition> tools, final Signatures.Result signature, final Trust ceiling) {
+    /**
+     * A tool, a version or the bytes of an artifact that must not be used any more. {@code version} and {@code sha256} are null for "every version" and "whatever the bytes".
+     * A revocation counts only if the catalog is signed (see {@link ToolStore#recordRevocations}).
+     */
+    public record Revocation(String id, String version, String sha256, String reason, java.time.LocalDate date) {
+    }
+
+    private Catalog(final List<ToolDefinition> tools, final Signatures.Result signature, final Trust ceiling, final java.time.Instant issued,
+                    final List<Revocation> revocations) {
         this.tools = List.copyOf(tools);
         this.signature = signature;
         this.ceiling = ceiling;
+        this.issued = issued;
+        this.revocations = List.copyOf(revocations);
+    }
+
+    /** When the catalog (and so its list of revocations) was issued; null if it says nothing. The release stamps it when it signs the catalog. */
+    public java.time.Instant issued() {
+        return issued;
+    }
+
+    /** The revocations of the catalog; they count only if {@link #ceiling()} is not UNVERIFIED. */
+    public List<Revocation> revocations() {
+        return revocations;
     }
 
     /** The highest trust that the signature of the catalog allows: OFFICIAL (a trusted key), VERIFIED (a publisher of the keyring) or UNVERIFIED. */
@@ -119,6 +142,42 @@ public final class Catalog {
         if (!(root.get("format") instanceof Number n) || n.intValue() != 1) {
             throw new ToolException(file.getFileName() + ": format must be 1");
         }
+        java.time.Instant issued = null;
+        if (root.get("issued") != null) {
+            try {
+                issued = java.time.Instant.parse(string(file, "issued", root.get("issued"), true));
+            } catch (final java.time.format.DateTimeParseException e) {
+                throw new ToolException(file.getFileName() + ": issued must be a time like 2026-12-22T10:00:00Z");
+            }
+        }
+        final var revocations = new ArrayList<Revocation>();
+        for (final var item : list(file, "revoked", root.get("revoked"))) {
+            final var c = asConfig(file, "revoked", item);
+            check(file, "revoked", c, REVOKED);
+            final var id = string(file, "revoked.id", c.get("id"), true);
+            if (!ID.matcher(id).matches()) {
+                throw new ToolException(file.getFileName() + ": revoked.id " + id + " must be lower case letters, digits, . _ -");
+            }
+            final var version = c.get("version") == null ? null : string(file, "revoked " + id + ".version", c.get("version"), true);
+            if (version != null && !VERSION.matcher(version).matches()) {
+                throw new ToolException(file.getFileName() + ": revoked " + id + ".version is not a version");
+            }
+            final var sha = c.get("sha256") == null ? null : string(file, "revoked " + id + ".sha256", c.get("sha256"), true);
+            if (sha != null && !SHA.matcher(sha).matches()) {
+                throw new ToolException(file.getFileName() + ": revoked " + id + ".sha256 must be 64 hexadecimal digits");
+            }
+            final var reason = string(file, "revoked " + id + ".reason", c.get("reason"), true);
+            if (reason.length() > 500) {
+                throw new ToolException(file.getFileName() + ": revoked " + id + ".reason is longer than 500 characters");
+            }
+            final java.time.LocalDate date;
+            try {
+                date = java.time.LocalDate.parse(string(file, "revoked " + id + ".date", c.get("date"), true));
+            } catch (final java.time.format.DateTimeParseException e) {
+                throw new ToolException(file.getFileName() + ": revoked " + id + ".date must be a date like 2026-12-22");
+            }
+            revocations.add(new Revocation(id, version, sha, reason, date));
+        }
         final var tools = new ArrayList<ToolDefinition>();
         final var ids = new java.util.HashSet<String>();
         for (final var item : list(file, "tool", root.get("tool"))) {
@@ -128,7 +187,7 @@ public final class Catalog {
             }
             tools.add(tool);
         }
-        return new Catalog(tools, signature, ceiling);
+        return new Catalog(tools, signature, ceiling, issued, revocations);
     }
 
     private static ToolDefinition tool(final Path file, final Config c, final Trust ceiling) {

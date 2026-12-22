@@ -170,7 +170,8 @@ jobs:
           unzip -q "release/nabu-$version.zip" -d core
           nabu=$(find core -path '*/bin/nabu' | head -n 1)
           chmod +x "$nabu"
-          cp security-catalog/catalog.toml signing/catalog.toml
+          # the time of issue is part of the signed file: Nabu uses it to say how old the list of revoked tools in the catalog is
+          { printf 'issued = "%s"\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; cat security-catalog/catalog.toml; } > signing/catalog.toml
           "$nabu" security sign signing/catalog.toml --key env:NABU_RELEASE_SIGNING_KEY --project signing
           # the signature must be valid for a key that this Nabu trusts: a wrong secret is found here and not by the users
           keys=$(grep -v '^#' security-core/src/main/resources/io/github/potjerodekool/nabu/security/tools/official-keys.txt | grep -v '^$' || true)

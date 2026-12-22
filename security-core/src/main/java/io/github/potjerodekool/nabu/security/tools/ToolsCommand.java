@@ -161,6 +161,10 @@ public final class ToolsCommand {
                 return 1;
             }
             final var catalog = Catalog.load(catalogFile, keys, revoked, Keyring.keys(policy == null ? java.util.Set.of() : policy.publisherKeys()));
+            final var revocationNote = new Revocations(store.root()).record(catalog, now);
+            if (revocationNote != null) {
+                err.println("nabu security: note: " + revocationNote);
+            }
             final var installed = new LinkedHashMap<String, String>();
             store.installed().forEach(i -> installed.put(i.id(), i.version()));
             return switch (sub) {
@@ -329,12 +333,30 @@ public final class ToolsCommand {
                 : catalog.ceiling() == Trust.VERIFIED ? "signed by key " + catalog.signature().keyId() + ", a publisher of the keyring: no tool counts as more than verified"
                 : "NOT signed by a trusted key (" + catalog.signature().status() + "): every tool counts as unverified"));
         catalog.tools().forEach(t -> out.println("  " + Catalog.describe(t, installed) + (pins.pinsTool(t.id()) ? "  [pinned " + pins.version(t.id()) + "]" : "")));
+        final var revocations = new Revocations(store.root());
+        if (!catalog.revocations().isEmpty()) {
+            out.println("revoked in this catalog" + (catalog.ceiling() == Trust.UNVERIFIED ? " (not used: the catalog is not signed by a trusted key)" : "") + ":");
+            catalog.revocations().forEach(r -> out.println("  " + r.id() + (r.version() == null ? "  every version" : "  " + r.version()) + (r.sha256() == null ? "" : "  sha256 " + r.sha256())
+                    + "  since " + r.date() + "  " + r.reason()));
+        }
+        if (catalog.issued() != null) {
+            out.println("catalog issued " + catalog.issued());
+        }
         for (final var i : store.installed()) {
+            final var problem = revocations.problem(i);
+            if (problem != null) {
+                out.println("  REVOKED: " + problem);
+            }
             if (catalog.find(i.id()) == null) {
                 out.println("  " + i.id() + "  " + i.version() + "  installed, not in this catalog  " + i.trust().lower());
             }
         }
         return 0;
+    }
+
+    /** The id of the key that signed the catalog, or null if no key that counts did. */
+    private static String catalogKey(final Catalog catalog) {
+        return catalog.ceiling() == Trust.UNVERIFIED ? null : catalog.signature().keyId();
     }
 
     private static int search(final Catalog catalog, final String text, final Map<String, String> installed, final PrintStream out) {
@@ -360,7 +382,7 @@ public final class ToolsCommand {
                         + (artifact == null ? "has no such version for " + platform : "has other bytes (" + artifact.sha256() + ")") + "; not installed");
             }
         }
-        final var installed = new Installer(store, fetcher, runtime, platform).install(tool, wanted, accept, now);
+        final var installed = new Installer(store, fetcher, runtime, platform).install(tool, wanted, accept, catalogKey(catalog), now);
         if (pins.pinsTool(id) && !installed.version().equals(pins.version(id))) {
             out.println("nabu security: note: " + ToolPins.FILE + " pins " + id + " " + pins.version(id) + "; the gates will not run " + installed.version()
                     + " until you run nabu security tools pin " + id);
@@ -388,7 +410,10 @@ public final class ToolsCommand {
                 out.println("nabu security: " + i.id() + " is not in the catalog; left as it is");
                 continue;
             }
-            final var latest = tool.versionsFor(platform).stream().findFirst().orElse(null);
+            // the newest version that no list of revoked tools names
+            final var revocations = new Revocations(store.root());
+            final var latest = tool.versionsFor(platform).stream().filter(v -> revocations.find(tool.id(), v, tool.trust(),
+                    java.util.List.of(tool.version(v).forPlatform(platform).sha256())) == null).findFirst().orElse(null);
             if (latest == null || Version.parse(latest).compareTo(Version.parse(i.version())) <= 0) {
                 out.println("nabu security: " + i.id() + " " + i.version() + " is the latest");
                 continue;
@@ -396,7 +421,7 @@ public final class ToolsCommand {
             final var artifact = tool.version(latest).forPlatform(platform);
             try {
                 // consent was given for the bytes of the version in use; a new version of a tool that is not verified is another artifact
-                new Installer(store, fetcher, runtime, platform).install(tool, latest, tool.trust() == Trust.UNVERIFIED ? null : artifact.sha256(), now);
+                new Installer(store, fetcher, runtime, platform).install(tool, latest, tool.trust() == Trust.UNVERIFIED ? null : artifact.sha256(), catalogKey(catalog), now);
                 out.println("nabu security: updated " + i.id() + " " + i.version() + " -> " + latest);
                 updated++;
             } catch (final ToolException e) {

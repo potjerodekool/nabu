@@ -488,6 +488,13 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   **The hash of a bundle** (what `pin`, the consent for a tool that is not verified, and `Installed.sha256` use) is the SHA-256 of the sorted hashes of its parts, one per line; for a tool of one artifact it
   is the hash of that artifact. Every part is downloaded, hashed twice and checked against `size`, and a revocation that names the hash of one part (or of the bundle) stops the install. **Not covered:**
   the integrity check of a run (`executableSha256`) is of the executable only, so a change in the `site-packages` of an install is not found; a tree hash is a next step.
+- **The script that makes the block of such a tool.** `security-catalog/tools/python_bundle.py --package semgrep --version 1.190.0 --python 3.13` prints the `[[tool.version]]` block: for every platform
+  the Python of python-build-standalone (`install_only`, URL, SHA-256 and size from the release metadata of GitHub) and a wheel for every package that Semgrep needs on that platform (URL, SHA-256 and size
+  from PyPI). It resolves the requirements itself (markers per platform, extras, the newest version that everything allows; a package that asks for more than the rest allows is given up for an older
+  one, which is what settles the OpenTelemetry packages) and takes a wheel that runs on that Python (`cp313`, `abi3` of an older Python, `py3-none-any`; glibc up to 2.34, macOS up to 14). It reads
+  metadata only and downloads no file. **Its output is a proposal:** the diff of the catalog shows every URL and hash, a person reads it, and it counts only when the release signs the catalog. For
+  Semgrep 1.190.0 it finds 83 wheels (62 that are the same everywhere, 5 or 6 per platform for `cffi`, `cryptography`, `pydantic-core`, `rpds-py`, Semgrep itself and on Windows `pywin32`).
+  Its tests (`python -I security-catalog/tools/test_python_bundle.py`, offline, needs `packaging`) are not run by CI yet.
 - **Dry run of the signing of the catalog.** Started by hand (`workflow_dispatch`), `release.yml` also runs the job `publish` up to the signing: it signs the catalog with the secret, checks the signature against
   `official-keys.txt` and keeps `catalog.toml` and `catalog.toml.nabu-sig` as the artifact `dry-run-catalog` (7 days). **Only the push of a tag runs the step Publish**, also when a run is started by hand on a tag.
   Without the secret a dry run fails (it has nothing to sign with), while a release goes on without a catalog and a warning. The version of such a run is `0.0.0-dev`, the way the build job names its files. What

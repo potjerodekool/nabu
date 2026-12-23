@@ -352,6 +352,12 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   url, a **sha256 (required)**, an optional size, a kind (`file` or `zip`) and the executable. **A definition has no script:** the only
   placeholders in `command` are `{input}` (the project) and `{output}` (a result file in a directory that is removed afterwards); the
   executable comes from the verified artifact, is a relative path without `..`, and no shell is involved.
+  **`{files}` (for a tool that reads files, not a directory, such as a Dockerfile linter):** an argument that is exactly `{files}` (once) is replaced by the files of the project whose
+  **name** matches a pattern of `file-types` (`["Dockerfile", "Dockerfile.*", "*.dockerfile"]`; letters, digits, `. _ -` and `*`, more than only `*`, never a directory), as absolute
+  paths in sorted order. The search never follows a symbolic link (a link to a file or a directory is not a file of the project, so a link cannot make a tool read outside it), does not
+  search `.git`, and **more than 200 files or directories deeper than 40 is an error that makes the run INCOMPLETE**, never a silent cut. A project with no such file has nothing to find:
+  the run is complete with no findings and the tool is not started. The patterns are kept in the registry with the rest of the definition. A tool in a container sees each file as
+  `/in/<n>/<name>`, so its findings name those paths (not mapped back to the project).
 - **Where the catalog is signed.** With the key of #229 (`nabu security sign catalog.toml`); the catalog has the trust it declares only if its
   signature is valid for a trusted key, otherwise **every tool in it is unverified**, whatever it says. The official catalog is meant to
   be published with the Nabu releases and signed with the release key (decision of #230); that publishing is not built.

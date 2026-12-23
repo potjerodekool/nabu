@@ -208,10 +208,29 @@ public final class Catalog {
         if (command == null) {
             throw new ToolException(file.getFileName() + ": " + where + ".command is required (the arguments, without the executable)");
         }
+        int filesPlaceholders = 0;
         for (final var argument : command) {
+            if (argument.equals("{files}")) {
+                filesPlaceholders++;
+                continue;
+            }
             final var stripped = argument.replace("{input}", "").replace("{output}", "").replace("{config}", "");
             if (stripped.contains("{") || stripped.contains("}") || argument.indexOf('\0') >= 0) {
-                throw new ToolException(file.getFileName() + ": " + where + ".command has " + argument + ": {input}, {output} and {config} are the only placeholders");
+                throw new ToolException(file.getFileName() + ": " + where + ".command has " + argument + ": {input}, {output}, {config} and {files} (as a whole argument) are the only placeholders");
+            }
+        }
+        final var fileTypes = strings(file, where + ".file-types", c.get("file-types"));
+        if (filesPlaceholders > 1) {
+            throw new ToolException(file.getFileName() + ": " + where + ".command has {files} more than once");
+        }
+        if (filesPlaceholders == 1 && (fileTypes == null || fileTypes.isEmpty())) {
+            throw new ToolException(file.getFileName() + ": " + where + ".command has {files}, so file-types (the patterns of the file names) is required");
+        }
+        if (fileTypes != null) {
+            for (final var pattern : fileTypes) {
+                if (!pattern.matches("[A-Za-z0-9._*-]{1,100}") || pattern.equals("*") || pattern.replace("*", "").isEmpty()) {
+                    throw new ToolException(file.getFileName() + ": " + where + ".file-types " + pattern + " is not a pattern of a file name (letters, digits, . _ - and *, and more than only *)");
+                }
             }
         }
         final var configArgs = strings(file, where + ".config-args", c.get("config-args"));
@@ -266,7 +285,7 @@ public final class Catalog {
                 string(file, where + ".description", c.getOrElse("description", ""), false), trust, declared,
                 string(file, where + ".license", c.getOrElse("license", "unknown"), true), bool(file, where + ".network", c.getOrElse("network", false)),
                 bool(file, where + ".offline", c.getOrElse("offline", true)), string(file, where + ".category", c.getOrElse("category", "code"), true),
-                strings(file, where + ".languages", c.get("languages")), strings(file, where + ".file-types", c.get("file-types")),
+                strings(file, where + ".languages", c.get("languages")), fileTypes,
                 strings(file, where + ".phases", c.get("phases")), format, output.equals("file"), command, configArgs,
                 healthCheck == null ? List.of("--version") : healthCheck, List.copyOf(okCodes), t.intValue(),
                 strings(file, where + ".env", c.get("env")), List.copyOf(versions));

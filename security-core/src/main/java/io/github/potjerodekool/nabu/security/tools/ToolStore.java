@@ -30,12 +30,13 @@ public final class ToolStore {
      * @param executableSha256 the SHA-256 of the executable as it was unpacked (null for a tool that was installed before this was recorded): what is run must be these bytes
      * @param healthCheck      the arguments that show that the tool starts (empty if not recorded)
      * @param catalogKey       the id of the key that signed the catalog the tool was installed from (null if that catalog was not signed): whose list of revocations governs the tool
+     * @param fileTypes        the patterns of file names that {@code {files}} in the command stands for (empty if the command has no {@code {files}})
      * @param treeSha256       the hash of the whole installation (see {@link TreeHash}), null for a tool that was installed before it was recorded: every file under the install directory must still be these bytes
      */
     public record Installed(String id, String version, String platform, String sha256, Trust trust, Instant installedAt, String executable,
                             boolean healthChecked, String name, String category, boolean outputFile, boolean network, boolean offline,
                             List<String> command, List<String> configArgs, List<Integer> okExitCodes, int timeoutSeconds, List<String> env,
-                            String executableSha256, List<String> healthCheck, String outputFormat, String catalogKey, String treeSha256) {
+                            String executableSha256, List<String> healthCheck, String outputFormat, String catalogKey, String treeSha256, List<String> fileTypes) {
 
         public Installed {
             command = List.copyOf(command);
@@ -43,7 +44,17 @@ public final class ToolStore {
             okExitCodes = List.copyOf(okExitCodes);
             env = List.copyOf(env);
             healthCheck = List.copyOf(healthCheck);
+            fileTypes = fileTypes == null ? List.of() : List.copyOf(fileTypes);
             outputFormat = outputFormat == null ? "sarif" : outputFormat;
+        }
+
+        public Installed(final String id, final String version, final String platform, final String sha256, final Trust trust, final Instant installedAt,
+                         final String executable, final boolean healthChecked, final String name, final String category, final boolean outputFile,
+                         final boolean network, final boolean offline, final List<String> command, final List<String> configArgs,
+                         final List<Integer> okExitCodes, final int timeoutSeconds, final List<String> env, final String executableSha256,
+                         final List<String> healthCheck, final String outputFormat, final String catalogKey, final String treeSha256) {
+            this(id, version, platform, sha256, trust, installedAt, executable, healthChecked, name, category, outputFile, network, offline, command,
+                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, outputFormat, catalogKey, treeSha256, List.of());
         }
 
         public Installed(final String id, final String version, final String platform, final String sha256, final Trust trust, final Instant installedAt,
@@ -74,7 +85,7 @@ public final class ToolStore {
 
         public Installed withHealthChecked(final boolean checked) {
             return new Installed(id, version, platform, sha256, trust, installedAt, executable, checked, name, category, outputFile, network, offline, command,
-                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, outputFormat, catalogKey, treeSha256);
+                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, outputFormat, catalogKey, treeSha256, fileTypes);
         }
     }
 
@@ -114,7 +125,8 @@ public final class ToolStore {
                         (Boolean) m.get("healthChecked"), (String) m.get("name"), (String) m.get("category"), (Boolean) m.get("outputFile"),
                         (Boolean) m.get("network"), (Boolean) m.get("offline"), strings(m.get("command")), m.get("configArgs") == null ? List.<String>of() : strings(m.get("configArgs")), codes, ((Long) m.get("timeoutSeconds")).intValue(),
                         strings(m.get("env")), (String) m.get("executableSha256"), m.get("healthCheck") == null ? List.<String>of() : strings(m.get("healthCheck")),
-                        (String) m.get("outputFormat"), (String) m.get("catalogKey"), (String) m.get("treeSha256")));
+                        (String) m.get("outputFormat"), (String) m.get("catalogKey"), (String) m.get("treeSha256"),
+                        m.get("fileTypes") == null ? List.<String>of() : strings(m.get("fileTypes"))));
             }
             return result;
         } catch (final IOException | RuntimeException e) {
@@ -255,6 +267,7 @@ public final class ToolStore {
                 m.put("executableSha256", t.executableSha256());
             }
             m.put("healthCheck", t.healthCheck());
+            m.put("fileTypes", t.fileTypes());
             m.put("outputFormat", t.outputFormat());
             if (t.catalogKey() != null) {
                 m.put("catalogKey", t.catalogKey());

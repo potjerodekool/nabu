@@ -139,6 +139,14 @@ public final class Signatures {
         return (FORMAT + "\n" + sha256 + "\n" + fileName + "\n" + time).getBytes(StandardCharsets.UTF_8);
     }
 
+    public static String sha256(final byte[] bytes) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (final java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     public static String sha256(final Path file) throws IOException {
         try (InputStream in = Files.newInputStream(file)) {
             final var digest = MessageDigest.getInstance("SHA-256");

@@ -38,7 +38,7 @@ public final class Catalog {
     private static final Set<String> TOOL = Set.of("id", "name", "description", "trust", "license", "network", "offline", "category", "languages",
             "file-types", "phases", "output-format", "output", "command", "config-args", "ok-exit-codes", "health-check", "timeout-seconds", "env", "version");
     private static final Set<String> VERSION_KEYS = Set.of("version", "artifact");
-    private static final Set<String> ARTIFACT = Set.of("platform", "url", "sha256", "size", "kind", "executable");
+    private static final Set<String> ARTIFACT = Set.of("platform", "url", "sha256", "size", "kind", "executable", "into", "skip-links");
 
     private final List<ToolDefinition> tools;
     private final Signatures.Result signature;
@@ -283,21 +283,56 @@ public final class Catalog {
                 throw new ToolException(file.getFileName() + ": " + where + " " + platform + " needs a sha256 of 64 hexadecimal characters; an artifact without a hash is not accepted");
             }
             final var kind = string(file, where + " kind", ac.getOrElse("kind", "file"), true);
-            if (!kind.equals("file") && !kind.equals("zip") && !kind.equals("tar.gz")) {
-                throw new ToolException(file.getFileName() + ": " + where + " " + platform + " kind must be file, zip or tar.gz");
+            if (!kind.equals("file") && !kind.equals("zip") && !kind.equals("tar.gz") && !kind.equals("wheel")) {
+                throw new ToolException(file.getFileName() + ": " + where + " " + platform + " kind must be file, zip, tar.gz or wheel");
             }
-            final var executable = string(file, where + " executable", ac.get("executable"), true);
-            if (executable.startsWith("/") || executable.startsWith("\\") || executable.contains("..") || executable.contains(":")) {
-                throw new ToolException(file.getFileName() + ": " + where + " executable " + executable + " must be a relative path without ..");
+            final boolean wheel = kind.equals("wheel");
+            if (platform.equals(ToolDefinition.ANY) && !wheel) {
+                throw new ToolException(file.getFileName() + ": " + where + " the platform any is for wheels only (a program is made for a platform)");
+            }
+            String executable = null;
+            String into = null;
+            if (wheel) {
+                if (ac.get("executable") != null) {
+                    throw new ToolException(file.getFileName() + ": " + where + " a wheel has no executable (the executable is that of the main artifact)");
+                }
+                into = relative(file, where + " into", string(file, where + " into", ac.get("into"), true));
+            } else {
+                if (ac.get("into") != null) {
+                    throw new ToolException(file.getFileName() + ": " + where + " into is for wheels only");
+                }
+                executable = relative(file, where + " executable", string(file, where + " executable", ac.get("executable"), true));
+            }
+            final var skipLinks = ac.get("skip-links");
+            if (skipLinks != null && (!(skipLinks instanceof Boolean) || !kind.equals("tar.gz"))) {
+                throw new ToolException(file.getFileName() + ": " + where + " skip-links is true or false, and only for a tar.gz");
             }
             final var size = ac.get("size");
             artifacts.add(new ToolDefinition.Artifact(platform, string(file, where + " url", ac.get("url"), true), sha,
-                    size instanceof Number n ? n.longValue() : -1, kind, executable));
+                    size instanceof Number n ? n.longValue() : -1, kind, executable, into, Boolean.TRUE.equals(skipLinks)));
         }
         if (artifacts.isEmpty()) {
             throw new ToolException(file.getFileName() + ": " + tool + " " + version + " has no [[tool.version.artifact]]");
         }
+        final var mainPlatforms = new java.util.HashSet<String>();
+        for (final var a : artifacts) {
+            if (!a.wheel() && !mainPlatforms.add(a.platform())) {
+                throw new ToolException(file.getFileName() + ": " + tool + " " + version + " has two main artifacts for " + a.platform() + " (a bundle has one: the rest are wheels)");
+            }
+        }
+        for (final var a : artifacts) {
+            if (a.wheel() && !a.platform().equals(ToolDefinition.ANY) && !mainPlatforms.contains(a.platform())) {
+                throw new ToolException(file.getFileName() + ": " + tool + " " + version + " has a wheel for " + a.platform() + " and no main artifact for it");
+            }
+        }
         return new ToolDefinition.Version(version, List.copyOf(artifacts));
+    }
+
+    private static String relative(final Path file, final String where, final String value) {
+        if (value.startsWith("/") || value.startsWith("\\") || value.contains("..") || value.contains(":")) {
+            throw new ToolException(file.getFileName() + ": " + where + " " + value + " must be a relative path without ..");
+        }
+        return value;
     }
 
     private static void check(final Path file, final String where, final Config c, final Set<String> allowed) {

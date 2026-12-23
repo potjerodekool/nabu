@@ -74,44 +74,54 @@ public final class Installer {
         if (artifact == null) {
             throw new ToolException(tool.id() + " " + chosen + " is not made for " + platform);
         }
-        final var revoked = new Revocations(store.root()).find(tool.id(), chosen, tool.trust(), java.util.List.of(artifact.sha256()));
+        final var bundle = def.bundle(platform);
+        final var bundleSha = def.bundleSha256(platform);
+        final var hashes = new java.util.ArrayList<String>();
+        bundle.forEach(a -> hashes.add(a.sha256()));
+        hashes.add(bundleSha);
+        final var revoked = new Revocations(store.root()).find(tool.id(), chosen, tool.trust(), hashes);
         if (revoked != null) {
             throw new ToolException(Revocations.message(tool.id(), chosen, revoked).replace(" (nabu security tools uninstall " + tool.id() + ", or install a version that is not revoked)", "")
                     + "; not installed");
         }
-        if (tool.trust() == Trust.UNVERIFIED && !artifact.sha256().equals(acceptUnverified)) {
+        if (tool.trust() == Trust.UNVERIFIED && !bundleSha.equals(acceptUnverified)) {
             throw new ToolException(tool.id() + " is not verified" + (tool.declaredTrust() != Trust.UNVERIFIED ? " (the catalog says " + tool.declaredTrust().lower()
-                    + ", but it is not signed by a trusted key)" : "") + ". To install it anyway, accept these exact bytes with --accept-unverified " + artifact.sha256());
+                    + ", but it is not signed by a trusted key)" : "") + ". To install it anyway, accept these exact bytes with --accept-unverified " + bundleSha);
         }
-        final var uri = URI.create(artifact.url());
-        if (!Fetcher.allowed(uri)) {
-            throw new ToolException(tool.id() + ": " + artifact.url() + " is not an allowed source (https only)");
+        for (final var part : bundle) {
+            if (!Fetcher.allowed(URI.create(part.url()))) {
+                throw new ToolException(tool.id() + ": " + part.url() + " is not an allowed source (https only)");
+            }
         }
         final var target = store.directory(tool.id(), chosen, platform);
         final var downloads = store.root().resolve(".download");
         final var file = downloads.resolve(tool.id() + "-" + chosen + ".part-" + System.nanoTime());
         try {
             Files.createDirectories(downloads);
-            final var reported = fetcher.fetch(uri, file, artifact.sha256());
-            final var actual = Signatures.sha256(file);
-            if (!actual.equals(artifact.sha256()) || (reported != null && !reported.equals(artifact.sha256()))) {
-                throw new ToolException(tool.id() + " " + chosen + ": the download has the hash " + actual + ", the catalog says " + artifact.sha256() + "; not installed");
-            }
-            if (artifact.size() >= 0 && Files.size(file) != artifact.size()) {
-                throw new ToolException(tool.id() + " " + chosen + ": the download is " + Files.size(file) + " bytes, the catalog says " + artifact.size() + "; not installed");
-            }
             if (Files.exists(target)) {
                 ToolStore.deleteTree(target);
             }
             Files.createDirectories(target);
-            unpack(file, artifact, target);
+            // the main artifact first: a wheel is unpacked into a directory that it brings
+            for (final var part : bundle) {
+                final var reported = fetcher.fetch(URI.create(part.url()), file, part.sha256());
+                final var actual = Signatures.sha256(file);
+                if (!actual.equals(part.sha256()) || (reported != null && !reported.equals(part.sha256()))) {
+                    throw new ToolException(tool.id() + " " + chosen + ": " + (bundle.size() == 1 ? "the download" : "the download of " + part.url()) + " has the hash " + actual + ", the catalog says " + part.sha256() + "; not installed");
+                }
+                if (part.size() >= 0 && Files.size(file) != part.size()) {
+                    throw new ToolException(tool.id() + " " + chosen + ": " + (bundle.size() == 1 ? "the download" : "the download of " + part.url()) + " is " + Files.size(file) + " bytes, the catalog says " + part.size() + "; not installed");
+                }
+                unpack(file, part, target);
+                Files.deleteIfExists(file);
+            }
             final var executable = target.resolve(artifact.executable()).normalize();
             if (!executable.startsWith(target) || !Files.isRegularFile(executable)) {
                 throw new ToolException(tool.id() + " " + chosen + ": the executable " + artifact.executable() + " is not in the artifact");
             }
             makeExecutable(executable);
             final boolean checked = healthCheck(tool, executable);
-            final var installed = new ToolStore.Installed(tool.id(), chosen, platform, artifact.sha256(), tool.trust(), now, artifact.executable(), checked,
+            final var installed = new ToolStore.Installed(tool.id(), chosen, platform, bundleSha, tool.trust(), now, artifact.executable(), checked,
                     tool.name(), tool.category(), tool.outputFile(), tool.network(), tool.offline(), tool.command(), tool.configArgs(), tool.okExitCodes(), tool.timeoutSeconds(), tool.env(),
                     io.github.potjerodekool.nabu.security.supply.Signatures.sha256(executable), tool.healthCheck(), tool.outputFormat(), catalogKey);
             store.register(installed);
@@ -120,6 +130,7 @@ public final class Installer {
             if (Files.exists(target)) {
                 ToolStore.deleteTree(target);
             }
+            removeEmptyParents(target, store.root());
             if (e instanceof ToolException te) {
                 throw te;
             }
@@ -131,6 +142,22 @@ public final class Installer {
             } catch (final IOException e) {
                 // a leftover download is in .download and is overwritten by the next one
             }
+        }
+    }
+
+    /** What a failed install leaves is nothing: also not the empty directories of the tool and the version that were made for it. */
+    private static void removeEmptyParents(final Path target, final Path root) {
+        var dir = target.getParent();
+        while (dir != null && dir.startsWith(root) && !dir.equals(root)) {
+            try (var list = Files.list(dir)) {
+                if (list.findAny().isPresent()) {
+                    return;
+                }
+                Files.delete(dir);
+            } catch (final IOException e) {
+                return;
+            }
+            dir = dir.getParent();
         }
     }
 
@@ -148,6 +175,10 @@ public final class Installer {
     }
 
     private static void unpack(final Path file, final ToolDefinition.Artifact artifact, final Path target) throws IOException {
+        if (artifact.wheel()) {
+            unwheel(file, target.resolve(artifact.into()).normalize(), target);
+            return;
+        }
         if (artifact.kind().equals("file")) {
             final var executable = target.resolve(artifact.executable()).normalize();
             if (!executable.startsWith(target)) {
@@ -158,7 +189,7 @@ public final class Installer {
             return;
         }
         if (artifact.kind().equals("tar.gz")) {
-            untar(file, target);
+            untar(file, target, artifact.skipLinks());
             return;
         }
         long total = 0;
@@ -190,10 +221,62 @@ public final class Installer {
     }
 
     /**
+     * Unpacks a Python wheel (a zip) into {@code site}, which must be inside {@code install}. Nothing in it is run: a wheel has no install script, and what pip would do with
+     * {@code *.data} is limited to {@code purelib} and {@code platlib} (which go to the root of {@code site}); scripts, headers and other data are left out. A file in a directory
+     * called {@code bin} is made executable (a wheel can carry a program, like semgrep-core).
+     */
+    private static void unwheel(final Path file, final Path site, final Path install) throws IOException {
+        if (!site.startsWith(install)) {
+            throw new ToolException("the directory " + site + " for a wheel is outside the install directory");
+        }
+        long total = 0;
+        try (var zip = new ZipInputStream(Files.newInputStream(file))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                var name = entry.getName();
+                final int data = name.indexOf(".data/");
+                if (data > 0 && !name.substring(0, data).contains("/")) {
+                    final var rest = name.substring(data + ".data/".length());
+                    if (rest.startsWith("purelib/")) {
+                        name = rest.substring("purelib/".length());
+                    } else if (rest.startsWith("platlib/")) {
+                        name = rest.substring("platlib/".length());
+                    } else {
+                        continue;
+                    }
+                }
+                final var out = site.resolve(name).normalize();
+                if (!out.startsWith(site)) {
+                    throw new ToolException("the wheel has an entry outside the install directory: " + entry.getName());
+                }
+                if (entry.isDirectory() || name.isEmpty()) {
+                    Files.createDirectories(out);
+                    continue;
+                }
+                Files.createDirectories(out.getParent());
+                try (var os = Files.newOutputStream(out)) {
+                    final var buffer = new byte[16384];
+                    int n;
+                    while ((n = zip.read(buffer)) > 0) {
+                        total += n;
+                        if (total > MAX_UNPACKED) {
+                            throw new ToolException("the wheel is larger than " + MAX_UNPACKED + " bytes unpacked");
+                        }
+                        os.write(buffer, 0, n);
+                    }
+                }
+                if (out.getParent().getFileName() != null && out.getParent().getFileName().toString().equals("bin")) {
+                    makeExecutable(out);
+                }
+            }
+        }
+    }
+
+    /**
      * Unpacks a {@code .tar.gz} (ustar, with GNU long names and pax headers skipped). Links and devices are refused, an entry outside the
      * install directory is an error, and the unpacked size is limited like that of a zip.
      */
-    private static void untar(final Path file, final Path target) throws IOException {
+    private static void untar(final Path file, final Path target, final boolean skipLinks) throws IOException {
         long total = 0;
         try (var in = new java.util.zip.GZIPInputStream(Files.newInputStream(file))) {
             final var header = new byte[512];
@@ -222,6 +305,9 @@ public final class Installer {
                 if (longName != null) {
                     name = longName;
                     longName = null;
+                }
+                if (skipLinks && (type == '1' || type == '2')) {
+                    continue;
                 }
                 if (type == '1' || type == '2' || type == '3' || type == '4' || type == '6') {
                     throw new ToolException("the archive has a link or a device (" + name + "), which is not unpacked");

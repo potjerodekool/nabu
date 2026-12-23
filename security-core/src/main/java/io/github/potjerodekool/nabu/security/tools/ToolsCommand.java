@@ -376,10 +376,10 @@ public final class ToolsCommand {
         final var wanted = version != null ? version : pins.version(id);
         final var pin = pins.find(id, platform);
         if (pin != null && wanted != null && wanted.equals(pin.version())) {
-            final var artifact = tool.version(wanted) == null ? null : tool.version(wanted).forPlatform(platform);
-            if (artifact == null || !artifact.sha256().equals(pin.sha256())) {
+            final var bundleSha = tool.version(wanted) == null ? null : tool.version(wanted).bundleSha256(platform);
+            if (bundleSha == null || !bundleSha.equals(pin.sha256())) {
                 throw new ToolException(id + " " + wanted + " is pinned with the hash " + pin.sha256() + " in " + ToolPins.FILE + ", and the catalog "
-                        + (artifact == null ? "has no such version for " + platform : "has other bytes (" + artifact.sha256() + ")") + "; not installed");
+                        + (bundleSha == null ? "has no such version for " + platform : "has other bytes (" + bundleSha + ")") + "; not installed");
             }
         }
         final var installed = new Installer(store, fetcher, runtime, platform).install(tool, wanted, accept, catalogKey(catalog), now);
@@ -413,15 +413,15 @@ public final class ToolsCommand {
             // the newest version that no list of revoked tools names
             final var revocations = new Revocations(store.root());
             final var latest = tool.versionsFor(platform).stream().filter(v -> revocations.find(tool.id(), v, tool.trust(),
-                    java.util.List.of(tool.version(v).forPlatform(platform).sha256())) == null).findFirst().orElse(null);
+                    tool.version(v).bundle(platform).stream().map(ToolDefinition.Artifact::sha256).toList()) == null).findFirst().orElse(null);
             if (latest == null || Version.parse(latest).compareTo(Version.parse(i.version())) <= 0) {
                 out.println("nabu security: " + i.id() + " " + i.version() + " is the latest");
                 continue;
             }
-            final var artifact = tool.version(latest).forPlatform(platform);
+            final var bundleSha = tool.version(latest).bundleSha256(platform);
             try {
                 // consent was given for the bytes of the version in use; a new version of a tool that is not verified is another artifact
-                new Installer(store, fetcher, runtime, platform).install(tool, latest, tool.trust() == Trust.UNVERIFIED ? null : artifact.sha256(), catalogKey(catalog), now);
+                new Installer(store, fetcher, runtime, platform).install(tool, latest, tool.trust() == Trust.UNVERIFIED ? null : bundleSha, catalogKey(catalog), now);
                 out.println("nabu security: updated " + i.id() + " " + i.version() + " -> " + latest);
                 updated++;
             } catch (final ToolException e) {

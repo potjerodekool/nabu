@@ -480,6 +480,14 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   with no list, no issue date or a list that is too old it says which. The key of the catalog is recorded with the tool (`catalogKey`) for that. An official tool needs no fresh list, and a tool that is
   not verified is not run without isolation anyway. **Limits:** it is as fresh as the last catalog that was read (`nabu security tools catalog` or `list --catalog`); nothing is fetched by itself,
   and a revocation of a key (not of a tool) is still as in "Revoking keys". The release workflow now stamps `issued` when it signs the catalog.
+- **A tool that is a bundle (a Python and wheels).** Semgrep is a Python package of about 70 packages, not one binary. A catalog entry can have, besides the **main artifact** of a platform (the one with
+  the `executable`: a distribution of Python as `tar.gz`), any number of **wheels** (`kind = "wheel"`, `into = "<directory of the install>"`, `platform` of the platform or `any` for `py3-none-any`): a wheel is a
+  zip with a hash like every artifact, and it is unpacked into `into` (the `site-packages` of that Python), so the tool starts as `python -s -m <package>` without pip, without an install script and without
+  network at install time other than the downloads of the catalog. Of a wheel only `purelib` and `platlib` of a `.data` directory are used (scripts and headers are left out), a file in a directory called `bin`
+  gets the executable bit, and an entry outside `into` refuses the whole install. `skip-links = true` (a `tar.gz` only) leaves symbolic links out instead of refusing the archive: a Python distribution has them.
+  **The hash of a bundle** (what `pin`, the consent for a tool that is not verified, and `Installed.sha256` use) is the SHA-256 of the sorted hashes of its parts, one per line; for a tool of one artifact it
+  is the hash of that artifact. Every part is downloaded, hashed twice and checked against `size`, and a revocation that names the hash of one part (or of the bundle) stops the install. **Not covered:**
+  the integrity check of a run (`executableSha256`) is of the executable only, so a change in the `site-packages` of an install is not found; a tree hash is a next step.
 - **Dry run of the signing of the catalog.** Started by hand (`workflow_dispatch`), `release.yml` also runs the job `publish` up to the signing: it signs the catalog with the secret, checks the signature against
   `official-keys.txt` and keeps `catalog.toml` and `catalog.toml.nabu-sig` as the artifact `dry-run-catalog` (7 days). **Only the push of a tag runs the step Publish**, also when a run is started by hand on a tag.
   Without the secret a dry run fails (it has nothing to sign with), while a release goes on without a catalog and a warning. The version of such a run is `0.0.0-dev`, the way the build job names its files. What

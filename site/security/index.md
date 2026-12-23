@@ -1,8 +1,7 @@
 ---
-layout: nabu
-title: Nabu - Nabu Secure
+layout: page
+title: Nabu Secure
 ---
-<h1>Nabu Secure</h1>
 
 <p>
     Nabu Secure is the security part of the Nabu build and command line. It makes a list of the components of a module (an SBOM), matches them against vulnerability data

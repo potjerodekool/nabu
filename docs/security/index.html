@@ -1,0 +1,134 @@
+---
+layout: nabu
+title: Nabu - Nabu Secure
+---
+<h1>Nabu Secure</h1>
+
+<p>
+    Nabu Secure is the security part of the Nabu build and command line. It makes a list of the components of a module (an SBOM), matches them against vulnerability data
+    <b>offline</b>, runs checks on the code and the project, and decides in a <b>gate</b> whether a build or a release may go on. It can also install and run external security tools
+    (Gitleaks, OSV-Scanner, Semgrep, Trivy, Hadolint) from a signed catalog, with their hashes checked and without trusting what they print.
+</p>
+<p>
+    One rule runs through all of it: <b>a check that could not be done is never a pass.</b> Missing vulnerability data, a tool that did not start, a changed installation, an output that cannot be
+    read: the result is <code>INCOMPLETE</code> and a gate treats that as not passed. The full design, with the reason for every decision, is in
+    <a href="https://github.com/potjerodekool/nabu/blob/main/docs/security-design.md">docs/security-design.md</a>.
+</p>
+
+<h2>Quick start</h2>
+<pre>
+nabu security config effective          # the settings that apply, each with the file and line it comes from
+nabu security sbom                      # CycloneDX SBOM of a module, made from nabu.lock
+nabu security update                    # fetch the OSV data of Maven (the only step that needs the network)
+nabu security scan                      # match the components against that data, offline
+nabu security gate build                # run the build gate on its own (nabu build does this itself)
+nabu security status                    # the result of the last gate
+</pre>
+
+<h2>Gates</h2>
+<p>
+    A gate runs at a phase: <code>development</code>, <code>build</code>, <code>release</code> or <code>deployment</code>. It collects the findings of the analyses that the policy switches on, applies the
+    exceptions, and blocks if a finding has a severity that the policy says blocks (<code>block-on</code>) or if a mandatory analysis is incomplete. Exit code 1 means it blocks.
+    A finding has a rule, a category (vulnerability, code, secret, license, configuration, supply chain), a severity, a location and a fingerprint that stays the same for the same finding.
+</p>
+
+<h2>Policy</h2>
+<p>There are four layers, from weak to strong: Nabu's defaults, the organization policy, the project policy and the developer's preferences.
+    <b>A lower layer can make a rule stricter and never weaker</b>: it can switch an analysis on, block more, shorten a limit; it cannot do the opposite. The error names both values and both files.</p>
+<ul>
+    <li>Organization: <code>~/.nabu/org-policy.toml</code>, or the file named by <code>NABU_SECURITY_POLICY</code> (<code>format = 1</code>).</li>
+    <li>Project: the <code>[security]</code> table of <code>project.toml</code>.</li>
+    <li>Developer: <code>~/.nabu/security.toml</code>.</li>
+</ul>
+<pre>
+[security]
+profile = "strict"                       # basic, standard or strict
+
+[security.analysis]
+sast = true
+secrets = true
+dependency-scan = true
+
+[security.gates.build]
+block-on = ["CRITICAL", "HIGH", "MEDIUM"]
+</pre>
+<p>
+    Other settings: <code>analysis.license-scan</code> and <code>analysis.sbom</code>, <code>gates.&lt;phase&gt;.mandatory</code>, <code>gates.release.require-sbom</code> and
+    <code>require-signature</code>, <code>vulnerability-data.max-age-days</code>, <code>exception-policy.{max-days,approver-roles}</code>, and for the tools <code>tools.offline</code>,
+    <code>tools.dependency-scan</code>, <code>tools.sast</code>, <code>tools.secrets</code>, <code>tools.license-scan</code>, <code>tools.config.&lt;id&gt;</code>, <code>tools.require-pinned</code>,
+    <code>tools.require-signed-config</code>, <code>tools.publisher-keys</code> and <code>tools.revocation-max-age-days</code>.
+    An unknown key is an error with its line number.
+</p>
+<p>
+    <b>Exceptions</b> are <code>[[security.exceptions]]</code> with the <code>fingerprint</code> of one finding (no wildcards), a <code>reason</code>, an <code>owner</code>, a <code>scope</code>
+    (<code>project</code> or <code>module:&lt;name&gt;</code>), an <code>expires</code> date and <code>approved-by</code>. An expired or too long exception is not applied and is reported, so the gate can fail on it.
+    <b>Credentials</b> are never written in a file: a setting is a reference (<code>env:NAME</code> or <code>keychain:NAME</code>), and a literal secret is refused.
+</p>
+
+<h2>SBOM, vulnerabilities and provenance</h2>
+<ul>
+    <li><code>nabu security sbom [--native]</code>: the CycloneDX SBOM of a module from <code>nabu.lock</code>; <code>--native</code> adds what is linked into an executable.</li>
+    <li><code>nabu security update</code> and <code>scan</code>: the OSV data of Maven is fetched once and the scan is offline. Data that is missing or older than <code>max-age-days</code> makes the result incomplete.</li>
+    <li><code>nabu security provenance</code>: a provenance file for a module; <code>keygen</code>, <code>sign</code> and <code>verify</code> make and check Ed25519 signatures (<code>.nabu-sig</code>).
+        The private key stays outside the project; a signing key is read from an environment variable or a key file, never from the policy.</li>
+</ul>
+
+<h2>External tools</h2>
+<p>
+    <code>nabu security tools</code> installs tools from a <b>catalog</b> into <code>~/.nabu/tools</code>. Every download is checked against the SHA-256 (and size) in the catalog before anything is unpacked,
+    and the catalog is signed: a catalog without a valid signature of a trusted key makes every tool in it <i>unverified</i>, whatever it says about itself.
+</p>
+<table>
+    <tr><th>Tool</th><th>Finds</th><th>Notes</th></tr>
+    <tr><td>Gitleaks</td><td>secrets in files</td><td>the result is redacted; SARIF</td></tr>
+    <tr><td>OSV-Scanner</td><td>known vulnerabilities in lock files</td><td>needs the network (api.osv.dev), so a gate runs it only when <code>tools.offline = false</code></td></tr>
+    <tr><td>Semgrep</td><td>code problems by rules</td><td>needs a rules file from the policy (<code>tools.config.semgrep</code>); a Python bundle of 83 wheels</td></tr>
+    <tr><td>Trivy</td><td>secrets and misconfigurations</td><td>no vulnerability scan (that needs a database from the network)</td></tr>
+    <tr><td>Hadolint</td><td>Dockerfile problems</td><td>reads the Dockerfiles of the project (<code>Dockerfile</code>, <code>Dockerfile.*</code>, <code>*.dockerfile</code>, <code>Containerfile</code>)</td></tr>
+</table>
+<pre>
+nabu security tools list                          # what the catalog offers and what is installed
+nabu security tools install gitleaks              # download, check, unpack, health check
+nabu security tools run gitleaks                  # show what one tool finds
+nabu security tools check [id]                    # the installation is still what was installed
+nabu security tools pin                           # write the installed versions to nabu.tools.lock of the project
+nabu security tools update | uninstall &lt;id&gt; | catalog
+</pre>
+<p>What is checked, so that a tool that was changed after it was installed is not run:</p>
+<ul>
+    <li>the hash of the executable <b>and of every file</b> under the install directory (a changed, added or removed file makes the tool incomplete and it is not started; the message names the first differences);</li>
+    <li>a revocation list in the signed catalog (a revoked tool is not run) and revoked signing keys (<code>signing.revoked-keys</code>);</li>
+    <li><code>nabu.tools.lock</code>: the version and hash that a project pinned, with <code>tools.require-pinned</code> to demand it, and a signed configuration with <code>tools.require-signed-config</code>.</li>
+</ul>
+<p>
+    <b>Trust.</b> The signature of the catalog sets the most trust a tool can have: <i>official</i> (the release key of Nabu), <i>verified</i> (a publisher in the keyring with a review) or <i>unverified</i>.
+    An unverified tool is installed only with <code>--accept-unverified &lt;sha256&gt;</code> and is started only in a runtime that isolates it. The keyring of community publishers is empty for now.
+</p>
+<p>
+    <b>The output of a tool is untrusted.</b> It is read by an adapter for its format (<code>sarif</code>, <code>nabu-findings</code>, <code>semgrep-json</code>, <code>trivy-json</code>, <code>hadolint-json</code>): texts are
+    cleaned and limited, paths made relative, what a secret matched is not kept, and an output that cannot be read is incomplete, never a pass.
+</p>
+
+<h2>Where a tool runs</h2>
+<p>
+    By default a tool is a process on your machine, with only the environment variables its definition names, a time limit and a limit on its output. That is not isolation. For isolation set
+    <code>NABU_TOOLS_RUNTIME=docker</code> or <code>podman</code> and name an image <b>by digest</b> in <code>NABU_TOOLS_IMAGE</code> (a tag is refused; use the digest of the platform manifest, not of an index).
+    The tool then runs with no network (unless its definition needs one), a read-only root, no capabilities, <code>no-new-privileges</code>, limits on processes and memory, its install directory and the inputs read-only,
+    one writable output directory, and as a user that is not root. Tested with Docker Desktop and with rootless Podman. A tool for another platform than the machine does not start in a Linux container, Semgrep needs
+    <code>ca-certificates</code> in the image, and the paths in the findings of a tool in a container are the paths inside it.
+</p>
+
+<h2>For authors of a catalog</h2>
+<p>
+    A catalog entry has no script. It has the arguments of the command with these placeholders only: <code>{input}</code> (the project), <code>{output}</code> (a result file), <code>{config}</code> (the configuration of the policy)
+    and <code>{files}</code>, a whole argument that becomes the files of the project that match <code>file-types</code> (names such as <code>Dockerfile</code> or <code>*.dockerfile</code>; no link is followed, <code>.git</code> is
+    skipped, more than 200 files is incomplete). Every artifact has a <code>sha256</code>. <code>security-catalog/tools/</code> has scripts that compare the hashes with what the publisher published (<code>check_provenance.py</code>)
+    and verify the SLSA provenance of OSV-Scanner and the cosign signature of Trivy.
+</p>
+
+<h2>Not done</h2>
+<ul>
+    <li>A first reviewed publisher in the keyring.</li>
+    <li>Rootless Docker on Linux, and Podman on macOS or Windows, have not been tried; Hadolint has been run on Windows and Linux (CI) and not yet on macOS.</li>
+    <li>The tools that were added most recently (Semgrep, Trivy, Hadolint), the check of every installed file and the container runtime reach users with the first Nabu release after them.</li>
+</ul>

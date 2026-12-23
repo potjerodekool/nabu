@@ -97,5 +97,9 @@ To use Nabu and Java in the same project the nabu-maven-plugin must be placed be
 
 Intellij ([Nabu Idea](https://github.com/potjerodekool/nabu-idea))
 
+# Nabu Secure
+
+`nabu security` makes an SBOM, matches the components against vulnerability data offline, runs gates on a build or release, and installs and runs external security tools (Gitleaks, OSV-Scanner, Semgrep, Trivy, Hadolint) from a signed catalog. A check that could not be done is never a pass. See the [Nabu Secure guide](https://potjerodekool.github.io/nabu/security/index.html) and the [design](docs/security-design.md).
+
 # Documentation
 [documentation](https://potjerodekool.github.io/nabu/)

@@ -532,8 +532,8 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   `official-keys.txt` and keeps `catalog.toml` and `catalog.toml.nabu-sig` as the artifact `dry-run-catalog` (7 days). **Only the push of a tag runs the step Publish**, also when a run is started by hand on a tag.
   Without the secret a dry run fails (it has nothing to sign with), while a release goes on without a catalog and a warning. The version of such a run is `0.0.0-dev`, the way the build job names its files. What
   the dry run does not show is the fetch by `nabu security tools catalog` from a published release (that needs one), nor a run on a tag.
-- **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the review of a first publisher for the keyring and
-  provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the JSON of Trivy and other formats.
+- **Not done:** the review of a first publisher for the keyring; provenance checks of the artifacts themselves; a test of the container runtime against a real engine and image; Semgrep on
+  macOS and Linux arm64 has only the weekly workflow (not yet run); the JSON of Trivy and other formats.
 
 ## Security of Nabu Secure itself
 

@@ -559,10 +559,17 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   (Docker Desktop on Windows) and the Alpine image: the arguments are translated to `/in/<n>` and `/out`, the tool sees `HOME=/work` and no variable of the host that the definition does not name,
   `/tool`, the inputs and the root file system are read-only, `/work` and `/out` are writable and what was written to `/out` is on the host, **there is no network** (no interface but the loopback; with
   `network = true` there is one), a run that takes too long is killed and returns, and the exit code comes through. **It found two flaws that the stand-in could not:** the tool ran as root, and a
-  tmpfs is only writable for root; now the container runs as the owner of the output directory or as 65534, and the tmpfs has mode 1777. Not tested: Podman, rootless Docker on Linux,
-  and a real tool in an image that it can run in (the tools of the catalog are built for the host: a Windows tool does not start in a Linux container).
-- **Not done:** the review of a first publisher for the keyring (a publisher is not made up); the scripts of provenance in CI; Podman and a real tool in a container; other output formats than
-  SARIF, Nabu's own, Semgrep and Trivy.
+  tmpfs is only writable for root; now the container runs as the owner of the output directory or as 65534, and the tmpfs has mode 1777. **Podman and a real tool in a container.** The same tests ran against rootless Podman 5.7 (crun, pasta) in WSL (Ubuntu) and a Debian image
+  (stable-slim, by digest), and passed. Two things were different from Docker and are now handled by `ContainerRuntime`: rootless Podman maps the user that starts it to root in the container,
+  so a tool owned by that user and run as the same number was a stranger to its own files ("Permission denied" on the tool): for Podman the run gets `--userns=keep-id` (the user keeps its number);
+  and `--network bridge` needs nftables, so for Podman a run with `network = true` uses `--network private` (the default of the engine: pasta rootless, a bridge for root). A test with the real
+  Semgrep 1.190.0 (the Linux x86-64 install of the catalog, mounted read-only as `/tool`) in the container, without network, read-only, found its one finding and the adapter read it. **That
+  needed a CA bundle in the image**: Semgrep's `semgrep-core` stops at start without `/etc/ssl/certs/ca-certificates.crt`, even when it never uses the network, and the Debian slim image has none;
+  an image for Semgrep must have `ca-certificates` (the test used the Debian image with the bundle of the host copied in, built locally). The glibc of the image must be one that the Python of
+  python-build-standalone runs on (Alpine, with musl, is not). Not tested: rootless Docker on Linux, Podman on macOS or Windows, Docker again after the Podman changes (the local Alpine image had
+  become the arm64 one, which does not run here), and a tool for another platform than the machine (a Windows tool does not start in a Linux container).
+- **Not done:** the review of a first publisher for the keyring (a publisher is not made up); the scripts of provenance in CI; other output formats than
+  SARIF, Nabu's own, Semgrep, Trivy and Hadolint (and a Hadolint entry in the catalog).
 
 ## Security of Nabu Secure itself
 

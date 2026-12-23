@@ -60,7 +60,9 @@ class ContainerRuntimeTest {
     @Test
     void onlyAToolThatNeedsTheNetworkGetsOne() throws Exception {
         final var runtime = new ContainerRuntime("podman", IMAGE, Map.of());
-        assertTrue(String.join(" ", runtime.command(request(true, List.of()), "n")).contains("--network bridge"));
+        assertTrue(String.join(" ", runtime.command(request(true, List.of()), "n")).contains("--network private"), "Podman gets its own default network (a bridge needs nftables)");
+        assertTrue(String.join(" ", new ContainerRuntime("docker", IMAGE, Map.of()).command(request(true, List.of()), "n")).contains("--network bridge"));
+        assertTrue(String.join(" ", new ContainerRuntime("docker", IMAGE, Map.of()).command(request(false, List.of()), "n")).contains("--network none"));
         assertEquals("podman", runtime.command(request(false, List.of()), "n").get(0));
         assertTrue(runtime.isolates());
         assertTrue(runtime.name().startsWith("container"));

@@ -87,11 +87,37 @@ class ContainerRealEngineTest {
     @Test
     void aToolThatNeedsTheNetworkGetsItAndAToolThatDoesNotCannotUseIt() throws Exception {
         final var runtime = runtime();
-        final var script = "ip -o link 2>/dev/null | grep -vc ' lo' || true";
+        final var script = "ls /sys/class/net | grep -vc '^lo$' || true";
         final var without = runtime.run(request(script, false, List.of(), 60));
         final var with = runtime.run(request(script, true, List.of(), 60));
         System.out.println("interfaces without network: " + without.stdout().strip() + ", with network: " + with.stdout().strip());
         assertTrue(Integer.parseInt(without.stdout().strip().split("\\s+")[0]) == 0, without.stdout());
         assertTrue(Integer.parseInt(with.stdout().strip().split("\\s+")[0]) >= 1, with.stdout());
+    }
+
+    /**
+     * A real tool in the container: the Linux Semgrep that {@code SemgrepTest} installs from the catalog ({@code -Dnabu.container.semgrep=<the linux-x86_64 install directory>}, a
+     * Linux x86-64 host, and an image with glibc), run without network, read-only, as the user of the output directory. Its output is read by the adapter.
+     */
+    @Test
+    void theRealSemgrepRunsInTheContainerAndItsOutputIsRead() throws Exception {
+        final var home = System.getProperty("nabu.container.semgrep");
+        Assumptions.assumeTrue(home != null && !home.isBlank(), "no Semgrep installation given (-Dnabu.container.semgrep=<install directory>)");
+        final var runtime = runtime();
+        final var install = Path.of(home);
+        final var src = Files.createDirectories(dir.resolve("src"));
+        Files.writeString(src.resolve("A.java"), "class A { void f() throws Exception { java.security.MessageDigest.getInstance(\"MD5\"); } }\n");
+        final var rules = Files.writeString(dir.resolve("rules.yml"), String.join("\n",
+                "rules:", "  - id: no-md5", "    languages: [java]", "    severity: WARNING", "    message: MD5 is broken", "    pattern: java.security.MessageDigest.getInstance(\"MD5\")", ""));
+        final var out = Files.createDirectories(dir.resolve("out"));
+        final var request = new ToolRuntime.RunRequest(install.resolve("python/bin/python3.13"),
+                List.of("-s", "-m", "semgrep.console_scripts.pysemgrep", "scan", "--json", "--metrics=off", "--disable-version-check", "--quiet", "--config", rules.toString(), src.toString()),
+                List.of(), 300, 5_000_000, install, out, false);
+        final var result = runtime.run(request);
+        System.out.println("semgrep in the container: exit " + result.exitCode() + ", stderr " + result.stderr().lines().filter(l -> !l.contains("level=warning")).limit(3).toList());
+        assertEquals(0, result.exitCode(), result.stderr());
+        final var found = SemgrepJsonAdapter.parse(result.stdout(), "semgrep", io.github.potjerodekool.nabu.security.FindingCategory.CODE, dir);
+        assertEquals(1, found.size(), result.stdout());
+        assertTrue(found.get(0).ruleId().endsWith("no-md5"), found.get(0).ruleId());
     }
 }

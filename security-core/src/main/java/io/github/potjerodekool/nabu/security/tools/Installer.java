@@ -112,7 +112,7 @@ public final class Installer {
                 if (part.size() >= 0 && Files.size(file) != part.size()) {
                     throw new ToolException(tool.id() + " " + chosen + ": " + (bundle.size() == 1 ? "the download" : "the download of " + part.url()) + " is " + Files.size(file) + " bytes, the catalog says " + part.size() + "; not installed");
                 }
-                unpack(file, part, target);
+                unpack(file, part, target, bundle.get(0).sitePackages());
                 Files.deleteIfExists(file);
             }
             final var executable = target.resolve(artifact.executable()).normalize();
@@ -181,9 +181,13 @@ public final class Installer {
         return String.join(" / ", lines.subList(Math.max(0, lines.size() - count), lines.size()));
     }
 
-    private static void unpack(final Path file, final ToolDefinition.Artifact artifact, final Path target) throws IOException {
+    private static void unpack(final Path file, final ToolDefinition.Artifact artifact, final Path target, final String mainSite) throws IOException {
         if (artifact.wheel()) {
-            unwheel(file, target.resolve(artifact.into()).normalize(), target);
+            final var into = artifact.into().replace(Catalog.SITE, mainSite == null ? "" : mainSite);
+            if (artifact.into().contains(Catalog.SITE) && mainSite == null) {
+                throw new ToolException("a wheel goes into " + Catalog.SITE + " and the main artifact has no site-packages");
+            }
+            unwheel(file, target.resolve(into).normalize(), target);
             return;
         }
         if (artifact.kind().equals("file")) {

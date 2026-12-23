@@ -34,12 +34,14 @@ public final class Catalog {
     private static final Pattern ID = Pattern.compile("[a-z0-9][a-z0-9._-]{0,63}");
     private static final Pattern SHA = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern VERSION = Pattern.compile("[0-9A-Za-z][0-9A-Za-z._+-]{0,63}");
+    /** What a wheel names as its directory to say "the site-packages of the main artifact of this platform". */
+    static final String SITE = "{site-packages}";
     private static final Set<String> TOP = Set.of("format", "tool", "issued", "revoked");
     private static final Set<String> REVOKED = Set.of("id", "version", "sha256", "reason", "date");
     private static final Set<String> TOOL = Set.of("id", "name", "description", "trust", "license", "network", "offline", "category", "languages",
             "file-types", "phases", "output-format", "output", "command", "config-args", "ok-exit-codes", "health-check", "timeout-seconds", "env", "version");
     private static final Set<String> VERSION_KEYS = Set.of("version", "artifact");
-    private static final Set<String> ARTIFACT = Set.of("platform", "url", "sha256", "size", "kind", "executable", "into", "skip-links");
+    private static final Set<String> ARTIFACT = Set.of("platform", "url", "sha256", "size", "kind", "executable", "into", "skip-links", "site-packages");
 
     private final List<ToolDefinition> tools;
     private final Signatures.Result signature;
@@ -300,12 +302,20 @@ public final class Catalog {
                 if (ac.get("executable") != null) {
                     throw new ToolException(file.getFileName() + ": " + where + " a wheel has no executable (the executable is that of the main artifact)");
                 }
-                into = relative(file, where + " into", string(file, where + " into", ac.get("into"), true));
+                into = string(file, where + " into", ac.get("into"), true);
+                relative(file, where + " into", into.replace(SITE, "x"));
+                if (ac.get("site-packages") != null) {
+                    throw new ToolException(file.getFileName() + ": " + where + " site-packages is for the main artifact (the wheels say into = \"" + SITE + "\")");
+                }
             } else {
                 if (ac.get("into") != null) {
                     throw new ToolException(file.getFileName() + ": " + where + " into is for wheels only");
                 }
                 executable = relative(file, where + " executable", string(file, where + " executable", ac.get("executable"), true));
+            }
+            String sitePackages = null;
+            if (!wheel && ac.get("site-packages") != null) {
+                sitePackages = relative(file, where + " site-packages", string(file, where + " site-packages", ac.get("site-packages"), true));
             }
             final var skipLinks = ac.get("skip-links");
             if (skipLinks != null && (!(skipLinks instanceof Boolean) || !kind.equals("tar.gz"))) {
@@ -313,7 +323,7 @@ public final class Catalog {
             }
             final var size = ac.get("size");
             artifacts.add(new ToolDefinition.Artifact(platform, string(file, where + " url", ac.get("url"), true), sha,
-                    size instanceof Number n ? n.longValue() : -1, kind, executable, into, Boolean.TRUE.equals(skipLinks)));
+                    size instanceof Number n ? n.longValue() : -1, kind, executable, into, Boolean.TRUE.equals(skipLinks), sitePackages));
         }
         if (artifacts.isEmpty()) {
             throw new ToolException(file.getFileName() + ": " + tool + " " + version + " has no [[tool.version.artifact]]");
@@ -325,6 +335,14 @@ public final class Catalog {
             }
         }
         for (final var a : artifacts) {
+            if (a.wheel() && a.into().contains(SITE)) {
+                for (final var main : artifacts) {
+                    if (!main.wheel() && (a.platform().equals(ToolDefinition.ANY) || a.platform().equals(main.platform())) && main.sitePackages() == null) {
+                        throw new ToolException(file.getFileName() + ": " + tool + " " + version + " has a wheel with into = \"" + SITE + "\" and the main artifact for " + main.platform()
+                                + " has no site-packages");
+                    }
+                }
+            }
             if (a.wheel() && !a.platform().equals(ToolDefinition.ANY) && !mainPlatforms.contains(a.platform())) {
                 throw new ToolException(file.getFileName() + ": " + tool + " " + version + " has a wheel for " + a.platform() + " and no main artifact for it");
             }

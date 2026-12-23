@@ -730,6 +730,27 @@ class ToolsTest {
     }
 
     @Test
+    void aWheelThatIsTheSameEverywhereGoesIntoTheSitePackagesOfTheMainArtifactOfThePlatform() throws Exception {
+        served.put("https://tools.example.org/pure-1.0-py3-none-any.whl", zipOf(Map.of("pure.py", text("x = 1"))));
+        final var main = fakeTarGz();
+        final var withSite = bundleCatalog(main, "\nskip-links = true\nsite-packages = \"py/lib/site\"", java.util.Collections.<String[]>singletonList(new String[]{"any", "pure-1.0-py3-none-any.whl", "{site-packages}"}));
+        final var install = installBundle(withSite);
+        assertEquals(0, install.code(), install.err());
+        assertEquals("x = 1", Files.readString(store().directory("fake", "1.0", PLATFORM).resolve("py/lib/site/pure.py")));
+
+        // the main artifact of the platform must say where, and a wheel does not
+        final var without = installBundle(bundleCatalog(main, "\nskip-links = true", java.util.Collections.<String[]>singletonList(new String[]{"any", "pure-1.0-py3-none-any.whl", "{site-packages}"})));
+        assertEquals(1, without.code());
+        assertTrue(without.err().contains("has no site-packages"), without.err());
+        final var onWheel = installBundle(withSite.replace("kind = \"wheel\"", "kind = \"wheel\"\nsite-packages = \"x\""));
+        assertEquals(1, onWheel.code());
+        assertTrue(onWheel.err().contains("site-packages is for the main artifact"), onWheel.err());
+        final var escaping = installBundle(withSite.replace("site-packages = \"py/lib/site\"", "site-packages = \"../site\""));
+        assertEquals(1, escaping.code());
+        assertTrue(escaping.err().contains("without .."), escaping.err());
+    }
+
+    @Test
     void aLinkIsStillRefusedUnlessTheArtifactSaysItMayBeLeftOut() throws Exception {
         final var install = installBundle(bundleCatalog(fakeTarGz(), "", List.<String[]>of()));
         assertEquals(1, install.code());

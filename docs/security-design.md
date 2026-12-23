@@ -501,8 +501,9 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   without a configuration is INCOMPLETE and does not start it: the real Semgrep, started without `--config`, runs with no rules, exits with 0 and reports nothing, which would be a pass. It is offline
   (`network = false`, metrics off, no version check). `LocalProcessRuntime` now also sets `USERPROFILE` (a Python on Windows cannot find a home directory without it). The installer puts the last lines of
   the standard error of a failed health check in its message. **`SemgrepTest`** installs the real thing from the signed catalog (about 250 MB from GitHub and PyPI; only with `-Dnabu.semgrep.real=true`,
-  and `-Dnabu.semgrep.home=<dir>` keeps the install and the downloads) and checks the hashes, the health check, one finding of a rule on `eval`, and the incomplete run without rules. **Run on Windows only so
-  far**; the Linux and macOS entries have the hashes of the same scripts and are not tried, and the test is not in CI.
+  and `-Dnabu.semgrep.home=<dir>` keeps the install and the downloads) and checks the hashes, the health check, one finding of a rule on `eval`, and the incomplete run without rules. **Run on Windows and on Linux x86-64
+  (WSL, Ubuntu 25.10, glibc 2.43) so far**; Linux arm64 and macOS have entries made by the same script and are not tried, and the test is not in CI. The first Linux run found that the
+  site-packages of a Python differs per platform (`python/lib/python3.13/site-packages` against `python/Lib/site-packages`): the main artifact now says it (`site-packages`) and a wheel says `into = "{site-packages}"`.
 - **Dry run of the signing of the catalog.** Started by hand (`workflow_dispatch`), `release.yml` also runs the job `publish` up to the signing: it signs the catalog with the secret, checks the signature against
   `official-keys.txt` and keeps `catalog.toml` and `catalog.toml.nabu-sig` as the artifact `dry-run-catalog` (7 days). **Only the push of a tag runs the step Publish**, also when a run is started by hand on a tag.
   Without the secret a dry run fails (it has nothing to sign with), while a release goes on without a catalog and a warning. The version of such a run is `0.0.0-dev`, the way the build job names its files. What

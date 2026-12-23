@@ -11,6 +11,8 @@ name: Security tools (real binaries)
 # runs check_provenance.py: the hash of every release artifact of the catalog against the checksums file that its publisher put in the same release (a few small files from github.com), and for
 # Dependency-Check, which has none, against the digests that the API of GitHub shows for the assets of its release (with the token of the run).
 # verify_slsa.py and verify_cosign.py are not run here: they need gh with an artifact, and cosign.
+# The job dependency-check runs the real Dependency-Check (a zip of 30 MB and the database of the NVD, about 200 MB, kept in the cache per week) on Linux x86-64, macOS and Windows, by hand and every Monday;
+# it needs the secret NVD_API_KEY and fails with a message if it is missing.
 # The job trivy does the same with the real Trivy (one archive of about 50 MB per platform), and the job hadolint with the real Hadolint (one executable of 50 to 95 MB per platform; a pull request does not run either).
 # The job semgrep installs the real Semgrep (the Python of python-build-standalone and 83 wheels, about 250 MB from GitHub and PyPI, every file checked against the catalog) and runs it, on all four
 # platforms, by hand and every Monday; a pull request does not run it, because of the download.
@@ -216,6 +218,82 @@ jobs:
           report=$(ls security-core/target/surefire-reports/*HadolintTest.txt)
           cat "$report"
           if grep -q "Skipped: [1-9]" "$report"; then echo "::error::HadolintTest skipped"; exit 1; fi
+
+      - name: Save the Maven cache
+        if: always()
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.mavencache.outputs.key }}
+          hit: ${{ steps.mavencache.outputs.hit }}
+
+  dependency-check:
+    # Not for a pull request (a secret is not given to one from a fork, and the database is large). Needs the secret NVD_API_KEY of the repository (a key for the NVD API: without one the first
+    # update takes hours); the job says so and fails if it is not there. The database (about 200 MB) is kept in the cache per week and platform, so that only the first run of a week updates it.
+    # Linux arm64 is left out: the .sh script is the same as on Linux x86-64, and every platform that runs the update at the same time asks the NVD with the same key.
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, macos-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+
+    steps:
+      - name: The key for the NVD must be there
+        run: |
+          if [ -z "$NVD_API_KEY" ]; then
+            echo "::error::the secret NVD_API_KEY is not set in this repository (settings, secrets and variables, actions): Dependency-Check cannot update its database without it"
+            exit 1
+          fi
+
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+
+      - name: Maven cache
+        id: mavencache
+        uses: ./.github/actions/maven-cache
+
+      - name: The week (the database is renewed once a week)
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: The database of the NVD from the cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/dependency-check-home/tools-data
+          key: nvd-${{ runner.os }}-${{ steps.week.outputs.week }}
+          restore-keys: |
+            nvd-${{ runner.os }}-
+
+      - name: The two vulnerable jars of the test (from Maven Central, checked by Maven against their checksums)
+        run: |
+          for artifact in commons-io:commons-io:2.6 com.fasterxml.jackson.core:jackson-databind:2.11.4; do
+            mvn -B -q org.apache.maven.plugins:maven-dependency-plugin:3.8.1:get -Dartifact="$artifact" -Dmaven.repo.local="$RUNNER_TEMP/dependency-check-repository"
+          done
+
+      - name: Install and run the real Dependency-Check from the catalog of the repository
+        run: >
+          mvn -B test -pl security-api,security-core -am
+          -Dtest='DependencyCheckTest' -Dsurefire.failIfNoSpecifiedTests=false
+          -Dnabu.dependencycheck.real=true -Dnabu.dependencycheck.home="$RUNNER_TEMP/dependency-check-home"
+          -Dnabu.dependencycheck.repository="$RUNNER_TEMP/dependency-check-repository"
+
+      - name: Check that the test ran and was not skipped
+        run: |
+          report=$(ls security-core/target/surefire-reports/*DependencyCheckTest.txt)
+          cat "$report"
+          if grep -q "Skipped: [1-9]" "$report"; then echo "::error::DependencyCheckTest skipped"; exit 1; fi
 
       - name: Save the Maven cache
         if: always()

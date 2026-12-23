@@ -7,6 +7,8 @@ name: Security tools (real binaries)
 # macOS is not run for a pull request: the hosted macOS arm64 runners are short of capacity, and a job that gets no runner is cancelled after 15 minutes without a test having
 # run (it happened on 3 of 4 pull requests). A pull request runs Linux x86-64, Linux arm64 and Windows; macOS runs by hand and every Monday, so a change that breaks only macOS is found within
 # a week. These tests are skipped in the other workflows, which have no binaries.
+# The job semgrep installs the real Semgrep (the Python of python-build-standalone and 83 wheels, about 250 MB from GitHub and PyPI, every file checked against the catalog) and runs it, on all four
+# platforms, by hand and every Monday; a pull request does not run it, because of the download.
 on:
   pull_request:
     branches: [ main ]
@@ -73,6 +75,52 @@ jobs:
             cat "$report"
             if grep -q "Skipped: [1-9]" "$report"; then echo "::error::$t skipped tests"; exit 1; fi
           done
+
+      - name: Save the Maven cache
+        if: always()
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.mavencache.outputs.key }}
+          hit: ${{ steps.mavencache.outputs.hit }}
+
+  semgrep:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+
+      - name: Maven cache
+        id: mavencache
+        uses: ./.github/actions/maven-cache
+
+      - name: Install and run the real Semgrep from the catalog of the repository (signed in the test with a key of its own)
+        run: >
+          mvn -B test -pl security-api,security-core -am
+          -Dtest='SemgrepTest' -Dsurefire.failIfNoSpecifiedTests=false
+          -Dnabu.semgrep.real=true -Dnabu.semgrep.home="$RUNNER_TEMP/semgrep-home"
+
+      - name: Check that the test ran and was not skipped
+        run: |
+          report=$(ls security-core/target/surefire-reports/*SemgrepTest.txt)
+          cat "$report"
+          if grep -q "Skipped: [1-9]" "$report"; then echo "::error::SemgrepTest skipped"; exit 1; fi
+          grep -h "the check of the whole installation took" security-core/target/surefire-reports/*SemgrepTest* || true
 
       - name: Save the Maven cache
         if: always()

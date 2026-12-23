@@ -23,7 +23,7 @@ import java.util.Map;
  * from the entry of the tool. Trivy's severities are CRITICAL, HIGH, MEDIUM, LOW and UNKNOWN; <b>UNKNOWN counts as MEDIUM</b>, so that a finding whose severity nobody has judged is not hidden
  * under a threshold. A {@code SchemaVersion} that is not 2, or a result that is not what is described here, makes the whole output unreadable (INCOMPLETE, never a pass); an output with no
  * {@code Results} at all is read as a run that found nothing, which is what Trivy writes then. The output is untrusted: texts are cleaned and limited, paths made relative, and what a secret
- * matched ({@code Match}, {@code Code}) is never kept. This adapter was written from the documented output of Trivy and is tested against that, not against a run of Trivy itself.
+ * matched ({@code Match}, {@code Code}) is never kept. This adapter was written from the documented output of Trivy and is tested against that and, with {@code TrivyTest}, against a run of Trivy 0.77.0.
  */
 public final class TrivyJsonAdapter {
 

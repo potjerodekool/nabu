@@ -540,8 +540,19 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   file that is not listed and a checksums file that cannot be read are errors. This finds a catalog that pins other bytes than the release has, not a release that was compromised by its
   publisher (the checksums file is next to the files): signatures or attestations of the publisher are a next step. Wheels are not checked (their hashes come from PyPI). The script is tested with
   checksums files that the test writes (`test_check_provenance.py`); it is not part of CI.
-- **Not done:** the review of a first publisher for the keyring; signatures or attestations of the publishers of the tools; a test of the container runtime against a real engine and image;
-  other output formats than SARIF, Nabu's own, Semgrep and Trivy.
+- **Trivy as the fourth real tool.** `trivy` 0.77.0 is in the catalog for the four platforms (secrets and misconfigurations: `trivy fs --scanners secret,misconfig`, with `--skip-check-update` so that
+  it fetches nothing; its vulnerability scan needs a database from the network and is left to OSV-Scanner). `TrivyTest` (with `-Dnabu.trivy.real=true`) installs it from the catalog and runs it on
+  Windows: a Dockerfile as root gives DS-0002, a key in a properties file gives two SECRET findings, none of what was matched is kept, a clean project gives nothing, and the installation is as it was
+  after the run. So `TrivyJsonAdapter` has now read the output of a real Trivy. A job `trivy` of `security-tools.yml` runs it on all four platforms by hand and every Monday.
+- **Provenance of the publishers, what was found.** `check_provenance.py` now also covers Trivy (16 artifacts, 0 problems). Of the four publishers only OSV-Scanner publishes a signed provenance
+  (`multiple.intoto.jsonl`, SLSA v0.2 made by slsa-github-generator): `security-catalog/tools/verify_slsa.py` has `gh attestation verify` check its signature against the generator and then requires that the
+  provenance is of google/osv-scanner at the tag and that every OSV-Scanner artifact of the catalog is a subject with the same SHA-256 (run on v2.8.1: signature verified, 6 subjects, 0 problems).
+  Gitleaks and python-build-standalone publish no attestation or provenance at all. Trivy signs every file with cosign (`*.sigstore.json`, a signature on the file, not an in-toto attestation), which
+  `gh attestation verify` cannot read: that needs cosign, and is not done. Neither script is part of CI.
+- **The container runtime against a real engine: not done.** Docker Desktop is installed on this machine but its engine did not start (the `docker` client waited for the daemon for several minutes);
+  nothing was pulled and nothing was run in a container.
+- **Not done:** the review of a first publisher for the keyring; cosign verification of the signatures of Trivy; the container runtime against a real engine and image; other output formats than
+  SARIF, Nabu's own, Semgrep and Trivy.
 
 ## Security of Nabu Secure itself
 

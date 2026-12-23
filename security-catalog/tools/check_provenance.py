@@ -4,7 +4,7 @@
     check_provenance.py [catalog.toml]
 
 The catalog pins every artifact by SHA-256, but whoever writes the catalog could have pinned the wrong bytes (a mirror, a build of their own, a file that was swapped on the day they
-looked). A release of Gitleaks, OSV-Scanner and python-build-standalone lists the SHA-256 of its files in a checksums file of its own, next to the files: this compares the two. A hash
+looked). A release of Gitleaks, OSV-Scanner, Trivy and python-build-standalone lists the SHA-256 of its files in a checksums file of its own, next to the files: this compares the two. A hash
 that differs, a file the checksums file does not list, or a checksums file that cannot be read is an error. Wheels are not checked here: their hashes come from PyPI, which is where
 python_bundle.py got them.
 
@@ -20,6 +20,7 @@ from pathlib import Path
 CHECKSUMS = {
     "/gitleaks/gitleaks": "gitleaks_{version}_checksums.txt",
     "/google/osv-scanner": "osv-scanner_SHA256SUMS",
+    "/aquasecurity/trivy": "trivy_{version}_checksums.txt",
     "/astral-sh/python-build-standalone": "SHA256SUMS",
 }
 

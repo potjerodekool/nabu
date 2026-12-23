@@ -840,3 +840,56 @@ sha256 = "bf6f2f39523476944e15e40942123b0f172e404ef0e2f9bb28a16adf0c3ff762"
 size = 61608681
 kind = "wheel"
 into = "{site-packages}"
+
+[[tool]]
+id = "trivy"
+name = "Trivy"
+description = "Finds secrets and misconfigurations (Dockerfile, Kubernetes, Terraform) in files. Its scan for vulnerable dependencies needs a database from the network and is not used here: OSV-Scanner does that."
+category = "configuration"
+license = "Apache-2.0"
+trust = "official"
+network = false
+offline = true
+# trivy fs: secrets and misconfigurations only (the checks are in the binary; --skip-check-update keeps it from fetching newer ones). Exit code 0 when it ran, whatever it found:
+# the findings are in the JSON. Nothing of what a secret matched is kept by Nabu (see TrivyJsonAdapter).
+output = "file"
+output-format = "trivy-json"
+command = ["fs", "--scanners", "secret,misconfig", "--format", "json", "--output", "{output}", "--skip-check-update", "--skip-version-check", "--disable-telemetry", "--quiet", "--no-progress", "{input}"]
+ok-exit-codes = [0]
+health-check = ["--version"]
+timeout-seconds = 900
+
+[[tool.version]]
+version = "0.77.0"
+
+[[tool.version.artifact]]
+platform = "windows-x86_64"
+url = "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_windows-64bit.zip"
+sha256 = "a9edb7f1fa8cc1617368dc9012a949448f37e0649f3995028bf15d0915115ceb"
+size = 54285569
+kind = "zip"
+executable = "trivy.exe"
+
+[[tool.version.artifact]]
+platform = "linux-x86_64"
+url = "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz"
+sha256 = "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+size = 53080331
+kind = "tar.gz"
+executable = "trivy"
+
+[[tool.version.artifact]]
+platform = "linux-aarch64"
+url = "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-ARM64.tar.gz"
+sha256 = "fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595"
+size = 47708446
+kind = "tar.gz"
+executable = "trivy"
+
+[[tool.version.artifact]]
+platform = "macos-aarch64"
+url = "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_macOS-ARM64.tar.gz"
+sha256 = "83a0ed9b360e31c07b9bdfed3dadea01136f83fbe3b7f6f57112b2aa033783c5"
+size = 50112717
+kind = "tar.gz"
+executable = "trivy"

@@ -125,7 +125,7 @@ public final class Installer {
             final boolean checked = healthCheck(tool, executable, target);
             final var installed = new ToolStore.Installed(tool.id(), chosen, platform, bundleSha, tool.trust(), now, artifact.executable(), checked,
                     tool.name(), tool.category(), tool.outputFile(), tool.network(), tool.offline(), tool.command(), tool.configArgs(), tool.okExitCodes(), tool.timeoutSeconds(), tool.env(),
-                    io.github.potjerodekool.nabu.security.supply.Signatures.sha256(executable), tool.healthCheck(), tool.outputFormat(), catalogKey, TreeHash.hash(manifest), tool.fileTypes());
+                    io.github.potjerodekool.nabu.security.supply.Signatures.sha256(executable), tool.healthCheck(), tool.outputFormat(), catalogKey, TreeHash.hash(manifest), tool.fileTypes(), tool.data());
             final var manifestFile = store.manifestFile(tool.id(), chosen, platform);
             Files.createDirectories(manifestFile.getParent());
             Files.writeString(manifestFile, manifest, StandardCharsets.UTF_8);

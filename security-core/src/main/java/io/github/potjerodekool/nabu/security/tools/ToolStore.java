@@ -36,7 +36,7 @@ public final class ToolStore {
     public record Installed(String id, String version, String platform, String sha256, Trust trust, Instant installedAt, String executable,
                             boolean healthChecked, String name, String category, boolean outputFile, boolean network, boolean offline,
                             List<String> command, List<String> configArgs, List<Integer> okExitCodes, int timeoutSeconds, List<String> env,
-                            String executableSha256, List<String> healthCheck, String outputFormat, String catalogKey, String treeSha256, List<String> fileTypes) {
+                            String executableSha256, List<String> healthCheck, String outputFormat, String catalogKey, String treeSha256, List<String> fileTypes, ToolData data) {
 
         public Installed {
             command = List.copyOf(command);
@@ -52,9 +52,18 @@ public final class ToolStore {
                          final String executable, final boolean healthChecked, final String name, final String category, final boolean outputFile,
                          final boolean network, final boolean offline, final List<String> command, final List<String> configArgs,
                          final List<Integer> okExitCodes, final int timeoutSeconds, final List<String> env, final String executableSha256,
+                         final List<String> healthCheck, final String outputFormat, final String catalogKey, final String treeSha256, final List<String> fileTypes) {
+            this(id, version, platform, sha256, trust, installedAt, executable, healthChecked, name, category, outputFile, network, offline, command,
+                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, outputFormat, catalogKey, treeSha256, fileTypes, null);
+        }
+
+        public Installed(final String id, final String version, final String platform, final String sha256, final Trust trust, final Instant installedAt,
+                         final String executable, final boolean healthChecked, final String name, final String category, final boolean outputFile,
+                         final boolean network, final boolean offline, final List<String> command, final List<String> configArgs,
+                         final List<Integer> okExitCodes, final int timeoutSeconds, final List<String> env, final String executableSha256,
                          final List<String> healthCheck, final String outputFormat, final String catalogKey, final String treeSha256) {
             this(id, version, platform, sha256, trust, installedAt, executable, healthChecked, name, category, outputFile, network, offline, command,
-                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, outputFormat, catalogKey, treeSha256, List.of());
+                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, outputFormat, catalogKey, treeSha256, List.of(), null);
         }
 
         public Installed(final String id, final String version, final String platform, final String sha256, final Trust trust, final Instant installedAt,
@@ -85,7 +94,7 @@ public final class ToolStore {
 
         public Installed withHealthChecked(final boolean checked) {
             return new Installed(id, version, platform, sha256, trust, installedAt, executable, checked, name, category, outputFile, network, offline, command,
-                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, outputFormat, catalogKey, treeSha256, fileTypes);
+                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, outputFormat, catalogKey, treeSha256, fileTypes, data);
         }
     }
 
@@ -126,7 +135,7 @@ public final class ToolStore {
                         (Boolean) m.get("network"), (Boolean) m.get("offline"), strings(m.get("command")), m.get("configArgs") == null ? List.<String>of() : strings(m.get("configArgs")), codes, ((Long) m.get("timeoutSeconds")).intValue(),
                         strings(m.get("env")), (String) m.get("executableSha256"), m.get("healthCheck") == null ? List.<String>of() : strings(m.get("healthCheck")),
                         (String) m.get("outputFormat"), (String) m.get("catalogKey"), (String) m.get("treeSha256"),
-                        m.get("fileTypes") == null ? List.<String>of() : strings(m.get("fileTypes"))));
+                        m.get("fileTypes") == null ? List.<String>of() : strings(m.get("fileTypes")), data(m.get("data"))));
             }
             return result;
         } catch (final IOException | RuntimeException e) {
@@ -134,6 +143,42 @@ public final class ToolStore {
                 throw te;
             }
             throw new ToolException(file + " cannot be read (" + e.getMessage() + "): reinstall the tools");
+        }
+    }
+
+    private static ToolData data(final Object value) {
+        if (value == null) {
+            return null;
+        }
+        final var m = JsonReader.object(value);
+        return new ToolData(strings(m.get("update")), (String) m.get("keyEnv"), ((Long) m.get("maxAgeDays")).intValue());
+    }
+
+    /** The directory of the data of a tool ({@code {data}}): next to the store, so that it is not part of any installation. */
+    public Path dataDirectory(final String id) {
+        return root.resolveSibling("tools-data").resolve(id);
+    }
+
+    private Path dataStamp(final String id) {
+        return root.resolveSibling("tools-data").resolve(id + ".updated");
+    }
+
+    /** When the data of the tool was last refreshed by {@code update-data}, or null if it never was. */
+    public Instant dataUpdated(final String id) {
+        try {
+            final var stamp = dataStamp(id);
+            return Files.isRegularFile(stamp) ? Instant.parse(Files.readString(stamp, StandardCharsets.UTF_8).strip()) : null;
+        } catch (final IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    void markDataUpdated(final String id, final Instant now) {
+        try {
+            Files.createDirectories(dataDirectory(id));
+            Files.writeString(dataStamp(id), now.toString() + "\n", StandardCharsets.UTF_8);
+        } catch (final IOException e) {
+            throw new ToolException("cannot write the date of the data of " + id + ": " + e.getMessage());
         }
     }
 
@@ -268,6 +313,15 @@ public final class ToolStore {
             }
             m.put("healthCheck", t.healthCheck());
             m.put("fileTypes", t.fileTypes());
+            if (t.data() != null) {
+                final Map<String, Object> d = new LinkedHashMap<>();
+                d.put("update", t.data().update());
+                if (t.data().keyEnv() != null) {
+                    d.put("keyEnv", t.data().keyEnv());
+                }
+                d.put("maxAgeDays", t.data().maxAgeDays());
+                m.put("data", d);
+            }
             m.put("outputFormat", t.outputFormat());
             if (t.catalogKey() != null) {
                 m.put("catalogKey", t.catalogKey());

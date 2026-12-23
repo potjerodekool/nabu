@@ -18,11 +18,12 @@ import java.util.Locale;
  * @param configArgs   extra arguments for when the policy gives the tool a configuration file ({@code {config}} is its path); empty if the tool takes none
  * @param env           the names of environment variables that are passed on to the tool (a secret is passed by name, never by value on a
  *                      command line); all others are removed
+ * @param data          the data that the tool keeps between runs and how it is refreshed ({@code data-dir} in the catalog), or null if it has none
  */
 public record ToolDefinition(String id, String name, String description, Trust trust, Trust declaredTrust, String license, boolean network,
                              boolean offline, String category, List<String> languages, List<String> fileTypes, List<String> phases,
                              String outputFormat, boolean outputFile, List<String> command, List<String> configArgs, List<String> healthCheck, List<Integer> okExitCodes,
-                             int timeoutSeconds, List<String> env, List<Version> versions) {
+                             int timeoutSeconds, List<String> env, List<Version> versions, ToolData data) {
 
     public ToolDefinition {
         languages = languages == null ? List.of() : List.copyOf(languages);

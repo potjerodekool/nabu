@@ -49,8 +49,8 @@ public final class ToolsCommand {
                           final Fetcher fetcher, final ToolRuntime runtime, final String platform, final Instant now, final String nabuVersion,
                           final java.util.Set<String> officialKeys) {
         final var sub = args.isEmpty() ? "list" : args.get(0);
-        if (!List.of("list", "search", "install", "uninstall", "update", "run", "pin", "unpin", "catalog", "check", "keyring").contains(sub)) {
-            err.println("nabu security tools: unknown command " + sub + " (list, search, install, uninstall, update, run, pin, unpin, catalog, check, keyring)");
+        if (!List.of("list", "search", "install", "uninstall", "update", "run", "pin", "unpin", "catalog", "check", "keyring", "update-data").contains(sub)) {
+            err.println("nabu security tools: unknown command " + sub + " (list, search, install, uninstall, update, update-data, run, pin, unpin, catalog, check, keyring)");
             return 2;
         }
         Path catalogFile = nabuHome.resolve("security").resolve("catalog.toml");
@@ -152,6 +152,9 @@ public final class ToolsCommand {
             if (sub.equals("run")) {
                 return runTool(positional.get(0), project, store, runtime, out, err, environment);
             }
+            if (sub.equals("update-data")) {
+                return updateData(positional.get(0), store, runtime, environment, now, out, err);
+            }
             if (keys.isEmpty() && policy != null) {
                 keys.addAll(policy.trustedKeys());
             }
@@ -177,6 +180,78 @@ public final class ToolsCommand {
             err.println("nabu security: " + e.getMessage());
             return 1;
         }
+    }
+
+    /**
+     * {@code update-data <id>}: refreshes the data that a tool keeps between runs (the vulnerability database of Dependency-Check). It is <b>the one step that has the network</b>
+     * (a run of the tool never has it), and the only one that writes in {@code ~/.nabu/tools-data/<id>}. The key it may need is read from the environment variable that the catalog
+     * <b>names</b>, put in the argument {@code {key}} and removed from everything that is shown. A tool that is not verified gets no key and no network: only official and verified tools are
+     * updated, and only after the bytes have been compared with what was installed.
+     */
+    private static int updateData(final String id, final ToolStore store, final ToolRuntime runtime, final Map<String, String> environment, final Instant now,
+                                  final PrintStream out, final PrintStream err) {
+        final var tool = store.find(id);
+        if (tool == null) {
+            err.println("nabu security: " + id + " is not installed");
+            return 1;
+        }
+        if (tool.data() == null) {
+            err.println("nabu security: " + id + " keeps no data (its catalog entry has no data-dir)");
+            return 1;
+        }
+        if (tool.trust().needsIsolation()) {
+            err.println("nabu security: " + id + " is not verified; its data is not updated (that step has the network and may have a key)");
+            return 1;
+        }
+        final var revoked = new Revocations(store.root()).problem(tool);
+        if (revoked != null) {
+            err.println("nabu security: " + revoked + "; it was not run");
+            return 1;
+        }
+        final var changed = store.changedSinceInstall(tool);
+        if (changed != null) {
+            err.println("nabu security: " + id + ": " + changed + "; it was not run");
+            return 1;
+        }
+        String key = null;
+        if (tool.data().keyEnv() != null) {
+            key = environment.get(tool.data().keyEnv());
+            if (key == null || key.isBlank()) {
+                err.println("nabu security: " + id + " needs a key for its update, in the environment variable " + tool.data().keyEnv() + " (not set)");
+                return 1;
+            }
+        }
+        final var data = store.dataDirectory(id);
+        final var arguments = new java.util.ArrayList<String>();
+        for (final var a : tool.data().update()) {
+            arguments.add(a.equals("{data}") ? data.toString() : a.equals("{key}") ? key : a);
+        }
+        final ToolRuntime.RunResult result;
+        try {
+            Files.createDirectories(data);
+            result = runtime.run(new ToolRuntime.RunRequest(store.executable(tool), arguments, tool.env(), tool.timeoutSeconds(), 1 << 20,
+                    store.directory(tool.id(), tool.version(), tool.platform()), data, true));
+        } catch (final ToolException | java.io.IOException e) {
+            err.println("nabu security: " + id + ": " + hide(e.getMessage(), key));
+            return 1;
+        }
+        if (result.timedOut()) {
+            err.println("nabu security: " + id + " did not finish its update in " + tool.timeoutSeconds() + " seconds and was stopped; the data is not marked as new");
+            return 1;
+        }
+        if (result.exitCode() != 0) {
+            final var lines = hide(result.stderr().isBlank() ? result.stdout() : result.stderr(), key).strip().lines().toList();
+            err.println("nabu security: " + id + " exited with " + result.exitCode() + " in its update; the data is not marked as new"
+                    + (lines.isEmpty() ? "" : ": " + lines.get(lines.size() - 1)));
+            return 1;
+        }
+        store.markDataUpdated(id, now);
+        out.println("nabu security: " + id + ": data updated in " + data + " (at most " + tool.data().maxAgeDays() + " days old for a run)");
+        return 0;
+    }
+
+    private static String hide(final String text, final String secret) {
+        return text == null ? "" : secret == null || secret.isEmpty() ? text : text.replace(secret, "***");
     }
 
     /**

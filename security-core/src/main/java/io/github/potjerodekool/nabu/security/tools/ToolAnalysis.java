@@ -49,6 +49,22 @@ public final class ToolAnalysis implements AnalysisProvider {
         this.configFile = configFile;
     }
 
+    /** Why the data of the tool cannot be used (none, or older than the tool allows), or null: a run on missing or old data is INCOMPLETE and never a pass. */
+    private String dataProblem(final ToolStore.Installed tool) {
+        if (tool.data() == null) {
+            return "its command has {data} and its registry entry has no data (reinstall it)";
+        }
+        final var updated = store.dataUpdated(id);
+        if (updated == null || !Files.isDirectory(store.dataDirectory(id))) {
+            return "it has no data yet (nabu security tools update-data " + id + ")";
+        }
+        final var age = java.time.Duration.between(updated, java.time.Instant.now()).toDays();
+        if (age > tool.data().maxAgeDays()) {
+            return "its data is " + age + " days old, more than " + tool.data().maxAgeDays() + " (nabu security tools update-data " + id + ")";
+        }
+        return null;
+    }
+
     @Override
     public String id() {
         return id;
@@ -107,6 +123,13 @@ public final class ToolAnalysis implements AnalysisProvider {
                 // nothing of the kind this tool looks at (no Dockerfile for a Dockerfile linter): there is nothing to find, and the tool is not started
                 return AnalysisResult.complete(List.of());
             }
+            final boolean wantsData = tool.command().contains("{data}");
+            if (wantsData) {
+                final var problem = dataProblem(tool);
+                if (problem != null) {
+                    return AnalysisResult.incomplete(id + ": " + problem + "; it was not run");
+                }
+            }
             final boolean wantsArtifacts = tool.command().contains("{artifacts}");
             final var artifacts = wantsArtifacts ? ArtifactFiles.find(context.projectRoot(), repository, id) : List.<java.nio.file.Path>of();
             if (wantsArtifacts && artifacts.isEmpty()) {
@@ -116,6 +139,10 @@ public final class ToolAnalysis implements AnalysisProvider {
             for (final var a : tool.command()) {
                 if (a.equals("{files}")) {
                     files.forEach(f -> arguments.add(f.toString()));
+                    continue;
+                }
+                if (a.equals("{data}")) {
+                    arguments.add(store.dataDirectory(id).toString());
                     continue;
                 }
                 if (a.equals("{artifacts}")) {

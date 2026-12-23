@@ -599,8 +599,9 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   directory) and a 3600 seconds limit (the update needs most of it). Two things were found only with the real tool: the health check of an installation and of `tools check` did not pass the variables
   that the entry names (now they do), and the multi-file `--scan`. **Tried on Windows only** (`DependencyCheckTest`, `-Dnabu.dependencycheck.real=true`, `-Dnabu.dependencycheck.home=<dir>`, a
   Maven repository with commons-io 2.6 and jackson-databind 2.11.4): installed from the catalog, health check, the real `update-data` with an NVD key (4 minutes, 193 MB, the key shown nowhere),
-  a run on the two jars of a lock: 12 findings (CVE-2021-29425 and CVE-2022-42003 among them, 6 HIGH and 6 MEDIUM), installation unchanged. The location of a finding is the path of the jar without
-  the drive letter (the `file://C:\...` of the SARIF is cut at the colon). Not covered by `check_provenance.py` (the release has no checksums file; GitHub shows the SHA-256 of the asset, which equals
+  a run on the two jars of a lock: 12 findings (CVE-2021-29425 and CVE-2022-42003 among them, 6 HIGH and 6 MEDIUM), installation unchanged. The location of a finding is the path of the jar
+  relative to the local repository (`commons-io/commons-io/2.6/commons-io-2.6.jar`): a tool that has `{artifacts}` gets the repository as a second root after the project, and the `file://C:\...` form
+  of the SARIF is understood. (Before this the path was cut at the colon and read like a file of the project; a location is never absolute and never has a drive letter.) Not covered by `check_provenance.py` (the release has no checksums file; GitHub shows the SHA-256 of the asset, which equals
   the hash of the catalog, and the zip has a PGP signature that no script of ours checks). Not in CI (the data needs the key as a secret of the repository and a run without cache takes 6 minutes), not run
   on Linux or macOS, not in a container, and the extra findings were not judged one by one (see `dependency-check-proposal.md`).
 - **Hadolint as the fifth real tool.** Hadolint 2.17.0 (GPL-3.0, one executable per platform: Windows, Linux x86-64 and arm64, macOS arm64; each `kind = "file"` with the hash and size of the

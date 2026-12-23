@@ -27,6 +27,18 @@ public final class OutputFormats {
         return format.equals("sarif") ? "sarif" : "json";
     }
 
+    /** @param extraRoots more directories that a SARIF location is made relative to after the project (the local repository for a tool that reads the jars of the lock); other formats name files of the project */
+    public static List<SecurityFinding> parse(final String format, final String text, final String tool, final FindingCategory category, final Path projectRoot,
+                                              final List<Path> extraRoots) {
+        if (format.equals("sarif") && !extraRoots.isEmpty()) {
+            final var roots = new java.util.ArrayList<Path>();
+            roots.add(projectRoot);
+            roots.addAll(extraRoots);
+            return SarifAdapter.parse(text, tool, category, roots);
+        }
+        return parse(format, text, tool, category, projectRoot);
+    }
+
     public static List<SecurityFinding> parse(final String format, final String text, final String tool, final FindingCategory category, final Path projectRoot) {
         return switch (format == null ? "sarif" : format) {
             case "sarif" -> SarifAdapter.parse(text, tool, category, projectRoot);

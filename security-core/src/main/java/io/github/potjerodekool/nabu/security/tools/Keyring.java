@@ -2,7 +2,9 @@ package io.github.potjerodekool.nabu.security.tools;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -16,26 +18,41 @@ public final class Keyring {
 
     /** The reviewed publishers that come with this Nabu: name to public key. */
     public static Map<String, String> official() {
+        final var keys = new LinkedHashMap<String, String>();
+        entries().forEach(e -> keys.put(e.name(), e.key()));
+        return Map.copyOf(keys);
+    }
+
+    /** A publisher of the keyring: the name, the key and the <b>review</b> (the address of the pull request that holds it). */
+    public record Entry(String name, String key, String review) {
+    }
+
+    /**
+     * The entries of {@code community-keyring.txt}: {@code <name> <ed25519:key> <review>} where the review is the address (https) of the pull request that names what was reviewed.
+     * A line without a review, or with a review that is not an https address, is not an entry: a publisher is only in the keyring after a review that can be looked up.
+     */
+    public static List<Entry> entries() {
         try (var in = Keyring.class.getResourceAsStream("community-keyring.txt")) {
-            if (in == null) {
-                return Map.of();
-            }
-            final var keys = new LinkedHashMap<String, String>();
-            for (final var line : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\\R")) {
-                final var hash = line.indexOf('#');
-                final var text = (hash >= 0 ? line.substring(0, hash) : line).strip();
-                if (text.isEmpty()) {
-                    continue;
-                }
-                final var parts = text.split("\\s+");
-                if (parts.length == 2 && parts[1].startsWith("ed25519:")) {
-                    keys.put(parts[0], parts[1]);
-                }
-            }
-            return Map.copyOf(keys);
+            return in == null ? List.of() : parse(new String(in.readAllBytes(), StandardCharsets.UTF_8));
         } catch (final IOException e) {
-            return Map.of();
+            return List.of();
         }
+    }
+
+    static List<Entry> parse(final String text) {
+        final var entries = new ArrayList<Entry>();
+        for (final var line : text.split("\\R")) {
+            final var hash = line.indexOf('#');
+            final var content = (hash >= 0 ? line.substring(0, hash) : line).strip();
+            if (content.isEmpty()) {
+                continue;
+            }
+            final var parts = content.split("\\s+");
+            if (parts.length == 3 && parts[1].startsWith("ed25519:") && parts[2].startsWith("https://") && parts[2].length() > "https://".length()) {
+                entries.add(new Entry(parts[0], parts[1], parts[2]));
+            }
+        }
+        return List.copyOf(entries);
     }
 
     /** The keys of the keyring that comes with Nabu and those that a policy adds. */

@@ -521,6 +521,13 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   operating system than the container's (a Windows program) does not start there. A run that takes too long is stopped by asking the engine to kill the container by name. `RunRequest` now
   carries the install directory, the writable directory and whether the tool needs the network. **Tested with a stand-in for the engine** (command line, mounts, environment, exit code, time limit,
   an engine that is not there); **not run against a real engine and image yet.** The sandbox is as good as the engine and the image: a container is not a virtual machine.
+- **A review you can look up.** A line of `community-keyring.txt` is `<name> <ed25519:key> <review>`, where the review is the https address of the pull request that names what was reviewed
+  (source, build, permissions, license). A line without one is **not an entry** (`Keyring.parse`), and `nabu security tools keyring` shows the review next to each publisher. The list is still
+  empty: no publisher has been reviewed, and one is not made up for the sake of the list.
+- **Not built, on purpose: revoking a key from a time on.** A signature has no trustworthy time: the `issued` date of a catalog is written by whoever signs, so a leaked key could sign
+  a catalog that is dated before the revocation and it would still count. A revoked key therefore stays revoked for everything it ever signed (`revoked-keys.txt`), and a tool is stopped by its own
+  entry in `[[revoked]]`, which does have a time (`tools.revocation-max-age-days`). A list of revoked tools that is fetched while a gate runs is not built either: a gate that needs the network is
+  a gate that can be stopped by taking the network away; the list that comes with the signed catalog (and its age limit) is what is checked, also offline.
 - **Dry run of the signing of the catalog.** Started by hand (`workflow_dispatch`), `release.yml` also runs the job `publish` up to the signing: it signs the catalog with the secret, checks the signature against
   `official-keys.txt` and keeps `catalog.toml` and `catalog.toml.nabu-sig` as the artifact `dry-run-catalog` (7 days). **Only the push of a tag runs the step Publish**, also when a run is started by hand on a tag.
   Without the secret a dry run fails (it has nothing to sign with), while a release goes on without a catalog and a warning. The version of such a run is `0.0.0-dev`, the way the build job names its files. What

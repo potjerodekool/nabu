@@ -1,4 +1,5 @@
-# The keyring of verified community publishers: one per line, "<name> <ed25519:key>", with the review after a #.
+# The keyring of verified community publishers: one per line, "<name> <ed25519:key> <review>", where the review is the https address of the pull request that names what was reviewed.
+# A line without a review is not an entry (see Keyring.parse): a publisher is only in the keyring after a review that can be looked up.
 #
 # A catalog that is signed with the key of a publisher in this list (or in tools.publisher-keys of a policy) has its tools counted as VERIFIED at most: the key proves who
 # published the catalog, and a community catalog can never make a tool OFFICIAL, whatever it declares. An entry is made only after a review of the source repository of the

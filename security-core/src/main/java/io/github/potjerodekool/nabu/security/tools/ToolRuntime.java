@@ -22,12 +22,20 @@ public interface ToolRuntime {
      * @param arguments       its arguments; there is no shell, so nothing in them is interpreted
      * @param passEnvironment the names of the variables to hand on (all others are removed)
      * @param maxOutputBytes  how much of standard output is kept
+     * @param installDirectory the directory of the install that {@code executable} is in (null if not known): a runtime that runs the tool somewhere else puts it there, read-only
+     * @param writableDirectory the one directory that the tool may write to besides its own work directory (where {@code {output}} is), or null
+     * @param network         true if the tool needs the network (a runtime that isolates keeps every other tool from it)
      */
-    record RunRequest(Path executable, List<String> arguments, List<String> passEnvironment, int timeoutSeconds, int maxOutputBytes) {
+    record RunRequest(Path executable, List<String> arguments, List<String> passEnvironment, int timeoutSeconds, int maxOutputBytes, Path installDirectory,
+                      Path writableDirectory, boolean network) {
 
         public RunRequest {
             arguments = List.copyOf(arguments);
             passEnvironment = List.copyOf(passEnvironment);
+        }
+
+        public RunRequest(final Path executable, final List<String> arguments, final List<String> passEnvironment, final int timeoutSeconds, final int maxOutputBytes) {
+            this(executable, arguments, passEnvironment, timeoutSeconds, maxOutputBytes, null, null, false);
         }
     }
 

@@ -120,7 +120,7 @@ public final class LocalProcessRuntime implements ToolRuntime {
     }
 
     /** Reads a stream in a thread, keeps at most {@code limit} bytes and drops the rest (so that the tool is never blocked on a full pipe). */
-    private static final class Capture extends Thread {
+    static final class Capture extends Thread {
 
         private final InputStream in;
         private final int limit;

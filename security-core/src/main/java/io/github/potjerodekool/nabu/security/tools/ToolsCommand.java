@@ -271,7 +271,7 @@ public final class ToolsCommand {
             out.println("  none");
         }
         out.println("publishers whose catalogs make tools verified at most (community-keyring.txt of this Nabu, tools.publisher-keys of the policy):");
-        Keyring.official().forEach((name, key) -> out.println("  " + KeyFiles.keyId(key) + "  " + name + "  " + key));
+        Keyring.entries().forEach(e -> out.println("  " + KeyFiles.keyId(e.key()) + "  " + e.name() + "  " + e.key() + "  reviewed in " + e.review()));
         if (policy != null) {
             policy.publisherKeys().forEach(key -> out.println("  " + KeyFiles.keyId(key) + "  (policy)  " + key));
         }

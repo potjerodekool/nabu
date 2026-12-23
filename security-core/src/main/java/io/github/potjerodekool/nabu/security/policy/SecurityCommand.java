@@ -58,7 +58,7 @@ public final class SecurityCommand {
         }
         if (!args.isEmpty() && args.get(0).equals("tools")) {
             return io.github.potjerodekool.nabu.security.tools.ToolsCommand.run(args.subList(1, args.size()), out, err, nabuHome, environment,
-                    io.github.potjerodekool.nabu.security.osv.Fetcher.http(), new io.github.potjerodekool.nabu.security.tools.LocalProcessRuntime(),
+                    io.github.potjerodekool.nabu.security.osv.Fetcher.http(), io.github.potjerodekool.nabu.security.tools.ToolRuntimes.fromEnvironment(environment),
                     io.github.potjerodekool.nabu.security.tools.Installer.currentPlatform(), java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS),
                     nabuVersion(), io.github.potjerodekool.nabu.security.tools.OfficialKeys.keys());
         }

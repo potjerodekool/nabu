@@ -46,7 +46,8 @@ public final class ToolCheck {
         }
         final ToolRuntime.RunResult result;
         try {
-            result = runtime.run(new ToolRuntime.RunRequest(store.executable(tool), tool.healthCheck(), java.util.List.of(), 60, 65536));
+            result = runtime.run(new ToolRuntime.RunRequest(store.executable(tool), tool.healthCheck(), java.util.List.of(), 60, 65536,
+                    store.directory(tool.id(), tool.version(), tool.platform()), null, false));
         } catch (final ToolException e) {
             return new Result(Status.FAILED, e.getMessage());
         }

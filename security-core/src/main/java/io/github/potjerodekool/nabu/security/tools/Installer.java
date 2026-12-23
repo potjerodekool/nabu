@@ -122,7 +122,7 @@ public final class Installer {
             makeExecutable(executable);
             // the hash of the whole installation, taken before anything is run in it
             final var manifest = TreeHash.manifest(target);
-            final boolean checked = healthCheck(tool, executable);
+            final boolean checked = healthCheck(tool, executable, target);
             final var installed = new ToolStore.Installed(tool.id(), chosen, platform, bundleSha, tool.trust(), now, artifact.executable(), checked,
                     tool.name(), tool.category(), tool.outputFile(), tool.network(), tool.offline(), tool.command(), tool.configArgs(), tool.okExitCodes(), tool.timeoutSeconds(), tool.env(),
                     io.github.potjerodekool.nabu.security.supply.Signatures.sha256(executable), tool.healthCheck(), tool.outputFormat(), catalogKey, TreeHash.hash(manifest));
@@ -172,11 +172,11 @@ public final class Installer {
     }
 
     /** @return true if the check ran and passed, false if it was not run (a tool that needs isolation is not started in a runtime without it) */
-    private boolean healthCheck(final ToolDefinition tool, final Path executable) {
+    private boolean healthCheck(final ToolDefinition tool, final Path executable, final Path installDirectory) {
         if (tool.trust().needsIsolation() && !runtime.isolates()) {
             return false;
         }
-        final var result = runtime.run(new ToolRuntime.RunRequest(executable, tool.healthCheck(), java.util.List.of(), 60, 65536));
+        final var result = runtime.run(new ToolRuntime.RunRequest(executable, tool.healthCheck(), java.util.List.of(), 60, 65536, installDirectory, null, false));
         if (result.timedOut() || result.exitCode() != 0) {
             throw new ToolException(tool.id() + " does not start (" + (result.timedOut() ? "no answer in 60 seconds" : "exit code " + result.exitCode())
                     + ") with " + String.join(" ", tool.healthCheck()) + (result.stderr() == null || result.stderr().isBlank() ? "" : ": " + lastLines(result.stderr(), 6))

@@ -512,12 +512,28 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   an ordinary run from changing its own installation the local runtime sets `PYTHONDONTWRITEBYTECODE=1`. A tool installed before this was recorded has no `treeSha256` and only the
   executable is compared (reinstall it). **The cost:** about 6,300 to 6,800 files for Semgrep, 1.4 s on Linux (WSL) and 2.4 s on Windows (with a virus scanner) per run. Not covered: permissions
   and dates, and a change by someone who can also rewrite `installed.json` (the registry is the anchor, like the executable hash before).
+- **A runtime that isolates (a container).** `NABU_TOOLS_RUNTIME=docker` or `podman` (`NABU_TOOLS_IMAGE`, and `NABU_TOOLS_ENGINE` for the path of the program) makes the gates, `tools run` and
+  `tools check` run the tools in a container (`ContainerRuntime`); `local` is the default. `isolates()` is true, so **a tool that is not verified is started and health-checked** (before, a gate never
+  started it). The container has no network (only a tool whose definition says `network = true` gets the default one), a read-only root file system, no capabilities, `no-new-privileges`, limits on
+  processes (1024) and memory (4 GB), the install directory read-only as `/tool`, every absolute path in the arguments that exists read-only as `/in/<n>` (a file keeps its name), the one writable
+  directory of the run as `/out`, a work directory and `/tmp` in memory, and only the variables that the definition names, passed **by name** (never a value on a command line). **The image is
+  named by digest** (`name@sha256:...`): a tag is refused. It is only a base: the tool comes from the install directory, which has been checked against its hashes, so a tool built for another
+  operating system than the container's (a Windows program) does not start there. A run that takes too long is stopped by asking the engine to kill the container by name. `RunRequest` now
+  carries the install directory, the writable directory and whether the tool needs the network. **Tested with a stand-in for the engine** (command line, mounts, environment, exit code, time limit,
+  an engine that is not there); **not run against a real engine and image yet.** The sandbox is as good as the engine and the image: a container is not a virtual machine.
+- **A review you can look up.** A line of `community-keyring.txt` is `<name> <ed25519:key> <review>`, where the review is the https address of the pull request that names what was reviewed
+  (source, build, permissions, license). A line without one is **not an entry** (`Keyring.parse`), and `nabu security tools keyring` shows the review next to each publisher. The list is still
+  empty: no publisher has been reviewed, and one is not made up for the sake of the list.
+- **Not built, on purpose: revoking a key from a time on.** A signature has no trustworthy time: the `issued` date of a catalog is written by whoever signs, so a leaked key could sign
+  a catalog that is dated before the revocation and it would still count. A revoked key therefore stays revoked for everything it ever signed (`revoked-keys.txt`), and a tool is stopped by its own
+  entry in `[[revoked]]`, which does have a time (`tools.revocation-max-age-days`). A list of revoked tools that is fetched while a gate runs is not built either: a gate that needs the network is
+  a gate that can be stopped by taking the network away; the list that comes with the signed catalog (and its age limit) is what is checked, also offline.
 - **Dry run of the signing of the catalog.** Started by hand (`workflow_dispatch`), `release.yml` also runs the job `publish` up to the signing: it signs the catalog with the secret, checks the signature against
   `official-keys.txt` and keeps `catalog.toml` and `catalog.toml.nabu-sig` as the artifact `dry-run-catalog` (7 days). **Only the push of a tag runs the step Publish**, also when a run is started by hand on a tag.
   Without the secret a dry run fails (it has nothing to sign with), while a release goes on without a catalog and a warning. The version of such a run is `0.0.0-dev`, the way the build job names its files. What
   the dry run does not show is the fetch by `nabu security tools catalog` from a published release (that needs one), nor a run on a tag.
-- **Not done:** a catalog of real tools and the publishing and signing of the official one; a container or sandbox runtime; the review of a first publisher for the keyring and
-  provenance checks of the artifacts themselves; a sandbox for the health check of a tool that is not verified; the JSON of Trivy and other formats.
+- **Not done:** the review of a first publisher for the keyring; provenance checks of the artifacts themselves; a test of the container runtime against a real engine and image; Semgrep on
+  macOS and Linux arm64 has only the weekly workflow (not yet run); the JSON of Trivy and other formats.
 
 ## Security of Nabu Secure itself
 

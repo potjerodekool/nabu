@@ -594,6 +594,154 @@ class ToolsTest {
         return new ToolAnalysis("fake", store(), new LocalProcessRuntime());
     }
 
+    private static final String DATA_CATALOG = "data-dir = true\ndata-update = [\"--refresh\", \"{data}\", \"{key}\"]\ndata-update-key-env = \"FAKE_KEY\"\ndata-max-age-days = 3\n";
+
+    private static final class Scripted implements ToolRuntime {
+        final java.util.List<java.util.List<String>> runs = new java.util.ArrayList<>();
+        final java.util.List<ToolRuntime.RunRequest> requests = new java.util.ArrayList<>();
+        int exit = 0;
+        String stderr = "";
+
+        @Override
+        public String name() {
+            return "scripted";
+        }
+
+        @Override
+        public boolean isolates() {
+            return false;
+        }
+
+        @Override
+        public RunResult run(final RunRequest request) {
+            runs.add(request.arguments());
+            requests.add(request);
+            return new RunResult(exit, SARIF, stderr, false, false);
+        }
+    }
+
+    private Out commandWith(final ToolRuntime runtime, final Map<String, String> environment, final String... args) {
+        final var out = new ByteArrayOutputStream();
+        final var err = new ByteArrayOutputStream();
+        final int code = ToolsCommand.run(List.of(args), new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8),
+                dir.resolve("home"), environment, fetcher(), runtime, PLATFORM, NOW);
+        return new Out(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
+    }
+
+    private void installWithData(final String trust) throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var text = catalogText(trust, "fake", "1.0", artifact, DATA_CATALOG).replace("command = [\"scan\", \"{input}\"]", "command = [\"scan\", \"--data\", \"{data}\"]");
+        final var catalog = writeCatalog(text);
+        final var install = trust.equals("official") ? command("install", "fake", "--catalog", catalog.toString(), "--key", signCatalog(catalog))
+                : command("install", "fake", "--catalog", catalog.toString(), "--accept-unverified", sha(artifact));
+        assertEquals(0, install.code(), install.err());
+    }
+
+    @Test
+    void theDataOfAToolIsNotInItsInstallationAndARunWithoutOrWithOldDataIsIncomplete() throws Exception {
+        installWithData("official");
+        final var runtime = new Scripted();
+        final var analysis = new ToolAnalysis("fake", store(), runtime);
+        final var data = store().dataDirectory("fake");
+        assertFalse(data.startsWith(store().directory("fake", "1.0", PLATFORM)), "the data is not in the installation, so it is not in its hash");
+
+        final var none = analysis.analyze(context());
+        assertFalse(none.isComplete());
+        assertTrue(none.incomplete().toString().contains("no data yet (nabu security tools update-data fake)"), none.incomplete().toString());
+
+        Files.createDirectories(data);
+        Files.writeString(data.resolveSibling("fake.updated"), NOW.minus(java.time.Duration.ofDays(10)).toString());
+        final var old = analysis.analyze(context());
+        assertFalse(old.isComplete());
+        assertTrue(old.incomplete().toString().contains("days old, more than 3"), old.incomplete().toString());
+        assertTrue(runtime.runs.isEmpty(), "a tool on missing or old data is not started");
+
+        Files.writeString(data.resolveSibling("fake.updated"), java.time.Instant.now().toString());
+        final var fresh = analysis.analyze(context());
+        assertTrue(fresh.isComplete(), fresh.incomplete().toString());
+        assertEquals(List.of("scan", "--data", data.toString()), runtime.runs.get(0), "{data} is the directory of the data");
+        assertFalse(runtime.requests.get(0).network(), "a run has no network, only the update does");
+    }
+
+    @Test
+    void updateDataNeedsTheKeyFromTheNamedVariableGivesItOnlyToTheProgramAndNeverShowsIt() throws Exception {
+        installWithData("official");
+        final var runtime = new Scripted();
+        final var secret = "s3cr3t-key-value";
+
+        final var missing = commandWith(runtime, Map.of(), "update-data", "fake");
+        assertEquals(1, missing.code());
+        assertTrue(missing.err().contains("FAKE_KEY") && !missing.err().contains(secret), missing.err());
+        assertTrue(runtime.runs.isEmpty());
+
+        runtime.exit = 3;
+        runtime.stderr = "request failed for key " + secret + "\n";
+        final var failed = commandWith(runtime, Map.of("FAKE_KEY", secret), "update-data", "fake");
+        assertEquals(1, failed.code());
+        assertFalse((failed.out() + failed.err()).contains(secret), "the key is not in what is shown: " + failed.err());
+        assertTrue(failed.err().contains("***") && failed.err().contains("not marked as new"), failed.err());
+        assertNull(store().dataUpdated("fake"), "a failed update does not make the data new");
+
+        runtime.exit = 0;
+        runtime.stderr = "";
+        final var ok = commandWith(runtime, Map.of("FAKE_KEY", secret), "update-data", "fake");
+        assertEquals(0, ok.code(), ok.err());
+        assertFalse((ok.out() + ok.err()).contains(secret));
+        final var request = runtime.requests.get(runtime.requests.size() - 1);
+        assertEquals(List.of("--refresh", store().dataDirectory("fake").toString(), secret), request.arguments());
+        assertTrue(request.network(), "the update is the step that has the network");
+        assertEquals(store().dataDirectory("fake"), request.writableDirectory(), "and the only one that writes the data");
+        assertNotNull(store().dataUpdated("fake"));
+        assertFalse(Files.readString(dir.resolve("home").resolve("tools").resolve("installed.json")).contains(secret), "the registry has the name of the variable, never the value");
+        assertTrue(Files.readString(dir.resolve("home").resolve("tools").resolve("installed.json")).contains("FAKE_KEY"));
+    }
+
+    @Test
+    void aToolThatIsNotVerifiedGetsNoUpdateAndNoKeyAndOneWithoutDataIsRefused() throws Exception {
+        installWithData("unverified");
+        final var runtime = new Scripted();
+        final var refused = commandWith(runtime, Map.of("FAKE_KEY", "x"), "update-data", "fake");
+        assertEquals(1, refused.code());
+        assertTrue(refused.err().contains("not verified"), refused.err());
+        assertTrue(runtime.runs.isEmpty(), "no key and no network for a tool that is not verified");
+
+        final var plain = installedFake(SARIF, 0, "", "");
+        assertNotNull(plain);
+        final var none = commandWith(runtime, Map.of(), "update-data", "fake");
+        assertEquals(1, none.code());
+        assertTrue(none.err().contains("keeps no data"), none.err());
+    }
+
+    @Test
+    void theDataKeysOfACatalogAreStrict() throws Exception {
+        final var base = catalogText("official", "fake", "1.0", fakeTool(SARIF, 0, ""), "");
+        final java.util.function.BiConsumer<String, String> rejects = (text, message) -> {
+            try {
+                final var file = writeCatalog(text);
+                final var e = assertThrows(ToolException.class, () -> Catalog.load(file, Set.of()));
+                assertTrue(e.getMessage().contains(message), e.getMessage());
+            } catch (final IOException e) {
+                throw new IllegalStateException(e);
+            }
+        };
+        final var withData = base.replace("{input}", "{data}").replace("timeout-seconds = 20", "timeout-seconds = 20\n" + DATA_CATALOG);
+        final var catalog = Catalog.load(writeCatalog(withData), Set.of());
+        final var data = catalog.find("fake").data();
+        assertEquals(List.of("--refresh", "{data}", "{key}"), data.update());
+        assertEquals("FAKE_KEY", data.keyEnv());
+        assertEquals(3, data.maxAgeDays());
+
+        rejects.accept(base.replace("{input}", "{data}"), "without data-dir");
+        rejects.accept(base.replace("timeout-seconds = 20", "timeout-seconds = 20\n" + DATA_CATALOG), "has {data} (once");
+        rejects.accept(withData.replace("data-update = [\"--refresh\", \"{data}\", \"{key}\"]\n", ""), "data-update");
+        rejects.accept(withData.replace("data-update-key-env = \"FAKE_KEY\"\n", ""), "{key} once if and only if");
+        rejects.accept(withData.replace("\"{key}\"", "\"x{key}\""), "only placeholders");
+        rejects.accept(withData.replace("FAKE_KEY", "fake key"), "name of an environment variable");
+        rejects.accept(withData.replace("data-max-age-days = 3", "data-max-age-days = 0"), "1 to 3650");
+        rejects.accept(withData.replace("[\"--refresh\", \"{data}\", \"{key}\"]", "[\"--refresh\", \"{key}\"]"), "{data} 0 times");
+    }
+
     @Test
     void theSarifOfAToolBecomesFindingsWithTheOriginalKept() throws Exception {
         final var result = installedFake(SARIF, 1, "", "").analyze(context());

@@ -365,6 +365,15 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   without artifacts: complete with no findings and the tool is not started. **`platform = "any"` for a main artifact** (an archive, `zip` or `tar.gz`, of something that runs on every platform,
   such as a Java program): the tool is installed under the platform of the machine like any other, the hash is the same for every platform; one file (`kind = "file"`) is made for a platform
   and cannot be `any`, and a version has either a main artifact for `any` or per-platform ones, not both.
+  **Data that a tool keeps (`data-dir = true`, `{data}`):** a tool such as Dependency-Check has a database that it learns (the NVD) and that is too big and too changeable to be in the
+  installation, whose whole content is hashed (`treeSha256`) and read-only for a run. The data is in `~/.nabu/tools-data/<id>`, beside the installation and not in its hash; `{data}` (once, a
+  whole argument) is that directory. The entry names its refresh: `data-update` (arguments, with `{data}` and, for a key, `{key}` as whole arguments), `data-update-key-env` (the **name** of
+  the environment variable that holds the key: the value is in no file, no registry and no message, and what the tool prints is shown with the value replaced by `***`) and `data-max-age-days`
+  (1 to 3650, default 7). **`nabu security tools update-data <id>` is the only step that has the network and the only one that writes the data**; a run never has the network and never writes it.
+  The update is refused for a tool that is not verified (it would get a key and the network), for a revoked tool and for one whose installation changed. Only a successful update (exit code 0)
+  writes the date (`tools-data/<id>.updated`); a run on data that does not exist, or is older than `data-max-age-days`, is **INCOMPLETE** and the tool is not started. Uninstalling a tool leaves
+  its data (it is large; remove `tools-data/<id>` by hand). In a container the data directory is mounted read-only for a run (as any path in the arguments) and read-write for the update
+  (as the writable directory): not tried against a real engine. Tested with a stand-in tool; no catalog entry uses it yet.
 - **Where the catalog is signed.** With the key of #229 (`nabu security sign catalog.toml`); the catalog has the trust it declares only if its
   signature is valid for a trusted key, otherwise **every tool in it is unverified**, whatever it says. The official catalog is meant to
   be published with the Nabu releases and signed with the release key (decision of #230); that publishing is not built.

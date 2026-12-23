@@ -39,7 +39,7 @@ public final class Catalog {
     private static final Set<String> TOP = Set.of("format", "tool", "issued", "revoked");
     private static final Set<String> REVOKED = Set.of("id", "version", "sha256", "reason", "date");
     private static final Set<String> TOOL = Set.of("id", "name", "description", "trust", "license", "network", "offline", "category", "languages",
-            "file-types", "phases", "output-format", "output", "command", "config-args", "ok-exit-codes", "health-check", "timeout-seconds", "env", "version");
+            "file-types", "phases", "output-format", "output", "command", "config-args", "ok-exit-codes", "health-check", "timeout-seconds", "env", "version", "data-dir", "data-update", "data-update-key-env", "data-max-age-days");
     private static final Set<String> VERSION_KEYS = Set.of("version", "artifact");
     private static final Set<String> ARTIFACT = Set.of("platform", "url", "sha256", "size", "kind", "executable", "into", "skip-links", "site-packages");
 
@@ -210,6 +210,7 @@ public final class Catalog {
         }
         int filesPlaceholders = 0;
         int artifactPlaceholders = 0;
+        int dataPlaceholders = 0;
         for (final var argument : command) {
             if (argument.equals("{files}")) {
                 filesPlaceholders++;
@@ -219,15 +220,20 @@ public final class Catalog {
                 artifactPlaceholders++;
                 continue;
             }
+            if (argument.equals("{data}")) {
+                dataPlaceholders++;
+                continue;
+            }
             final var stripped = argument.replace("{input}", "").replace("{output}", "").replace("{config}", "");
             if (stripped.contains("{") || stripped.contains("}") || argument.indexOf('\0') >= 0) {
-                throw new ToolException(file.getFileName() + ": " + where + ".command has " + argument + ": {input}, {output}, {config}, {files} and {artifacts} (these two as a whole argument) are the only placeholders");
+                throw new ToolException(file.getFileName() + ": " + where + ".command has " + argument + ": {input}, {output}, {config}, {files}, {artifacts} and {data} (the last three as a whole argument) are the only placeholders");
             }
         }
         final var fileTypes = strings(file, where + ".file-types", c.get("file-types"));
         if (filesPlaceholders > 1) {
             throw new ToolException(file.getFileName() + ": " + where + ".command has {files} more than once");
         }
+        final var data = data(file, where, c, dataPlaceholders);
         if (artifactPlaceholders > 1) {
             throw new ToolException(file.getFileName() + ": " + where + ".command has {artifacts} more than once");
         }
@@ -299,7 +305,55 @@ public final class Catalog {
                 strings(file, where + ".languages", c.get("languages")), fileTypes,
                 strings(file, where + ".phases", c.get("phases")), format, output.equals("file"), command, configArgs,
                 healthCheck == null ? List.of("--version") : healthCheck, List.copyOf(okCodes), t.intValue(),
-                strings(file, where + ".env", c.get("env")), List.copyOf(versions));
+                strings(file, where + ".env", c.get("env")), List.copyOf(versions), data);
+    }
+
+    /**
+     * {@code data-dir = true} gives a tool a directory of its own for data that it keeps between runs; {@code {data}} (a whole argument) is that directory. Its refresh is
+     * {@code data-update} (arguments, with {@code {data}} and, for a key, {@code {key}} as whole arguments); the name of the environment variable that holds the key is
+     * {@code data-update-key-env} and the value is never in the catalog. {@code data-max-age-days} (1 to 3650, default 7) is how old the data may be for a run.
+     */
+    private static ToolData data(final Path file, final String where, final Config c, final int dataPlaceholders) {
+        final var dir = c.getOrElse("data-dir", false);
+        final var update = strings(file, where + ".data-update", c.get("data-update"));
+        final var keyEnv = c.get("data-update-key-env");
+        if (!Boolean.TRUE.equals(dir)) {
+            if (dir instanceof Boolean == false || dataPlaceholders > 0 || update != null || keyEnv != null || c.get("data-max-age-days") != null) {
+                throw new ToolException(file.getFileName() + ": " + where + " has {data} or data-* keys without data-dir = true");
+            }
+            return null;
+        }
+        if (dataPlaceholders != 1) {
+            throw new ToolException(file.getFileName() + ": " + where + " has data-dir = true, so its command has {data} (once, as a whole argument)");
+        }
+        if (update == null || update.isEmpty()) {
+            throw new ToolException(file.getFileName() + ": " + where + " has data-dir = true, so data-update (the arguments that refresh the data) is required");
+        }
+        int dataArgs = 0;
+        int keyArgs = 0;
+        for (final var a : update) {
+            if (a.equals("{data}")) {
+                dataArgs++;
+            } else if (a.equals("{key}")) {
+                keyArgs++;
+            } else if (a.contains("{") || a.contains("}") || a.indexOf('\0') >= 0) {
+                throw new ToolException(file.getFileName() + ": " + where + ".data-update has " + a + ": {data} and {key} (as whole arguments) are the only placeholders");
+            }
+        }
+        if (dataArgs != 1) {
+            throw new ToolException(file.getFileName() + ": " + where + ".data-update has {data} " + dataArgs + " times (once, as a whole argument)");
+        }
+        if (keyArgs > 1 || keyArgs == 1 && keyEnv == null || keyArgs == 0 && keyEnv != null) {
+            throw new ToolException(file.getFileName() + ": " + where + ".data-update has {key} once if and only if data-update-key-env names the environment variable of the key");
+        }
+        if (keyEnv != null && !(keyEnv instanceof String s && ToolData.ENV_NAME.matcher(s).matches())) {
+            throw new ToolException(file.getFileName() + ": " + where + ".data-update-key-env must be the name of an environment variable (capitals, digits, _)");
+        }
+        final var age = c.getOrElse("data-max-age-days", 7);
+        if (!(age instanceof Number n) || n.intValue() < 1 || n.intValue() > 3650) {
+            throw new ToolException(file.getFileName() + ": " + where + ".data-max-age-days must be 1 to 3650");
+        }
+        return new ToolData(update, (String) keyEnv, ((Number) age).intValue());
     }
 
     private static ToolDefinition.Version version(final Path file, final String tool, final Config c) {

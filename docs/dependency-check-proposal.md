@@ -1,6 +1,6 @@
 # Proposal: OWASP Dependency-Check as an optional tool in Nabu Secure
 
-Status: proposal, nothing built. Written 2026-12-23 after a trial run (see "What was measured").
+Status: steps 2 to 4 are built (`{artifacts}` and `platform = "any"`, #281; the data directory and `update-data`, #282; the catalog entry and `DependencyCheckTest`). One deviation: the catalog gives the one zip once per platform, because the script differs per platform, and `{artifacts}` can put a flag before every file (`{artifacts:--scan}`). Not built: CI, other platforms, a container. Written 2026-12-23 after a trial run (see "What was measured").
 
 ## Why
 

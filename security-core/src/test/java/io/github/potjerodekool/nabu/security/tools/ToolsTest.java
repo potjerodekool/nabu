@@ -568,6 +568,26 @@ class ToolsTest {
     }
 
     @Test
+    void theArtifactsPlaceholderCanPutAFlagBeforeEveryFileForAToolThatTakesOnePerOption() throws Exception {
+        final var repository = dir.resolve("repo");
+        final var runtime = new Recording();
+        final var artifact = fakeTool(SARIF, 0, "");
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var catalog = writeCatalog(catalogText("official", "fake", "1.0", artifact, "").replace("[\"scan\", \"{input}\"]", "[\"scan\", \"{artifacts:--scan}\"]"));
+        assertEquals(0, command("install", "fake", "--catalog", catalog.toString(), "--key", signCatalog(catalog)).code());
+        final var a = jar(repository, "com.a", "a", "1.0", "aaa");
+        final var b = jar(repository, "org.b", "b", "2.0", "bbb");
+        lock("com.a:a:1.0 compile " + sha("aaa".getBytes(StandardCharsets.UTF_8)), "org.b:b:2.0 compile " + sha("bbb".getBytes(StandardCharsets.UTF_8)));
+        assertTrue(new ToolAnalysis("fake", store(), runtime, null, repository).analyze(context()).isComplete());
+        assertEquals(List.of("scan", "--scan", a.toAbsolutePath().normalize().toString(), "--scan", b.toAbsolutePath().normalize().toString()), runtime.runs.get(0));
+        for (final var bad : List.of("{artifacts:scan}", "{artifacts:--sc an}", "{artifacts:}", "x{artifacts:--scan}")) {
+            final var text = catalogText("official", "fake", "1.0", artifact, "").replace("[\"scan\", \"{input}\"]", "[\"scan\", \"" + bad + "\"]");
+            final var file = writeCatalog(text);
+            assertThrows(ToolException.class, () -> Catalog.load(file, Set.of()), bad);
+        }
+    }
+
+    @Test
     void aMainArtifactForAnyPlatformIsAllowedForAnArchiveNotForOneFileAndNotNextToAPlatform() throws Exception {
         final var artifact = fakeTool(SARIF, 0, "");
         final var base = catalogText("official", "fake", "1.0", artifact, "");

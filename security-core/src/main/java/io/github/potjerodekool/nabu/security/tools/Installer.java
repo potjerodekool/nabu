@@ -176,7 +176,7 @@ public final class Installer {
         if (tool.trust().needsIsolation() && !runtime.isolates()) {
             return false;
         }
-        final var result = runtime.run(new ToolRuntime.RunRequest(executable, tool.healthCheck(), java.util.List.of(), 60, 65536, installDirectory, null, false));
+        final var result = runtime.run(new ToolRuntime.RunRequest(executable, tool.healthCheck(), tool.env(), 60, 65536, installDirectory, null, false));
         if (result.timedOut() || result.exitCode() != 0) {
             throw new ToolException(tool.id() + " does not start (" + (result.timedOut() ? "no answer in 60 seconds" : "exit code " + result.exitCode())
                     + ") with " + String.join(" ", tool.healthCheck()) + (result.stderr() == null || result.stderr().isBlank() ? "" : ": " + lastLines(result.stderr(), 6))

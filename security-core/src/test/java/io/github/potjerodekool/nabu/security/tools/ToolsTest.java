@@ -588,6 +588,19 @@ class ToolsTest {
     }
 
     @Test
+    void theLocationOfAJarIsRelativeToTheLocalRepositoryAndAFileOfTheProjectStaysRelativeToTheProject() throws Exception {
+        final var repository = dir.resolve("repo");
+        final var project = dir.resolve("project");
+        final var roots = List.of(project, repository);
+        final var jar = repository.resolve("commons-io").resolve("commons-io").resolve("2.6").resolve("commons-io-2.6.jar");
+        assertEquals("commons-io/commons-io/2.6/commons-io-2.6.jar", SarifAdapter.relative("file://" + jar, roots), "the form of Dependency-Check: file://C:\\...");
+        assertEquals("commons-io/commons-io/2.6/commons-io-2.6.jar", SarifAdapter.relative(jar.toString().replace('\\', '/'), roots));
+        assertEquals("core/pom.xml", SarifAdapter.relative(project.resolve("core").resolve("pom.xml").toString(), roots), "the project comes first");
+        assertEquals("elsewhere/x.jar".replace("elsewhere/", dir.getRoot().relativize(dir).toString().replace('\\', '/') + "/other/"),
+                SarifAdapter.relative(dir.resolve("other").resolve("x.jar").toString(), roots), "outside both: as before, without the root");
+    }
+
+    @Test
     void aMainArtifactForAnyPlatformIsAllowedForAnArchiveNotForOneFileAndNotNextToAPlatform() throws Exception {
         final var artifact = fakeTool(SARIF, 0, "");
         final var base = catalogText("official", "fake", "1.0", artifact, "");

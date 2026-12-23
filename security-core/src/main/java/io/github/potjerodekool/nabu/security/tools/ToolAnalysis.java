@@ -191,7 +191,8 @@ public final class ToolAnalysis implements AnalysisProvider {
                 }
                 text = result.stdout();
             }
-            return AnalysisResult.complete(OutputFormats.parse(tool.outputFormat(), text, id, category, context.projectRoot()));
+            return AnalysisResult.complete(OutputFormats.parse(tool.outputFormat(), text, id, category, context.projectRoot(),
+                    tool.command().stream().anyMatch(a -> ArtifactFiles.flagOf(a) != null) ? List.of(repository.toAbsolutePath().normalize()) : List.of()));
         } catch (final ToolException e) {
             return AnalysisResult.incomplete(e.getMessage());
         } catch (final IOException | RuntimeException e) {

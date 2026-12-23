@@ -32,6 +32,15 @@ public final class SarifAdapter {
 
     /** @throws ToolException if the text is not SARIF that can be read */
     public static List<SecurityFinding> parse(final String text, final String tool, final FindingCategory category, final Path projectRoot) {
+        return parse(text, tool, category, List.of(projectRoot));
+    }
+
+    /**
+     * @param roots the directories that a location is made relative to, the first that contains it wins: the project, and for a tool that looks at the jars of {@code nabu.lock}
+     *              the local repository, so that a jar is {@code commons-io/commons-io/2.6/commons-io-2.6.jar} and not a path that looks like a file of the project
+     * @throws ToolException if the text is not SARIF that can be read
+     */
+    public static List<SecurityFinding> parse(final String text, final String tool, final FindingCategory category, final List<Path> roots) {
         final Map<String, Object> root;
         try {
             root = JsonReader.object(JsonReader.parse(text));
@@ -62,20 +71,20 @@ public final class SarifAdapter {
                 if (++index > MAX_RESULTS) {
                     throw new ToolException(tool + ": more than " + MAX_RESULTS + " results; the output is not used");
                 }
-                findings.add(finding(JsonReader.object(item), rules, tool, category, projectRoot, index));
+                findings.add(finding(JsonReader.object(item), rules, tool, category, roots, index));
             }
         }
         return findings;
     }
 
     private static SecurityFinding finding(final Map<String, Object> r, final Map<String, Map<String, Object>> rules, final String tool,
-                                           final FindingCategory category, final Path projectRoot, final int index) {
+                                           final FindingCategory category, final List<Path> roots, final int index) {
         final var ruleId = r.get("ruleId") instanceof String s && !s.isBlank() ? clean(s, 200) : "unknown";
         final var rule = rules.getOrDefault(ruleId, Map.of());
         final var message = r.get("message") instanceof Map<?, ?> m && JsonReader.object(m).get("text") instanceof String t ? clean(t, MAX_TEXT) : ruleId;
         final var short_ = rule.get("shortDescription") instanceof Map<?, ?> m && JsonReader.object(m).get("text") instanceof String t ? clean(t, 200) : null;
         final var severity = severity(r, rule, category);
-        final var location = location(r, projectRoot);
+        final var location = location(r, roots);
         // a scanner of dependencies reports one rule (an advisory) for every package it is in: the package is in the message, and it belongs in the fingerprint,
         // so that an exception for the advisory in one package does not hide it in another
         final var fingerprint = Fingerprints.of(category, ruleId, tool, null, category == FindingCategory.VULNERABILITY ? message : null, location);
@@ -122,7 +131,7 @@ public final class SarifAdapter {
         return -1;
     }
 
-    private static Location location(final Map<String, Object> result, final Path projectRoot) {
+    private static Location location(final Map<String, Object> result, final List<Path> roots) {
         if (!(result.get("locations") instanceof List<?> list) || list.isEmpty() || !(list.get(0) instanceof Map<?, ?> first)) {
             return null;
         }
@@ -139,23 +148,32 @@ public final class SarifAdapter {
         if (phys.get("region") instanceof Map<?, ?> rm && JsonReader.object(rm).get("startLine") instanceof Number n && n.longValue() > 0 && n.longValue() < 10_000_000) {
             line = n.intValue();
         }
-        return new Location(relative(uri, projectRoot), line);
+        return new Location(relative(uri, roots), line);
     }
 
     /** A path that is relative to the project with {@code /}; what is absolute is cut to the part below the project or else to its name. */
     static String relative(final String uri, final Path projectRoot) {
+        return relative(uri, List.of(projectRoot));
+    }
+
+    static String relative(final String uri, final List<Path> roots) {
         var path = clean(uri, 1000).replace('\\', '/');
         if (path.startsWith("file:///")) {
             path = path.substring(7);
             if (path.length() > 2 && path.charAt(0) == '/' && path.charAt(2) == ':') {
                 path = path.substring(1);
             }
+        } else if (path.startsWith("file://") && path.length() > 8 && Character.isLetter(path.charAt(7)) && path.charAt(8) == ':') {
+            path = path.substring(7);   // file://C:/dir: a drive letter after two slashes (Dependency-Check writes it so)
         } else if (path.startsWith("file:")) {
             path = path.substring(5);
         }
-        final var root = projectRoot.toAbsolutePath().normalize().toString().replace('\\', '/');
-        if (path.regionMatches(true, 0, root + "/", 0, root.length() + 1)) {
-            path = path.substring(root.length() + 1);
+        for (final var r : roots) {
+            final var root = r.toAbsolutePath().normalize().toString().replace('\\', '/');
+            if (path.regionMatches(true, 0, root + "/", 0, root.length() + 1)) {
+                path = path.substring(root.length() + 1);
+                break;
+            }
         }
         final var parts = new ArrayList<String>();
         for (final var part : path.split("/")) {

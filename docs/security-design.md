@@ -539,7 +539,7 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   python-build-standalone with the checksums file that the publisher put in the same release (`gitleaks_<v>_checksums.txt`, `osv-scanner_SHA256SUMS`, `SHA256SUMS`); a hash that differs, a
   file that is not listed and a checksums file that cannot be read are errors. This finds a catalog that pins other bytes than the release has, not a release that was compromised by its
   publisher (the checksums file is next to the files): signatures or attestations of the publisher are a next step. Wheels are not checked (their hashes come from PyPI). The script is tested with
-  checksums files that the test writes (`test_check_provenance.py`); it is not part of CI.
+  checksums files that the test writes (`test_check_provenance.py`); the job `catalog-scripts` runs its tests on a pull request, and the script itself on a run by hand and every Monday.
 - **Trivy as the fourth real tool.** `trivy` 0.77.0 is in the catalog for the four platforms (secrets and misconfigurations: `trivy fs --scanners secret,misconfig`, with `--skip-check-update` so that
   it fetches nothing; its vulnerability scan needs a database from the network and is left to OSV-Scanner). `TrivyTest` (with `-Dnabu.trivy.real=true`) installs it from the catalog and runs it on
   Windows: a Dockerfile as root gives DS-0002, a key in a properties file gives two SECRET findings, none of what was matched is kept, a clean project gives nothing, and the installation is as it was
@@ -551,7 +551,7 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   `gh attestation verify` cannot read: `security-catalog/tools/verify_cosign.py` runs cosign (v3.1.7, whose hash was checked against the checksums file of its release) to verify the signature of
   the **checksums file** of the release against the identity `https://github.com/aquasecurity/trivy/.github/workflows/reusable-release.yaml@refs/tags/<tag>` (GitHub Actions), and then requires that
   every Trivy artifact of the catalog is in it with the same hash: one small file is verified instead of four archives (run on v0.77.0: verified, 22 files, 0 problems; also the zip of Windows was
-  verified on its own). None of the scripts is part of CI.
+  verified on its own). The tests of all the scripts of `security-catalog/tools` run in the job `catalog-scripts` of `security-tools.yml` on every pull request that touches the catalog, and `check_provenance.py` runs there too on a run by hand and every Monday; `verify_slsa.py` and `verify_cosign.py` are not in CI (they need an artifact and `gh`, or cosign).
 - **The container runtime against a real engine.** `ContainerRealEngineTest` (with `-Dnabu.container.image=<name@sha256:...>`, an image that is already on the machine) was run against Docker 29.1
   (Docker Desktop on Windows) and the Alpine image: the arguments are translated to `/in/<n>` and `/out`, the tool sees `HOME=/work` and no variable of the host that the definition does not name,
   `/tool`, the inputs and the root file system are read-only, `/work` and `/out` are writable and what was written to `/out` is on the host, **there is no network** (no interface but the loopback; with

@@ -56,6 +56,17 @@ class ProvenanceTest(unittest.TestCase):
         self.assertEqual([], c.check(catalog(art("x.tar.gz", H1), art("z.tar.gz", H1), wheel), fetch))
         self.assertEqual(1, len(calls))
 
+    def test_a_publisher_without_a_checksums_file_is_checked_against_the_digests_of_the_assets_of_github(self):
+        base = "https://github.com/dependency-check/DependencyCheck/releases/download/v13.1.0/"
+        self.assertEqual(("https://api.github.com/repos/dependency-check/DependencyCheck/releases/tags/v13.1.0", "dc.zip"), c.checksums_url(base + "dc.zip"))
+        api = '{"assets": [{"name": "dc.zip", "digest": "sha256:' + H1.upper() + '"}, {"name": "dc.zip.asc", "digest": null}, {"name": "x", "digest": "sha1:abc"}]}'
+        self.assertEqual({"dc.zip": H1}, c.parse_digests(api), "only a sha256 of 64 hexadecimal characters counts")
+        cat = lambda sha: {"tool": [{"id": "dependency-check", "version": [{"version": "13.1.0", "artifact": [{"platform": "linux-x86_64", "url": base + "dc.zip", "sha256": sha}]}]}]}
+        self.assertEqual([], c.check(cat(H1), lambda url: api))
+        self.assertIn("publisher published " + H1, c.check(cat(H2), lambda url: api)[0])
+        self.assertIn("is not in", c.check({"tool": [{"id": "d", "version": [{"version": "1", "artifact": [{"platform": "p", "url": base + "other.zip", "sha256": H1}]}]}]}, lambda url: api)[0])
+        self.assertIn("cannot read", c.check(cat(H1), lambda url: "not json")[0], "an answer that is not JSON is not a pass")
+
     def test_the_real_catalog_is_read_and_its_release_artifacts_are_found(self):
         import tomllib
         path = Path(__file__).resolve().parents[1] / "catalog.toml"

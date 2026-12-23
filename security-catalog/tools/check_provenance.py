@@ -5,11 +5,15 @@
 
 The catalog pins every artifact by SHA-256, but whoever writes the catalog could have pinned the wrong bytes (a mirror, a build of their own, a file that was swapped on the day they
 looked). A release of Gitleaks, OSV-Scanner, Trivy, Hadolint and python-build-standalone lists the SHA-256 of its files in a checksums file of its own, next to the files: this compares the two. A hash
-that differs, a file the checksums file does not list, or a checksums file that cannot be read is an error. Wheels are not checked here: their hashes come from PyPI, which is where
+that differs, a file the checksums file does not list, or a checksums file that cannot be read is an error. OWASP Dependency-Check has no checksums file: for it the SHA-256 that GitHub shows
+for each asset of the release is used (api.github.com, the field digest of an asset; GitHub computed it from the bytes that were uploaded, so it is not a statement of the publisher, but it does
+catch a catalog that pins other bytes than the release has). Wheels are not checked here: their hashes come from PyPI, which is where
 python_bundle.py got them.
 
 This reads text files from github.com (one per release). The catalog and what is downloaded are data: nothing in them is run. Exit code 0 if every artifact that has a checksums file matches.
 """
+import json
+import os
 import sys
 import tomllib
 import urllib.parse
@@ -25,6 +29,9 @@ CHECKSUMS = {
     "/astral-sh/python-build-standalone": "SHA256SUMS",
 }
 
+# publishers without a checksums file: the digest that GitHub shows for each asset of the release (the API address of the release is used instead of a file)
+GITHUB_DIGESTS = {"/dependency-check/DependencyCheck"}
+
 
 def parse_checksums(text: str) -> dict:
     """Lines of '<sha256>  <file>' (or '<sha256> *<file>'): file name to hash. A line that is not that is ignored."""
@@ -36,6 +43,20 @@ def parse_checksums(text: str) -> dict:
     return out
 
 
+def parse_digests(text: str) -> dict:
+    """The JSON of a release of the GitHub API: asset name to SHA-256, for the assets that have a 'digest' of the form 'sha256:<64 hexadecimal>'."""
+    out = {}
+    for asset in json.loads(text).get("assets", []):
+        digest = str(asset.get("digest") or "")
+        if digest.startswith("sha256:") and len(digest) == 71 and all(c in "0123456789abcdefABCDEF" for c in digest[7:]):
+            out[asset.get("name")] = digest[7:].lower()
+    return out
+
+
+def parse_published(url: str, text: str) -> dict:
+    return parse_digests(text) if url.startswith("https://api.github.com/") else parse_checksums(text)
+
+
 def checksums_url(url: str):
     """The address of the checksums file of the release that url is in, or None if this publisher is not known; also the file name inside the release."""
     p = urllib.parse.urlparse(url)
@@ -43,6 +64,8 @@ def checksums_url(url: str):
         return None
     repo, rest = p.path.split("/releases/download/", 1)
     tag, _, name = rest.partition("/")
+    if repo in GITHUB_DIGESTS and name:
+        return f"https://api.github.com/repos{repo}/releases/tags/{tag}", urllib.parse.unquote(name)
     pattern = CHECKSUMS.get(repo)
     if pattern is None or not name:
         return None
@@ -63,7 +86,7 @@ def check(catalog: dict, fetch) -> list:
                 url, name = found
                 if url not in cache:
                     try:
-                        cache[url] = parse_checksums(fetch(url))
+                        cache[url] = parse_published(url, fetch(url))
                     except Exception as e:  # a checksums file that cannot be read is not a pass
                         cache[url] = e
                 published = cache[url]
@@ -78,7 +101,11 @@ def check(catalog: dict, fetch) -> list:
 
 
 def http(url: str) -> str:
-    with urllib.request.urlopen(url, timeout=60) as response:
+    request = urllib.request.Request(url)
+    token = os.environ.get("GITHUB_TOKEN")
+    if token and url.startswith("https://api.github.com/"):   # only to GitHub's API: the limit of anonymous calls is low on a shared runner
+        request.add_header("Authorization", "Bearer " + token)
+    with urllib.request.urlopen(request, timeout=60) as response:
         return response.read(8_000_000).decode("utf-8", "replace")
 
 
@@ -89,7 +116,7 @@ def main() -> int:
     for p in problems:
         print(p, file=sys.stderr)
     checked = sum(1 for t in catalog.get("tool", []) for v in t.get("version", []) for a in v.get("artifact", []) if checksums_url(a.get("url", "")))
-    print(f"{checked} artifacts have a checksums file of their publisher; {len(problems)} problems")
+    print(f"{checked} artifacts have a checksums file or a digest of their publisher; {len(problems)} problems")
     return 1 if problems else 0
 
 

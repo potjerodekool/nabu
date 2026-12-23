@@ -104,7 +104,8 @@ public final class ToolAnalysis implements AnalysisProvider {
             }
             final ToolRuntime.RunResult result;
             try {
-                result = runtime.run(new ToolRuntime.RunRequest(store.executable(tool), arguments, tool.env(), tool.timeoutSeconds(), MAX_OUTPUT));
+                result = runtime.run(new ToolRuntime.RunRequest(store.executable(tool), arguments, tool.env(), tool.timeoutSeconds(), MAX_OUTPUT,
+                        store.directory(tool.id(), tool.version(), tool.platform()), outDir, tool.network()));
             } catch (final ToolException e) {
                 return AnalysisResult.incomplete(id + ": " + e.getMessage());
             }

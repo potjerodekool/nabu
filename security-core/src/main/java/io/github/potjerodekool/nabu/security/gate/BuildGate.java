@@ -85,7 +85,8 @@ public final class BuildGate {
      */
     public static Result run(final Path projectDirectory, final List<String> modules, final GatePhase phase, final Path nabuHome,
                              final Map<String, String> environment, final Path dataOverride, final String toolVersion, final Instant now) {
-        return run(projectDirectory, modules, phase, nabuHome, environment, dataOverride, toolVersion, now, new LocalProcessRuntime());
+        return run(projectDirectory, modules, phase, nabuHome, environment, dataOverride, toolVersion, now,
+                io.github.potjerodekool.nabu.security.tools.ToolRuntimes.fromEnvironment(environment));
     }
 
     /** @param runtime where the external tools of the policy run */

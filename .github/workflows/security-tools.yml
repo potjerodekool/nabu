@@ -7,6 +7,9 @@ name: Security tools (real binaries)
 # macOS is not run for a pull request: the hosted macOS arm64 runners are short of capacity, and a job that gets no runner is cancelled after 15 minutes without a test having
 # run (it happened on 3 of 4 pull requests). A pull request runs Linux x86-64, Linux arm64 and Windows; macOS runs by hand and every Monday, so a change that breaks only macOS is found within
 # a week. These tests are skipped in the other workflows, which have no binaries.
+# The job catalog-scripts runs the tests of the Python scripts of security-catalog/tools (nothing is downloaded) on every pull request that touches them, and on a run by hand or on Monday it also
+# runs check_provenance.py: the hash of every release artifact of the catalog against the checksums file that its publisher put in the same release (a few small files from github.com).
+# verify_slsa.py and verify_cosign.py are not run here: they need gh with an artifact, and cosign.
 # The job trivy does the same with the real Trivy (one archive of about 50 MB per platform).
 # The job semgrep installs the real Semgrep (the Python of python-build-standalone and 83 wheels, about 250 MB from GitHub and PyPI, every file checked against the catalog) and runs it, on all four
 # platforms, by hand and every Monday; a pull request does not run it, because of the download.
@@ -174,3 +177,30 @@ jobs:
         with:
           key: ${{ steps.mavencache.outputs.key }}
           hit: ${{ steps.mavencache.outputs.hit }}
+
+  catalog-scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install packaging (python_bundle.py needs it; only the tests of the script use it)
+        run: python -m pip install packaging==26.2
+
+      - name: Tests of the scripts (nothing is downloaded)
+        run: |
+          for t in security-catalog/tools/test_*.py; do
+            echo "== $t"
+            python -I "$t"
+          done
+
+      - name: The hashes of the catalog against the checksums of the publishers
+        if: github.event_name != 'pull_request'
+        run: python -I security-catalog/tools/check_provenance.py

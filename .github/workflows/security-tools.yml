@@ -191,6 +191,9 @@ jobs:
         with:
           python-version: '3.13'
 
+      - name: Install packaging (python_bundle.py needs it; only the tests of the script use it)
+        run: python -m pip install packaging==26.2
+
       - name: Tests of the scripts (nothing is downloaded)
         run: |
           for t in security-catalog/tools/test_*.py; do

@@ -29,6 +29,7 @@ public final class ToolAnalysis implements AnalysisProvider {
     private final ToolStore store;
     private final ToolRuntime runtime;
     private final java.nio.file.Path configFile;
+    private final java.nio.file.Path repository;
 
     public ToolAnalysis(final String id, final ToolStore store, final ToolRuntime runtime) {
         this(id, store, runtime, null);
@@ -36,6 +37,12 @@ public final class ToolAnalysis implements AnalysisProvider {
 
     /** @param configFile the configuration that the policy gives the tool ({@code tools.config.<id>}), or null: the tool then uses what it finds itself */
     public ToolAnalysis(final String id, final ToolStore store, final ToolRuntime runtime, final java.nio.file.Path configFile) {
+        this(id, store, runtime, configFile, null);
+    }
+
+    /** @param repository the local repository where {@code {artifacts}} looks for the files of {@code nabu.lock}; null for {@code ~/.nabu/repository} */
+    public ToolAnalysis(final String id, final ToolStore store, final ToolRuntime runtime, final java.nio.file.Path configFile, final java.nio.file.Path repository) {
+        this.repository = repository == null ? ArtifactFiles.defaultRepository() : repository;
         this.id = id;
         this.store = store;
         this.runtime = runtime;
@@ -100,9 +107,19 @@ public final class ToolAnalysis implements AnalysisProvider {
                 // nothing of the kind this tool looks at (no Dockerfile for a Dockerfile linter): there is nothing to find, and the tool is not started
                 return AnalysisResult.complete(List.of());
             }
+            final boolean wantsArtifacts = tool.command().contains("{artifacts}");
+            final var artifacts = wantsArtifacts ? ArtifactFiles.find(context.projectRoot(), repository, id) : List.<java.nio.file.Path>of();
+            if (wantsArtifacts && artifacts.isEmpty()) {
+                // no nabu.lock, or none of the files it names: nothing to look at, and the tool is not started
+                return AnalysisResult.complete(List.of());
+            }
             for (final var a : tool.command()) {
                 if (a.equals("{files}")) {
                     files.forEach(f -> arguments.add(f.toString()));
+                    continue;
+                }
+                if (a.equals("{artifacts}")) {
+                    artifacts.forEach(f -> arguments.add(f.toString()));
                     continue;
                 }
                 arguments.add(a.replace("{input}", context.projectRoot().toAbsolutePath().toString()).replace("{output}", outFile.toString())

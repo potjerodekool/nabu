@@ -358,6 +358,13 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   search `.git`, and **more than 200 files or directories deeper than 40 is an error that makes the run INCOMPLETE**, never a silent cut. A project with no such file has nothing to find:
   the run is complete with no findings and the tool is not started. The patterns are kept in the registry with the rest of the definition. A tool in a container sees each file as
   `/in/<n>/<name>`, so its findings name those paths (not mapped back to the project).
+  **`{artifacts}` (for a tool that reads the jars of a module, such as Dependency-Check):** an argument that is exactly `{artifacts}` (once, not together with `{files}`) is replaced by the
+  files that `nabu.lock` names, found in the local repository (`~/.nabu/repository`, the layout of Maven), as absolute paths in sorted order, each file once, every module and every scope
+  (a test dependency is looked at too). It is strict: **a file of the lock that is not in the repository, or whose SHA-256 is not the one of the lock, makes the run INCOMPLETE** and the tool
+  is not started (a tool that looks at fewer or other files than the lock has is not a pass), a link is not followed, and more than 5000 files is an error. No `nabu.lock`, or a lock
+  without artifacts: complete with no findings and the tool is not started. **`platform = "any"` for a main artifact** (an archive, `zip` or `tar.gz`, of something that runs on every platform,
+  such as a Java program): the tool is installed under the platform of the machine like any other, the hash is the same for every platform; one file (`kind = "file"`) is made for a platform
+  and cannot be `any`, and a version has either a main artifact for `any` or per-platform ones, not both.
 - **Where the catalog is signed.** With the key of #229 (`nabu security sign catalog.toml`); the catalog has the trust it declares only if its
   signature is valid for a trusted key, otherwise **every tool in it is unverified**, whatever it says. The official catalog is meant to
   be published with the Nabu releases and signed with the release key (decision of #230); that publishing is not built.

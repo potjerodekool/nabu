@@ -120,8 +120,9 @@ nabu security tools update | uninstall &lt;id&gt; | catalog
 <h2>For authors of a catalog</h2>
 <p>
     A catalog entry has no script. It has the arguments of the command with these placeholders only: <code>{input}</code> (the project), <code>{output}</code> (a result file), <code>{config}</code> (the configuration of the policy)
-    and <code>{files}</code>, a whole argument that becomes the files of the project that match <code>file-types</code> (names such as <code>Dockerfile</code> or <code>*.dockerfile</code>; no link is followed, <code>.git</code> is
-    skipped, more than 200 files is incomplete). Every artifact has a <code>sha256</code>. <code>security-catalog/tools/</code> has scripts that compare the hashes with what the publisher published (<code>check_provenance.py</code>)
+    <code>{files}</code>, a whole argument that becomes the files of the project that match <code>file-types</code> (names such as <code>Dockerfile</code> or <code>*.dockerfile</code>; no link is followed, <code>.git</code> is
+    skipped, more than 200 files is incomplete), and <code>{artifacts}</code>, a whole argument that becomes the jars that <code>nabu.lock</code> names (found in <code>~/.nabu/repository</code>; a jar that is missing or not the one
+    of the lock makes the run incomplete). Every artifact has a <code>sha256</code>. <code>security-catalog/tools/</code> has scripts that compare the hashes with what the publisher published (<code>check_provenance.py</code>)
     and verify the SLSA provenance of OSV-Scanner and the cosign signature of Trivy.
 </p>
 

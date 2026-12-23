@@ -40,7 +40,7 @@ class ContainerRuntimeTest {
         final var text = String.join(" ", command);
         assertEquals("docker", command.get(0));
         assertTrue(text.contains("--network none") && text.contains("--read-only") && text.contains("--cap-drop ALL") && text.contains("--security-opt no-new-privileges"), text);
-        assertTrue(text.contains("--pids-limit 1024") && text.contains("--memory 4g") && text.contains("--tmpfs /work:rw,size=1g") && text.contains("--name nabu-tool-test"), text);
+        assertTrue(text.contains("--pids-limit 1024") && text.contains("--memory 4g") && text.contains("--tmpfs /work:rw,size=1g,mode=1777") && text.contains("--name nabu-tool-test"), text);
         assertTrue(text.contains(":/tool:ro"), "the install directory is read-only: " + text);
         assertTrue(text.contains(":/out:rw"), text);
         assertTrue(text.contains("-e SECRET_TOKEN") && !text.contains("do-not-print-me"), "a variable is passed by name, never by value: " + text);

@@ -209,19 +209,30 @@ public final class Catalog {
             throw new ToolException(file.getFileName() + ": " + where + ".command is required (the arguments, without the executable)");
         }
         int filesPlaceholders = 0;
+        int artifactPlaceholders = 0;
         for (final var argument : command) {
             if (argument.equals("{files}")) {
                 filesPlaceholders++;
                 continue;
             }
+            if (argument.equals("{artifacts}")) {
+                artifactPlaceholders++;
+                continue;
+            }
             final var stripped = argument.replace("{input}", "").replace("{output}", "").replace("{config}", "");
             if (stripped.contains("{") || stripped.contains("}") || argument.indexOf('\0') >= 0) {
-                throw new ToolException(file.getFileName() + ": " + where + ".command has " + argument + ": {input}, {output}, {config} and {files} (as a whole argument) are the only placeholders");
+                throw new ToolException(file.getFileName() + ": " + where + ".command has " + argument + ": {input}, {output}, {config}, {files} and {artifacts} (these two as a whole argument) are the only placeholders");
             }
         }
         final var fileTypes = strings(file, where + ".file-types", c.get("file-types"));
         if (filesPlaceholders > 1) {
             throw new ToolException(file.getFileName() + ": " + where + ".command has {files} more than once");
+        }
+        if (artifactPlaceholders > 1) {
+            throw new ToolException(file.getFileName() + ": " + where + ".command has {artifacts} more than once");
+        }
+        if (artifactPlaceholders == 1 && filesPlaceholders == 1) {
+            throw new ToolException(file.getFileName() + ": " + where + ".command has {files} and {artifacts}; a tool looks at the files of the project or at the files of nabu.lock, not both");
         }
         if (filesPlaceholders == 1 && (fileTypes == null || fileTypes.isEmpty())) {
             throw new ToolException(file.getFileName() + ": " + where + ".command has {files}, so file-types (the patterns of the file names) is required");
@@ -312,8 +323,8 @@ public final class Catalog {
                 throw new ToolException(file.getFileName() + ": " + where + " " + platform + " kind must be file, zip, tar.gz or wheel");
             }
             final boolean wheel = kind.equals("wheel");
-            if (platform.equals(ToolDefinition.ANY) && !wheel) {
-                throw new ToolException(file.getFileName() + ": " + where + " the platform any is for wheels only (a program is made for a platform)");
+            if (platform.equals(ToolDefinition.ANY) && kind.equals("file")) {
+                throw new ToolException(file.getFileName() + ": " + where + " the platform any is for a wheel or an archive (zip, tar.gz) with something that runs on every platform (a program that is one file is made for a platform)");
             }
             String executable = null;
             String into = null;
@@ -352,6 +363,10 @@ public final class Catalog {
             if (!a.wheel() && !mainPlatforms.add(a.platform())) {
                 throw new ToolException(file.getFileName() + ": " + tool + " " + version + " has two main artifacts for " + a.platform() + " (a bundle has one: the rest are wheels)");
             }
+        }
+        if (mainPlatforms.contains(ToolDefinition.ANY) && mainPlatforms.size() > 1) {
+            throw new ToolException(file.getFileName() + ": " + tool + " " + version + " has a main artifact for any platform and one for " + mainPlatforms.stream().filter(p -> !p.equals(ToolDefinition.ANY)).sorted().findFirst().orElse("")
+                    + "; it is one or the other, so that it is clear which bytes a platform gets");
         }
         for (final var a : artifacts) {
             if (a.wheel() && a.into().contains(SITE)) {

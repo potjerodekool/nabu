@@ -486,6 +486,114 @@ class ToolsTest {
         assertEquals(java.util.List.of("Dockerfile", "*.dockerfile"), Catalog.load(ok, Set.of()).find("fake").fileTypes());
     }
 
+    private ToolAnalysis installedWithArtifacts(final ToolRuntime runtime, final Path repository) throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var text = catalogText("official", "fake", "1.0", artifact, "").replace("command = [\"scan\", \"{input}\"]", "command = [\"scan\", \"--json\", \"{artifacts}\"]");
+        final var catalog = writeCatalog(text);
+        final var install = command("install", "fake", "--catalog", catalog.toString(), "--key", signCatalog(catalog));
+        assertEquals(0, install.code(), install.err());
+        return new ToolAnalysis("fake", store(), runtime, null, repository);
+    }
+
+    private Path jar(final Path repository, final String group, final String artifact, final String version, final String content) throws IOException {
+        final var directory = Files.createDirectories(repository.resolve(group.replace('.', '/')).resolve(artifact).resolve(version));
+        final var file = directory.resolve(artifact + "-" + version + ".jar");
+        Files.writeString(file, content);
+        return file;
+    }
+
+    private void lock(final String... artifacts) throws IOException {
+        final var text = new StringBuilder("format 1\n\nmodule com.example.core\ndeclared " + "a".repeat(64) + "\n");
+        for (final var a : artifacts) {
+            text.append("artifact ").append(a).append('\n');
+        }
+        Files.writeString(dir.resolve("nabu.lock"), text.toString());
+    }
+
+    @Test
+    void theArtifactsPlaceholderBecomesTheFilesOfTheLockAndNothingIsStartedWithoutThem() throws Exception {
+        final var repository = dir.resolve("repo");
+        final var runtime = new Recording();
+        final var analysis = installedWithArtifacts(runtime, repository);
+
+        final var none = analysis.analyze(context());
+        assertTrue(none.isComplete() && none.findings().isEmpty() && runtime.runs.isEmpty(), "no nabu.lock: nothing to look at, and the tool is not started");
+
+        final var b = jar(repository, "org.b", "b", "2.0", "bbb");
+        final var a = jar(repository, "com.a", "a", "1.0", "aaa");
+        lock("org.b:b:2.0 compile " + sha("bbb".getBytes(StandardCharsets.UTF_8)), "com.a:a:1.0 runtime " + sha("aaa".getBytes(StandardCharsets.UTF_8)),
+                "org.b:b:2.0 test " + sha("bbb".getBytes(StandardCharsets.UTF_8)));
+        final var result = analysis.analyze(context());
+        assertTrue(result.isComplete(), result.incomplete().toString());
+        assertEquals(1, runtime.runs.size());
+        assertEquals(List.of("scan", "--json", a.toAbsolutePath().normalize().toString(), b.toAbsolutePath().normalize().toString()).stream().sorted().toList().size(), runtime.runs.get(0).size());
+        assertEquals(List.of(a, b).stream().map(p -> p.toAbsolutePath().normalize()).sorted().map(Path::toString).toList(), runtime.runs.get(0).subList(2, 4), "sorted, each file once, every scope");
+    }
+
+    @Test
+    void aFileOfTheLockThatIsMissingOrNotTheSameMakesTheRunIncompleteAndNothingIsStarted() throws Exception {
+        final var repository = dir.resolve("repo");
+        final var runtime = new Recording();
+        final var analysis = installedWithArtifacts(runtime, repository);
+        jar(repository, "com.a", "a", "1.0", "aaa");
+        lock("com.a:a:1.0 compile " + sha("aaa".getBytes(StandardCharsets.UTF_8)), "org.b:b:2.0 compile " + "1".repeat(64));
+        final var missing = analysis.analyze(context());
+        assertFalse(missing.isComplete());
+        assertTrue(missing.incomplete().toString().contains("org.b:b:2.0 is not in"), missing.incomplete().toString());
+
+        lock("com.a:a:1.0 compile " + "2".repeat(64));
+        final var changed = analysis.analyze(context());
+        assertFalse(changed.isComplete());
+        assertTrue(changed.incomplete().toString().contains("is not the file of nabu.lock"), changed.incomplete().toString());
+        assertTrue(runtime.runs.isEmpty(), "a tool that would look at fewer or other files than the lock has is not started");
+    }
+
+    @Test
+    void theArtifactsPlaceholderIsOnlyAllowedAsAWholeArgumentOnceAndNotWithFiles() throws Exception {
+        final var base = catalogText("official", "fake", "1.0", fakeTool(SARIF, 0, ""), "");
+        final java.util.function.BiConsumer<String, String> rejects = (text, message) -> {
+            try {
+                final var file = writeCatalog(text);
+                final var e = assertThrows(ToolException.class, () -> Catalog.load(file, Set.of()));
+                assertTrue(e.getMessage().contains(message), e.getMessage());
+            } catch (final IOException e) {
+                throw new IllegalStateException(e);
+            }
+        };
+        rejects.accept(base.replace("{input}", "x{artifacts}"), "only placeholders");
+        rejects.accept(base.replace("[\"scan\", \"{input}\"]", "[\"scan\", \"{artifacts}\", \"{artifacts}\"]"), "more than once");
+        rejects.accept(base.replace("[\"scan\", \"{input}\"]", "[\"scan\", \"{artifacts}\", \"{files}\"]").replace("timeout", "file-types = [\"Dockerfile\"]\ntimeout"), "{files} and {artifacts}");
+        Catalog.load(writeCatalog(base.replace("{input}", "{artifacts}")), Set.of());
+    }
+
+    @Test
+    void aMainArtifactForAnyPlatformIsAllowedForAnArchiveNotForOneFileAndNotNextToAPlatform() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        final var base = catalogText("official", "fake", "1.0", artifact, "");
+        final var any = base.replace("platform = \"" + PLATFORM + "\"", "platform = \"any\"");
+        final var catalog = Catalog.load(writeCatalog(any), Set.of());
+        assertNotNull(catalog.find("fake").version("1.0").forPlatform("linux-x86_64"));
+        assertNotNull(catalog.find("fake").version("1.0").forPlatform("windows-x86_64"));
+        assertEquals(List.of("1.0"), catalog.find("fake").versionsFor("macos-aarch64"));
+
+        assertTrue(assertThrows(ToolException.class, () -> Catalog.load(writeCatalog(any.replace("kind = \"zip\"", "kind = \"file\"")), Set.of())).getMessage().contains("platform any"));
+        final var both = base + "\n[[tool.version.artifact]]\nplatform = \"any\"\nurl = \"https://tools.example.org/other.zip\"\nsha256 = \"" + "3".repeat(64) + "\"\nsize = 1\nkind = \"zip\"\nexecutable = \"x\"\n";
+        assertTrue(assertThrows(ToolException.class, () -> Catalog.load(writeCatalog(both), Set.of())).getMessage().contains("any platform"));
+
+        final var tool = installedAny(artifact, any);
+        assertEquals("any", store().find("fake").platform().equals(PLATFORM) ? "any" : "other", "it is installed under the platform of the machine");
+        assertTrue(tool.analyze(context()).isComplete());
+    }
+
+    private ToolAnalysis installedAny(final byte[] artifact, final String text) throws Exception {
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var catalog = writeCatalog(text);
+        final var install = command("install", "fake", "--catalog", catalog.toString(), "--key", signCatalog(catalog));
+        assertEquals(0, install.code(), install.err());
+        return new ToolAnalysis("fake", store(), new LocalProcessRuntime());
+    }
+
     @Test
     void theSarifOfAToolBecomesFindingsWithTheOriginalKept() throws Exception {
         final var result = installedFake(SARIF, 1, "", "").analyze(context());
@@ -1076,7 +1184,6 @@ class ToolsTest {
                 new String[]{good.replace(wheel, "kind = \"wheel\"\ninto = \"../site\""), "without .."},
                 new String[]{good.replace("kind = \"tar.gz\"\nskip-links = true", "kind = \"tar.gz\"\ninto = \"x\""), "into is for wheels only"},
                 new String[]{good.replace("kind = \"tar.gz\"\nskip-links = true", "kind = \"zip\"\nskip-links = true"), "skip-links"},
-                new String[]{good.replace("platform = \"" + PLATFORM + "\"\nurl = \"https://tools.example.org/fake", "platform = \"any\"\nurl = \"https://tools.example.org/fake"), "platform any is for wheels only"},
                 new String[]{good + "\n[[tool.version.artifact]]\nplatform = \"" + PLATFORM + "\"\nurl = \"https://tools.example.org/b.zip\"\nsha256 = \"" + "0".repeat(64)
                         + "\"\nkind = \"zip\"\nexecutable = \"b\"\n", "two main artifacts"},
                 new String[]{good + "\n[[tool.version.artifact]]\nplatform = \"linux-riscv\"\nurl = \"https://tools.example.org/c.whl\"\nsha256 = \"" + "1".repeat(64)

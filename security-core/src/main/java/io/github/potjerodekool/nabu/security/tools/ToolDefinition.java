@@ -34,9 +34,10 @@ public record ToolDefinition(String id, String name, String description, Trust t
 
     public record Version(String version, List<Artifact> artifacts) {
 
-        /** The main artifact for the platform: the one with the executable (not a wheel); null if the version is not made for the platform. */
+        /** The main artifact for the platform: the one with the executable (not a wheel), or the one for {@code any} platform; null if the version is not made for the platform. */
         public Artifact forPlatform(final String platform) {
-            return artifacts.stream().filter(a -> a.platform().equals(platform) && !a.wheel()).findFirst().orElse(null);
+            return artifacts.stream().filter(a -> a.platform().equals(platform) && !a.wheel()).findFirst()
+                    .or(() -> artifacts.stream().filter(a -> a.platform().equals(ANY) && !a.wheel()).findFirst()).orElse(null);
         }
 
         /**

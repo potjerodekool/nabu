@@ -486,7 +486,7 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   gets the executable bit, and an entry outside `into` refuses the whole install. `skip-links = true` (a `tar.gz` only) leaves symbolic links out instead of refusing the archive: a Python distribution has them.
   **The hash of a bundle** (what `pin`, the consent for a tool that is not verified, and `Installed.sha256` use) is the SHA-256 of the sorted hashes of its parts, one per line; for a tool of one artifact it
   is the hash of that artifact. Every part is downloaded, hashed twice and checked against `size`, and a revocation that names the hash of one part (or of the bundle) stops the install. **Not covered:**
-  the integrity check of a run (`executableSha256`) is of the executable only, so a change in the `site-packages` of an install is not found; a tree hash is a next step.
+  the integrity check of a run (`executableSha256`) was of the executable only; the hash of the whole installation (below) now covers the rest.
 - **The script that makes the block of such a tool.** `security-catalog/tools/python_bundle.py --package semgrep --version 1.190.0 --python 3.13` prints the `[[tool.version]]` block: for every platform
   the Python of python-build-standalone (`install_only`, URL, SHA-256 and size from the release metadata of GitHub) and a wheel for every package that Semgrep needs on that platform (URL, SHA-256 and size
   from PyPI). It resolves the requirements itself (markers per platform, extras, the newest version that everything allows; a package that asks for more than the rest allows is given up for an older
@@ -504,6 +504,14 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   and `-Dnabu.semgrep.home=<dir>` keeps the install and the downloads) and checks the hashes, the health check, one finding of a rule on `eval`, and the incomplete run without rules. **Run on Windows and on Linux x86-64
   (WSL, Ubuntu 25.10, glibc 2.43) so far**; Linux arm64 and macOS have entries made by the same script and are not tried, and the test is not in CI. The first Linux run found that the
   site-packages of a Python differs per platform (`python/lib/python3.13/site-packages` against `python/Lib/site-packages`): the main artifact now says it (`site-packages`) and a wheel says `into = "{site-packages}"`.
+- **The hash of the whole installation.** When a tool is installed, `TreeHash` makes a manifest of every file under its directory (type, size, SHA-256, path, sorted; links and other files
+  are in it as what they are and are never followed) before anything is run in it; the SHA-256 of that text is `treeSha256` in `installed.json` and the manifest is kept next to the
+  directory (`<id>/<version>/<platform>.manifest`). Every run, and `nabu security tools check`, compares the executable first and then recomputes the manifest: **a changed, added or
+  removed file anywhere in the installation** (a `.py` in site-packages, a `.pth` that Python runs at start-up, a `__pycache__` file that it would import) makes the tool INCOMPLETE
+  and it is not run; the message names the first three differences if the kept manifest is the recorded one (a manifest that was changed too gives no details, only the change). To keep
+  an ordinary run from changing its own installation the local runtime sets `PYTHONDONTWRITEBYTECODE=1`. A tool installed before this was recorded has no `treeSha256` and only the
+  executable is compared (reinstall it). **The cost:** about 6,300 to 6,800 files for Semgrep, 1.4 s on Linux (WSL) and 2.4 s on Windows (with a virus scanner) per run. Not covered: permissions
+  and dates, and a change by someone who can also rewrite `installed.json` (the registry is the anchor, like the executable hash before).
 - **Dry run of the signing of the catalog.** Started by hand (`workflow_dispatch`), `release.yml` also runs the job `publish` up to the signing: it signs the catalog with the secret, checks the signature against
   `official-keys.txt` and keeps `catalog.toml` and `catalog.toml.nabu-sig` as the artifact `dry-run-catalog` (7 days). **Only the push of a tag runs the step Publish**, also when a run is started by hand on a tag.
   Without the secret a dry run fails (it has nothing to sign with), while a release goes on without a catalog and a warning. The version of such a run is `0.0.0-dev`, the way the build job names its files. What

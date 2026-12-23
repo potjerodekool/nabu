@@ -750,6 +750,89 @@ class ToolsTest {
         assertTrue(escaping.err().contains("without .."), escaping.err());
     }
 
+    private Path installedBundle() throws Exception {
+        served.put("https://tools.example.org/pure-1.0-py3-none-any.whl", zipOf(Map.of("pure.py", text("x = 1"), "other.py", text("y = 2"))));
+        final var install = installBundle(bundleCatalog(fakeTarGz(), "\nskip-links = true\nsite-packages = \"py/site\"",
+                java.util.Collections.<String[]>singletonList(new String[]{"any", "pure-1.0-py3-none-any.whl", "{site-packages}"})));
+        assertEquals(0, install.code(), install.err());
+        assertNotNull(store().find("fake").treeSha256());
+        assertTrue(Files.isRegularFile(store().manifestFile("fake", "1.0", PLATFORM)));
+        return store().directory("fake", "1.0", PLATFORM);
+    }
+
+    @Test
+    void theWholeInstallationIsCheckedAndAChangedAddedOrRemovedFileIsFoundAndNamed() throws Exception {
+        final var home = installedBundle();
+        final var check = command("check", "fake");
+        assertEquals(0, check.code(), check.err());
+        assertTrue(check.out().contains("every other file of the installation"), check.out());
+        assertEquals(2, new ToolAnalysis("fake", store(), new LocalProcessRuntime()).analyze(context()).findings().size(), "running the tool does not change the installation");
+        assertEquals(0, command("check", "fake").code());
+
+        // a changed file, a file that is added (a .pth is run by Python) and one that is removed
+        Files.writeString(home.resolve("py/site/pure.py"), "x = 'evil'");
+        Files.writeString(home.resolve("py/site/evil.pth"), "import os");
+        Files.delete(home.resolve("py/site/other.py"));
+        final var changed = command("check", "fake");
+        assertEquals(1, changed.code());
+        final var text = changed.out() + changed.err();
+        assertTrue(text.contains("the installation of fake 1.0 has changed since it was installed"), text);
+        assertTrue(text.contains("changed py/site/pure.py") && text.contains("removed py/site/other.py") && text.contains("added py/site/evil.pth"), text);
+        final var analysis = new ToolAnalysis("fake", store(), new LocalProcessRuntime()).analyze(context());
+        assertFalse(analysis.isComplete());
+        assertTrue(analysis.incomplete().get(0).contains("it was not run"), analysis.incomplete().toString());
+    }
+
+    @Test
+    void aBytecodeFileThatPythonWouldImportAndALinkAreChangesToo() throws Exception {
+        final var home = installedBundle();
+        Files.createDirectories(home.resolve("py/site/__pycache__"));
+        Files.writeString(home.resolve("py/site/__pycache__/pure.cpython-313.pyc"), "not the real bytecode");
+        final var pyc = command("check", "fake");
+        assertEquals(1, pyc.code());
+        assertTrue((pyc.out() + pyc.err()).contains("added py/site/__pycache__/pure.cpython-313.pyc"), pyc.out() + pyc.err());
+    }
+
+    @Test
+    void aTamperedManifestStillMeansChangedAndAnOldRecordWithoutTheHashIsOnlyCheckedByItsExecutable() throws Exception {
+        final var home = installedBundle();
+        Files.writeString(home.resolve("py/site/pure.py"), "x = 'evil'");
+        Files.writeString(store().manifestFile("fake", "1.0", PLATFORM), "f\t5\t" + "0".repeat(64) + "\tpy/site/pure.py\n");
+        final var changed = command("check", "fake");
+        assertEquals(1, changed.code());
+        final var text = changed.out() + changed.err();
+        assertTrue(text.contains("has changed since it was installed; reinstall it"), "no details from a manifest that is not the recorded one: " + text);
+        assertFalse(text.contains("changed py/site"), text);
+
+        // a record from before the hash of the installation: the rest of the files is not compared
+        final var record = store().find("fake");
+        store().register(new ToolStore.Installed(record.id(), record.version(), record.platform(), record.sha256(), record.trust(), record.installedAt(), record.executable(),
+                record.healthChecked(), record.name(), record.category(), record.outputFile(), record.network(), record.offline(), record.command(), record.configArgs(),
+                record.okExitCodes(), record.timeoutSeconds(), record.env(), record.executableSha256(), record.healthCheck(), record.outputFormat(), record.catalogKey()));
+        assertEquals(0, command("check", "fake").code());
+    }
+
+    @Test
+    void theManifestOfATreeNamesEveryFileAndTheDifferencesAreCounted(@TempDir final Path tree) throws Exception {
+        Files.createDirectories(tree.resolve("a/b"));
+        Files.writeString(tree.resolve("a/b/one.txt"), "1");
+        Files.writeString(tree.resolve("two.txt"), "22");
+        Files.writeString(tree.resolve("we\u00efrd %name.txt"), "3");
+        final var before = TreeHash.manifest(tree);
+        assertEquals(3, before.lines().count());
+        assertTrue(before.startsWith("f\t1\t"), before);
+        assertTrue(before.contains("\ta/b/one.txt\n") && before.contains("%25name.txt"), before);
+        assertEquals(TreeHash.hash(before), TreeHash.hash(TreeHash.manifest(tree)), "the same tree has the same hash");
+        for (int i = 0; i < 5; i++) {
+            Files.writeString(tree.resolve("new" + i), "n");
+        }
+        Files.writeString(tree.resolve("two.txt"), "2x");
+        final var differences = TreeHash.differences(before, TreeHash.manifest(tree), 3);
+        assertEquals(4, differences.size(), differences.toString());
+        assertTrue(differences.get(3).startsWith("and 3 more"), differences.toString());
+        assertTrue(differences.contains("changed two.txt"), differences.toString());
+    }
+
     @Test
     void aLinkIsStillRefusedUnlessTheArtifactSaysItMayBeLeftOut() throws Exception {
         final var install = installBundle(bundleCatalog(fakeTarGz(), "", List.<String[]>of()));

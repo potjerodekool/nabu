@@ -120,15 +120,25 @@ public final class Installer {
                 throw new ToolException(tool.id() + " " + chosen + ": the executable " + artifact.executable() + " is not in the artifact");
             }
             makeExecutable(executable);
+            // the hash of the whole installation, taken before anything is run in it
+            final var manifest = TreeHash.manifest(target);
             final boolean checked = healthCheck(tool, executable);
             final var installed = new ToolStore.Installed(tool.id(), chosen, platform, bundleSha, tool.trust(), now, artifact.executable(), checked,
                     tool.name(), tool.category(), tool.outputFile(), tool.network(), tool.offline(), tool.command(), tool.configArgs(), tool.okExitCodes(), tool.timeoutSeconds(), tool.env(),
-                    io.github.potjerodekool.nabu.security.supply.Signatures.sha256(executable), tool.healthCheck(), tool.outputFormat(), catalogKey);
+                    io.github.potjerodekool.nabu.security.supply.Signatures.sha256(executable), tool.healthCheck(), tool.outputFormat(), catalogKey, TreeHash.hash(manifest));
+            final var manifestFile = store.manifestFile(tool.id(), chosen, platform);
+            Files.createDirectories(manifestFile.getParent());
+            Files.writeString(manifestFile, manifest, StandardCharsets.UTF_8);
             store.register(installed);
             return installed;
         } catch (final IOException | RuntimeException e) {
             if (Files.exists(target)) {
                 ToolStore.deleteTree(target);
+            }
+            try {
+                Files.deleteIfExists(store.manifestFile(tool.id(), chosen, platform));
+            } catch (final IOException ignored) {
+                // a manifest without a registry entry is never used
             }
             removeEmptyParents(target, store.root());
             if (e instanceof ToolException te) {

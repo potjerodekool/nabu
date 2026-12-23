@@ -19,6 +19,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -85,6 +86,14 @@ class SemgrepTest {
         assertEquals("app.js", finding.location().path());
         assertEquals(1, finding.location().line());
         assertEquals("semgrep", finding.sourceTool());
+
+        // running Semgrep does not change its installation, and the whole installation (the Python and every wheel) is compared on every run
+        final var installed = store.find("semgrep");
+        assertNotNull(installed.treeSha256());
+        final long started = System.nanoTime();
+        assertNull(store.changedSinceInstall(installed), "a run must leave the installation as it was");
+        System.out.println("SemgrepTest: the check of the whole installation took " + (System.nanoTime() - started) / 1_000_000 + " ms, files in the manifest: "
+                + Files.readAllLines(store.manifestFile("semgrep", installed.version(), installed.platform())).size());
 
         // without a rules file Semgrep has nothing to look for: that is not a pass
         final var withoutRules = new ToolAnalysis("semgrep", store, new LocalProcessRuntime()).analyze(new AnalysisContext(project, GatePhase.BUILD, true));

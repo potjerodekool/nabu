@@ -16,13 +16,13 @@ import java.util.regex.Pattern;
  * Runs a tool in a container of {@code docker} or {@code podman}, so that it is <b>isolated</b> ({@link #isolates()}): a tool that is not verified may be started here.
  * What the container gets: no network (only a tool whose definition says it needs one gets the default network), a read-only root file system, no capabilities, no new
  * privileges, a limit on processes and memory, the install directory read-only as {@code /tool}, every path that the arguments name read-only as {@code /in/<n>}, the one writable
- * directory of the run (where {@code {output}} is) as {@code /out}, a small work directory and {@code /tmp} that are gone with the container, and only the environment variables the
+ * directory of the run (where {@code {output}} is) as {@code /out}, a small work directory and {@code /tmp} that are gone with the container, a user that is not root, and only the environment variables the
  * definition names (passed <b>by name</b>, never as a value on a command line).
  *
  * <p><b>The image is named by digest</b> ({@code name@sha256:...}, in {@code NABU_TOOLS_IMAGE}): a tag can be moved, so Nabu refuses one. It is only a base for the tool (a Linux
  * with a libc that the tool runs on): the tool itself comes from the install directory and has been checked against its hashes. A tool that is built for another operating system than the
- * container's (a Windows program) does not start here. This runtime has been tested with a stand-in for the engine (the command line, the mounts, the exit code, the time limit); it has
- * not been run against a real engine and image yet.
+ * container's (a Windows program) does not start here. This runtime has been tested with a stand-in for the engine (the command line, the mounts, the exit code, the time limit) and, with
+ * {@code ContainerRealEngineTest}, against Docker 29 and an Alpine image.
  */
 public final class ContainerRuntime implements ToolRuntime {
 
@@ -65,7 +65,7 @@ public final class ContainerRuntime implements ToolRuntime {
         final var inside = "/tool/" + install.relativize(request.executable().toAbsolutePath().normalize()).toString().replace('\\', '/');
         final var command = new ArrayList<String>();
         command.addAll(List.of(engine, "run", "--rm", "--name", containerName, "--network", request.network() ? "bridge" : "none", "--read-only", "--cap-drop", "ALL",
-                "--security-opt", "no-new-privileges", "--pids-limit", "1024", "--memory", "4g", "--tmpfs", "/work:rw,size=1g", "--tmpfs", "/tmp:rw,size=1g", "-w", "/work",
+                "--security-opt", "no-new-privileges", "--pids-limit", "1024", "--memory", "4g", "--tmpfs", "/work:rw,size=1g,mode=1777", "--tmpfs", "/tmp:rw,size=1g,mode=1777", "-w", "/work",
                 "-e", "HOME=/work", "-e", "USERPROFILE=/work", "-e", "TEMP=/tmp", "-e", "TMP=/tmp", "-e", "TMPDIR=/tmp", "-e", "PYTHONDONTWRITEBYTECODE=1"));
         for (final var name : request.passEnvironment()) {
             if (environment.get(name) != null) {
@@ -104,9 +104,8 @@ public final class ContainerRuntime implements ToolRuntime {
             }
         }
         final var uid = ownerOf(writable);
-        if (uid != null) {
-            command.addAll(List.of("--user", uid));
-        }
+        // never root in the container: the owner of the writable directory where the file system tells, otherwise nobody (65534)
+        command.addAll(List.of("--user", uid != null ? uid : "65534:65534"));
         command.add(image);
         command.add(inside);
         command.addAll(arguments);

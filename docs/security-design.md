@@ -548,10 +548,17 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   (`multiple.intoto.jsonl`, SLSA v0.2 made by slsa-github-generator): `security-catalog/tools/verify_slsa.py` has `gh attestation verify` check its signature against the generator and then requires that the
   provenance is of google/osv-scanner at the tag and that every OSV-Scanner artifact of the catalog is a subject with the same SHA-256 (run on v2.8.1: signature verified, 6 subjects, 0 problems).
   Gitleaks and python-build-standalone publish no attestation or provenance at all. Trivy signs every file with cosign (`*.sigstore.json`, a signature on the file, not an in-toto attestation), which
-  `gh attestation verify` cannot read: that needs cosign, and is not done. Neither script is part of CI.
-- **The container runtime against a real engine: not done.** Docker Desktop is installed on this machine but its engine did not start (the `docker` client waited for the daemon for several minutes);
-  nothing was pulled and nothing was run in a container.
-- **Not done:** the review of a first publisher for the keyring; cosign verification of the signatures of Trivy; the container runtime against a real engine and image; other output formats than
+  `gh attestation verify` cannot read: `security-catalog/tools/verify_cosign.py` runs cosign (v3.1.7, whose hash was checked against the checksums file of its release) to verify the signature of
+  the **checksums file** of the release against the identity `https://github.com/aquasecurity/trivy/.github/workflows/reusable-release.yaml@refs/tags/<tag>` (GitHub Actions), and then requires that
+  every Trivy artifact of the catalog is in it with the same hash: one small file is verified instead of four archives (run on v0.77.0: verified, 22 files, 0 problems; also the zip of Windows was
+  verified on its own). None of the scripts is part of CI.
+- **The container runtime against a real engine.** `ContainerRealEngineTest` (with `-Dnabu.container.image=<name@sha256:...>`, an image that is already on the machine) was run against Docker 29.1
+  (Docker Desktop on Windows) and the Alpine image: the arguments are translated to `/in/<n>` and `/out`, the tool sees `HOME=/work` and no variable of the host that the definition does not name,
+  `/tool`, the inputs and the root file system are read-only, `/work` and `/out` are writable and what was written to `/out` is on the host, **there is no network** (no interface but the loopback; with
+  `network = true` there is one), a run that takes too long is killed and returns, and the exit code comes through. **It found two flaws that the stand-in could not:** the tool ran as root, and a
+  tmpfs is only writable for root; now the container runs as the owner of the output directory or as 65534, and the tmpfs has mode 1777. Not tested: Podman, rootless Docker on Linux,
+  and a real tool in an image that it can run in (the tools of the catalog are built for the host: a Windows tool does not start in a Linux container).
+- **Not done:** the review of a first publisher for the keyring (a publisher is not made up); the scripts of provenance in CI; Podman and a real tool in a container; other output formats than
   SARIF, Nabu's own, Semgrep and Trivy.
 
 ## Security of Nabu Secure itself

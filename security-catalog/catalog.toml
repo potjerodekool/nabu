@@ -893,3 +893,59 @@ sha256 = "83a0ed9b360e31c07b9bdfed3dadea01136f83fbe3b7f6f57112b2aa033783c5"
 size = 50112717
 kind = "tar.gz"
 executable = "trivy"
+
+[[tool]]
+id = "hadolint"
+name = "Hadolint"
+description = "Checks Dockerfiles for mistakes and bad practice (its own rules DL..., and ShellCheck rules SC... for the shell in RUN)."
+category = "configuration"
+license = "GPL-3.0-only"
+trust = "official"
+network = false
+offline = true
+# hadolint reads Dockerfiles, not a directory: {files} is every file of the project that is named like one of file-types (no link is followed).
+# Exit code 1 when it found something (or could not parse a Dockerfile, which it reports as a finding too), 0 when it found nothing; the JSON is on standard output.
+output = "stdout"
+output-format = "hadolint-json"
+command = ["--format", "json", "--no-color", "{files}"]
+file-types = ["Dockerfile", "Dockerfile.*", "*.dockerfile", "*.Dockerfile", "Containerfile"]
+ok-exit-codes = [0, 1]
+# When the policy gives it a configuration (tools.config.hadolint), it is used instead of the .hadolint.yaml of the project, in which a project can ignore any rule.
+config-args = ["--config", "{config}"]
+health-check = ["--version"]
+timeout-seconds = 300
+
+[[tool.version]]
+version = "2.17.0"
+
+[[tool.version.artifact]]
+platform = "windows-x86_64"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-windows-x86_64.exe"
+sha256 = "c091485e4f0aff4756fb55162f47de3188e052f80dcc2faf01b456ab3bd0795a"
+size = 79853056
+kind = "file"
+executable = "hadolint.exe"
+
+[[tool.version.artifact]]
+platform = "linux-x86_64"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-linux-x86_64"
+sha256 = "f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3"
+size = 51439560
+kind = "file"
+executable = "hadolint"
+
+[[tool.version.artifact]]
+platform = "linux-aarch64"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-linux-arm64"
+sha256 = "10253e832d05a2a0abeae267260d2b046517b7e6249340f55672b6eb300f6ecf"
+size = 55888456
+kind = "file"
+executable = "hadolint"
+
+[[tool.version.artifact]]
+platform = "macos-aarch64"
+url = "https://github.com/hadolint/hadolint/releases/download/v2.17.0/hadolint-macos-arm64"
+sha256 = "bb33421eb8104943f62039656aeb8396a2fbc129a3f83f658217c54ca10c04f2"
+size = 95743800
+kind = "file"
+executable = "hadolint"

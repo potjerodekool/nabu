@@ -1,0 +1,42 @@
+name: Retry jobs that got no runner
+
+# GitHub's hosted macOS arm64 runners are short of capacity: a job that gets no runner is cancelled after about 15 minutes, without a single step having run ("The job was not acquired by
+# Runner of type hosted even after multiple attempts"). GitHub has no retry for that. When a run of one of the workflows below ends in failure and EVERY failed or cancelled job of it never got a
+# runner (no steps, runner id 0), this re-runs those jobs, at most twice more (the attempts 1 and 2 are retried; attempt 3 is left as it is). A job that did run and failed is a real failure:
+# then nothing is re-run, so a failing test is never repeated until it passes by luck, and a run that someone cancelled (conclusion cancelled) is left alone.
+# This workflow does not check out the repository and runs no code of it or of a pull request: it only asks the API. It runs from the default branch (workflow_run).
+# Release is not in the list: check first that its job publish can run again for a tag without a conflict.
+on:
+  workflow_run:
+    workflows: [ "Security tools (real binaries)", "Verify a release" ]
+    types: [ completed ]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Re-run the failed jobs if none of them ever got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          REPO: ${{ github.repository }}
+        run: |
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs')
+          failed=$(jq '[.[] | select(.conclusion == "failure" or .conclusion == "cancelled")] | length' <<< "$jobs")
+          ran=$(jq '[.[] | select(.conclusion == "failure" or .conclusion == "cancelled") | select((.steps | length) > 0 or ((.runner_id // 0) != 0))] | length' <<< "$jobs")
+          echo "run $RUN_ID attempt $ATTEMPT: $failed failed or cancelled jobs, of which $ran got a runner"
+          if [ "$failed" -eq 0 ]; then
+            echo "no failed job of this attempt; nothing to do"
+          elif [ "$ran" -ne 0 ]; then
+            echo "a job that ran failed: that is a real failure and it is not retried"
+          else
+            echo "every failed job got no runner: running them again"
+            gh run rerun "$RUN_ID" --repo "$REPO" --failed
+          fi

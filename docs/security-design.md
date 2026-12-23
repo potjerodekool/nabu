@@ -566,8 +566,9 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   Semgrep 1.190.0 (the Linux x86-64 install of the catalog, mounted read-only as `/tool`) in the container, without network, read-only, found its one finding and the adapter read it. **That
   needed a CA bundle in the image**: Semgrep's `semgrep-core` stops at start without `/etc/ssl/certs/ca-certificates.crt`, even when it never uses the network, and the Debian slim image has none;
   an image for Semgrep must have `ca-certificates` (the test used the Debian image with the bundle of the host copied in, built locally). The glibc of the image must be one that the Python of
-  python-build-standalone runs on (Alpine, with musl, is not). Not tested: rootless Docker on Linux, Podman on macOS or Windows, Docker again after the Podman changes (the local Alpine image had
-  become the arm64 one, which does not run here), and a tool for another platform than the machine (a Windows tool does not start in a Linux container).
+  python-build-standalone runs on (Alpine, with musl, is not). Docker (Docker Desktop 29.1, Windows) was run again after the Podman changes: the three Alpine tests pass. **Name an image by the digest of its platform manifest, not of the index:**
+  with the index digest of `alpine` Docker Desktop used a local arm64 variant that cannot run here ("exec format error"); the digest of the linux/amd64 manifest (`docker buildx imagetools inspect <image>`)
+  is unambiguous. Not tested: rootless Docker on Linux, Podman on macOS or Windows, and a tool for another platform than the machine (a Windows tool does not start in a Linux container).
 - **Not done:** the review of a first publisher for the keyring (a publisher is not made up); the scripts of provenance in CI; other output formats than
   SARIF, Nabu's own, Semgrep, Trivy and Hadolint (and a Hadolint entry in the catalog).
 

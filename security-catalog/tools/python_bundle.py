@@ -4,7 +4,7 @@ Makes the [[tool.version]] block of a tool that is a Python package, for securit
 
 A tool like Semgrep is not one binary: it is a Python package with about 70 dependencies. The catalog of Nabu Secure has no script and installs nothing with pip,
 so every part is a pinned artifact: a distribution of Python (python-build-standalone, the main artifact of a platform) and a wheel for every package
-(kind = "wheel"; a wheel is a zip that Nabu unpacks into the site-packages of that Python). This script finds the parts and prints the block, with the
+(kind = "wheel"; a wheel is a zip that Nabu unpacks into the site-packages of that Python, which the main artifact of the platform names). This script finds the parts and prints the block, with the
 URL, the SHA-256 and the size of every part from the index that publishes them (PyPI, and GitHub for the Python). Nothing is downloaded but metadata.
 
     python security-catalog/tools/python_bundle.py --package semgrep --version 1.190.0 --python 3.13 \
@@ -283,16 +283,13 @@ def block(index, package, version, python, pbs_tag, platforms):
         python_patch = patch
         info = PLATFORMS[platform]
         executable = info["python"].format(major=python[0], minor=python[1])
-        out.append((platform, ["[[tool.version.artifact]]", "platform = " + quote(platform), "url = " + quote(url), "sha256 = " + quote(sha), "size = %d" % size,
-                               'kind = "tar.gz"', "executable = " + quote(executable), "skip-links = true"]))
         site = info["site"].format(major=python[0], minor=python[1])
+        out.append((platform, ["[[tool.version.artifact]]", "platform = " + quote(platform), "url = " + quote(url), "sha256 = " + quote(sha), "size = %d" % size,
+                               'kind = "tar.gz"', "executable = " + quote(executable), "skip-links = true", "site-packages = " + quote(site)]))
         for name_, (v, f) in sorted(resolve(index, package, version, python, platform).items()):
             plat = "any" if f["filename"].endswith("-none-any.whl") else platform
             key = f["filename"]
-            if key in wheels and wheels[key][0] != plat:
-                wheels[key] = ("any", f, site)
-            else:
-                wheels[key] = (plat, f, site)
+            wheels[key] = (plat, f)
     lines.append("# %s %s for Python %s (python-build-standalone %s). Made by security-catalog/tools/python_bundle.py: check this diff, every URL and hash is in it." % (package, version, python_patch, tag_used))
     lines.append("[[tool.version]]")
     lines.append("version = " + quote(version))
@@ -300,9 +297,9 @@ def block(index, package, version, python, pbs_tag, platforms):
         lines.append("")
         lines.extend(artifact)
     for key in sorted(wheels, key=lambda k: (wheels[k][0] != "any", wheels[k][0], k)):
-        plat, f, site = wheels[key]
+        plat, f = wheels[key]
         lines.extend(["", "[[tool.version.artifact]]", "platform = " + quote(plat), "url = " + quote(f["url"]), "sha256 = " + quote(f["digests"]["sha256"]),
-                      "size = %d" % f["size"], 'kind = "wheel"', "into = " + quote(site)])
+                      "size = %d" % f["size"], 'kind = "wheel"', 'into = "{site-packages}"'])
     return "\n".join(lines) + "\n"
 
 

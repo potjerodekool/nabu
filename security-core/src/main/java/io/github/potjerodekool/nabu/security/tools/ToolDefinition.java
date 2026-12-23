@@ -80,11 +80,14 @@ public record ToolDefinition(String id, String name, String description, Trust t
      * @param executable the name of the executable, relative to the directory of the install; null for a wheel
      * @param into       for a wheel the directory of the install it is unpacked into (the {@code site-packages} of the Python of the tool); null otherwise
      * @param skipLinks  for a {@code tar.gz}: symbolic links in the archive are left out instead of refused (a Python distribution has them; they are not needed)
+     * @param sitePackages for a main artifact: the directory of the install where wheels go for this platform ({@code python/lib/python3.13/site-packages} on Linux and macOS,
+     *                   {@code python/Lib/site-packages} on Windows); a wheel names it as {@code into = "{site-packages}"}, so that a wheel that is the same on every platform
+     *                   needs one entry. null if the artifact has none.
      */
-    public record Artifact(String platform, String url, String sha256, long size, String kind, String executable, String into, boolean skipLinks) {
+    public record Artifact(String platform, String url, String sha256, long size, String kind, String executable, String into, boolean skipLinks, String sitePackages) {
 
         public Artifact(final String platform, final String url, final String sha256, final long size, final String kind, final String executable) {
-            this(platform, url, sha256, size, kind, executable, null, false);
+            this(platform, url, sha256, size, kind, executable, null, false, null);
         }
 
         public boolean wheel() {

@@ -470,6 +470,31 @@ class ToolsTest {
     }
 
     @Test
+    void aToolThatCannotRunWithoutAConfigurationIsIncompleteUntilThePolicyGivesOne() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var text = catalogText("official", "fake", "1.0", artifact, "").replace("command = [\"scan\", \"{input}\"]", "command = [\"scan\", \"--config\", \"{config}\", \"{input}\"]");
+        final var catalog = writeCatalog(text);
+        final var key = signCatalog(catalog);
+        assertEquals(0, command("install", "fake", "--catalog", catalog.toString(), "--key", key).code());
+
+        final var without = new ToolAnalysis("fake", store(), new LocalProcessRuntime()).analyze(context());
+        assertFalse(without.isComplete());
+        assertTrue(without.incomplete().get(0).contains("cannot run without a configuration") && without.incomplete().get(0).contains("it was not run"), without.incomplete().toString());
+
+        final var rules = Files.writeString(dir.resolve("rules.yml"), "rules: []\n");
+        final var with = new ToolAnalysis("fake", store(), new LocalProcessRuntime(), rules).analyze(context());
+        assertTrue(with.isComplete(), with.incomplete().toString());
+        assertEquals(2, with.findings().size());
+
+        // in the command and in config-args at once is a catalog that is not clear
+        final var both = writeCatalog(text.replace("timeout-seconds = 20", "timeout-seconds = 20\nconfig-args = [\"--other\", \"{config}\"]"));
+        final var refused = command("list", "--catalog", both.toString());
+        assertEquals(1, refused.code());
+        assertTrue(refused.err().contains("has {config} in its command and config-args"), refused.err());
+    }
+
+    @Test
     void anUnknownOutputFormatIsRefusedByTheCatalog() throws Exception {
         final var artifact = fakeTool(SARIF, 0, "");
         final var catalog = writeCatalog(catalogText("official", "fake", "1.0", artifact, "output-format = \"xml\"\n"));

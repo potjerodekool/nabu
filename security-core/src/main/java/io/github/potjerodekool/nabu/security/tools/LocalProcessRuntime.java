@@ -69,6 +69,7 @@ public final class LocalProcessRuntime implements ToolRuntime {
                 }
             }
             env.put("HOME", work.toString());
+            env.put("USERPROFILE", work.toString());
             env.put("TEMP", work.toString());
             env.put("TMP", work.toString());
             env.put("TMPDIR", work.toString());

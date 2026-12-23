@@ -22,7 +22,8 @@ import java.util.regex.Pattern;
  * A catalog of tool definitions: a TOML file ({@code format = 1}, {@code [[tool]]}, {@code [[tool.version]]}, {@code
  * [[tool.version.artifact]]}). The file is read strictly: an unknown key, a missing hash or a command with something other than plain
  * arguments is an error, and a definition has <b>no script</b>: it names an executable that comes from the verified artifact and a list of
- * arguments in which {@code {input}} and {@code {output}} are the only placeholders.
+ * arguments in which {@code {input}} and {@code {output}} are the only placeholders ({@code {config}} too, for a tool that cannot run without a configuration file
+ * of the policy, like Semgrep without rules: it is then not in {@code config-args}, and a run without one is incomplete).
  *
  * <p><b>Trust comes from the signature of the catalog, not from what a definition says about itself.</b> A catalog whose signature
  * ({@code <file>.nabu-sig}, made as in {@link Signatures}) is valid for a trusted key keeps the trust levels it declares. Any other
@@ -206,9 +207,9 @@ public final class Catalog {
             throw new ToolException(file.getFileName() + ": " + where + ".command is required (the arguments, without the executable)");
         }
         for (final var argument : command) {
-            final var stripped = argument.replace("{input}", "").replace("{output}", "");
+            final var stripped = argument.replace("{input}", "").replace("{output}", "").replace("{config}", "");
             if (stripped.contains("{") || stripped.contains("}") || argument.indexOf('\0') >= 0) {
-                throw new ToolException(file.getFileName() + ": " + where + ".command has " + argument + ": {input} and {output} are the only placeholders");
+                throw new ToolException(file.getFileName() + ": " + where + ".command has " + argument + ": {input}, {output} and {config} are the only placeholders");
             }
         }
         final var configArgs = strings(file, where + ".config-args", c.get("config-args"));
@@ -218,6 +219,9 @@ public final class Catalog {
                     throw new ToolException(file.getFileName() + ": " + where + ".config-args has " + argument + ": {config} is the only placeholder");
                 }
             }
+        }
+        if (configArgs != null && !configArgs.isEmpty() && command.stream().anyMatch(a -> a.contains("{config}"))) {
+            throw new ToolException(file.getFileName() + ": " + where + " has {config} in its command and config-args: a tool that cannot run without a configuration has it in the command only");
         }
         final var output = string(file, where + ".output", c.getOrElse("output", "stdout"), true);
         if (!output.equals("stdout") && !output.equals("file")) {

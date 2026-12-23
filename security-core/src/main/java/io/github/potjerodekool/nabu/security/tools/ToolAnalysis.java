@@ -81,7 +81,11 @@ public final class ToolAnalysis implements AnalysisProvider {
         if (configFile != null && !Files.isRegularFile(configFile)) {
             return AnalysisResult.incomplete(id + ": the configuration " + configFile + " that the policy gives it does not exist");
         }
-        if (configFile != null && tool.configArgs().isEmpty()) {
+        final boolean needsConfig = tool.command().stream().anyMatch(a -> a.contains("{config}"));
+        if (needsConfig && configFile == null) {
+            return AnalysisResult.incomplete(id + " cannot run without a configuration (for Semgrep: a rules file) and the policy gives none (tools.config); it was not run");
+        }
+        if (configFile != null && tool.configArgs().isEmpty() && !needsConfig) {
             return AnalysisResult.incomplete(id + ": the policy gives it a configuration, and this tool takes none (its catalog entry has no config-args)");
         }
         final var category = category(tool.category());
@@ -90,9 +94,10 @@ public final class ToolAnalysis implements AnalysisProvider {
             final var outFile = outDir.resolve("result." + OutputFormats.extension(tool.outputFormat()));
             final var arguments = new ArrayList<String>();
             for (final var a : tool.command()) {
-                arguments.add(a.replace("{input}", context.projectRoot().toAbsolutePath().toString()).replace("{output}", outFile.toString()));
+                arguments.add(a.replace("{input}", context.projectRoot().toAbsolutePath().toString()).replace("{output}", outFile.toString())
+                        .replace("{config}", configFile == null ? "" : configFile.toAbsolutePath().toString()));
             }
-            if (configFile != null) {
+            if (configFile != null && !needsConfig) {
                 for (final var a : tool.configArgs()) {
                     arguments.add(a.replace("{config}", configFile.toAbsolutePath().toString()));
                 }

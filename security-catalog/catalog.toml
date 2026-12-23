@@ -949,3 +949,63 @@ sha256 = "bb33421eb8104943f62039656aeb8396a2fbc129a3f83f658217c54ca10c04f2"
 size = 95743800
 kind = "file"
 executable = "hadolint"
+
+[[tool]]
+id = "dependency-check"
+name = "OWASP Dependency-Check"
+description = "Matches the jars of nabu.lock against the NVD (a second opinion next to the OSV data: it finds advisories that OSV does not have and misses some that OSV has). Needs a Java on the machine (JAVA_HOME or the PATH) and a database of about 200 MB that nabu security tools update-data dependency-check fetches (an NVD API key in the environment variable NVD_API_KEY makes that take minutes instead of hours)."
+category = "vulnerability"
+license = "Apache-2.0"
+trust = "official"
+# A run has no network: the data is in a directory of its own ({data}), refreshed only by update-data, and a run on data older than data-max-age-days is INCOMPLETE.
+# The analyzers that ask a service (Maven Central, OSS Index, hosted suppressions, RetireJS, npm audit) are off, and the version check too.
+network = false
+offline = true
+output = "file"
+command = ["--noupdate", "--data", "{data}", "--format", "SARIF", "--out", "{output}", "--disableAssembly", "--disableCentral", "--disableOssIndex", "--disableHostedSuppressions", "--disableRetireJs", "--disableNodeJS", "--disableNodeAudit", "--disableVersionCheck", "{artifacts:--scan}"]
+ok-exit-codes = [0]
+# The Java of the machine: the script of Dependency-Check starts java from JAVA_HOME or the PATH. OS is the variable of Windows that its .bat file tests ("Windows_NT") to find its own
+# directory; without it the file takes the branch for Windows 98 and looks for its jars in the work directory (found by running the real tool).
+env = ["JAVA_HOME", "OS"]
+data-dir = true
+data-update = ["--updateonly", "--data", "{data}", "--nvdApiKey", "{key}", "--disableVersionCheck"]
+data-update-key-env = "NVD_API_KEY"
+data-max-age-days = 7
+health-check = ["--version"]
+timeout-seconds = 3600
+
+# One zip for every platform (the script differs: .bat on Windows, .sh elsewhere), so the same url and hash are given four times, each with its own executable.
+[[tool.version]]
+version = "13.1.0"
+
+[[tool.version.artifact]]
+platform = "windows-x86_64"
+url = "https://github.com/dependency-check/DependencyCheck/releases/download/v13.1.0/dependency-check-13.1.0-release.zip"
+sha256 = "978733c2db2c55f60638deb2ea35f5dd05873e8417f408493f1e54aa7b4a525d"
+size = 30281545
+kind = "zip"
+executable = "dependency-check/bin/dependency-check.bat"
+
+[[tool.version.artifact]]
+platform = "linux-x86_64"
+url = "https://github.com/dependency-check/DependencyCheck/releases/download/v13.1.0/dependency-check-13.1.0-release.zip"
+sha256 = "978733c2db2c55f60638deb2ea35f5dd05873e8417f408493f1e54aa7b4a525d"
+size = 30281545
+kind = "zip"
+executable = "dependency-check/bin/dependency-check.sh"
+
+[[tool.version.artifact]]
+platform = "linux-aarch64"
+url = "https://github.com/dependency-check/DependencyCheck/releases/download/v13.1.0/dependency-check-13.1.0-release.zip"
+sha256 = "978733c2db2c55f60638deb2ea35f5dd05873e8417f408493f1e54aa7b4a525d"
+size = 30281545
+kind = "zip"
+executable = "dependency-check/bin/dependency-check.sh"
+
+[[tool.version.artifact]]
+platform = "macos-aarch64"
+url = "https://github.com/dependency-check/DependencyCheck/releases/download/v13.1.0/dependency-check-13.1.0-release.zip"
+sha256 = "978733c2db2c55f60638deb2ea35f5dd05873e8417f408493f1e54aa7b4a525d"
+size = 30281545
+kind = "zip"
+executable = "dependency-check/bin/dependency-check.sh"

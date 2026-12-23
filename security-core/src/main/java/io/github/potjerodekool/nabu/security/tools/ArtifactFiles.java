@@ -26,7 +26,18 @@ public final class ArtifactFiles {
 
     public static final int MAX_FILES = 5000;
 
+    private static final java.util.regex.Pattern PLACEHOLDER = java.util.regex.Pattern.compile("\\{artifacts(?::(-[A-Za-z0-9-]{1,40}))?}");
+
     private ArtifactFiles() {
+    }
+
+    /**
+     * Whether an argument of a command is the placeholder: {@code null} if it is not, an empty string for {@code {artifacts}} (the files, one argument each) and the flag for
+     * {@code {artifacts:--scan}} (each file preceded by that flag: a tool that takes one file per option, as Dependency-Check does with {@code --scan}).
+     */
+    public static String flagOf(final String argument) {
+        final var m = PLACEHOLDER.matcher(argument);
+        return m.matches() ? (m.group(1) == null ? "" : m.group(1)) : null;
     }
 
     /** The local repository of the user: {@code ~/.nabu/repository}. */

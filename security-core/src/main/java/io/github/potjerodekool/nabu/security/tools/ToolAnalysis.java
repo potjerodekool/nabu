@@ -130,7 +130,7 @@ public final class ToolAnalysis implements AnalysisProvider {
                     return AnalysisResult.incomplete(id + ": " + problem + "; it was not run");
                 }
             }
-            final boolean wantsArtifacts = tool.command().contains("{artifacts}");
+            final boolean wantsArtifacts = tool.command().stream().anyMatch(a -> ArtifactFiles.flagOf(a) != null);
             final var artifacts = wantsArtifacts ? ArtifactFiles.find(context.projectRoot(), repository, id) : List.<java.nio.file.Path>of();
             if (wantsArtifacts && artifacts.isEmpty()) {
                 // no nabu.lock, or none of the files it names: nothing to look at, and the tool is not started
@@ -145,8 +145,14 @@ public final class ToolAnalysis implements AnalysisProvider {
                     arguments.add(store.dataDirectory(id).toString());
                     continue;
                 }
-                if (a.equals("{artifacts}")) {
-                    artifacts.forEach(f -> arguments.add(f.toString()));
+                final var flag = ArtifactFiles.flagOf(a);
+                if (flag != null) {
+                    artifacts.forEach(f -> {
+                        if (!flag.isEmpty()) {
+                            arguments.add(flag);
+                        }
+                        arguments.add(f.toString());
+                    });
                     continue;
                 }
                 arguments.add(a.replace("{input}", context.projectRoot().toAbsolutePath().toString()).replace("{output}", outFile.toString())

@@ -6,7 +6,7 @@ title: Nabu Secure
 <p>
     Nabu Secure is the security part of the Nabu build and command line. It makes a list of the components of a module (an SBOM), matches them against vulnerability data
     <b>offline</b>, runs checks on the code and the project, and decides in a <b>gate</b> whether a build or a release may go on. It can also install and run external security tools
-    (Gitleaks, OSV-Scanner, Semgrep, Trivy, Hadolint) from a signed catalog, with their hashes checked and without trusting what they print.
+    (Gitleaks, OSV-Scanner, Semgrep, Trivy, Hadolint, Dependency-Check) from a signed catalog, with their hashes checked and without trusting what they print.
 </p>
 <p>
     One rule runs through all of it: <b>a check that could not be done is never a pass.</b> Missing vulnerability data, a tool that did not start, a changed installation, an output that cannot be

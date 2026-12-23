@@ -591,6 +591,18 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   python-build-standalone runs on (Alpine, with musl, is not). Docker (Docker Desktop 29.1, Windows) was run again after the Podman changes: the three Alpine tests pass. **Name an image by the digest of its platform manifest, not of the index:**
   with the index digest of `alpine` Docker Desktop used a local arm64 variant that cannot run here ("exec format error"); the digest of the linux/amd64 manifest (`docker buildx imagetools inspect <image>`)
   is unambiguous. Not tested: rootless Docker on Linux, Podman on macOS or Windows, and a tool for another platform than the machine (a Windows tool does not start in a Linux container).
+- **OWASP Dependency-Check as the sixth real tool.** Dependency-Check 13.1.0 (Apache-2.0; one zip of 30 MB for every platform, given in the catalog once per platform because the script differs: `.bat` on
+  Windows, `.sh` elsewhere) matches the jars of `nabu.lock` against the NVD. Its entry uses `{artifacts:--scan}` (a flag before every file: `--scan` takes one file per option; found with the real
+  tool, where `--scan a b c` silently looked at the first file only), `{data}` with `data-update = ["--updateonly", "--data", "{data}", "--nvdApiKey", "{key}", ...]` and the key from
+  `NVD_API_KEY`, `--format SARIF --out {output}` (read by the existing `sarif` adapter: the severity comes from `security-severity`, the CVSS score), no network for a run (the analyzers that ask a
+  service are switched off: Maven Central, OSS Index, hosted suppressions, RetireJS, npm audit), `env = ["JAVA_HOME", "OS"]` (a Java must be on the machine; `OS` is what its `.bat` tests to find its own
+  directory) and a 3600 seconds limit (the update needs most of it). Two things were found only with the real tool: the health check of an installation and of `tools check` did not pass the variables
+  that the entry names (now they do), and the multi-file `--scan`. **Tried on Windows only** (`DependencyCheckTest`, `-Dnabu.dependencycheck.real=true`, `-Dnabu.dependencycheck.home=<dir>`, a
+  Maven repository with commons-io 2.6 and jackson-databind 2.11.4): installed from the catalog, health check, the real `update-data` with an NVD key (4 minutes, 193 MB, the key shown nowhere),
+  a run on the two jars of a lock: 12 findings (CVE-2021-29425 and CVE-2022-42003 among them, 6 HIGH and 6 MEDIUM), installation unchanged. The location of a finding is the path of the jar without
+  the drive letter (the `file://C:\...` of the SARIF is cut at the colon). Not covered by `check_provenance.py` (the release has no checksums file; GitHub shows the SHA-256 of the asset, which equals
+  the hash of the catalog, and the zip has a PGP signature that no script of ours checks). Not in CI (the data needs the key as a secret of the repository and a run without cache takes 6 minutes), not run
+  on Linux or macOS, not in a container, and the extra findings were not judged one by one (see `dependency-check-proposal.md`).
 - **Hadolint as the fifth real tool.** Hadolint 2.17.0 (GPL-3.0, one executable per platform: Windows, Linux x86-64 and arm64, macOS arm64; each `kind = "file"` with the hash and size of the
   release) checks Dockerfiles, its own rules `DL...` and ShellCheck rules `SC...`. Its entry uses `{files}` with `file-types = ["Dockerfile", "Dockerfile.*", "*.dockerfile", "*.Dockerfile",
   "Containerfile"]`, `--format json` on standard output, `hadolint-json`, exit codes 0 and 1, and with `tools.config.hadolint` a configuration of the policy (`--config`) instead of the

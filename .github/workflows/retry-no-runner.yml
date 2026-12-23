@@ -5,10 +5,11 @@ name: Retry jobs that got no runner
 # runner (no steps, runner id 0), this re-runs those jobs, at most twice more (the attempts 1 and 2 are retried; attempt 3 is left as it is). A job that did run and failed is a real failure:
 # then nothing is re-run, so a failing test is never repeated until it passes by luck, and a run that someone cancelled (conclusion cancelled) is left alone.
 # This workflow does not check out the repository and runs no code of it or of a pull request: it only asks the API. It runs from the default branch (workflow_run).
-# Release is not in the list: check first that its job publish can run again for a tag without a conflict.
+# Release is in the list: when a build job got no runner, publish (needs: build) never started, so nothing was published; re-running starts the build again and then publish. If publish had
+# already created the release, a second `gh release create` fails ("release already exists") and nothing is duplicated; and publish only runs after every build job succeeded.
 on:
   workflow_run:
-    workflows: [ "Security tools (real binaries)", "Verify a release" ]
+    workflows: [ "Security tools (real binaries)", "Verify a release", "Release" ]
     types: [ completed ]
 
 permissions:

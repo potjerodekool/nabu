@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -93,7 +94,17 @@ public final class ToolAnalysis implements AnalysisProvider {
         try {
             final var outFile = outDir.resolve("result." + OutputFormats.extension(tool.outputFormat()));
             final var arguments = new ArrayList<String>();
+            final boolean wantsFiles = tool.command().contains("{files}");
+            final var files = wantsFiles ? ProjectFiles.find(context.projectRoot(), tool.fileTypes(), id) : List.<java.nio.file.Path>of();
+            if (wantsFiles && files.isEmpty()) {
+                // nothing of the kind this tool looks at (no Dockerfile for a Dockerfile linter): there is nothing to find, and the tool is not started
+                return AnalysisResult.complete(List.of());
+            }
             for (final var a : tool.command()) {
+                if (a.equals("{files}")) {
+                    files.forEach(f -> arguments.add(f.toString()));
+                    continue;
+                }
                 arguments.add(a.replace("{input}", context.projectRoot().toAbsolutePath().toString()).replace("{output}", outFile.toString())
                         .replace("{config}", configFile == null ? "" : configFile.toAbsolutePath().toString()));
             }

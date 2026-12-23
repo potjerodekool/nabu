@@ -380,6 +380,112 @@ class ToolsTest {
         return new AnalysisContext(dir, GatePhase.DEVELOPMENT, false);
     }
 
+    // the {files} placeholder
+
+    private ToolAnalysis installedWithFiles(final String fileTypes, final ToolRuntime runtime) throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var text = catalogText("official", "fake", "1.0", artifact, "file-types = " + fileTypes + "\n").replace("command = [\"scan\", \"{input}\"]", "command = [\"lint\", \"--json\", \"{files}\"]");
+        final var catalog = writeCatalog(text);
+        final var install = command("install", "fake", "--catalog", catalog.toString(), "--key", signCatalog(catalog));
+        assertEquals(0, install.code(), install.err());
+        return new ToolAnalysis("fake", store(), runtime);
+    }
+
+    private static final class Recording implements ToolRuntime {
+        final java.util.List<java.util.List<String>> runs = new java.util.ArrayList<>();
+
+        @Override
+        public String name() {
+            return "recording";
+        }
+
+        @Override
+        public boolean isolates() {
+            return false;
+        }
+
+        @Override
+        public RunResult run(final RunRequest request) {
+            runs.add(request.arguments());
+            return new RunResult(0, SARIF, "", false, false);
+        }
+    }
+
+    @Test
+    void theFilesPlaceholderBecomesTheFilesOfTheProjectThatMatchAndNothingIsStartedWithoutThem() throws Exception {
+        final var runtime = new Recording();
+        final var analysis = installedWithFiles("[\"Dockerfile\", \"Dockerfile.*\", \"*.dockerfile\"]", runtime);
+        assertEquals(java.util.List.of("lint", "--json", "{files}").size(), store().find("fake").command().size());
+        assertEquals(java.util.List.of("Dockerfile", "Dockerfile.*", "*.dockerfile"), store().find("fake").fileTypes(), "the patterns are kept in the registry");
+
+        final var empty = analysis.analyze(context());
+        assertTrue(empty.isComplete() && empty.findings().isEmpty(), "no file of that kind: nothing to find");
+        assertTrue(runtime.runs.isEmpty(), "and the tool is not started");
+
+        Files.createDirectories(dir.resolve("app"));
+        Files.writeString(dir.resolve("Dockerfile"), "FROM x\n");
+        Files.writeString(dir.resolve("app").resolve("Dockerfile.dev"), "FROM x\n");
+        Files.writeString(dir.resolve("app").resolve("web.dockerfile"), "FROM x\n");
+        Files.writeString(dir.resolve("app").resolve("Dockerfile-not"), "no\n");
+        Files.writeString(dir.resolve("README.md"), "no\n");
+        final var result = analysis.analyze(context());
+        assertTrue(result.isComplete(), result.incomplete().toString());
+        assertEquals(1, runtime.runs.size());
+        final var arguments = runtime.runs.get(0);
+        assertEquals("lint", arguments.get(0));
+        assertEquals("--json", arguments.get(1));
+        assertEquals(java.util.List.of(dir.resolve("Dockerfile"), dir.resolve("app").resolve("Dockerfile.dev"), dir.resolve("app").resolve("web.dockerfile")).stream()
+                .map(p -> p.toAbsolutePath().normalize()).sorted().map(Path::toString).toList(), arguments.subList(2, arguments.size()), "in the order of the paths, the same every time");
+    }
+
+    @Test
+    void theFilesPlaceholderNeverFollowsALinkSkipsDotGitAndTooManyFilesMakeTheRunIncomplete() throws Exception {
+        final var patterns = java.util.List.of("Dockerfile");
+        Files.createDirectories(dir.resolve("p").resolve(".git"));
+        Files.writeString(dir.resolve("p").resolve(".git").resolve("Dockerfile"), "x");
+        Files.writeString(dir.resolve("p").resolve("Dockerfile"), "x");
+        Files.createDirectories(dir.resolve("outside"));
+        Files.writeString(dir.resolve("outside").resolve("Dockerfile"), "x");
+        try {
+            Files.createSymbolicLink(dir.resolve("p").resolve("linked"), dir.resolve("outside"));
+            Files.createSymbolicLink(dir.resolve("p").resolve("sub.dockerfile"), dir.resolve("outside").resolve("Dockerfile"));
+            org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of(dir.resolve("p").resolve("Dockerfile").toAbsolutePath().normalize()),
+                    ProjectFiles.find(dir.resolve("p"), java.util.List.of("Dockerfile", "*.dockerfile"), "fake"), "a link to a directory or a file is not followed; .git is not searched");
+        } catch (final UnsupportedOperationException | java.io.IOException e) {
+            org.junit.jupiter.api.Assumptions.abort("no symbolic links here: " + e);
+        }
+        Files.createDirectories(dir.resolve("many"));
+        for (int i = 0; i <= ProjectFiles.MAX_FILES; i++) {
+            final var d = Files.createDirectories(dir.resolve("many").resolve("d" + i));
+            Files.writeString(d.resolve("Dockerfile"), "x");
+        }
+        assertTrue(assertThrows(ToolException.class, () -> ProjectFiles.find(dir.resolve("many"), patterns, "fake")).getMessage().contains("more than " + ProjectFiles.MAX_FILES));
+    }
+
+    @Test
+    void theFilesPlaceholderIsOnlyAllowedAsAWholeArgumentOnceAndWithPatternsOfFileNames() throws Exception {
+        final var artifact = fakeTool(SARIF, 0, "");
+        final var base = catalogText("official", "fake", "1.0", artifact, "");
+        final java.util.function.BiConsumer<String, String> rejects = (text, message) -> {
+            try {
+                final var file = writeCatalog(text);
+                final var e = assertThrows(ToolException.class, () -> Catalog.load(file, Set.of()));
+                assertTrue(e.getMessage().contains(message), e.getMessage());
+            } catch (final IOException e) {
+                throw new IllegalStateException(e);
+            }
+        };
+        rejects.accept(base.replace("{input}", "{files}"), "file-types");
+        rejects.accept(base.replace("{input}", "x{files}"), "only placeholders");
+        rejects.accept(base.replace("[\"scan\", \"{input}\"]", "[\"scan\", \"{files}\", \"{files}\"]").replace("timeout", "file-types = [\"Dockerfile\"]\ntimeout"), "more than once");
+        for (final var bad : java.util.List.of("\"*\"", "\"**\"", "\"../Dockerfile\"", "\"a/b\"", "\"\"")) {
+            rejects.accept(base.replace("[\"scan\", \"{input}\"]", "[\"scan\", \"{files}\"]").replace("timeout", "file-types = [" + bad + "]\ntimeout"), "file-types");
+        }
+        final var ok = writeCatalog(base.replace("[\"scan\", \"{input}\"]", "[\"scan\", \"{files}\"]").replace("timeout", "file-types = [\"Dockerfile\", \"*.dockerfile\"]\ntimeout"));
+        assertEquals(java.util.List.of("Dockerfile", "*.dockerfile"), Catalog.load(ok, Set.of()).find("fake").fileTypes());
+    }
+
     @Test
     void theSarifOfAToolBecomesFindingsWithTheOriginalKept() throws Exception {
         final var result = installedFake(SARIF, 1, "", "").analyze(context());

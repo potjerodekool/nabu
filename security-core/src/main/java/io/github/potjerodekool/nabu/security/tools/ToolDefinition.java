@@ -34,16 +34,62 @@ public record ToolDefinition(String id, String name, String description, Trust t
 
     public record Version(String version, List<Artifact> artifacts) {
 
+        /** The main artifact for the platform: the one with the executable (not a wheel); null if the version is not made for the platform. */
         public Artifact forPlatform(final String platform) {
-            return artifacts.stream().filter(a -> a.platform().equals(platform)).findFirst().orElse(null);
+            return artifacts.stream().filter(a -> a.platform().equals(platform) && !a.wheel()).findFirst().orElse(null);
+        }
+
+        /**
+         * Everything that is installed for the platform: the main artifact first, then the wheels for the platform and those for {@code any}, in the order of the catalog.
+         * A tool that is one file has a bundle of one.
+         */
+        public List<Artifact> bundle(final String platform) {
+            final var main = forPlatform(platform);
+            if (main == null) {
+                return List.of();
+            }
+            final var all = new java.util.ArrayList<Artifact>();
+            all.add(main);
+            artifacts.stream().filter(a -> a.wheel() && (a.platform().equals(platform) || a.platform().equals(ANY))).forEach(all::add);
+            return List.copyOf(all);
+        }
+
+        /**
+         * The hash that stands for the bytes of the whole bundle: the SHA-256 of the artifact if there is one, otherwise the SHA-256 of the sorted hashes of its parts
+         * (one per line). A pin and the consent for a tool that is not verified are for this hash, so a catalog that changes one wheel changes it.
+         */
+        public String bundleSha256(final String platform) {
+            final var parts = bundle(platform);
+            if (parts.isEmpty()) {
+                return null;
+            }
+            if (parts.size() == 1) {
+                return parts.get(0).sha256();
+            }
+            final var text = parts.stream().map(Artifact::sha256).sorted().collect(java.util.stream.Collectors.joining("\n", "", "\n"));
+            return io.github.potjerodekool.nabu.security.supply.Signatures.sha256(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
     }
 
+    /** The platform of a wheel that is the same everywhere ({@code py3-none-any}). */
+    public static final String ANY = "any";
+
     /**
-     * @param kind       {@code file} (the artifact is the executable) or {@code zip} (the executable is inside)
-     * @param executable the name of the executable, relative to the directory of the install
+     * @param kind       {@code file} (the artifact is the executable), {@code zip} or {@code tar.gz} (the executable is inside), or {@code wheel} (a Python wheel, which is a zip: its
+     *                   files are unpacked into {@code into} of the install, and it has no executable of its own)
+     * @param executable the name of the executable, relative to the directory of the install; null for a wheel
+     * @param into       for a wheel the directory of the install it is unpacked into (the {@code site-packages} of the Python of the tool); null otherwise
+     * @param skipLinks  for a {@code tar.gz}: symbolic links in the archive are left out instead of refused (a Python distribution has them; they are not needed)
      */
-    public record Artifact(String platform, String url, String sha256, long size, String kind, String executable) {
+    public record Artifact(String platform, String url, String sha256, long size, String kind, String executable, String into, boolean skipLinks) {
+
+        public Artifact(final String platform, final String url, final String sha256, final long size, final String kind, final String executable) {
+            this(platform, url, sha256, size, kind, executable, null, false);
+        }
+
+        public boolean wheel() {
+            return kind.equals("wheel");
+        }
     }
 
     /** The versions that have an artifact for the platform, the highest first (the order of the versions of the build). */

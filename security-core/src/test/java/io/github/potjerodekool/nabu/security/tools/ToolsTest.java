@@ -627,6 +627,160 @@ class ToolsTest {
         assertNull(store().find("fake"));
     }
 
+    // a tool that comes as a main artifact (a Python) with wheels
+
+    private static byte[] zipOf(final Map<String, byte[]> entries) throws IOException {
+        final var out = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(out)) {
+            for (final var e : entries.entrySet()) {
+                zip.putNextEntry(new ZipEntry(e.getKey()));
+                zip.write(e.getValue());
+                zip.closeEntry();
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private static byte[] text(final String s) {
+        return s.getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** The fake tool as a tar.gz with a link, and a catalog entry for it with the given wheels: each is {platform, name, into, bytes-name}. */
+    private String bundleCatalog(final byte[] main, final String mainExtra, final List<String[]> wheels) throws Exception {
+        served.put("https://tools.example.org/fake-1.0.zip", main);
+        final var sb = new StringBuilder(catalogText("official", "fake", "1.0", main, "").replace("kind = \"zip\"", "kind = \"tar.gz\"" + mainExtra));
+        for (final var w : wheels) {
+            final var bytes = served.get("https://tools.example.org/" + w[1]);
+            sb.append("\n[[tool.version.artifact]]\nplatform = \"").append(w[0].equals("this") ? PLATFORM : w[0]).append("\"\nurl = \"https://tools.example.org/").append(w[1])
+                    .append("\"\nsha256 = \"").append(sha(bytes)).append("\"\nsize = ").append(bytes.length).append("\nkind = \"wheel\"\ninto = \"").append(w[2]).append("\"\n");
+        }
+        return sb.toString();
+    }
+
+    private byte[] fakeTarGz() throws Exception {
+        final var entries = new java.util.LinkedHashMap<String, byte[]>();
+        try (var in = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(fakeTool(SARIF, 0, "")))) {
+            java.util.zip.ZipEntry e;
+            while ((e = in.getNextEntry()) != null) {
+                entries.put(e.getName(), in.readAllBytes());
+            }
+        }
+        entries.put("python3@", text("fake"));
+        return tarGz(entries);
+    }
+
+    private Out installBundle(final String catalogText) throws Exception {
+        final var catalog = writeCatalog(catalogText);
+        final var key = signCatalog(catalog);
+        return command("install", "fake", "--catalog", catalog.toString(), "--key", key);
+    }
+
+    @Test
+    void aBundleUnpacksTheMainArtifactAndItsWheelsIntoTheirDirectoriesAndTheToolRuns() throws Exception {
+        served.put("https://tools.example.org/pure-1.0-py3-none-any.whl", zipOf(Map.of(
+                "pure.py", text("x = 1"), "pure-1.0.dist-info/METADATA", text("Name: pure"),
+                "pure-1.0.data/purelib/lib2.py", text("y = 2"), "pure-1.0.data/scripts/pure-script", text("#!/bin/sh"))));
+        served.put("https://tools.example.org/native-2.0-cp313-win.whl", zipOf(Map.of("native/core.bin", text("c"), "native/bin/prog", text("p"))));
+        final var main = fakeTarGz();
+        final var text = bundleCatalog(main, "\nskip-links = true", java.util.Arrays.<String[]>asList(new String[]{"any", "pure-1.0-py3-none-any.whl", "site"},
+                new String[]{"this", "native-2.0-cp313-win.whl", "site"}));
+        final var install = installBundle(text);
+        assertEquals(0, install.code(), install.err());
+        assertTrue(install.out().contains("health check passed"), install.out());
+        final var home = store().directory("fake", "1.0", PLATFORM);
+        assertEquals("x = 1", Files.readString(home.resolve("site/pure.py")));
+        assertEquals("y = 2", Files.readString(home.resolve("site/lib2.py")), "purelib of a .data directory goes to the root of the site");
+        assertTrue(Files.exists(home.resolve("site/native/core.bin")));
+        assertFalse(Files.exists(home.resolve("site/pure-1.0.data")), "scripts and other data of a wheel are left out");
+        assertFalse(Files.exists(home.resolve("python3")), "a link is left out when the artifact says so");
+        if (!WINDOWS) {
+            assertTrue(Files.isExecutable(home.resolve("site/native/bin/prog")), "a file in a bin directory is executable");
+        }
+        final var hashes = new java.util.TreeSet<String>();
+        hashes.add(sha(main));
+        hashes.add(sha(served.get("https://tools.example.org/pure-1.0-py3-none-any.whl")));
+        hashes.add(sha(served.get("https://tools.example.org/native-2.0-cp313-win.whl")));
+        assertEquals(sha(text(String.join("\n", hashes) + "\n")), store().find("fake").sha256(), "the hash of a bundle is that of its parts, sorted");
+        assertEquals(2, new ToolAnalysis("fake", store(), new LocalProcessRuntime()).analyze(context()).findings().size());
+    }
+
+    @Test
+    void aLinkIsStillRefusedUnlessTheArtifactSaysItMayBeLeftOut() throws Exception {
+        final var install = installBundle(bundleCatalog(fakeTarGz(), "", List.<String[]>of()));
+        assertEquals(1, install.code());
+        assertTrue(install.err().contains("has a link or a device"), install.err());
+    }
+
+    @Test
+    void aWheelCannotLeaveItsDirectoryAndAHashThatDoesNotMatchLeavesNothingBehind() throws Exception {
+        served.put("https://tools.example.org/evil-1.0-py3-none-any.whl", zipOf(Map.of("../../escaped.py", text("x"))));
+        final var evil = installBundle(bundleCatalog(fakeTarGz(), "\nskip-links = true", java.util.Collections.<String[]>singletonList(new String[]{"any", "evil-1.0-py3-none-any.whl", "site"})));
+        assertEquals(1, evil.code());
+        assertTrue(evil.err().contains("outside the install directory"), evil.err());
+        assertNull(store().find("fake"));
+        assertFalse(Files.exists(store().directory("fake", "1.0", PLATFORM)));
+
+        served.put("https://tools.example.org/pure-1.0-py3-none-any.whl", zipOf(Map.of("pure.py", text("x = 1"))));
+        final var text = bundleCatalog(fakeTarGz(), "\nskip-links = true", java.util.Collections.<String[]>singletonList(new String[]{"any", "pure-1.0-py3-none-any.whl", "site"}));
+        served.put("https://tools.example.org/pure-1.0-py3-none-any.whl", zipOf(Map.of("pure.py", text("x = 'swapped'"))));
+        final var swapped = installBundle(text);
+        assertEquals(1, swapped.code());
+        assertTrue(swapped.err().contains("pure-1.0-py3-none-any.whl has the hash"), swapped.err());
+        assertNull(store().find("fake"));
+        assertFalse(Files.exists(store().directory("fake", "1.0", PLATFORM)));
+    }
+
+    @Test
+    void theConsentForABundleThatIsNotVerifiedIsForTheHashOfAllItsParts() throws Exception {
+        served.put("https://tools.example.org/pure-1.0-py3-none-any.whl", zipOf(Map.of("pure.py", text("x = 1"))));
+        final var main = fakeTarGz();
+        final var text = bundleCatalog(main, "\nskip-links = true", java.util.Collections.<String[]>singletonList(new String[]{"any", "pure-1.0-py3-none-any.whl", "site"}))
+                .replace("trust = \"official\"", "trust = \"unverified\"");
+        final var catalog = writeCatalog(text);
+        final var refused = command("install", "fake", "--catalog", catalog.toString());
+        assertEquals(1, refused.code());
+        final var hashes = new java.util.TreeSet<String>(List.of(sha(main), sha(served.get("https://tools.example.org/pure-1.0-py3-none-any.whl"))));
+        final var bundle = sha(text(String.join("\n", hashes) + "\n"));
+        assertTrue(refused.err().contains("--accept-unverified " + bundle), refused.err());
+        assertEquals(0, command("install", "fake", "--catalog", catalog.toString(), "--accept-unverified", bundle).code());
+    }
+
+    @Test
+    void theCatalogReadsABundleStrictly() throws Exception {
+        final var main = fakeTarGz();
+        served.put("https://tools.example.org/pure-1.0-py3-none-any.whl", zipOf(Map.of("pure.py", text("x"))));
+        final var good = bundleCatalog(main, "\nskip-links = true", java.util.Collections.<String[]>singletonList(new String[]{"any", "pure-1.0-py3-none-any.whl", "site"}));
+        final var wheel = "kind = \"wheel\"\ninto = \"site\"";
+        for (final var bad : java.util.Arrays.<String[]>asList(
+                new String[]{good.replace(wheel, "kind = \"wheel\"\ninto = \"site\"\nexecutable = \"x\""), "a wheel has no executable"},
+                new String[]{good.replace(wheel, "kind = \"wheel\""), "into"},
+                new String[]{good.replace(wheel, "kind = \"wheel\"\ninto = \"../site\""), "without .."},
+                new String[]{good.replace("kind = \"tar.gz\"\nskip-links = true", "kind = \"tar.gz\"\ninto = \"x\""), "into is for wheels only"},
+                new String[]{good.replace("kind = \"tar.gz\"\nskip-links = true", "kind = \"zip\"\nskip-links = true"), "skip-links"},
+                new String[]{good.replace("platform = \"" + PLATFORM + "\"\nurl = \"https://tools.example.org/fake", "platform = \"any\"\nurl = \"https://tools.example.org/fake"), "platform any is for wheels only"},
+                new String[]{good + "\n[[tool.version.artifact]]\nplatform = \"" + PLATFORM + "\"\nurl = \"https://tools.example.org/b.zip\"\nsha256 = \"" + "0".repeat(64)
+                        + "\"\nkind = \"zip\"\nexecutable = \"b\"\n", "two main artifacts"},
+                new String[]{good + "\n[[tool.version.artifact]]\nplatform = \"linux-riscv\"\nurl = \"https://tools.example.org/c.whl\"\nsha256 = \"" + "1".repeat(64)
+                        + "\"\nkind = \"wheel\"\ninto = \"site\"\n", "no main artifact for it"})) {
+            final var out = installBundle(bad[0].replace("kind = \"tar.gz\"\nskip-links = true", "kind = \"tar.gz\"\nskip-links = true"));
+            assertEquals(1, out.code(), bad[1]);
+            assertTrue(out.err().contains(bad[1]), bad[1] + " <-> " + out.err());
+        }
+    }
+
+    @Test
+    void aRevocationOfOneWheelOfABundleStopsTheInstall() throws Exception {
+        final var wheel = zipOf(Map.of("pure.py", text("x = 1")));
+        served.put("https://tools.example.org/pure-1.0-py3-none-any.whl", wheel);
+        final var text = bundleCatalog(fakeTarGz(), "\nskip-links = true", java.util.Collections.<String[]>singletonList(new String[]{"any", "pure-1.0-py3-none-any.whl", "site"}));
+        final var catalog = writeCatalog(revoking(text, "2026-12-22T09:00:00Z", "[[revoked]]\nid = \"fake\"\nsha256 = \"" + sha(wheel) + "\"\nreason = \"a wheel with a hole\"\ndate = \"2026-12-21\"\n"));
+        final var key = signCatalog(catalog);
+        final var out = command("install", "fake", "--catalog", catalog.toString(), "--key", key);
+        assertEquals(1, out.code());
+        assertTrue(out.err().contains("a wheel with a hole"), out.err());
+        assertNull(store().find("fake"));
+    }
+
     // the signed catalog of a release
 
     private Out catalogCommand(final String version, final Set<String> official, final String... args) {

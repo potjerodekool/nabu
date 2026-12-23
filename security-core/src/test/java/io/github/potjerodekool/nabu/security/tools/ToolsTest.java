@@ -500,6 +500,39 @@ class ToolsTest {
         assertEquals(4, found.findings().size());
     }
 
+    private static final String HADOLINT = "[{\"code\":\"DL3006\",\"column\":1,\"file\":\"Dockerfile\",\"level\":\"warning\",\"line\":1,\"message\":\"Always tag the version of an image explicitly\"},"
+            + "{\"code\":\"DL3002\",\"column\":1,\"file\":\"sub/Dockerfile\",\"level\":\"error\",\"line\":7,\"message\":\"Last USER should not be root\"},"
+            + "{\"code\":\"SC2086\",\"column\":3,\"file\":\"Dockerfile\",\"level\":\"info\",\"line\":4,\"message\":\"Double quote to prevent globbing\"},"
+            + "{\"code\":\"DL3059\",\"column\":1,\"file\":\"Dockerfile\",\"level\":\"style\",\"line\":9,\"message\":\"Multiple consecutive RUN instructions\"}]";
+
+    @Test
+    void theJsonOfHadolintIsReadAndWhatIsUnclearIsNotAPass() {
+        final var found = HadolintJsonAdapter.parse(HADOLINT, "hadolint", FindingCategory.CONFIGURATION, dir);
+        assertEquals(4, found.size());
+        assertEquals(Severity.MEDIUM, found.get(0).severity());
+        assertEquals(Severity.HIGH, found.get(1).severity());
+        assertEquals(Severity.LOW, found.get(2).severity());
+        assertEquals(Severity.INFO, found.get(3).severity());
+        assertEquals(FindingCategory.CONFIGURATION, found.get(1).category());
+        assertEquals("DL3002", found.get(1).ruleId());
+        assertEquals("sub/Dockerfile", found.get(1).location().path());
+        assertEquals(7, found.get(1).location().line());
+        assertTrue(HadolintJsonAdapter.parse("[]", "hadolint", FindingCategory.CONFIGURATION, dir).isEmpty());
+        assertThrows(ToolException.class, () -> HadolintJsonAdapter.parse("{}", "hadolint", FindingCategory.CONFIGURATION, dir));
+        assertThrows(ToolException.class, () -> HadolintJsonAdapter.parse("not json", "hadolint", FindingCategory.CONFIGURATION, dir));
+        assertThrows(ToolException.class, () -> HadolintJsonAdapter.parse(HADOLINT.replace("\"error\"", "\"fatal\""), "hadolint", FindingCategory.CONFIGURATION, dir));
+        assertThrows(ToolException.class, () -> HadolintJsonAdapter.parse(HADOLINT.replace("\"code\":\"DL3006\",", ""), "hadolint", FindingCategory.CONFIGURATION, dir));
+        assertThrows(ToolException.class, () -> HadolintJsonAdapter.parse("[1]", "hadolint", FindingCategory.CONFIGURATION, dir));
+        assertEquals(found.get(0).fingerprint(), HadolintJsonAdapter.parse(HADOLINT, "hadolint", FindingCategory.CONFIGURATION, dir).get(0).fingerprint());
+    }
+
+    @Test
+    void hadolintJsonIsAnOutputFormatOfACatalogEntry() throws Exception {
+        final var found = installedFake(HADOLINT, 0, "", "output-format = \"hadolint-json\"\n").analyze(context());
+        assertTrue(found.isComplete(), found.incomplete().toString());
+        assertEquals(4, found.findings().size());
+    }
+
     @Test
     void theJsonOfSemgrepIsReadAndARunWithErrorsIsIncomplete() throws Exception {
         final var found = installedFake(SEMGREP, 0, "", "output-format = \"semgrep-json\"\n").analyze(context());
@@ -550,7 +583,7 @@ class ToolsTest {
         final var artifact = fakeTool(SARIF, 0, "");
         final var catalog = writeCatalog(catalogText("official", "fake", "1.0", artifact, "output-format = \"xml\"\n"));
         final var e = assertThrows(ToolException.class, () -> Catalog.load(catalog, Set.of()));
-        assertTrue(e.getMessage().contains("output-format must be one of sarif, nabu-findings, semgrep-json, trivy-json"), e.getMessage());
+        assertTrue(e.getMessage().contains("output-format must be one of sarif, nabu-findings, semgrep-json, trivy-json, hadolint-json"), e.getMessage());
         assertThrows(ToolException.class, () -> OutputFormats.parse("xml", "{}", "t", FindingCategory.CODE, dir));
     }
 

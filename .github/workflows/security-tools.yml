@@ -8,7 +8,8 @@ name: Security tools (real binaries)
 # run (it happened on 3 of 4 pull requests). A pull request runs Linux x86-64, Linux arm64 and Windows; macOS runs by hand and every Monday, so a change that breaks only macOS is found within
 # a week. These tests are skipped in the other workflows, which have no binaries.
 # The job catalog-scripts runs the tests of the Python scripts of security-catalog/tools (nothing is downloaded) on every pull request that touches them, and on a run by hand or on Monday it also
-# runs check_provenance.py: the hash of every release artifact of the catalog against the checksums file that its publisher put in the same release (a few small files from github.com).
+# runs check_provenance.py: the hash of every release artifact of the catalog against the checksums file that its publisher put in the same release (a few small files from github.com), and for
+# Dependency-Check, which has none, against the digests that the API of GitHub shows for the assets of its release (with the token of the run).
 # verify_slsa.py and verify_cosign.py are not run here: they need gh with an artifact, and cosign.
 # The job trivy does the same with the real Trivy (one archive of about 50 MB per platform), and the job hadolint with the real Hadolint (one executable of 50 to 95 MB per platform; a pull request does not run either).
 # The job semgrep installs the real Semgrep (the Python of python-build-standalone and 83 wheels, about 250 MB from GitHub and PyPI, every file checked against the catalog) and runs it, on all four
@@ -248,4 +249,7 @@ jobs:
 
       - name: The hashes of the catalog against the checksums of the publishers
         if: github.event_name != 'pull_request'
+        # the token goes only to api.github.com (the script sends it nowhere else): Dependency-Check has no checksums file, its digests come from the API, and anonymous calls from a shared runner are rationed
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: python -I security-catalog/tools/check_provenance.py

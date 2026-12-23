@@ -169,9 +169,16 @@ public final class Installer {
         final var result = runtime.run(new ToolRuntime.RunRequest(executable, tool.healthCheck(), java.util.List.of(), 60, 65536));
         if (result.timedOut() || result.exitCode() != 0) {
             throw new ToolException(tool.id() + " does not start (" + (result.timedOut() ? "no answer in 60 seconds" : "exit code " + result.exitCode())
-                    + ") with " + String.join(" ", tool.healthCheck()) + "; not installed");
+                    + ") with " + String.join(" ", tool.healthCheck()) + (result.stderr() == null || result.stderr().isBlank() ? "" : ": " + lastLines(result.stderr(), 6))
+                    + "; not installed");
         }
         return true;
+    }
+
+    /** The last lines of what the tool wrote to standard error: the reason (a traceback ends with it). */
+    private static String lastLines(final String text, final int count) {
+        final var lines = text.strip().lines().toList();
+        return String.join(" / ", lines.subList(Math.max(0, lines.size() - count), lines.size()));
     }
 
     private static void unpack(final Path file, final ToolDefinition.Artifact artifact, final Path target) throws IOException {

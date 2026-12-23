@@ -444,8 +444,7 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   `nabu-findings/1` is for a tool or a wrapper made for Nabu: `{"format": "nabu-findings/1", "findings": [{"ruleId", "severity", "message", "title"?, "path"?, "line"?, "confidence"?}]}`,
   with **no defaults to hide behind**: a missing `ruleId` or `message`, and a `severity` that is missing or not CRITICAL/HIGH/MEDIUM/LOW/INFO, is an error for the whole output.
   `semgrep-json` reads `semgrep --json` (ERROR is HIGH, WARNING MEDIUM, INFO LOW, the confidence from the metadata); **a run with `errors` (a file it could not parse, a rule that timed out)
-  did not look at everything and is INCOMPLETE**, and the matched code (`extra.lines`) is not kept. **There is no Semgrep entry in the catalog**: Semgrep is a Python package, not
-  one binary, so it needs another way to install, and the adapter was written from the documented output and is tested with that, **not with a run of Semgrep**. Not done: the JSON of
+  did not look at everything and is INCOMPLETE**, and the matched code (`extra.lines`) is not kept. Semgrep has an entry now (see "Semgrep as the third real tool"); the adapter is tested with a run of it. Not done: the JSON of
   Trivy, and other formats.
 - **The real tools in CI.** `.github/workflows/security-tools.yml` runs `GitleaksTest` and `OsvScannerTest` with the real binaries on Linux x86-64 and arm64, macOS (Apple Silicon)
   and Windows, when the catalog or the code of the tools changes (and by hand). `.github/scripts/fetch-catalog-artifact.py` downloads each file from the address in `security-catalog/catalog.toml`
@@ -495,6 +494,15 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   metadata only and downloads no file. **Its output is a proposal:** the diff of the catalog shows every URL and hash, a person reads it, and it counts only when the release signs the catalog. For
   Semgrep 1.190.0 it finds 83 wheels (62 that are the same everywhere, 5 or 6 per platform for `cffi`, `cryptography`, `pydantic-core`, `rpds-py`, Semgrep itself and on Windows `pywin32`).
   Its tests (`python -I security-catalog/tools/test_python_bundle.py`, offline, needs `packaging`) are not run by CI yet.
+- **Semgrep as the third real tool.** The entry `semgrep` in `security-catalog/catalog.toml` is a bundle (see above) of the Python 3.13 of python-build-standalone and 83 wheels, made by
+  `python_bundle.py` for Linux x86-64, Linux arm64, macOS (Apple Silicon) and Windows. It runs as `python -s -m semgrep.console_scripts.pysemgrep scan --json --metrics=off --disable-version-check --quiet
+  --config {config} {input}` (`python -m semgrep` is refused by Semgrep itself; `pysemgrep` is the Python CLI that the `semgrep` command starts) and the output is read by the `semgrep-json` adapter.
+  **Semgrep has no rules of its own here and the policy must give a rules file (`tools.config`).** A tool that has `{config}` in its `command` (not in `config-args`) cannot run without one, and a gate run
+  without a configuration is INCOMPLETE and does not start it: the real Semgrep, started without `--config`, runs with no rules, exits with 0 and reports nothing, which would be a pass. It is offline
+  (`network = false`, metrics off, no version check). `LocalProcessRuntime` now also sets `USERPROFILE` (a Python on Windows cannot find a home directory without it). The installer puts the last lines of
+  the standard error of a failed health check in its message. **`SemgrepTest`** installs the real thing from the signed catalog (about 250 MB from GitHub and PyPI; only with `-Dnabu.semgrep.real=true`,
+  and `-Dnabu.semgrep.home=<dir>` keeps the install and the downloads) and checks the hashes, the health check, one finding of a rule on `eval`, and the incomplete run without rules. **Run on Windows only so
+  far**; the Linux and macOS entries have the hashes of the same scripts and are not tried, and the test is not in CI.
 - **Dry run of the signing of the catalog.** Started by hand (`workflow_dispatch`), `release.yml` also runs the job `publish` up to the signing: it signs the catalog with the secret, checks the signature against
   `official-keys.txt` and keeps `catalog.toml` and `catalog.toml.nabu-sig` as the artifact `dry-run-catalog` (7 days). **Only the push of a tag runs the step Publish**, also when a run is started by hand on a tag.
   Without the secret a dry run fails (it has nothing to sign with), while a release goes on without a catalog and a warning. The version of such a run is `0.0.0-dev`, the way the build job names its files. What

@@ -64,7 +64,7 @@ public final class ContainerRuntime implements ToolRuntime {
         final var install = request.installDirectory().toAbsolutePath().normalize();
         final var inside = "/tool/" + install.relativize(request.executable().toAbsolutePath().normalize()).toString().replace('\\', '/');
         final var command = new ArrayList<String>();
-        command.addAll(List.of(engine, "run", "--rm", "--name", containerName, "--network", request.network() ? "bridge" : "none", "--read-only", "--cap-drop", "ALL",
+        command.addAll(List.of(engine, "run", "--rm", "--name", containerName, "--network", request.network() ? (isPodman() ? "private" : "bridge") : "none", "--read-only", "--cap-drop", "ALL",
                 "--security-opt", "no-new-privileges", "--pids-limit", "1024", "--memory", "4g", "--tmpfs", "/work:rw,size=1g,mode=1777", "--tmpfs", "/tmp:rw,size=1g,mode=1777", "-w", "/work",
                 "-e", "HOME=/work", "-e", "USERPROFILE=/work", "-e", "TEMP=/tmp", "-e", "TMP=/tmp", "-e", "TMPDIR=/tmp", "-e", "PYTHONDONTWRITEBYTECODE=1"));
         for (final var name : request.passEnvironment()) {
@@ -106,10 +106,20 @@ public final class ContainerRuntime implements ToolRuntime {
         final var uid = ownerOf(writable);
         // never root in the container: the owner of the writable directory where the file system tells, otherwise nobody (65534)
         command.addAll(List.of("--user", uid != null ? uid : "65534:65534"));
+        if (uid != null && isPodman()) {
+            // rootless Podman maps the user that starts it to root in the container; with keep-id that user keeps its own number, so that files it owns (the tool, the output directory) are its own there too
+            command.add("--userns=keep-id");
+        }
         command.add(image);
         command.add(inside);
         command.addAll(arguments);
         return command;
+    }
+
+    /** Podman's own default network (pasta when rootless, a bridge for root); a bridge needs nftables, which rootless Podman does not need. */
+    private boolean isPodman() {
+        final var name = Path.of(engine).getFileName().toString().toLowerCase(java.util.Locale.ROOT);
+        return name.equals("podman") || name.equals("podman.exe");
     }
 
     /** The user and group of the writable directory (so that the tool can write there as the same user), where the file system tells; otherwise none. */

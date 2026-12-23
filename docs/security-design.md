@@ -439,7 +439,7 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   registered as health checked. `--run-unisolated` exists only for `check`: **a gate never starts a tool that is not verified**, whatever was checked before. Tools installed before
   these fields existed have no hash to compare and no recorded health check: `check` says so and asks to reinstall. **Limits:** the comparison protects against a change after the install, not
   against a change in the same files by something that also rewrites `installed.json`; what the tool does when it runs is as before limited by the runtime, not by this check.
-- **Output formats.** `output-format` in a catalog entry is one of `sarif` (the default), `nabu-findings`, `semgrep-json` and `trivy-json`, kept in the registry, and `OutputFormats` picks the
+- **Output formats.** `output-format` in a catalog entry is one of `sarif` (the default), `nabu-findings`, `semgrep-json`, `trivy-json` and `hadolint-json`, kept in the registry, and `OutputFormats` picks the
   adapter; every adapter treats the output as untrusted (limits, cleaned texts, relative paths, no original for secrets) and an output it cannot read is INCOMPLETE and never a pass.
   `nabu-findings/1` is for a tool or a wrapper made for Nabu: `{"format": "nabu-findings/1", "findings": [{"ruleId", "severity", "message", "title"?, "path"?, "line"?, "confidence"?}]}`,
   with **no defaults to hide behind**: a missing `ruleId` or `message`, and a `severity` that is missing or not CRITICAL/HIGH/MEDIUM/LOW/INFO, is an error for the whole output.
@@ -448,7 +448,10 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   `trivy-json` reads `trivy ... --format json` (SchemaVersion 2): the category of a finding comes from its list (Vulnerabilities, Misconfigurations, Secrets, Licenses), CRITICAL/HIGH/MEDIUM/LOW
   map as they are and **UNKNOWN counts as MEDIUM** so that a finding nobody has judged is not hidden under a threshold; another SchemaVersion, an unknown severity or an entry without its id is
   an error for the whole output, no `Results` is a run that found nothing, and what a secret matched, the code of a cause and the `Match` are not kept. It is written from the documented
-  output of Trivy and tested with that; there is no Trivy entry in the catalog yet. Not done: other formats.
+  output of Trivy and tested with that; Trivy has an entry now (see its section) and the adapter has read real output of it.
+  `hadolint-json` reads `hadolint --format json` (a list of `code`, `level`, `message`, `file`, `line`): every finding is a CONFIGURATION, **error is HIGH, warning MEDIUM, info LOW, style INFO**,
+  an empty list is a run that found nothing, and anything that is not that list, a missing `code` or `message` or an unknown level is an error for the whole output. It is written from the
+  documented output and tested with that only: there is no Hadolint entry in the catalog and the adapter has not read a run of the real tool. Not done: other formats.
 - **The real tools in CI.** `.github/workflows/security-tools.yml` runs `GitleaksTest` and `OsvScannerTest` with the real binaries on Linux x86-64 and arm64, macOS (Apple Silicon)
   and Windows, when the catalog or the code of the tools changes (and by hand). `.github/scripts/fetch-catalog-artifact.py` downloads each file from the address in `security-catalog/catalog.toml`
   (https only) and deletes it unless its SHA-256 and size are the catalog's, so the tests run with the bytes that the catalog names; a step then fails the job when a test was skipped, so
@@ -556,10 +559,17 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   (Docker Desktop on Windows) and the Alpine image: the arguments are translated to `/in/<n>` and `/out`, the tool sees `HOME=/work` and no variable of the host that the definition does not name,
   `/tool`, the inputs and the root file system are read-only, `/work` and `/out` are writable and what was written to `/out` is on the host, **there is no network** (no interface but the loopback; with
   `network = true` there is one), a run that takes too long is killed and returns, and the exit code comes through. **It found two flaws that the stand-in could not:** the tool ran as root, and a
-  tmpfs is only writable for root; now the container runs as the owner of the output directory or as 65534, and the tmpfs has mode 1777. Not tested: Podman, rootless Docker on Linux,
-  and a real tool in an image that it can run in (the tools of the catalog are built for the host: a Windows tool does not start in a Linux container).
-- **Not done:** the review of a first publisher for the keyring (a publisher is not made up); the scripts of provenance in CI; Podman and a real tool in a container; other output formats than
-  SARIF, Nabu's own, Semgrep and Trivy.
+  tmpfs is only writable for root; now the container runs as the owner of the output directory or as 65534, and the tmpfs has mode 1777. **Podman and a real tool in a container.** The same tests ran against rootless Podman 5.7 (crun, pasta) in WSL (Ubuntu) and a Debian image
+  (stable-slim, by digest), and passed. Two things were different from Docker and are now handled by `ContainerRuntime`: rootless Podman maps the user that starts it to root in the container,
+  so a tool owned by that user and run as the same number was a stranger to its own files ("Permission denied" on the tool): for Podman the run gets `--userns=keep-id` (the user keeps its number);
+  and `--network bridge` needs nftables, so for Podman a run with `network = true` uses `--network private` (the default of the engine: pasta rootless, a bridge for root). A test with the real
+  Semgrep 1.190.0 (the Linux x86-64 install of the catalog, mounted read-only as `/tool`) in the container, without network, read-only, found its one finding and the adapter read it. **That
+  needed a CA bundle in the image**: Semgrep's `semgrep-core` stops at start without `/etc/ssl/certs/ca-certificates.crt`, even when it never uses the network, and the Debian slim image has none;
+  an image for Semgrep must have `ca-certificates` (the test used the Debian image with the bundle of the host copied in, built locally). The glibc of the image must be one that the Python of
+  python-build-standalone runs on (Alpine, with musl, is not). Not tested: rootless Docker on Linux, Podman on macOS or Windows, Docker again after the Podman changes (the local Alpine image had
+  become the arm64 one, which does not run here), and a tool for another platform than the machine (a Windows tool does not start in a Linux container).
+- **Not done:** the review of a first publisher for the keyring (a publisher is not made up); the scripts of provenance in CI; other output formats than
+  SARIF, Nabu's own, Semgrep, Trivy and Hadolint (and a Hadolint entry in the catalog).
 
 ## Security of Nabu Secure itself
 

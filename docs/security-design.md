@@ -457,7 +457,7 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   output of Trivy and tested with that; Trivy has an entry now (see its section) and the adapter has read real output of it.
   `hadolint-json` reads `hadolint --format json` (a list of `code`, `level`, `message`, `file`, `line`): every finding is a CONFIGURATION, **error is HIGH, warning MEDIUM, info LOW, style INFO**,
   an empty list is a run that found nothing, and anything that is not that list, a missing `code` or `message` or an unknown level is an error for the whole output. It is written from the
-  documented output and tested with that only: there is no Hadolint entry in the catalog and the adapter has not read a run of the real tool. Not done: other formats.
+  documented output and tested with that, and with a run of the real Hadolint 2.17.0 (see "Hadolint as the fifth real tool"). Not done: other formats.
 - **The real tools in CI.** `.github/workflows/security-tools.yml` runs `GitleaksTest` and `OsvScannerTest` with the real binaries on Linux x86-64 and arm64, macOS (Apple Silicon)
   and Windows, when the catalog or the code of the tools changes (and by hand). `.github/scripts/fetch-catalog-artifact.py` downloads each file from the address in `security-catalog/catalog.toml`
   (https only) and deletes it unless its SHA-256 and size are the catalog's, so the tests run with the bytes that the catalog names; a step then fails the job when a test was skipped, so
@@ -575,8 +575,16 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   python-build-standalone runs on (Alpine, with musl, is not). Docker (Docker Desktop 29.1, Windows) was run again after the Podman changes: the three Alpine tests pass. **Name an image by the digest of its platform manifest, not of the index:**
   with the index digest of `alpine` Docker Desktop used a local arm64 variant that cannot run here ("exec format error"); the digest of the linux/amd64 manifest (`docker buildx imagetools inspect <image>`)
   is unambiguous. Not tested: rootless Docker on Linux, Podman on macOS or Windows, and a tool for another platform than the machine (a Windows tool does not start in a Linux container).
+- **Hadolint as the fifth real tool.** Hadolint 2.17.0 (GPL-3.0, one executable per platform: Windows, Linux x86-64 and arm64, macOS arm64; each `kind = "file"` with the hash and size of the
+  release) checks Dockerfiles, its own rules `DL...` and ShellCheck rules `SC...`. Its entry uses `{files}` with `file-types = ["Dockerfile", "Dockerfile.*", "*.dockerfile", "*.Dockerfile",
+  "Containerfile"]`, `--format json` on standard output, `hadolint-json`, exit codes 0 and 1, and with `tools.config.hadolint` a configuration of the policy (`--config`) instead of the
+  `.hadolint.yaml` of the project, in which a project can ignore any rule. `check_provenance.py` now covers it (its `checksums.sha256`): 20 artifacts, 0 problems. `HadolintTest`
+  (`-Dnabu.hadolint.real=true`, `-Dnabu.hadolint.home=<dir>`) installs the real Windows executable from the catalog and runs it: DL3006, DL3018, DL3007 and DL3002 are read by the adapter
+  from the real output (`level` warning is MEDIUM), only the files that match are given to it (`notes.txt` is not), the installation is unchanged afterwards, and a project with no
+  Dockerfile is complete with nothing found and Hadolint is not started. **Tried only on Windows;** the Linux and macOS executables have their hashes checked against the publisher, but
+  were not run, and Hadolint is not in the CI workflow.
 - **Not done:** the review of a first publisher for the keyring (a publisher is not made up); the scripts of provenance in CI; other output formats than
-  SARIF, Nabu's own, Semgrep, Trivy and Hadolint (and a Hadolint entry in the catalog).
+  SARIF, Nabu's own, Semgrep, Trivy and Hadolint.
 
 ## Security of Nabu Secure itself
 

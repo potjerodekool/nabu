@@ -8,12 +8,12 @@ import java.util.List;
 
 /**
  * The formats of the output of a tool that Nabu can read ({@code output-format} in the catalog): {@code sarif} (SARIF 2.1), {@code nabu-findings} (the
- * format of {@link NabuFindingsAdapter}, for a tool or a wrapper that is made for Nabu) and {@code semgrep-json} (the JSON of {@code semgrep --json}). Every
+ * format of {@link NabuFindingsAdapter}, for a tool or a wrapper that is made for Nabu) {@code semgrep-json} (the JSON of {@code semgrep --json}) and {@code trivy-json} (the JSON of {@code trivy --format json}). Every
  * adapter treats the output as untrusted input and throws a {@link ToolException} for what it cannot read, which makes a run INCOMPLETE and never a pass.
  */
 public final class OutputFormats {
 
-    public static final List<String> NAMES = List.of("sarif", "nabu-findings", "semgrep-json");
+    public static final List<String> NAMES = List.of("sarif", "nabu-findings", "semgrep-json", "trivy-json");
 
     private OutputFormats() {
     }
@@ -32,6 +32,7 @@ public final class OutputFormats {
             case "sarif" -> SarifAdapter.parse(text, tool, category, projectRoot);
             case "nabu-findings" -> NabuFindingsAdapter.parse(text, tool, category, projectRoot);
             case "semgrep-json" -> SemgrepJsonAdapter.parse(text, tool, category, projectRoot);
+            case "trivy-json" -> TrivyJsonAdapter.parse(text, tool, category, projectRoot);
             default -> throw new ToolException(tool + ": the output format " + format + " is not one that Nabu reads (" + String.join(", ", NAMES) + ")");
         };
     }

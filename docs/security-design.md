@@ -439,13 +439,16 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   registered as health checked. `--run-unisolated` exists only for `check`: **a gate never starts a tool that is not verified**, whatever was checked before. Tools installed before
   these fields existed have no hash to compare and no recorded health check: `check` says so and asks to reinstall. **Limits:** the comparison protects against a change after the install, not
   against a change in the same files by something that also rewrites `installed.json`; what the tool does when it runs is as before limited by the runtime, not by this check.
-- **Output formats.** `output-format` in a catalog entry is one of `sarif` (the default), `nabu-findings` and `semgrep-json`, kept in the registry, and `OutputFormats` picks the
+- **Output formats.** `output-format` in a catalog entry is one of `sarif` (the default), `nabu-findings`, `semgrep-json` and `trivy-json`, kept in the registry, and `OutputFormats` picks the
   adapter; every adapter treats the output as untrusted (limits, cleaned texts, relative paths, no original for secrets) and an output it cannot read is INCOMPLETE and never a pass.
   `nabu-findings/1` is for a tool or a wrapper made for Nabu: `{"format": "nabu-findings/1", "findings": [{"ruleId", "severity", "message", "title"?, "path"?, "line"?, "confidence"?}]}`,
   with **no defaults to hide behind**: a missing `ruleId` or `message`, and a `severity` that is missing or not CRITICAL/HIGH/MEDIUM/LOW/INFO, is an error for the whole output.
   `semgrep-json` reads `semgrep --json` (ERROR is HIGH, WARNING MEDIUM, INFO LOW, the confidence from the metadata); **a run with `errors` (a file it could not parse, a rule that timed out)
-  did not look at everything and is INCOMPLETE**, and the matched code (`extra.lines`) is not kept. Semgrep has an entry now (see "Semgrep as the third real tool"); the adapter is tested with a run of it. Not done: the JSON of
-  Trivy, and other formats.
+  did not look at everything and is INCOMPLETE**, and the matched code (`extra.lines`) is not kept. Semgrep has an entry now (see "Semgrep as the third real tool"); the adapter is tested with a run of it.
+  `trivy-json` reads `trivy ... --format json` (SchemaVersion 2): the category of a finding comes from its list (Vulnerabilities, Misconfigurations, Secrets, Licenses), CRITICAL/HIGH/MEDIUM/LOW
+  map as they are and **UNKNOWN counts as MEDIUM** so that a finding nobody has judged is not hidden under a threshold; another SchemaVersion, an unknown severity or an entry without its id is
+  an error for the whole output, no `Results` is a run that found nothing, and what a secret matched, the code of a cause and the `Match` are not kept. It is written from the documented
+  output of Trivy and tested with that; there is no Trivy entry in the catalog yet. Not done: other formats.
 - **The real tools in CI.** `.github/workflows/security-tools.yml` runs `GitleaksTest` and `OsvScannerTest` with the real binaries on Linux x86-64 and arm64, macOS (Apple Silicon)
   and Windows, when the catalog or the code of the tools changes (and by hand). `.github/scripts/fetch-catalog-artifact.py` downloads each file from the address in `security-catalog/catalog.toml`
   (https only) and deletes it unless its SHA-256 and size are the catalog's, so the tests run with the bytes that the catalog names; a step then fails the job when a test was skipped, so
@@ -532,8 +535,13 @@ then OSV-Scanner or Semgrep) are catalog entries plus a test against the real bi
   `official-keys.txt` and keeps `catalog.toml` and `catalog.toml.nabu-sig` as the artifact `dry-run-catalog` (7 days). **Only the push of a tag runs the step Publish**, also when a run is started by hand on a tag.
   Without the secret a dry run fails (it has nothing to sign with), while a release goes on without a catalog and a warning. The version of such a run is `0.0.0-dev`, the way the build job names its files. What
   the dry run does not show is the fetch by `nabu security tools catalog` from a published release (that needs one), nor a run on a tag.
-- **Not done:** the review of a first publisher for the keyring; provenance checks of the artifacts themselves; a test of the container runtime against a real engine and image; Semgrep on
-  macOS and Linux arm64 has only the weekly workflow (not yet run); the JSON of Trivy and other formats.
+- **The hashes of the catalog against the publisher.** `security-catalog/tools/check_provenance.py` compares the SHA-256 of every artifact that comes from a release of Gitleaks, OSV-Scanner or
+  python-build-standalone with the checksums file that the publisher put in the same release (`gitleaks_<v>_checksums.txt`, `osv-scanner_SHA256SUMS`, `SHA256SUMS`); a hash that differs, a
+  file that is not listed and a checksums file that cannot be read are errors. This finds a catalog that pins other bytes than the release has, not a release that was compromised by its
+  publisher (the checksums file is next to the files): signatures or attestations of the publisher are a next step. Wheels are not checked (their hashes come from PyPI). The script is tested with
+  checksums files that the test writes (`test_check_provenance.py`); it is not part of CI.
+- **Not done:** the review of a first publisher for the keyring; signatures or attestations of the publishers of the tools; a test of the container runtime against a real engine and image;
+  other output formats than SARIF, Nabu's own, Semgrep and Trivy.
 
 ## Security of Nabu Secure itself
 

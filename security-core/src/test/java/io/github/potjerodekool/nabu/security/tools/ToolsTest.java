@@ -449,6 +449,57 @@ class ToolsTest {
             + "{\"check_id\":\"x.sql\",\"path\":\"B.java\",\"start\":{\"line\":3},\"extra\":{\"message\":\"SQL built from input\",\"severity\":\"ERROR\"}}],"
             + "\"errors\":[],\"paths\":{\"scanned\":[\"A.java\"]}}";
 
+    private static final String TRIVY = "{\"SchemaVersion\":2,\"ArtifactName\":\".\",\"Results\":["
+            + "{\"Target\":\"pom.xml\",\"Class\":\"lang-pkgs\",\"Type\":\"pom\",\"Vulnerabilities\":["
+            + "{\"VulnerabilityID\":\"CVE-2021-44228\",\"PkgName\":\"org.apache.logging.log4j:log4j-core\",\"InstalledVersion\":\"2.14.1\",\"FixedVersion\":\"2.15.0\","
+            + "\"Severity\":\"CRITICAL\",\"Title\":\"log4j: RCE\",\"Description\":\"JNDI lookups\",\"PrimaryURL\":\"https://avd.aquasec.com/nvd/cve-2021-44228\","
+            + "\"PkgIdentifier\":{\"PURL\":\"pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1\"}},"
+            + "{\"VulnerabilityID\":\"CVE-2020-0001\",\"PkgName\":\"x\",\"InstalledVersion\":\"1\",\"Severity\":\"UNKNOWN\"}]},"
+            + "{\"Target\":\"Dockerfile\",\"Class\":\"config\",\"Misconfigurations\":[{\"ID\":\"DS002\",\"Title\":\"Image user should not be root\","
+            + "\"Message\":\"Specify at least 1 USER command\",\"Resolution\":\"Add USER\",\"Severity\":\"HIGH\",\"CauseMetadata\":{\"StartLine\":3,\"Code\":{\"Lines\":[{\"Content\":\"FROM x\"}]}}}]},"
+            + "{\"Target\":\"src/Config.java\",\"Class\":\"secret\",\"Secrets\":[{\"RuleID\":\"aws-access-key-id\",\"Category\":\"AWS\",\"Severity\":\"CRITICAL\","
+            + "\"Title\":\"AWS Access Key ID\",\"StartLine\":12,\"Match\":\"key = AKIAIOSFODNN7EXAMPLE\"}]}]}";
+
+    @Test
+    void theJsonOfTrivyIsReadPerKindOfFindingAndWhatIsUnclearIsNotAPass() throws Exception {
+        final var found = TrivyJsonAdapter.parse(TRIVY, "trivy", FindingCategory.VULNERABILITY, dir);
+        assertEquals(4, found.size());
+        final var log4j = found.get(0);
+        assertEquals(FindingCategory.VULNERABILITY, log4j.category());
+        assertEquals(Severity.CRITICAL, log4j.severity());
+        assertEquals("CVE-2021-44228", log4j.vulnerabilityId());
+        assertEquals("pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1", log4j.componentId());
+        assertEquals("fixed in 2.15.0", log4j.remediation());
+        assertEquals("pom.xml", log4j.location().path());
+        assertEquals(Severity.MEDIUM, found.get(1).severity(), "UNKNOWN is not hidden under a threshold");
+        assertEquals("x@1", found.get(1).componentId());
+        assertEquals(FindingCategory.CONFIGURATION, found.get(2).category());
+        assertEquals(3, found.get(2).location().line());
+        assertEquals("Add USER", found.get(2).remediation());
+        assertFalse(found.get(2).originalResult().contains("FROM x"), "the code of the cause is not kept");
+        assertEquals(FindingCategory.SECRET, found.get(3).category());
+        assertEquals(12, found.get(3).location().line());
+        assertNull(found.get(3).originalResult(), "what a secret matched is not kept");
+        assertFalse(found.get(3).toString().contains("AKIAIOSFODNN7EXAMPLE"));
+
+        assertTrue(TrivyJsonAdapter.parse("{\"SchemaVersion\":2}", "trivy", FindingCategory.VULNERABILITY, dir).isEmpty(), "Trivy leaves out Results when it found nothing");
+        assertTrue(assertThrows(ToolException.class, () -> TrivyJsonAdapter.parse("{\"SchemaVersion\":3}", "trivy", FindingCategory.VULNERABILITY, dir)).getMessage().contains("reads 2"));
+        assertThrows(ToolException.class, () -> TrivyJsonAdapter.parse("{\"Results\":[]}", "trivy", FindingCategory.VULNERABILITY, dir));
+        assertThrows(ToolException.class, () -> TrivyJsonAdapter.parse("[]", "trivy", FindingCategory.VULNERABILITY, dir));
+        assertThrows(ToolException.class, () -> TrivyJsonAdapter.parse("{\"SchemaVersion\":2,\"Results\":{}}", "trivy", FindingCategory.VULNERABILITY, dir));
+        assertThrows(ToolException.class, () -> TrivyJsonAdapter.parse(TRIVY.replace("\"CRITICAL\",\"Title\":\"log4j", "\"FATAL\",\"Title\":\"log4j"), "trivy", FindingCategory.VULNERABILITY, dir));
+        assertThrows(ToolException.class, () -> TrivyJsonAdapter.parse(TRIVY.replace("\"VulnerabilityID\":\"CVE-2021-44228\",", ""), "trivy", FindingCategory.VULNERABILITY, dir));
+        assertThrows(ToolException.class, () -> TrivyJsonAdapter.parse("{\"SchemaVersion\":2,\"Results\":[{\"Target\":\"a\",\"Vulnerabilities\":\"none\"}]}", "trivy", FindingCategory.VULNERABILITY, dir));
+        assertEquals(found.get(0).fingerprint(), TrivyJsonAdapter.parse(TRIVY, "trivy", FindingCategory.VULNERABILITY, dir).get(0).fingerprint());
+    }
+
+    @Test
+    void trivyJsonIsAnOutputFormatOfACatalogEntry() throws Exception {
+        final var found = installedFake(TRIVY, 0, "", "output-format = \"trivy-json\"\n").analyze(context());
+        assertTrue(found.isComplete(), found.incomplete().toString());
+        assertEquals(4, found.findings().size());
+    }
+
     @Test
     void theJsonOfSemgrepIsReadAndARunWithErrorsIsIncomplete() throws Exception {
         final var found = installedFake(SEMGREP, 0, "", "output-format = \"semgrep-json\"\n").analyze(context());
@@ -499,7 +550,7 @@ class ToolsTest {
         final var artifact = fakeTool(SARIF, 0, "");
         final var catalog = writeCatalog(catalogText("official", "fake", "1.0", artifact, "output-format = \"xml\"\n"));
         final var e = assertThrows(ToolException.class, () -> Catalog.load(catalog, Set.of()));
-        assertTrue(e.getMessage().contains("output-format must be one of sarif, nabu-findings, semgrep-json"), e.getMessage());
+        assertTrue(e.getMessage().contains("output-format must be one of sarif, nabu-findings, semgrep-json, trivy-json"), e.getMessage());
         assertThrows(ToolException.class, () -> OutputFormats.parse("xml", "{}", "t", FindingCategory.CODE, dir));
     }
 

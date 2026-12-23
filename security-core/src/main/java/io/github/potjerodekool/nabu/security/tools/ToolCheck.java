@@ -35,6 +35,7 @@ public final class ToolCheck {
         }
         final var recorded = ToolStore.hashRecorded(tool)
                 ? "the executable is the installed one (sha256 " + tool.executableSha256() + ")"
+                + (tool.treeSha256() == null ? "" : ", and so is every other file of the installation (sha256 of its manifest " + tool.treeSha256() + ")")
                 : "the hash of the executable was not recorded when it was installed (reinstall it to have it checked)";
         if (tool.healthCheck().isEmpty()) {
             return new Result(Status.FAILED, recorded + "; its health check is not recorded: reinstall it");

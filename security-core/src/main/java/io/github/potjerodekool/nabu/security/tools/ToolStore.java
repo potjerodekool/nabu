@@ -30,11 +30,12 @@ public final class ToolStore {
      * @param executableSha256 the SHA-256 of the executable as it was unpacked (null for a tool that was installed before this was recorded): what is run must be these bytes
      * @param healthCheck      the arguments that show that the tool starts (empty if not recorded)
      * @param catalogKey       the id of the key that signed the catalog the tool was installed from (null if that catalog was not signed): whose list of revocations governs the tool
+     * @param treeSha256       the hash of the whole installation (see {@link TreeHash}), null for a tool that was installed before it was recorded: every file under the install directory must still be these bytes
      */
     public record Installed(String id, String version, String platform, String sha256, Trust trust, Instant installedAt, String executable,
                             boolean healthChecked, String name, String category, boolean outputFile, boolean network, boolean offline,
                             List<String> command, List<String> configArgs, List<Integer> okExitCodes, int timeoutSeconds, List<String> env,
-                            String executableSha256, List<String> healthCheck, String outputFormat, String catalogKey) {
+                            String executableSha256, List<String> healthCheck, String outputFormat, String catalogKey, String treeSha256) {
 
         public Installed {
             command = List.copyOf(command);
@@ -43,6 +44,15 @@ public final class ToolStore {
             env = List.copyOf(env);
             healthCheck = List.copyOf(healthCheck);
             outputFormat = outputFormat == null ? "sarif" : outputFormat;
+        }
+
+        public Installed(final String id, final String version, final String platform, final String sha256, final Trust trust, final Instant installedAt,
+                         final String executable, final boolean healthChecked, final String name, final String category, final boolean outputFile,
+                         final boolean network, final boolean offline, final List<String> command, final List<String> configArgs,
+                         final List<Integer> okExitCodes, final int timeoutSeconds, final List<String> env, final String executableSha256,
+                         final List<String> healthCheck, final String outputFormat, final String catalogKey) {
+            this(id, version, platform, sha256, trust, installedAt, executable, healthChecked, name, category, outputFile, network, offline, command,
+                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, outputFormat, catalogKey, null);
         }
 
         public Installed(final String id, final String version, final String platform, final String sha256, final Trust trust, final Instant installedAt,
@@ -64,7 +74,7 @@ public final class ToolStore {
 
         public Installed withHealthChecked(final boolean checked) {
             return new Installed(id, version, platform, sha256, trust, installedAt, executable, checked, name, category, outputFile, network, offline, command,
-                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, outputFormat, catalogKey);
+                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, outputFormat, catalogKey, treeSha256);
         }
     }
 
@@ -104,7 +114,7 @@ public final class ToolStore {
                         (Boolean) m.get("healthChecked"), (String) m.get("name"), (String) m.get("category"), (Boolean) m.get("outputFile"),
                         (Boolean) m.get("network"), (Boolean) m.get("offline"), strings(m.get("command")), m.get("configArgs") == null ? List.<String>of() : strings(m.get("configArgs")), codes, ((Long) m.get("timeoutSeconds")).intValue(),
                         strings(m.get("env")), (String) m.get("executableSha256"), m.get("healthCheck") == null ? List.<String>of() : strings(m.get("healthCheck")),
-                        (String) m.get("outputFormat"), (String) m.get("catalogKey")));
+                        (String) m.get("outputFormat"), (String) m.get("catalogKey"), (String) m.get("treeSha256")));
             }
             return result;
         } catch (final IOException | RuntimeException e) {
@@ -128,6 +138,11 @@ public final class ToolStore {
         return path;
     }
 
+    /** Where the manifest of an installation is kept (next to its directory, so that removing the tool removes it). */
+    Path manifestFile(final String id, final String version, final String platform) {
+        return root.resolve(id).resolve(version).resolve(platform + ".manifest");
+    }
+
     /**
      * Whether the executable on disk is the one that was installed.
      *
@@ -148,10 +163,34 @@ public final class ToolStore {
         }
         try {
             final var actual = io.github.potjerodekool.nabu.security.supply.Signatures.sha256(path);
-            return actual.equals(tool.executableSha256()) ? null
-                    : "the executable " + path.getFileName() + " has changed since it was installed (sha256 " + actual + ", installed " + tool.executableSha256() + "); reinstall it";
+            if (!actual.equals(tool.executableSha256())) {
+                return "the executable " + path.getFileName() + " has changed since it was installed (sha256 " + actual + ", installed " + tool.executableSha256() + "); reinstall it";
+            }
         } catch (final IOException e) {
             return "cannot read the executable " + path + ": " + e.getMessage();
+        }
+        return tool.treeSha256() == null ? null : changedTree(tool);
+    }
+
+    /** Whether any file under the install directory is not what was installed: a changed, added or removed one. null if the installation is as it was. */
+    private String changedTree(final Installed tool) {
+        final var dir = directory(tool.id(), tool.version(), tool.platform());
+        try {
+            final var current = TreeHash.manifest(dir);
+            if (TreeHash.hash(current).equals(tool.treeSha256())) {
+                return null;
+            }
+            final var file = manifestFile(tool.id(), tool.version(), tool.platform());
+            String what = "";
+            if (Files.isRegularFile(file)) {
+                final var recorded = Files.readString(file, StandardCharsets.UTF_8);
+                if (TreeHash.hash(recorded).equals(tool.treeSha256())) {
+                    what = ": " + String.join(", ", TreeHash.differences(recorded, current, 3));
+                }
+            }
+            return "the installation of " + tool.id() + " " + tool.version() + " has changed since it was installed" + what + "; reinstall it";
+        } catch (final IOException e) {
+            return "cannot read the installation of " + tool.id() + ": " + e.getMessage();
         }
     }
 
@@ -219,6 +258,9 @@ public final class ToolStore {
             m.put("outputFormat", t.outputFormat());
             if (t.catalogKey() != null) {
                 m.put("catalogKey", t.catalogKey());
+            }
+            if (t.treeSha256() != null) {
+                m.put("treeSha256", t.treeSha256());
             }
             tools.add(m);
         }

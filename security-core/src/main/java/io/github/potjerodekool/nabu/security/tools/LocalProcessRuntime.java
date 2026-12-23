@@ -70,6 +70,8 @@ public final class LocalProcessRuntime implements ToolRuntime {
             }
             env.put("HOME", work.toString());
             env.put("USERPROFILE", work.toString());
+            // a Python must not write bytecode into its own installation: the installation is checked against its hash
+            env.put("PYTHONDONTWRITEBYTECODE", "1");
             env.put("TEMP", work.toString());
             env.put("TMP", work.toString());
             env.put("TMPDIR", work.toString());

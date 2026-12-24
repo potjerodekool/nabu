@@ -347,6 +347,9 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   organization no longer trusts. A signature by such a key counts for nothing (`BAD`, a failure in `fail`, a warning in `warn`; an exception of the project can cover it), also when the key data in the key store
   is older than the revocation, and `deps keys pin` refuses the key; `deps keys list` shows it. Only full fingerprints are accepted (a key id would never match a pin). This is the offline answer to a
   revocation that the key data does not show: the organization hears of it and puts it in the policy it distributes.
+  `dependencies.revoked-keys-file` names a file with more of them (relative to the policy file that names it; one full fingerprint per line, then perhaps a reason; empty lines and `#` lines are comments),
+  so that the list can be kept and updated without editing the policy. The keys of both count. A line that is not a key is an error with its line number (the gate is INCOMPLETE, never a shorter list), and
+  a lower layer cannot name another file. Not built: a list that Nabu fetches from a URL.
 - **Pins in the policy (#289).** `[[security.dependencies.signature-keys]]` with `group` (one group id, matched exactly), `fingerprint` (the full 40 hexadecimal characters of the primary key, never a key id) and an
   optional `reason` says once, for every build that the policy covers, which key may sign what a group publishes: the same statement as a `pin` line of `nabu.lock`. The organization and the project may
   have them; the developer preferences may not (what to trust is decided where it is reviewed). A signature counts if a key of the policy or of the lock verifies it; the key data still comes from the key

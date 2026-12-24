@@ -191,6 +191,14 @@ public final class EffectivePolicy {
         return (Set<String>) get("dependencies.revoked-keys");
     }
 
+    /**
+     * The file with more keys that the organization has withdrawn its trust from ({@link RevokedKeysFile}), or null; read relative to the policy file that names it. A lower layer
+     * cannot name another file. {@link RevokedKeysFile#all} has the keys of the list and of the file together.
+     */
+    public String revokedDependencyKeysFile() {
+        return (String) get("dependencies.revoked-keys-file");
+    }
+
     /** The file with the public keys of the organization (an absolute path), or null: then keys come from the key store only. */
     public String dependencyKeyring() {
         return (String) get("dependencies.keyring");

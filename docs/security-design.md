@@ -188,7 +188,7 @@ others are named, not built.
 - **The result** is written to `target/nabu/security/last-gate.json` (the JSON report, with the age of the data) and shown by
   `nabu security status`. `nabu security gate build|release [--project] [--module] [--data]` runs a gate without building (exit 1 if it
   blocks). The release gate also writes the SBOM of every module to `target/nabu/security/<module>.cdx.json` when `gates.release.require-sbom`
-  is true, and is INCOMPLETE when `gates.release.require-signature` is true, because Nabu cannot sign or verify yet (#229).
+  is true. With `gates.release.require-signature` it checks the signatures of the jar, the SBOM and the provenance (see "As built (#229)").
 - **Native parts.** The build gate leaves out the parts of a native executable that are not in the lock and says so; the check of an
   executable belongs to the release gate.
 - **Not done:** the cache of analyses (every build matches again; it is a lookup in memory, not an analysis that costs time); the
@@ -339,8 +339,9 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
 
 ### As built (#228)
 
-The contract, the catalog, the installer, the local runtime and the SARIF adapter. No real tool is in a catalog yet: the first ones (Gitleaks,
-then OSV-Scanner or Semgrep) are catalog entries plus a test against the real binary, which needs a signed catalog and downloads.
+The contract, the catalog, the installer, the local runtime and the adapters. The catalog (`security-catalog/catalog.toml`) holds six real tools:
+Gitleaks, OSV-Scanner, Semgrep, Trivy, Hadolint and OWASP Dependency-Check; each has a test against the real binary (skipped unless
+asked for with a system property of its own) and a job in `security-tools.yml`.
 
 - **Commands.** `nabu security tools [list]`, `search <text>`, `install <id> [--version v] [--accept-unverified <sha256>]`, `uninstall <id>`,
   `update [id]`, `run <id>`; `--catalog <file>` (default `~/.nabu/security/catalog.toml`), `--key` (a key that may sign the catalog; the keys of

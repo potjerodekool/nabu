@@ -108,7 +108,7 @@ public final class BuildGate {
         final var names = modules != null ? modules : SbomGenerator.moduleNames(projectDirectory);
         allowedRepositories(projectDirectory, names, policy, failures);
         final var warnings = new ArrayList<String>();
-        SignatureGate.run(projectDirectory, nabuHome.resolve("repository"), nabuHome, policy, now, failures, incomplete, warnings, notes);
+        SignatureGate.run(projectDirectory, nabuHome.resolve("repository"), nabuHome, policy, now, failures, incomplete, warnings, notes, data);
         final var toolFingerprints = new java.util.HashSet<String>();
         externalTools(projectDirectory, phase, nabuHome, policy, runtime, now, findings, incomplete, problems, notes, toolFingerprints);
         if (policy.enabled("dependency-scan")) {
@@ -151,7 +151,7 @@ public final class BuildGate {
             notes.add("the vulnerability check is switched off: analysis.dependency-scan is false (" + policy.origin("analysis.dependency-scan") + ")");
         }
         if (phase == GatePhase.RELEASE) {
-            release(projectDirectory, names, policy, toolVersion, now, incomplete, notes, failures);
+            release(projectDirectory, names, policy, toolVersion, now, incomplete, notes, failures, nabuHome);
         }
 
         final var judgement = GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes, failures, warnings);
@@ -261,14 +261,16 @@ public final class BuildGate {
      * for signatures, a valid signature of a trusted key on the jar, the SBOM and the provenance.
      */
     private static void release(final Path projectDirectory, final List<String> names, final EffectivePolicy policy, final String toolVersion,
-                                final Instant now, final java.util.Set<String> incomplete, final List<String> notes, final List<String> failures) {
+                                final Instant now, final java.util.Set<String> incomplete, final List<String> notes, final List<String> failures,
+                                final Path nabuHome) {
         final boolean signed = policy.requireSignature();
+        final var signatureEntries = SignatureGate.entries(projectDirectory, nabuHome, policy, now);
         for (final var name : names) {
             final var sbomFile = projectDirectory.resolve("target/nabu/security").resolve(name + ".cdx.json");
             final var provenanceFile = Provenance.file(projectDirectory, name);
             try {
                 if (policy.requireSbom() && !signed) {
-                    final var bom = SbomGenerator.generate(projectDirectory, name, new SbomGenerator.Options(toolVersion, now, true, System.getProperty("os.name", "")));
+                    final var bom = SignatureGate.annotate(SbomGenerator.generate(projectDirectory, name, new SbomGenerator.Options(toolVersion, now, true, System.getProperty("os.name", ""))), signatureEntries);
                     Files.createDirectories(sbomFile.getParent());
                     Files.writeString(sbomFile, CycloneDx.write(bom));
                     notes.add("SBOM of " + name + ": " + projectDirectory.relativize(sbomFile).toString().replace('\\', '/')

@@ -3,6 +3,7 @@ package io.github.potjerodekool.nabu.security.policy;
 import java.io.PrintStream;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 /**
  * {@code nabu security ...}. For now: {@code nabu security config effective [--project <dir>]}, which prints every setting with the layer,
@@ -72,7 +73,7 @@ public final class SecurityCommand {
             return 2;
         }
         if (!args.isEmpty() && args.get(0).equals("sbom")) {
-            return sbom(args.subList(1, args.size()), out, err);
+            return sbom(args.subList(1, args.size()), out, err, nabuHome, environment);
         }
         if (args.isEmpty() || args.get(0).equals("--help") || args.get(0).equals("-h") || args.get(0).equals("help")) {
             out.println(usage());
@@ -84,7 +85,7 @@ public final class SecurityCommand {
     }
 
     /** {@code nabu security sbom [module] [--project <dir>] [--native] [--output <file>]}. */
-    private static int sbom(final List<String> args, final PrintStream out, final PrintStream err) {
+    private static int sbom(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome, final Map<String, String> environment) {
         Path project = Path.of("").toAbsolutePath();
         Path output = null;
         String module = null;
@@ -107,9 +108,20 @@ public final class SecurityCommand {
         }
         try {
             final var version = nabuVersion();
-            final var bom = io.github.potjerodekool.nabu.security.sbom.SbomGenerator.generate(project, module,
+            final var generated = io.github.potjerodekool.nabu.security.sbom.SbomGenerator.generate(project, module,
                     new io.github.potjerodekool.nabu.security.sbom.SbomGenerator.Options(version, timestamp(System.getenv()), nativeExecutable,
                             System.getProperty("os.name", "")));
+            // with dependencies.require-signature on, the SBOM says per component what was found about its signature; without, it is as it always was
+            var annotated = generated;
+            if (java.nio.file.Files.exists(project.resolve("project.toml"))) {
+                try {
+                    annotated = io.github.potjerodekool.nabu.security.gate.SignatureGate.annotate(generated, io.github.potjerodekool.nabu.security.gate.SignatureGate.entries(project,
+                            nabuHome, PolicyFiles.load(project, nabuHome, environment), timestamp(System.getenv())));
+                } catch (final PolicyException e) {
+                    err.println("nabu security: the signatures are not in the SBOM, the policy cannot be read: " + e.getMessage());
+                }
+            }
+            final var bom = annotated;
             final var json = io.github.potjerodekool.nabu.security.sbom.CycloneDx.write(bom);
             if (output == null) {
                 out.print(json);

@@ -30,13 +30,78 @@ import java.util.TreeMap;
  * An exception that ends later than {@code exception-policy.max-days} from today does not count, and is a warning. An exception that has ended does not count either (the
  * check says so).
  */
-final class SignatureGate {
+public final class SignatureGate {
 
     private SignatureGate() {
     }
 
+    /** One line for the report: how many artifacts are in which state, e.g. {@code 120 VERIFIED, 3 UNSIGNED, 2 EXCEPTED (of 125)}. */
+    static String summary(final List<SignatureCheck.Entry> entries) {
+        final var counts = new java.util.EnumMap<SignatureCheck.State, Integer>(SignatureCheck.State.class);
+        entries.forEach(e -> counts.merge(e.state(), 1, Integer::sum));
+        final var text = new StringBuilder();
+        for (final var state : SignatureCheck.State.values()) {
+            if (counts.containsKey(state)) {
+                text.append(text.length() == 0 ? "" : ", ").append(counts.get(state)).append(' ').append(state);
+            }
+        }
+        return text + " (of " + entries.size() + ")";
+    }
+
+    /**
+     * The states of the signatures of the artifacts of {@code nabu.lock} as the policy sees them, or an empty list if the policy does not ask for signatures
+     * ({@code dependencies.require-signature = "off"}) or the keyring cannot be read (the gate says so). Used to write them into the SBOM.
+     */
+    public static List<SignatureCheck.Entry> entries(final Path projectDirectory, final Path nabuHome, final EffectivePolicy policy, final Instant now) {
+        if (policy.requireDependencySignature() == SignatureMode.OFF) {
+            return List.of();
+        }
+        final var today = now.atZone(ZoneOffset.UTC).toLocalDate();
+        final var exemptions = policy.signatureExemptions().stream().map(s -> s.exemption())
+                .filter(e -> !e.expires().isAfter(today.plusDays(policy.maxExceptionDays()))).toList();
+        try {
+            final byte[] keyring = policy.dependencyKeyring() == null ? null : Files.readAllBytes(Path.of(policy.dependencyKeyring()));
+            return SignatureCheck.check(projectDirectory, nabuHome.resolve("repository"), new KeyStore(nabuHome), keyring, exemptions, today);
+        } catch (final IOException | RuntimeException e) {
+            return List.of();
+        }
+    }
+
+    /**
+     * The SBOM with, for every component that has a state, the properties {@code nabu:signature} (the state), {@code nabu:signing-key} (the full fingerprint of the key
+     * that signed, for {@code VERIFIED}), {@code nabu:signature-excepted} (what was excepted, and {@code nabu:signature-exception-until}). Without entries the SBOM is as it was.
+     */
+    public static io.github.potjerodekool.nabu.security.sbom.Bom annotate(final io.github.potjerodekool.nabu.security.sbom.Bom bom, final List<SignatureCheck.Entry> entries) {
+        if (entries.isEmpty()) {
+            return bom;
+        }
+        final var byPurl = new java.util.HashMap<String, SignatureCheck.Entry>();
+        entries.forEach(e -> byPurl.put(e.purl(), e));
+        final var components = new ArrayList<io.github.potjerodekool.nabu.security.sbom.Component>();
+        for (final var c : bom.components()) {
+            final var entry = byPurl.get(c.purl());
+            if (entry == null) {
+                components.add(c);
+                continue;
+            }
+            final var properties = new java.util.LinkedHashMap<String, String>(c.properties());
+            properties.put("nabu:signature", entry.state().name());
+            if (entry.key() != null) {
+                properties.put("nabu:signing-key", entry.key());
+            }
+            if (entry.state() == SignatureCheck.State.EXCEPTED) {
+                properties.put("nabu:signature-excepted", entry.underlying().name());
+                properties.put("nabu:signature-exception-until", entry.until().toString());
+            }
+            components.add(new io.github.potjerodekool.nabu.security.sbom.Component(c.type(), c.bomRef(), c.group(), c.name(), c.version(), c.purl(), c.sha256(), c.scope(),
+                    c.licenseName(), c.incompleteReason(), properties));
+        }
+        return new io.github.potjerodekool.nabu.security.sbom.Bom(bom.subject(), components, bom.dependsOn(), bom.toolName(), bom.toolVersion(), bom.timestamp(), bom.properties());
+    }
+
     static void run(final Path projectDirectory, final Path repository, final Path nabuHome, final EffectivePolicy policy, final Instant now,
-                    final List<String> failures, final java.util.Set<String> incomplete, final List<String> warnings, final List<String> notes) {
+                    final List<String> failures, final java.util.Set<String> incomplete, final List<String> warnings, final List<String> notes,
+                    final Map<String, String> data) {
         final var mode = policy.requireDependencySignature();
         if (mode == SignatureMode.OFF) {
             return;
@@ -85,6 +150,7 @@ final class SignatureGate {
         }
         notes.add("signatures of dependencies (dependencies.require-signature = " + mode.toml() + "): " + verified + " of " + entries.size() + " verified"
                 + (excepted == 0 ? "" : ", " + excepted + " excepted"));
+        data.put("dependency-signatures", summary(entries));
         for (final Map.Entry<String, List<SignatureCheck.Entry>> group : problems.entrySet()) {
             final var items = group.getValue();
             final var first = items.get(0);

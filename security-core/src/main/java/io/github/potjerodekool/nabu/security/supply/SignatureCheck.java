@@ -49,8 +49,9 @@ public final class SignatureCheck {
      * @param state   the state; for {@code EXCEPTED} {@code underlying} says what was excepted
      * @param detail  what is the case and what to do about it, one line
      * @param until   for {@code EXCEPTED} the last day of the exception, else null
+     * @param key     for {@code VERIFIED} the full fingerprint of the key that signed, else null
      */
-    public record Entry(String purl, String group, State state, State underlying, String detail, LocalDate until) {
+    public record Entry(String purl, String group, State state, State underlying, String detail, LocalDate until, String key) {
 
         public boolean problem() {
             return state != State.VERIFIED && state != State.EXCEPTED;
@@ -131,7 +132,8 @@ public final class SignatureCheck {
                 continue;
             }
             if (result.valid()) {
-                return entry(a, State.VERIFIED, "signed by " + result.fingerprint() + (result.signedAt() == null ? "" : " at " + result.signedAt()));
+                return new Entry(a.purl(), a.groupId(), State.VERIFIED, State.VERIFIED, "signed by " + result.fingerprint()
+                        + (result.signedAt() == null ? "" : " at " + result.signedAt()), null, result.fingerprint());
             }
             worst = result;
         }
@@ -159,7 +161,7 @@ public final class SignatureCheck {
     }
 
     private static Entry entry(final LockedArtifact a, final State state, final String detail) {
-        return new Entry(a.purl(), a.groupId(), state, state, detail, null);
+        return new Entry(a.purl(), a.groupId(), state, state, detail, null, null);
     }
 
     /** The state, or EXCEPTED if an exception that still counts covers the artifact; one that has ended is said, and changes nothing. */
@@ -171,10 +173,10 @@ public final class SignatureCheck {
             }
             if (exemption.isActiveOn(today)) {
                 return new Entry(a.purl(), a.groupId(), State.EXCEPTED, state, detail + " (exception of " + exemption.owner() + " until " + exemption.expires() + ": "
-                        + exemption.reason() + ")", exemption.expires());
+                        + exemption.reason() + ")", exemption.expires(), null);
             }
             ended = exemption;
         }
-        return new Entry(a.purl(), a.groupId(), state, state, detail + (ended == null ? "" : " (the exception of " + ended.owner() + " ended on " + ended.expires() + ")"), null);
+        return new Entry(a.purl(), a.groupId(), state, state, detail + (ended == null ? "" : " (the exception of " + ended.owner() + " ended on " + ended.expires() + ")"), null, null);
     }
 }

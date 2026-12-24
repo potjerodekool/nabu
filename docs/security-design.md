@@ -350,7 +350,9 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   **The gate (#289, part 2d-3):** with `dependencies.require-signature = "warn"` every state but `VERIFIED` and `EXCEPTED` is a warning; with `"fail"` a `BAD` signature fails the gate and
   `UNSIGNED`, `NOT_PINNED`, `KEY_MISSING` and `UNKNOWN` make it INCOMPLETE (never a pass, each with the command that fixes it). The file must be the one of `nabu.lock` (same SHA-256). An exception
   that has ended, or that ends later than `exception-policy.max-days` from today, does not count (the second one is a warning). The gate reads only what is on disk: it never fetches a key or a signature.
-  The states are not yet in the report and the SBOM (2d-4).
+  **The report and the SBOM (#289, part 2d-4):** with the setting on, `last-gate.json` and `nabu security status` have `dependency-signatures: 120 VERIFIED, 3 UNSIGNED (of 123)`, and the SBOM
+  (`nabu security sbom`, and the one of the release gate) has per component `nabu:signature` (the state), `nabu:signing-key` (the full fingerprint, for `VERIFIED`) and, for `EXCEPTED`,
+  `nabu:signature-excepted` and `nabu:signature-exception-until`. With the setting off the SBOM and the report are as they were.
 - **The key command (#289, part 2c).** `nabu security deps keys list | fetch <fingerprint> [--keyserver <https url>] [--from <file>] | pin <group> <fingerprint> [--accept <fingerprint>] |
   unpin <group> | refresh`. Keys are kept in `~/.nabu/keys/<fingerprint>.asc` (the module `security-pgp` reads them), only if the answer holds a key with exactly the fingerprint asked and
   that key has a self-signature that verifies; a pin is written to `nabu.lock` only with `--accept` and the full fingerprint again. Only `fetch` and `refresh` use the network.

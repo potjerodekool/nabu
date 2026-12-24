@@ -152,7 +152,7 @@ class GateSignatureTest {
         final var result = gate("build");
         assertEquals(1, result.code(), "a gate that is mandatory stops on INCOMPLETE");
         assertTrue(result.out().contains("build gate: INCOMPLETE"), result.out());
-        assertTrue(result.out().contains("INCOMPLETE: signatures cannot be checked, NOT_PINNED: pkg:maven/org.jspecify/jspecify@1.0.0"), result.out());
+        assertTrue(result.out().contains("INCOMPLETE: signatures cannot be checked, NOT_PINNED: 2 artifacts of 2 groups (pkg:maven/org.jspecify/jspecify@1.0.0, pkg:maven/org.nokey/y@1)"), result.out());
         assertTrue(result.out().contains("UNSIGNED: pkg:maven/com.example/plain@1"), result.out());
         assertTrue(result.out().contains("UNKNOWN: pkg:maven/org.unknown/z@1"), result.out());
         assertTrue(result.out().contains("NOT_PINNED"), result.out());
@@ -228,5 +228,22 @@ class GateSignatureTest {
         assertEquals(0, result.code(), result.out());
         assertTrue(result.out().contains("1 of 2 verified"), result.out());
         assertTrue(result.out().contains("1 only for running tests and not fetched by this build"), result.out());
+    }
+
+    @Test
+    void manyArtifactsAreOneLinePerStateAndNotOnePerGroup() throws Exception {
+        project("[security.dependencies]\nrequire-signature = \"fail\"\n", false);
+        final var lock = new StringBuilder(Files.readString(project.resolve("nabu.lock")));
+        for (int i = 1; i <= 6; i++) {
+            lock.append("artifact com.example").append(i).append(":lib:1 compile ").append(put("com/example" + i + "/lib/1", "lib-1.jar", "jspecify-1.0.0.jar", null)).append("\n");
+        }
+        Files.writeString(project.resolve("nabu.lock"), lock.toString());
+        final var result = gate("build");
+        assertEquals(1, result.code(), result.out());
+        final var lines = result.out().lines().filter(l -> l.contains("signatures cannot be checked")).toList();
+        assertEquals(1, lines.size(), "six groups, one state, one line: " + result.out());
+        assertTrue(lines.get(0).contains("UNSIGNED: 6 artifacts of 6 groups (pkg:maven/com.example1/lib@1, pkg:maven/com.example2/lib@1, pkg:maven/com.example3/lib@1, and 3 more)"), lines.get(0));
+        assertTrue(lines.get(0).contains("nabu security signatures --verify"), lines.get(0));
+        assertTrue(result.out().contains("1 of 7 verified"), result.out());
     }
 }

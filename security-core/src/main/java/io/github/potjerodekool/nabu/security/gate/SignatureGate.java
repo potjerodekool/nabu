@@ -14,7 +14,6 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 
 /**
  * What the gate does with the OpenPGP signatures of dependencies ({@code dependencies.require-signature}); the check itself is {@link SignatureCheck} (offline, from what
@@ -138,34 +137,66 @@ public final class SignatureGate {
         int verified = 0;
         int excepted = 0;
         int notUsed = 0;
-        final var problems = new TreeMap<String, List<SignatureCheck.Entry>>();   // "STATE group" -> entries
+        final var problems = new java.util.EnumMap<SignatureCheck.State, List<SignatureCheck.Entry>>(SignatureCheck.State.class);
+        final var exceptedEntries = new ArrayList<SignatureCheck.Entry>();
         for (final var entry : entries) {
             switch (entry.state()) {
                 case VERIFIED -> verified++;
                 case NOT_USED -> notUsed++;
                 case EXCEPTED -> {
                     excepted++;
-                    notes.add("signature of " + entry.purl() + " excepted (" + entry.underlying() + "): " + entry.detail());
+                    exceptedEntries.add(entry);
                 }
-                default -> problems.computeIfAbsent(entry.state() + " " + entry.group(), k -> new ArrayList<>()).add(entry);
+                default -> problems.computeIfAbsent(entry.state(), k -> new ArrayList<>()).add(entry);
             }
+        }
+        for (final var entry : exceptedEntries.subList(0, Math.min(LISTED, exceptedEntries.size()))) {
+            notes.add("signature of " + entry.purl() + " excepted (" + entry.underlying() + "): " + entry.detail());
+        }
+        if (exceptedEntries.size() > LISTED) {
+            notes.add("and " + (exceptedEntries.size() - LISTED) + " more excepted signatures (" + ALL + ")");
         }
         notes.add("signatures of dependencies (dependencies.require-signature = " + mode.toml() + "): " + verified + " of " + entries.size() + " verified"
                 + (excepted == 0 ? "" : ", " + excepted + " excepted")
                 + (notUsed == 0 ? "" : ", " + notUsed + " only for running tests and not fetched by this build"));
         data.put("dependency-signatures", summary(entries));
-        for (final Map.Entry<String, List<SignatureCheck.Entry>> group : problems.entrySet()) {
-            final var items = group.getValue();
-            final var first = items.get(0);
-            final var text = first.state() + ": " + (items.size() == 1 ? first.purl() + ": " + first.detail()
-                    : items.size() + " artifacts of " + first.group() + " (" + first.purl() + ", ...): " + first.detail());
+        for (final var state : problems.entrySet()) {
+            final var items = state.getValue();
             if (mode == SignatureMode.WARN) {
-                warnings.add(text);
-            } else if (first.state() == SignatureCheck.State.BAD) {
-                items.forEach(i -> failures.add("signature of " + i.purl() + " does not hold: " + i.detail()));
+                warnings.add(describe(state.getKey(), items));
+            } else if (state.getKey() == SignatureCheck.State.BAD) {
+                // a signature that does not hold is a failure of its own, so each is named (up to a number); the rest is in the command
+                items.subList(0, Math.min(LISTED, items.size())).forEach(i -> failures.add("signature of " + i.purl() + " does not hold: " + i.detail()));
+                if (items.size() > LISTED) {
+                    failures.add((items.size() - LISTED) + " more signatures do not hold (" + ALL + ")");
+                }
             } else {
-                incomplete.add("signatures cannot be checked, " + text);
+                incomplete.add("signatures cannot be checked, " + describe(state.getKey(), items));
             }
         }
+    }
+
+    /** How many artifacts a line names before it says "and N more"; the complete list is one command away. */
+    private static final int LISTED = 3;
+
+    private static final String ALL = "all of them: nabu security signatures --verify";
+
+    /** One line for all the artifacts in one state: how many, a few of them, and what to do. Never a line per group. */
+    private static String describe(final SignatureCheck.State state, final List<SignatureCheck.Entry> items) {
+        final var first = items.get(0);
+        if (items.size() == 1) {
+            return state + ": " + first.purl() + ": " + first.detail();
+        }
+        final var groups = items.stream().map(SignatureCheck.Entry::group).distinct().count();
+        final var named = items.subList(0, Math.min(LISTED, items.size())).stream().map(SignatureCheck.Entry::purl).toList();
+        final var what = switch (state) {
+            case NOT_PINNED -> "the group has no pinned key; see which key each group claims with: nabu security deps keys suggest, then pin it";
+            case KEY_MISSING -> "a pinned key is not in the key store; fetch it: nabu security deps keys fetch <fingerprint>";
+            case KEY_STALE -> "the data of the key is too old to rule out a revocation; refresh it: nabu security deps keys refresh";
+            case UNSIGNED -> "the repository has no signature";
+            default -> first.detail();
+        };
+        return state + ": " + items.size() + " artifacts of " + groups + (groups == 1 ? " group (" : " groups (") + String.join(", ", named)
+                + (items.size() > LISTED ? ", and " + (items.size() - LISTED) + " more" : "") + "): " + what + " (" + ALL + ")";
     }
 }

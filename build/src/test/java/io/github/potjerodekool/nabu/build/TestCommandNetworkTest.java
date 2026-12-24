@@ -77,7 +77,7 @@ class TestCommandNetworkTest {
         final String text = out() + err();
         assertEquals(0, code, text);
         // the gate saw the launcher on disk (so it could look for a signature and a pin): it is NOT_PINNED, not "not fetched" and not UNKNOWN
-        assertTrue(text.contains("NOT_PINNED: 5 artifacts of org.junit.platform") && text.contains("0 of 11 verified"), text);   // 11 with the launcher, which is in the group
+        assertTrue(text.contains("NOT_PINNED: 11 artifacts of 4 groups") && text.contains("0 of 11 verified"), text);   // 11 with the launcher, which is in the group
         assertFalse(text.contains("UNKNOWN"), text);
         assertFalse(text.contains("only for running tests and not fetched"), text);
     }

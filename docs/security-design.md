@@ -343,6 +343,8 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
 - **Revocation when offline (#289, part 2e).** `dependencies.key-max-age-days` (default 30; a lower layer may only shorten it) is how old the data of a key in the key store may be: a build
   cannot learn of a revocation, only `deps keys refresh` can. A signature that verifies with older data is `KEY_STALE` (a warning in `warn`; INCOMPLETE, never a pass, in `fail`, with the
   refresh command). The keyring of the organization is not judged by it.
+- **The output of the gate.** With many artifacts in one state the gate says one line per state (how many artifacts in how many groups, three of them, what to do, and `nabu security signatures --verify`
+  for all), not one per group; a signature that does not hold (`BAD`, a failure) is named per artifact, up to three, then `and N more`.
 - **Which key to pin (`deps keys suggest`).** `nabu security deps keys suggest [--project] [--repository]` reads the kept `.asc` files of the groups that have no pin and says which key each
   *claims* to be made with (key id, and the fingerprint if the signature says it), and, for a key that is in the key store, the primary fingerprint and the `pin` command. Offline, writes and fetches
   nothing. The claim comes with the files that it is about, so it only saves looking for the key; the fingerprint must be compared with a source that the person trusts before `--accept`.

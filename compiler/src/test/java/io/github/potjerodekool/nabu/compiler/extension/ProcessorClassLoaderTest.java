@@ -72,6 +72,41 @@ class ProcessorClassLoaderTest {
     }
 
     @Test
+    void asmIsTreatedLikeBouncyCastle() throws Exception {
+        final var dirs = new String[]{"org.objectweb.asm.Lib", "org.objectweb.asm.tree.Lib"};
+        try (var parent = new URLClassLoader(new URL[]{libs("nabu", dirs)}, null);
+             var loader = new ProcessorClassLoader(new URL[]{libs("processor", dirs)}, parent)) {
+            for (final var name : dirs) {
+                assertEquals("processor", id(loader, name));
+            }
+            assertEquals(java.util.List.of("org.bouncycastle.", "org.objectweb.asm."), ProcessorClassLoader.OWN_FIRST);
+        }
+    }
+
+    /** A jar with a class {@code Lib} with {@code id()} for each of the names. */
+    private URL libs(final String id, final String... names) throws Exception {
+        final var out = Files.createDirectories(dir.resolve("libs-classes-" + id));
+        final var sources = Files.createDirectories(dir.resolve("libs-src-" + id));
+        final var args = new java.util.ArrayList<String>(java.util.List.of("-d", out.toString()));
+        for (final var name : names) {
+            final var file = sources.resolve(name.replace('.', '/') + ".java");
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, "package " + name.substring(0, name.lastIndexOf('.')) + "; public class Lib { public static String id() { return \"" + id + "\"; } }");
+            args.add(file.toString());
+        }
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, args.toArray(String[]::new)));
+        final var jar = dir.resolve("libs-" + id + ".jar");
+        try (var o = new JarOutputStream(Files.newOutputStream(jar)); var walk = Files.walk(out)) {
+            for (final var path : walk.filter(Files::isRegularFile).toList()) {
+                o.putNextEntry(new JarEntry(out.relativize(path).toString().replace('\\', '/')));
+                o.write(Files.readAllBytes(path));
+                o.closeEntry();
+            }
+        }
+        return jar.toUri().toURL();
+    }
+
+    @Test
     void aMissingClassIsStillAnError() throws Exception {
         try (var loader = new ProcessorClassLoader(new URL[]{jar("processor", true)}, null)) {
             org.junit.jupiter.api.Assertions.assertThrows(ClassNotFoundException.class, () -> loader.loadClass("org.bouncycastle.Nothing"));

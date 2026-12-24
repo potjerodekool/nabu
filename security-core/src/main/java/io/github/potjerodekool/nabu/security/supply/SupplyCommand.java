@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * {@code nabu security keygen|sign|verify|provenance}.
+ * {@code nabu security keygen|sign|verify|provenance|signatures}.
  *
  * <pre>
  * keygen     --private &lt;file&gt; --public &lt;file&gt; [--project &lt;dir&gt;]
@@ -37,6 +37,7 @@ public final class SupplyCommand {
                 case "keygen" -> keygen(args, out, err);
                 case "sign" -> sign(args, out, err, environment, now);
                 case "verify" -> verify(args, out, err, nabuHome, environment);
+                case "signatures" -> signatures(args, out, err);
                 default -> provenance(args, out, err, environment, now, toolVersion);
             };
         } catch (final SupplyException | PolicyException e) {
@@ -139,6 +140,41 @@ public final class SupplyCommand {
         final var result = Signatures.verify(file, signature, new LinkedHashSet<>(trusted), revoked);
         (result.valid() ? out : err).println("nabu security: " + result.status() + ": " + result.message());
         return result.valid() ? 0 : 1;
+    }
+
+    /** {@code signatures [--project <dir>] [--repository <dir>]}: says which artifacts of nabu.lock have a signature (not verified). */
+    private static int signatures(final List<String> args, final PrintStream out, final PrintStream err) {
+        Path project = Path.of("").toAbsolutePath();
+        Path repository = io.github.potjerodekool.nabu.security.tools.ArtifactFiles.defaultRepository();
+        for (int i = 0; i < args.size(); i++) {
+            final var arg = args.get(i);
+            if (arg.equals("--project") && i + 1 < args.size()) {
+                project = Path.of(args.get(++i)).toAbsolutePath();
+            } else if (arg.equals("--repository") && i + 1 < args.size()) {
+                repository = Path.of(args.get(++i)).toAbsolutePath();
+            } else {
+                err.println("nabu security signatures: unknown option " + arg);
+                return 2;
+            }
+        }
+        final var entries = SignatureReport.of(project, repository);
+        if (entries.isEmpty()) {
+            out.println("nabu security: no artifacts in nabu.lock of " + project);
+            return 0;
+        }
+        final var counts = new java.util.EnumMap<SignatureReport.State, Integer>(SignatureReport.State.class);
+        entries.forEach(e -> counts.merge(e.state(), 1, Integer::sum));
+        out.println("nabu security: " + entries.size() + " artifacts in nabu.lock: " + counts.getOrDefault(SignatureReport.State.SIGNATURE, 0)
+                + " with a signature of the repository, " + counts.getOrDefault(SignatureReport.State.NONE, 0) + " without, "
+                + counts.getOrDefault(SignatureReport.State.UNKNOWN, 0) + " not looked at. Nothing is verified: a signature here only says that the repository has one.");
+        for (final var state : List.of(SignatureReport.State.NONE, SignatureReport.State.UNKNOWN)) {
+            final var list = entries.stream().filter(e -> e.state() == state).toList();
+            if (!list.isEmpty()) {
+                out.println(state == SignatureReport.State.NONE ? "Without a signature:" : "Not looked at (cached before the build kept signatures, fetched offline, or not in " + repository + "):");
+                list.forEach(e -> out.println("  " + e.purl()));
+            }
+        }
+        return 0;
     }
 
     private static int provenance(final List<String> args, final PrintStream out, final PrintStream err, final Map<String, String> environment,

@@ -109,6 +109,83 @@ class ArtifactFetcherTest {
         assertEquals(first.sha256(), second.sha256());
     }
 
+    private static final String SIGNATURE = "-----BEGIN PGP SIGNATURE-----\n\niQEzBAABCAAdFiEE\n=abcd\n-----END PGP SIGNATURE-----\n";
+
+    @Test
+    void theSignatureOfTheRepositoryIsKeptNextToTheFileAndNotVerified() throws Exception {
+        final Path root = repo("central");
+        publish(root, GUAVA.path(), JAR, true, false);
+        Files.writeString(root.resolve(GUAVA.path() + ".asc"), SIGNATURE);
+
+        final var fetched = fetcher(false, false).fetch(GUAVA, List.of(repository("central", root)));
+        final Path asc = fetched.file().resolveSibling(fetched.file().getFileName() + ".asc");
+        assertEquals(SIGNATURE, Files.readString(asc));
+        assertFalse(Files.exists(fetched.file().resolveSibling(fetched.file().getFileName() + ".asc.none")));
+        assertEquals(digest("SHA-256", JAR), fetched.sha256());
+    }
+
+    @Test
+    void noSignatureIsRecordedAsNone() throws Exception {
+        final Path root = repo("central");
+        publish(root, GUAVA.path(), JAR, true, false);
+
+        final var fetched = fetcher(false, false).fetch(GUAVA, List.of(repository("central", root)));
+        assertFalse(Files.exists(fetched.file().resolveSibling(fetched.file().getFileName() + ".asc")));
+        assertTrue(Files.exists(fetched.file().resolveSibling(fetched.file().getFileName() + ".asc.none")));
+    }
+
+    @Test
+    void aFileThatIsNoSignatureAndOneThatIsTooBigCountAsNone() throws Exception {
+        final Path root = repo("central");
+        publish(root, GUAVA.path(), JAR, true, false);
+        Files.writeString(root.resolve(GUAVA.path() + ".asc"), "<html>not found</html>");
+        final var fetched = fetcher(false, false).fetch(GUAVA, List.of(repository("central", root)));
+        final Path asc = fetched.file().resolveSibling(fetched.file().getFileName() + ".asc");
+        assertFalse(Files.exists(asc));
+        assertTrue(Files.exists(fetched.file().resolveSibling(fetched.file().getFileName() + ".asc.none")));
+
+        final var other = MavenCoordinates.of("org.example", "big", "1.0");
+        publish(root, other.path(), JAR, true, false);
+        Files.writeString(root.resolve(other.path() + ".asc"), SIGNATURE + "x".repeat((int) ArtifactFetcher.MAX_SIGNATURE_BYTES));
+        final var big = fetcher(false, false).fetch(other, List.of(repository("central", root)));
+        assertFalse(Files.exists(big.file().resolveSibling(big.file().getFileName() + ".asc")));
+        assertTrue(Files.exists(big.file().resolveSibling(big.file().getFileName() + ".asc.none")));
+    }
+
+    @Test
+    void aSignatureThatCannotBeHadNeverFailsTheDownload() throws Exception {
+        final Path root = repo("central");
+        publish(root, GUAVA.path(), JAR, true, false);
+        final var failing = new Transport() {
+            @Override
+            public boolean download(final URI uri, final Path target) throws IOException {
+                if (uri.getPath().endsWith(".asc")) {
+                    throw new IOException("connection reset");
+                }
+                return new Transport.Default().download(uri, target);
+            }
+        };
+        final var fetched = new ArtifactFetcher(dir.resolve("cache"), failing, ArtifactFetcher.Options.defaults())
+                .fetch(GUAVA, List.of(repository("central", root)));
+        assertEquals(digest("SHA-256", JAR), fetched.sha256());
+        assertFalse(Files.exists(fetched.file().resolveSibling(fetched.file().getFileName() + ".asc")));
+        assertFalse(Files.exists(fetched.file().resolveSibling(fetched.file().getFileName() + ".asc.none")), "not looked at, so no claim");
+    }
+
+    @Test
+    void offlineDoesNotLookForASignature() throws Exception {
+        final Path root = repo("central");
+        publish(root, GUAVA.path(), JAR, true, false);
+        Files.writeString(root.resolve(GUAVA.path() + ".asc"), SIGNATURE);
+        final var cached = dir.resolve("cache").resolve(GUAVA.path());
+        Files.createDirectories(cached.getParent());
+        Files.write(cached, JAR);
+
+        fetcher(true, false).fetch(GUAVA, List.of());
+        assertFalse(Files.exists(cached.resolveSibling(cached.getFileName() + ".asc")));
+        assertFalse(Files.exists(cached.resolveSibling(cached.getFileName() + ".asc.none")));
+    }
+
     @Test
     void offlineUsesTheCacheOnly() throws Exception {
         final Path root = repo("central");
@@ -222,7 +299,9 @@ class ArtifactFetcherTest {
         final var requests = new AtomicInteger();
         final var base = serve(s -> {
             s.createContext("/repo/" + GUAVA.path(), exchange -> {
-                requests.incrementAndGet();
+                if (!exchange.getRequestURI().getPath().endsWith(".asc")) {   // the look for a signature is not what is counted
+                    requests.incrementAndGet();
+                }
                 exchange.getResponseHeaders().add("Location", "/mirror/" + GUAVA.path());
                 exchange.sendResponseHeaders(302, -1);
                 exchange.close();

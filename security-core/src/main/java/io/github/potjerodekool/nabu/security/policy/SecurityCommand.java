@@ -184,7 +184,7 @@ public final class SecurityCommand {
                                                        external tools from a catalog (hash checked, in ~/.nabu/tools); run <id> shows what one finds;
                                                        pin writes the installed versions to nabu.tools.lock of the project;
                                                        catalog fetches the signed catalog of this Nabu release (only if the signature is valid for a trusted key)
-                  deps keys list | fetch <fingerprint> | pin <group> <fingerprint> [--accept <fingerprint>] | unpin <group> | refresh [<fingerprint>] | suggest
+                  deps keys list | fetch <fingerprint> | pin <group> <fingerprint> [--accept <fingerprint>] | unpin <group> | refresh [<fingerprint>] | suggest | revocations
                        [--keyserver <https url>] [--from <file>] [--project <dir>]
                                                        which OpenPGP key may sign what a group publishes: keys are fetched by their full fingerprint, nothing
                                                        is trusted until pinned in nabu.lock (--accept); only fetch and refresh use the network (nabu security deps keys for more)

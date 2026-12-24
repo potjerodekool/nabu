@@ -79,6 +79,25 @@ class PolicySignatureTest {
     }
 
     @Test
+    void theAddressOfTheRevocationListIsHttpsAndItsSignerAFullFingerprintAndALowerLayerCannotChangeThem() throws Exception {
+        final var signer = "41cd49b4ef5876f9e9f691dabac30622339994c4";
+        final var org = organization(dir, "[security.dependencies]\nrevoked-keys-url = \"https://lists.example.org/revoked.txt\"\nrevoked-keys-signer = \"41CD 49B4EF5876F9E9F691DABAC30622339994C4\"\nrevoked-keys-max-age-days = 3\n");
+        final var policy = PolicyResolver.resolve(List.of(org));
+        assertEquals("https://lists.example.org/revoked.txt", policy.revokedDependencyKeysUrl());
+        assertEquals(signer, policy.revokedDependencyKeysSigner());
+        assertEquals(3, policy.revokedDependencyKeysMaxAgeDays());
+        assertEquals(7, PolicyResolver.resolve(List.of(organization(dir, "[security.dependencies]\n"))).revokedDependencyKeysMaxAgeDays());
+        assertTrue(error(LayerKind.ORGANIZATION, "[security.dependencies]\nrevoked-keys-url = \"http://lists.example.org/revoked.txt\"\n").contains("must be an https address"));
+        assertTrue(error(LayerKind.ORGANIZATION, "[security.dependencies]\nrevoked-keys-url = \"/etc/revoked.txt\"\n").contains("must be an https address"));
+        assertTrue(error(LayerKind.ORGANIZATION, "[security.dependencies]\nrevoked-keys-signer = \"BAC30622339994C4\"\n").contains("full fingerprint"));
+        // a lower layer cannot name another list or another signer, and can only shorten the age
+        assertThrows(PolicyException.class, () -> PolicyResolver.resolve(List.of(org, project(dir, "[security.dependencies]\nrevoked-keys-url = \"https://elsewhere.example.org/r.txt\"\n"))));
+        assertThrows(PolicyException.class, () -> PolicyResolver.resolve(List.of(org, project(dir, "[security.dependencies]\nrevoked-keys-signer = \"" + "a".repeat(40) + "\"\n"))));
+        assertThrows(PolicyException.class, () -> PolicyResolver.resolve(List.of(org, project(dir, "[security.dependencies]\nrevoked-keys-max-age-days = 30\n"))));
+        assertEquals(1, PolicyResolver.resolve(List.of(org, project(dir, "[security.dependencies]\nrevoked-keys-max-age-days = 1\n"))).revokedDependencyKeysMaxAgeDays());
+    }
+
+    @Test
     void aRevocationListFileThatIsNotAListOfKeysIsAnErrorWithItsLineAndNeverAShorterList() throws Exception {
         final var file = dir.resolve("bad.txt");
         java.nio.file.Files.writeString(file, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\nBAC30622339994C4 a key id\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n");

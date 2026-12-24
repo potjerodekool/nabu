@@ -34,20 +34,25 @@ public interface KeyServer {
     }
 
     static KeyServer http() {
+        return http("keyserver");
+    }
+
+    /** The same, for another kind of server; {@code what} is how errors name it. */
+    static KeyServer http(final String what) {
         return uri -> {
             final var client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).connectTimeout(Duration.ofSeconds(30)).build();
             try {
                 final var response = client.send(HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(60)).GET().build(), HttpResponse.BodyHandlers.ofInputStream());
                 try (var in = response.body()) {
                     if (response.statusCode() == 404) {
-                        throw new IOException("the keyserver has no such key");
+                        throw new IOException("the " + what + " has no such key or file");
                     }
                     if (response.statusCode() != 200) {
-                        throw new IOException("the keyserver answered HTTP " + response.statusCode());
+                        throw new IOException("the " + what + " answered HTTP " + response.statusCode());
                     }
                     final var data = in.readNBytes(MAX_BYTES + 1);
                     if (data.length > MAX_BYTES) {
-                        throw new IOException("the answer is more than " + MAX_BYTES + " bytes: not a key");
+                        throw new IOException("the answer is more than " + MAX_BYTES + " bytes");
                     }
                     return data;
                 }

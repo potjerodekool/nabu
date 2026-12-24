@@ -199,6 +199,21 @@ public final class EffectivePolicy {
         return (String) get("dependencies.revoked-keys-file");
     }
 
+    /** The address of the signed revocation list of the organization ({@link RevokedKeysFile}), or null; https. A lower layer cannot name another one. */
+    public String revokedDependencyKeysUrl() {
+        return (String) get("dependencies.revoked-keys-url");
+    }
+
+    /** The full fingerprint of the key that signs the list at {@code dependencies.revoked-keys-url}, or null; the list counts only with a signature of this key. */
+    public String revokedDependencyKeysSigner() {
+        return (String) get("dependencies.revoked-keys-signer");
+    }
+
+    /** How old (in days) the fetched list may be before the gate says that it cannot tell; a lower layer may only shorten it. */
+    public int revokedDependencyKeysMaxAgeDays() {
+        return (Integer) get("dependencies.revoked-keys-max-age-days");
+    }
+
     /** The file with the public keys of the organization (an absolute path), or null: then keys come from the key store only. */
     public String dependencyKeyring() {
         return (String) get("dependencies.keyring");

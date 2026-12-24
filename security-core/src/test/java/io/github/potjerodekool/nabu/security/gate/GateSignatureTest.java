@@ -148,6 +148,15 @@ class GateSignatureTest {
     }
 
     @Test
+    void aRevocationListFromAnAddressThatWasNotFetchedMakesTheGateIncompleteNeverAPass() throws Exception {
+        project("[security.dependencies]\nrequire-signature = \"fail\"\nrevoked-keys-url = \"https://lists.example.org/revoked.txt\"\nrevoked-keys-signer = \"" + JSPECIFY + "\"\n", false);
+        final var result = gate("build");
+        assertEquals(1, result.code(), result.out());
+        assertTrue(result.out().contains("INCOMPLETE") && result.out().contains("has not been fetched; run: nabu security deps keys revocations")
+                && result.out().contains("a withdrawn key could still count"), result.out());
+    }
+
+    @Test
     void keyDataThatIsTooOldMakesTheGateIncompleteUntilTheKeysAreRefreshed() throws Exception {
         project("[security.dependencies]\nrequire-signature = \"fail\"\n", false);
         Files.setLastModifiedTime(home.resolve("keys/" + JSPECIFY + ".asc"), java.nio.file.attribute.FileTime.from(NOW.minus(java.time.Duration.ofDays(45))));

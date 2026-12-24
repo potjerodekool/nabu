@@ -22,7 +22,7 @@ final class Settings {
     /** The version of the format that this code reads and writes. */
     static final int FORMAT = 1;
 
-    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, TOOLS, REVOCATIONS, KEY_FINGERPRINTS, CONFIG_FILE, CREDENTIAL, SIGNATURE_MODE }
+    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, TOOLS, REVOCATIONS, KEY_FINGERPRINTS, FINGERPRINT, HTTPS_URL, CONFIG_FILE, CREDENTIAL, SIGNATURE_MODE }
 
     record Setting(String key, Kind kind, Object defaultValue) {
     }
@@ -66,6 +66,9 @@ final class Settings {
         add("dependencies.key-max-age-days", Kind.DAYS, 30);
         add("dependencies.revoked-keys", Kind.KEY_FINGERPRINTS, Set.of());
         add("dependencies.revoked-keys-file", Kind.CONFIG_FILE, null);
+        add("dependencies.revoked-keys-url", Kind.HTTPS_URL, null);
+        add("dependencies.revoked-keys-signer", Kind.FINGERPRINT, null);
+        add("dependencies.revoked-keys-max-age-days", Kind.DAYS, 7);
         add("signing.trusted-keys", Kind.NAMES, Set.of());
         add("signing.revoked-keys", Kind.REVOCATIONS, Set.of());
         add("vulnerability-data.max-age-days", Kind.DAYS, 7);
@@ -186,6 +189,26 @@ final class Settings {
                 }
                 return Set.copyOf(fingerprints);
             }
+            case FINGERPRINT -> {
+                final var normalized = raw instanceof String s ? s.replace(" ", "").toLowerCase(Locale.ROOT) : null;
+                if (normalized == null || !normalized.matches("[0-9a-f]{40}")) {
+                    problem.add("must be the full fingerprint of a primary key (40 hexadecimal characters), not " + show(raw));
+                    return null;
+                }
+                return normalized;
+            }
+            case HTTPS_URL -> {
+                try {
+                    final var uri = raw instanceof String s ? java.net.URI.create(s) : null;
+                    if (uri != null && io.github.potjerodekool.nabu.security.osv.Fetcher.allowed(uri)) {
+                        return uri.toString();
+                    }
+                } catch (final IllegalArgumentException e) {
+                    // falls through to the message
+                }
+                problem.add("must be an https address (http only to localhost), not " + show(raw));
+                return null;
+            }
             case SIGNATURE_MODE -> {
                 final var mode = raw instanceof String s ? SignatureMode.parse(s) : null;
                 if (mode == null) {
@@ -219,7 +242,7 @@ final class Settings {
     static boolean atLeastAsStrict(final Setting setting, final Object candidate, final Object floor) {
         return switch (setting.kind()) {
             case FORMAT, CREDENTIAL -> true;
-            case CONFIG_FILE -> candidate.equals(floor);
+            case CONFIG_FILE, FINGERPRINT, HTTPS_URL -> candidate.equals(floor);
             case BOOLEAN -> !((Boolean) floor) || (Boolean) candidate;
             case PROFILE -> ((Profile) candidate).compareTo((Profile) floor) >= 0;
             case SIGNATURE_MODE -> ((SignatureMode) candidate).compareTo((SignatureMode) floor) >= 0;

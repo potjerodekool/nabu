@@ -133,7 +133,7 @@ Each part is its own pull request, in this order (2b and 2c can go in either ord
     `fail`: `BAD` is a failure (no severity set or exception for a finding turns it into a warning; only a signature exception for that artifact does), and `UNSIGNED`,
     `NOT_PINNED` and `KEY_MISSING` make the gate INCOMPLETE, never a pass, with the command that fixes each (`fetch`, `pin`). An exception past its end date counts
     as no exception and says so. The build never fetches a key or a signature to get there.
-  - **2d-4. The report and the SBOM.** The states per artifact in `SecurityReport` and as properties of the CycloneDX component (`nabu:signature`, `nabu:signing-key`),
+  - **2d-4. The report and the SBOM (built).** The states per artifact in `SecurityReport` and as properties of the CycloneDX component (`nabu:signature`, `nabu:signing-key`),
     and in `nabu security status`; the same text that the gate gave. No new judgement.
 - **2e. Revocation and the rest.** How a revoked key becomes known when the build is offline (refresh), and the class loader of its own for Bouncy Castle if the module
   is not fence enough.

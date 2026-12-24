@@ -180,4 +180,29 @@ class GateSignatureTest {
         assertEquals(1, result.code());
         assertTrue(result.out().contains("is not the file of nabu.lock"), result.out());
     }
+
+    @Test
+    void theStatesAreInTheSbomOfTheReleaseGateAndInTheReport() throws Exception {
+        project("[security.dependencies]\nrequire-signature = \"warn\"\n", true);
+        final var result = gate("release");
+        assertTrue(result.out().contains("pkg:maven") || result.out().contains("release gate"), result.out());
+        final var sbom = Files.readString(project.resolve("target/nabu/security/com.example.core.cdx.json"));
+        assertTrue(sbom.contains("\"nabu:signature\""), sbom);
+        assertTrue(sbom.contains("\"VERIFIED\"") && sbom.contains("\"BAD\""), sbom);
+        assertTrue(sbom.contains("\"nabu:signing-key\"") && sbom.contains(JSPECIFY), sbom);
+        assertFalse(sbom.contains("\"nabu:signing-key\",\"value\":\"" + HAMCREST), "only a verified signature names its key");
+        assertTrue(Files.readString(project.resolve("target/nabu/security/last-gate.json")).contains("\"dependency-signatures\""), "in the report");
+        final var out = new ByteArrayOutputStream();
+        GateCommand.run("status", List.of("--project", project.toString()), new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(new ByteArrayOutputStream()), home, Map.of(), NOW, "0.1.0");
+        assertTrue(out.toString(StandardCharsets.UTF_8).contains("dependency-signatures: 1 VERIFIED, 1 BAD (of 2)"), out.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void withoutTheSettingTheSbomIsAsItWas() throws Exception {
+        project("", true);
+        gate("release");
+        assertFalse(Files.readString(project.resolve("target/nabu/security/com.example.core.cdx.json")).contains("nabu:signature"));
+        assertFalse(Files.readString(project.resolve("target/nabu/security/last-gate.json")).contains("dependency-signatures"));
+    }
 }

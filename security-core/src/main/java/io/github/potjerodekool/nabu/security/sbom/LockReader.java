@@ -10,17 +10,32 @@ import java.util.regex.Pattern;
 
 /**
  * Reads {@code nabu.lock}, format 1: {@code module <name>}, {@code declared <sha256>} and {@code artifact
- * <group:artifact:version[:classifier][@extension]> <scope> <sha256>} lines. The file is written by {@code nabu build}; a test in the
+ * <group:artifact:version[:classifier][@extension]> <scope> <sha256>} lines, and (format 2) {@code pin <groupId> <fingerprint>} lines before the first
+ * module: the full fingerprint of the OpenPGP key that may sign what a group publishes (#289). The file is written by {@code nabu build}; a test in the
  * build module writes a lock with the build's own class and reads it back here, so that the two do not drift apart.
  */
 public final class LockReader {
 
     private static final Pattern SHA = Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern GROUP = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]*");
+    private static final Pattern FINGERPRINT = Pattern.compile("[0-9a-f]{40}");
 
     private LockReader() {
     }
 
     public static List<LockedModule> read(final Path file) {
+        return parse(file).modules();
+    }
+
+    /** The pins of the lock, sorted by group and fingerprint; none for a lock of format 1. */
+    public static List<LockedPin> readPins(final Path file) {
+        return parse(file).pins();
+    }
+
+    private record Parsed(List<LockedModule> modules, List<LockedPin> pins) {
+    }
+
+    private static Parsed parse(final Path file) {
         final List<String> lines;
         try {
             lines = Files.readAllLines(file, StandardCharsets.UTF_8);
@@ -31,6 +46,8 @@ public final class LockReader {
         String name = null;
         String declared = null;
         List<LockedArtifact> artifacts = null;
+        final var pins = new java.util.TreeSet<LockedPin>();
+        int formatVersion = 0;
         boolean format = false;
         int number = 0;
         for (final String raw : lines) {
@@ -43,10 +60,22 @@ public final class LockReader {
             final var p = line.split("\\s+");
             switch (p[0]) {
                 case "format" -> {
-                    if (p.length != 2 || !p[1].equals("1")) {
-                        throw new SbomException(where + "unknown format (this nabu reads format 1): " + line);
+                    if (p.length != 2 || !(p[1].equals("1") || p[1].equals("2"))) {
+                        throw new SbomException(where + "unknown format (this nabu reads format 1 and 2): " + line);
                     }
                     format = true;
+                    formatVersion = Integer.parseInt(p[1]);
+                }
+                case "pin" -> {
+                    if (formatVersion != 2 || name != null) {
+                        throw new SbomException(where + "a pin needs \"format 2\" and goes before the first module: " + line);
+                    }
+                    if (p.length != 3 || !GROUP.matcher(p[1]).matches() || !FINGERPRINT.matcher(p[2]).matches()) {
+                        throw new SbomException(where + "expected: pin <groupId> <fingerprint: 40 lower case hexadecimal characters>");
+                    }
+                    if (!pins.add(new LockedPin(p[1], p[2]))) {
+                        throw new SbomException(where + "this pin is there twice: " + line);
+                    }
                 }
                 case "module" -> {
                     if (name != null) {
@@ -80,7 +109,7 @@ public final class LockReader {
         if (!format) {
             throw new SbomException(file.getFileName() + ": the line \"format 1\" is missing");
         }
-        return result;
+        return new Parsed(result, List.copyOf(pins));
     }
 
     private static LockedArtifact artifact(final String coordinates, final String scope, final String sha256, final String where) {

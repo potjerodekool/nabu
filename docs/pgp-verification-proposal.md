@@ -103,8 +103,12 @@ Each part is its own pull request, in this order (2b and 2c can go in either ord
   subkey, an encrypt-only subkey, a revoked key and subkey, a revocation by someone else, a subkey that an attacker grafted into the key data). Not checked, and
   said in the class: the back-signature of a signing subkey, a lifetime in the signature itself, and the difference between a hard and a "superseded" revocation (both refuse).
   Nothing calls the class yet, and Bouncy Castle is not yet behind a class loader of its own (the module is the first fence).
-- **2b. Pins in `nabu.lock`.** A `pin <group> <fingerprint>` line (full fingerprint only), read by `LockFile` of the build and `LockReader` of the security core, with
-  the rules of the lock: not part of what `declared` hashes, written only by the key command, and a changed pin is a change that the build reports.
+- **2b. Pins in `nabu.lock` (built).** `pin <groupId> <fingerprint>` lines before the first module: the full fingerprint (40 lower case hexadecimal characters) of the primary
+  key that may sign what the group publishes; several for one group are allowed (a key that is replaced), and the group is matched exactly (`org.apache` does not cover
+  `org.apache.commons`). A lock with pins says `format 2`, so that an older Nabu refuses it by the format; a lock without pins is written exactly as before
+  (`format 1`, no change for existing projects). The pins are sorted, not part of `declared` (they do not change what is resolved), kept when the build writes the lock again,
+  and read by `LockFile` of the build and by `LockReader.readPins` of the security core; the cross-check test covers both. A short key id, upper case, a
+  pin after a module, a pin in a format 1 lock and a pin twice are refused with the line. Nothing writes a pin yet except `LockFile.withPins`: the command is 2c.
 - **2c. Keys and the command.** `nabu security deps keys` (fetch by full fingerprint from one keyserver over https, show fingerprint, user ids and expiry, write the pin only
   after consent; list; refresh), a key store outside the project, and the organization keyring of the policy. A short key id is refused.
 - **2d. The check.** `dependencies.require-signature = off | warn | fail`, exceptions with an end date, the verification of the `.asc` files that step 1 keeps, in the build and

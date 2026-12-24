@@ -23,6 +23,34 @@ class LockReaderTest {
     }
 
     @Test
+    void readsThePinsOfAFormat2Lock() throws Exception {
+        final var a = "a".repeat(40);
+        final var b = "b".repeat(40);
+        final var text = "format 2\npin org.zeta " + a + "\npin org.alpha " + b + "\npin org.alpha " + a + "\n\nmodule m\ndeclared " + "c".repeat(64) + "\n";
+        final var file = lock(text);
+        assertEquals(java.util.List.of(new LockedPin("org.alpha", a), new LockedPin("org.alpha", b), new LockedPin("org.zeta", a)), LockReader.readPins(file));
+        assertEquals(1, LockReader.read(file).size());
+        assertEquals(java.util.List.of(), LockReader.readPins(lock("format 1\nmodule m\ndeclared " + "c".repeat(64) + "\n")));
+    }
+
+    @Test
+    void aPinThatIsWrongIsRefused() throws Exception {
+        final var a = "a".repeat(40);
+        final var module = "module m\ndeclared " + "c".repeat(64) + "\n";
+        for (final var text : java.util.List.of(
+                "format 1\npin org.a " + a + "\n" + module,
+                "pin org.a " + a + "\nformat 2\n",
+                "format 2\n" + module + "pin org.a " + a + "\n",
+                "format 2\npin org.a " + a.substring(8) + "\n",
+                "format 2\npin org.a " + a.toUpperCase() + "\n",
+                "format 2\npin org.a bac30622339994c4\n",
+                "format 2\npin org.a " + a + "\npin org.a " + a + "\n",
+                "format 2\npin org.a\n")) {
+            assertThrows(SbomException.class, () -> LockReader.read(lock(text)), text);
+        }
+    }
+
+    @Test
     void readsModulesAndArtifactsWithClassifierAndExtension() throws Exception {
         final var modules = LockReader.read(lock(SbomFixture.LOCK));
         assertEquals(3, modules.size());
@@ -51,7 +79,7 @@ class LockReaderTest {
     @Test
     void aBrokenLockIsAnErrorWithTheLine() throws Exception {
         assertTrue(assertThrows(SbomException.class, () -> LockReader.read(lock("module a\n"))).getMessage().contains("format 1"));
-        assertTrue(assertThrows(SbomException.class, () -> LockReader.read(lock("format 2\n"))).getMessage().contains("unknown format"));
+        assertTrue(assertThrows(SbomException.class, () -> LockReader.read(lock("format 3\n"))).getMessage().contains("unknown format"));
         final var bad = assertThrows(SbomException.class, () -> LockReader.read(lock("format 1\nmodule a\nartifact g:a:1 compile abc\n")));
         assertTrue(bad.getMessage().contains("nabu.lock:3"), bad.getMessage());
         assertTrue(assertThrows(SbomException.class, () -> LockReader.read(lock("format 1\nmodule a\nartifact g:a compile " + SbomFixture.H1 + "\n")))

@@ -337,6 +337,9 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
 - **The PGP verifier (#289, part 2a).** The module `security-pgp` holds `PgpVerifier`, which verifies a detached signature against one pinned primary key (the full
   fingerprint) with Bouncy Castle, the only dependency of that kind. Nothing calls it yet: the pins, the key command and the check in the build and the gates are parts 2b to 2e
   of `docs/pgp-verification-proposal.md`.
+- **Pins in `nabu.lock` (#289, part 2b).** `pin <groupId> <fingerprint>` lines (the full 40 character fingerprint of a primary key, a group matched exactly, several allowed for one group)
+  before the first module; a lock with pins says `format 2`, one without is written as before. The build keeps them when it writes the lock; `LockReader.readPins` reads them.
+  Nothing uses them yet and nothing writes them but the API: the key command is part 2c.
 - **Not done:** verification of repository signatures (`.asc`, PGP; proposal in `docs/pgp-verification-proposal.md`, issue #289). A
   checksum file is already required (a missing one is an error, `allowMissingChecksum` is not set by anything), but it comes from the same
   repository as the file, so it does not protect against a repository that serves a bad file on the first resolve; only a signature of the

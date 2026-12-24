@@ -1,7 +1,9 @@
 package io.github.potjerodekool.nabu.compiler.extension;
 
+import java.io.IOException;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.util.Enumeration;
 import java.util.List;
 
 /**
@@ -11,7 +13,12 @@ import java.util.List;
  * <p>
  * So for every class that is <b>not</b> in {@link #SHARED} the jars of the processor come first, as under Maven or Gradle; a processor that does not bring a library gets that of
  * Nabu, as before. {@link #SHARED} is what the processor and Nabu must see as one class, because they hand each other objects of it: the JDK (including the annotation processing
- * and the model API, which are part of it) and Nabu's own API. Resources and services are still parent-first.
+ * and the model API, which are part of it) and Nabu's own API.
+ * <p>
+ * Resources follow the classes: a resource that the jars of the processor have (a property file, the class file of one of its libraries, the {@code META-INF/services} file of a library
+ * that it brings) is theirs alone, and that of Nabu is not listed next to it, so that a library finds its own configuration and providers. A resource that they do not have, and every
+ * resource of the shared names, is looked up as before: in the parent first. That includes the service files of the shared interfaces, so {@code javax.annotation.processing.Processor}
+ * keeps listing the processors of both, in the same order as before.
  * <p>
  * A processor that brings {@code asm} and not the other ASM jars that it uses ({@code asm-tree}, {@code asm-commons}) would mix its ASM with that of Nabu; its own dependencies
  * say what it needs, as under Maven. The check of signatures in Nabu itself runs in the loader of Nabu and never sees the copy of a processor.
@@ -34,9 +41,37 @@ public final class ProcessorClassLoader extends URLClassLoader {
         super(urls, parent);
     }
 
+    /** True for the class or resource names that are the parent's: the JDK and the API of Nabu, also as the interface of a {@code META-INF/services} file. */
+    static boolean isShared(final String className) {
+        return SHARED.stream().anyMatch(className::startsWith);
+    }
+
+    private static boolean sharedResource(final String name) {
+        final var service = name.startsWith("META-INF/services/") ? name.substring("META-INF/services/".length()) : name.replace('/', '.');
+        return isShared(service);
+    }
+
+    @Override
+    public URL getResource(final String name) {
+        if (sharedResource(name)) {
+            return super.getResource(name);
+        }
+        final var own = findResource(name);
+        return own != null ? own : super.getResource(name);
+    }
+
+    @Override
+    public Enumeration<URL> getResources(final String name) throws IOException {
+        if (sharedResource(name)) {
+            return super.getResources(name);
+        }
+        final var own = findResources(name);
+        return own.hasMoreElements() ? own : super.getResources(name);
+    }
+
     @Override
     protected Class<?> loadClass(final String name, final boolean resolve) throws ClassNotFoundException {
-        if (SHARED.stream().anyMatch(name::startsWith)) {
+        if (isShared(name)) {
             return super.loadClass(name, resolve);
         }
         synchronized (getClassLoadingLock(name)) {

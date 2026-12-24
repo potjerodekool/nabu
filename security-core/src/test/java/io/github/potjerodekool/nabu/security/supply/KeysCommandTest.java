@@ -250,6 +250,24 @@ class KeysCommandTest {
     }
 
     @Test
+    void aKeyOnTheRevocationListOfTheOrganizationIsNotPinnedAndIsShownAsSuch() throws Exception {
+        final var project = project();
+        server.put(JSPECIFY, key("jspecify.key.asc"));
+        assertEquals(0, run("fetch", JSPECIFY).code());
+        Files.writeString(project.resolve("project.toml"), "[security.dependencies]\nrevoked-keys = [\"" + JSPECIFY + "\"]\n");
+        final var refused = run("pin", "org.jspecify", JSPECIFY, "--accept", JSPECIFY, "--project", project.toString());
+        assertEquals(1, refused.code());
+        assertTrue(refused.err().contains("revocation list of the organization"), refused.err());
+        assertFalse(Files.readString(project.resolve("nabu.lock")).contains("pin org.jspecify"), "nothing is written");
+        // a pin that was made before the key was listed is shown as listed
+        Files.writeString(project.resolve("project.toml"), "[security.dependencies]\n");
+        assertEquals(0, run("pin", "org.jspecify", JSPECIFY, "--accept", JSPECIFY, "--project", project.toString()).code());
+        Files.writeString(project.resolve("project.toml"), "[security.dependencies]\nrevoked-keys = [\"" + JSPECIFY + "\"]\n");
+        final var listed = run("list", "--project", project.toString()).out();
+        assertTrue(listed.contains("org.jspecify  " + JSPECIFY + "  ON THE REVOCATION LIST OF THE ORGANIZATION"), listed);
+    }
+
+    @Test
     void whatAKeySaysOfItselfIsShownWithoutControlCharacters() {
         assertEquals("evil?[2J name", KeysCommand.clean("evil\u001b[2J name"));
         assertEquals(120, KeysCommand.clean("x".repeat(500)).length());

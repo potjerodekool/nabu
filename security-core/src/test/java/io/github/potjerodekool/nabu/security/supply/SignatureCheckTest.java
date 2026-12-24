@@ -166,6 +166,28 @@ class SignatureCheckTest {
     }
 
     @Test
+    void aKeyOnTheRevocationListOfTheOrganizationDoesNotCountButAnotherPinOfTheGroupStillDoes() throws Exception {
+        store.write(JSPECIFY, resource("jspecify.key.asc"));
+        final var pin = new io.github.potjerodekool.nabu.security.sbom.LockedPin("org.nopin", JSPECIFY);
+        final java.util.function.Function<java.util.Set<String>, SignatureCheck.Entry> entry = revoked -> SignatureCheck.check(project, repo, store, null, List.of(), TODAY, null,
+                List.of(pin), revoked).stream().filter(e -> e.purl().contains("org.nopin")).findFirst().orElseThrow();
+        assertEquals(VERIFIED, entry.apply(java.util.Set.of()).state());
+        final var listed = entry.apply(java.util.Set.of(JSPECIFY));
+        assertEquals(SignatureCheck.State.BAD, listed.state());
+        assertTrue(listed.detail().contains("revocation list of the organization"), listed.detail());
+        // a key that is not the one of the group does nothing
+        assertEquals(VERIFIED, entry.apply(java.util.Set.of("b".repeat(40))).state());
+        // another pin of the group that is not listed still verifies
+        final var jspecify = SignatureCheck.check(project, repo, store, null, List.of(), TODAY, null, List.of(new io.github.potjerodekool.nabu.security.sbom.LockedPin("org.jspecify", "a".repeat(40))),
+                java.util.Set.of("a".repeat(40))).stream().filter(e -> e.purl().contains("org.jspecify/jspecify")).findFirst().orElseThrow();
+        assertEquals(VERIFIED, jspecify.state());
+        // the exception of the project can cover it, like any other BAD
+        final var excepted = SignatureCheck.check(project, repo, store, null, List.of(new SignatureExemption("org.nopin", "r", "o", TODAY)), TODAY, null, List.of(pin), java.util.Set.of(JSPECIFY))
+                .stream().filter(e -> e.purl().contains("org.nopin")).findFirst().orElseThrow();
+        assertEquals(EXCEPTED, excepted.state());
+    }
+
+    @Test
     void keyDataThatIsTooOldCannotRuleOutARevocationAndRefreshingMakesItCurrent() throws Exception {
         ageTheKey(JSPECIFY, 40);
         final java.util.function.Function<Integer, SignatureCheck.State> state = max -> SignatureCheck.check(project, repo, store, null, List.of(), TODAY, max).stream()

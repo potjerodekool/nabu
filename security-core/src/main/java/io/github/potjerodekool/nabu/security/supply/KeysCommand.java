@@ -60,7 +60,7 @@ public final class KeysCommand {
             return switch (args.get(0)) {
                 case "list" -> list(rest, out, err, nabuHome, environment);
                 case "fetch" -> fetch(rest, out, err, nabuHome, keyServer);
-                case "pin" -> pin(rest, out, err, nabuHome);
+                case "pin" -> pin(rest, out, err, nabuHome, environment);
                 case "unpin" -> unpin(rest, out, err);
                 case "refresh" -> refresh(rest, out, err, nabuHome, keyServer);
                 case "suggest" -> suggest(rest, out, err, nabuHome, environment);
@@ -104,13 +104,14 @@ public final class KeysCommand {
         options.noPositionals();
         final var pins = pinsOf(options.project());
         final var store = new KeyStore(nabuHome);
+        final var revoked = revokedByPolicy(options.project(), nabuHome, environment);
         final var stored = new TreeSet<>(store.list());
         if (pins.isEmpty()) {
             out.println("No pins in " + options.project().resolve("nabu.lock") + ".");
         } else {
             out.println("Pins in " + options.project().resolve("nabu.lock") + ":");
             for (final var pin : pins) {
-                out.println("  " + pin.group() + "  " + pin.fingerprint() + "  " + state(store, store.read(pin.fingerprint()), pin.fingerprint()));
+                out.println("  " + pin.group() + "  " + pin.fingerprint() + "  " + shown(revoked, store, pin.fingerprint()));
                 stored.remove(pin.fingerprint());
             }
         }
@@ -119,17 +120,22 @@ public final class KeysCommand {
             out.println("Pins of the policy (they count for every build that the policy covers):");
             for (final var sourced : policyPins) {
                 final var pin = sourced.pin();
-                out.println("  " + pin.group() + "  " + pin.fingerprint() + "  " + state(store, store.read(pin.fingerprint()), pin.fingerprint()) + "  # " + sourced.origin());
+                out.println("  " + pin.group() + "  " + pin.fingerprint() + "  " + shown(revoked, store, pin.fingerprint()) + "  # " + sourced.origin());
                 stored.remove(pin.fingerprint());
             }
         }
         if (!stored.isEmpty()) {
             out.println("Fetched, not pinned in this project (a key in the store is not trusted for anything):");
             for (final var fingerprint : stored) {
-                out.println("  " + fingerprint + "  " + state(store, store.read(fingerprint), fingerprint));
+                out.println("  " + fingerprint + "  " + shown(revoked, store, fingerprint));
             }
         }
         return 0;
+    }
+
+    private static String shown(final Set<String> revokedByPolicy, final KeyStore store, final String fingerprint) throws IOException {
+        final var state = state(store, store.read(fingerprint), fingerprint);
+        return revokedByPolicy.contains(fingerprint) ? "ON THE REVOCATION LIST OF THE ORGANIZATION (dependencies.revoked-keys), signatures by it count for nothing; " + state : state;
     }
 
     private static String state(final KeyStore store, final byte[] data, final String fingerprint) throws IOException {
@@ -211,12 +217,16 @@ public final class KeysCommand {
 
     // pin and unpin
 
-    private static int pin(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome) throws IOException {
+    private static int pin(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome, final java.util.Map<String, String> environment) throws IOException {
         final var options = new Options(args, Set.of("--accept", "--project"));
         final var group = group(options.positional(0, "<group>"));
         final var fingerprint = fingerprint(options.positional(1, "<fingerprint>"));
         options.noMorePositionals(2);
         final var lock = lockOf(options.project());
+        if (revokedByPolicy(options.project(), nabuHome, environment).contains(fingerprint)) {
+            err.println("nabu security deps keys: the key " + fingerprint + " is on the revocation list of the organization (dependencies.revoked-keys); it is not pinned");
+            return 1;
+        }
         final var data = new KeyStore(nabuHome).read(fingerprint);
         if (data == null) {
             err.println("nabu security deps keys: the key " + fingerprint + " is not in the key store; run: nabu security deps keys fetch " + fingerprint);
@@ -405,6 +415,18 @@ public final class KeysCommand {
     }
 
     // helpers
+
+    /** The keys that the policy of the project has withdrawn its trust from (none if the project has no {@code project.toml}). */
+    private static Set<String> revokedByPolicy(final Path project, final Path nabuHome, final java.util.Map<String, String> environment) {
+        if (!Files.exists(project.resolve("project.toml"))) {
+            return Set.of();
+        }
+        try {
+            return io.github.potjerodekool.nabu.security.policy.PolicyFiles.load(project, nabuHome, environment).revokedDependencyKeys();
+        } catch (final RuntimeException e) {
+            throw new IllegalArgumentException(e.getMessage());
+        }
+    }
 
     /** The pins that the policy of the project makes (none if the project has no {@code project.toml}). */
     private static List<io.github.potjerodekool.nabu.security.policy.EffectivePolicy.SourcedKeyPin> policyPinsOf(final Path project, final Path nabuHome,

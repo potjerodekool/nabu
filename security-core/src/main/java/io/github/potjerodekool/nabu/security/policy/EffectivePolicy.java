@@ -182,6 +182,15 @@ public final class EffectivePolicy {
         return (Integer) get("dependencies.key-max-age-days");
     }
 
+    /**
+     * The primary keys (full fingerprints, lower case) that the organization has withdrawn its trust from: a signature by one of them counts for nothing, also when the key data in the
+     * key store is older than its revocation and whoever pinned it. A lower layer can add to the list, not take from it.
+     */
+    @SuppressWarnings("unchecked")
+    public Set<String> revokedDependencyKeys() {
+        return (Set<String>) get("dependencies.revoked-keys");
+    }
+
     /** The file with the public keys of the organization (an absolute path), or null: then keys come from the key store only. */
     public String dependencyKeyring() {
         return (String) get("dependencies.keyring");

@@ -251,6 +251,11 @@ class BoehmRuntimeE2eTest {
             void nabu_gc_pause(void) { }
             void nabu_gc_resume(void) { }
             void nabu_gc_threads_enabled(void) { }
+            /* Weak slots (String.intern, weak references): this double never collects, so a weak pointer is a plain one, as in runtime/gc_none.c. */
+            int nabu_gc_weak_set(void **slot, void *obj) { (void) slot; (void) obj; return 0; }
+            void *nabu_gc_weak_get(void **slot) { return *slot; }
+            void nabu_gc_weak_clear(void **slot) { *slot = NULL; }
+            void *nabu_gc_weak_next_cleared(void) { return NULL; }
             int nabu_gc_thread_create(void *(*start)(void *), void *arg, size_t stack_size) {
                 pthread_attr_t attr;
                 pthread_t handle;

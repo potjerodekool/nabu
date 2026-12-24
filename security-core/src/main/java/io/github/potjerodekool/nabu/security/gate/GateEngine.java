@@ -55,8 +55,19 @@ public final class GateEngine {
     public static Judgement judge(final EffectivePolicy policy, final GatePhase phase, final List<SecurityFinding> findings,
                                   final List<String> incomplete, final List<ExemptionEvaluation.Problem> problems, final List<String> notes,
                                   final List<String> failures) {
+        return judge(policy, phase, findings, incomplete, problems, notes, failures, List.of());
+    }
+
+    /** @param warnings conditions that are not met and that the policy only wants to hear about ({@code dependencies.require-signature = "warn"}): the outcome is WARN at least */
+    public static Judgement judge(final EffectivePolicy policy, final GatePhase phase, final List<SecurityFinding> findings,
+                                  final List<String> incomplete, final List<ExemptionEvaluation.Problem> problems, final List<String> notes,
+                                  final List<String> failures, final List<String> warnings) {
         final var reasons = new ArrayList<String>();
         var outcome = GateOutcome.PASS;
+        for (final var warning : warnings) {
+            outcome = outcome.combine(GateOutcome.WARN);
+            reasons.add("warning: " + warning);
+        }
         for (final var failure : failures) {
             outcome = outcome.combine(GateOutcome.FAIL);
             reasons.add("FAIL: " + failure);

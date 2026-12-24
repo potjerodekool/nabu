@@ -347,7 +347,10 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
 - **The check of signatures (#289, part 2d-2).** `nabu security signatures --verify [--strict]` checks, offline, the `.asc` files that the build kept against the pin of the group
   in `nabu.lock` and the key of that pin (`~/.nabu/keys`, or `dependencies.keyring`), and tells per artifact: `VERIFIED`, `UNSIGNED`, `NOT_PINNED`, `KEY_MISSING`, `BAD`, `EXCEPTED`
   (a signature exception of the policy that still counts) or `UNKNOWN` (no signature was looked for). Exit code 1 for `BAD`, with `--strict` for anything that is not `VERIFIED` or `EXCEPTED`.
-  Not yet part of any gate (2d-3).
+  **The gate (#289, part 2d-3):** with `dependencies.require-signature = "warn"` every state but `VERIFIED` and `EXCEPTED` is a warning; with `"fail"` a `BAD` signature fails the gate and
+  `UNSIGNED`, `NOT_PINNED`, `KEY_MISSING` and `UNKNOWN` make it INCOMPLETE (never a pass, each with the command that fixes it). The file must be the one of `nabu.lock` (same SHA-256). An exception
+  that has ended, or that ends later than `exception-policy.max-days` from today, does not count (the second one is a warning). The gate reads only what is on disk: it never fetches a key or a signature.
+  The states are not yet in the report and the SBOM (2d-4).
 - **The key command (#289, part 2c).** `nabu security deps keys list | fetch <fingerprint> [--keyserver <https url>] [--from <file>] | pin <group> <fingerprint> [--accept <fingerprint>] |
   unpin <group> | refresh`. Keys are kept in `~/.nabu/keys/<fingerprint>.asc` (the module `security-pgp` reads them), only if the answer holds a key with exactly the fingerprint asked and
   that key has a self-signature that verifies; a pin is written to `nabu.lock` only with `--accept` and the full fingerprint again. Only `fetch` and `refresh` use the network.

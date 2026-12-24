@@ -93,6 +93,15 @@ public final class SignatureCheck {
         if (file == null) {
             return entry(a, State.UNKNOWN, "the file is not in " + repo + " (not fetched, or fetched somewhere else)");
         }
+        final String actual;
+        try {
+            actual = io.github.potjerodekool.nabu.security.supply.Signatures.sha256(file);
+        } catch (final IOException | RuntimeException e) {
+            return entry(a, State.UNKNOWN, "the file cannot be read: " + e.getMessage());
+        }
+        if (!actual.equals(a.sha256())) {
+            return entry(a, State.BAD, "the file in " + repo + " is not the file of nabu.lock (other SHA-256); a signature of another file proves nothing");
+        }
         final var name = file.getFileName().toString();
         final var signature = file.resolveSibling(name + ".asc");
         if (!Files.isRegularFile(signature)) {

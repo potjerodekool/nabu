@@ -129,7 +129,7 @@ Each part is its own pull request, in this order (2b and 2c can go in either ord
     `BAD` (signature does not verify, or key revoked, not valid at signing, cannot sign) or `EXCEPTED` (with the end date). Shown by
     `nabu security signatures --verify [--project] [--repository]`, exit code 1 if anything is `BAD`, and 1 with `--strict` for anything not `VERIFIED` or `EXCEPTED`.
     It reads and writes nothing else, so it can be tried on the petstore lock (125 signed artifacts, 41 keys) before a gate depends on it.
-  - **2d-3. The gate.** `BuildGate` runs `SignatureCheck` when `require-signature` is not `off`. `warn`: every state but `VERIFIED` and `EXCEPTED` is a WARN reason.
+  - **2d-3. The gate (built).** The file of the artifact must also be the one of `nabu.lock` (same SHA-256), else the state is `BAD`: a signature of another file proves nothing. `UNKNOWN` (never looked for) also makes the gate INCOMPLETE in `fail`. `BuildGate` runs `SignatureCheck` when `require-signature` is not `off`. `warn`: every state but `VERIFIED` and `EXCEPTED` is a WARN reason.
     `fail`: `BAD` is a failure (no severity set or exception for a finding turns it into a warning; only a signature exception for that artifact does), and `UNSIGNED`,
     `NOT_PINNED` and `KEY_MISSING` make the gate INCOMPLETE, never a pass, with the command that fixes each (`fetch`, `pin`). An exception past its end date counts
     as no exception and says so. The build never fetches a key or a signature to get there.

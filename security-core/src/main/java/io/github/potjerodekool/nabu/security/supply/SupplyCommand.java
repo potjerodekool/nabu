@@ -206,7 +206,8 @@ public final class SupplyCommand {
         }
         final var today = now.atZone(java.time.ZoneOffset.UTC).toLocalDate();
         final var entries = SignatureCheck.check(project, repository, new KeyStore(nabuHome), keyring,
-                policy.signatureExemptions().stream().map(s -> s.exemption()).toList(), today, policy.keyMaxAgeDays());
+                policy.signatureExemptions().stream().map(s -> s.exemption()).toList(), today, policy.keyMaxAgeDays(),
+                policy.keyPins().stream().map(p -> new io.github.potjerodekool.nabu.security.sbom.LockedPin(p.pin().group(), p.pin().fingerprint())).toList());
         if (entries.isEmpty()) {
             out.println("nabu security: no artifacts in nabu.lock of " + project);
             return 0;

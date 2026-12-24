@@ -153,6 +153,19 @@ class SignatureCheckTest {
     }
 
     @Test
+    void aKeyThatThePolicyPinsCountsLikeAPinOfTheLock() throws Exception {
+        store.write(JSPECIFY, resource("jspecify.key.asc"));
+        final java.util.function.Function<List<io.github.potjerodekool.nabu.security.sbom.LockedPin>, SignatureCheck.State> state = pins -> SignatureCheck.check(project, repo, store, null,
+                List.of(), TODAY, null, pins).stream().filter(e -> e.purl().contains("org.nopin")).findFirst().orElseThrow().state();
+        assertEquals(NOT_PINNED, state.apply(List.of()));
+        assertEquals(VERIFIED, state.apply(List.of(new io.github.potjerodekool.nabu.security.sbom.LockedPin("org.nopin", JSPECIFY))));
+        assertEquals(NOT_PINNED, state.apply(List.of(new io.github.potjerodekool.nabu.security.sbom.LockedPin("org.nopin.more", JSPECIFY))), "the group is matched exactly");
+        // a pin of the policy for a group that the lock pins too: a key of either verifies
+        final var both = SignatureCheck.check(project, repo, store, null, List.of(), TODAY, null, List.of(new io.github.potjerodekool.nabu.security.sbom.LockedPin("org.jspecify", "a".repeat(40))));
+        assertEquals(VERIFIED, both.stream().filter(e -> e.purl().contains("org.jspecify/jspecify")).findFirst().orElseThrow().state(), "the pin of the lock still works");
+    }
+
+    @Test
     void keyDataThatIsTooOldCannotRuleOutARevocationAndRefreshingMakesItCurrent() throws Exception {
         ageTheKey(JSPECIFY, 40);
         final java.util.function.Function<Integer, SignatureCheck.State> state = max -> SignatureCheck.check(project, repo, store, null, List.of(), TODAY, max).stream()

@@ -31,6 +31,7 @@ public final class PolicyResolver {
         final Set<String> floors = new HashSet<>();
         final var exemptions = new ArrayList<EffectivePolicy.SourcedExemption>();
         final var signatureExemptions = new ArrayList<EffectivePolicy.SourcedSignatureExemption>();
+        final var keyPins = new ArrayList<EffectivePolicy.SourcedKeyPin>();
 
         LayerKind previous = null;
         for (final var layer : layers) {
@@ -42,6 +43,9 @@ public final class PolicyResolver {
             if (layer.kind() == LayerKind.DEVELOPER && (!layer.exemptions().isEmpty() || !layer.signatureExemptions().isEmpty())) {
                 throw new PolicyException(layer.file(), layer.name() + " may not have exceptions: they would relax the gates of the project"
                         + " (put them in the project policy, where they are reviewed)");
+            }
+            if (layer.kind() == LayerKind.DEVELOPER && !layer.keyPins().isEmpty()) {
+                throw new PolicyException(layer.file(), layer.name() + " may not pin keys: that is a decision about what to trust, and it belongs in the organization or project policy, where it is reviewed");
             }
             for (final var entry : layer.values().entrySet()) {
                 final var key = entry.getKey();
@@ -61,8 +65,11 @@ public final class PolicyResolver {
             for (int i = 0; i < layer.signatureExemptions().size(); i++) {
                 signatureExemptions.add(new EffectivePolicy.SourcedSignatureExemption(layer.signatureExemptions().get(i), layer.origin("signature-exceptions[" + i + "]")));
             }
+            for (int i = 0; i < layer.keyPins().size(); i++) {
+                keyPins.add(new EffectivePolicy.SourcedKeyPin(layer.keyPins().get(i), layer.origin("signature-keys[" + i + "]")));
+            }
         }
-        return new EffectivePolicy(values, origins, exemptions, signatureExemptions);
+        return new EffectivePolicy(values, origins, exemptions, signatureExemptions, keyPins);
     }
 
     private static String at(final PolicyLayer layer, final String key) {

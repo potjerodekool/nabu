@@ -111,6 +111,15 @@ class GateSignatureTest {
     }
 
     @Test
+    void aKeyThatThePolicyPinsLetsTheGatePassWithoutAPinInTheLock() throws Exception {
+        project("[security.dependencies]\nrequire-signature = \"fail\"\n[[security.dependencies.signature-keys]]\ngroup = \"org.jspecify\"\nfingerprint = \"" + JSPECIFY + "\"\n", false);
+        Files.writeString(project.resolve("nabu.lock"), Files.readString(project.resolve("nabu.lock")).replace("pin org.jspecify " + JSPECIFY + "\n", ""));
+        final var result = gate("build");
+        assertEquals(0, result.code(), result.out());
+        assertTrue(result.out().contains("1 of 1 verified"), result.out());
+    }
+
+    @Test
     void keyDataThatIsTooOldMakesTheGateIncompleteUntilTheKeysAreRefreshed() throws Exception {
         project("[security.dependencies]\nrequire-signature = \"fail\"\n", false);
         Files.setLastModifiedTime(home.resolve("keys/" + JSPECIFY + ".asc"), java.nio.file.attribute.FileTime.from(NOW.minus(java.time.Duration.ofDays(45))));

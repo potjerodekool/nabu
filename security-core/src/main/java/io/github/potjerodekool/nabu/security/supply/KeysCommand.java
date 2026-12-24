@@ -45,6 +45,12 @@ public final class KeysCommand {
     }
 
     public static int run(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome, final KeyServer keyServer) {
+        return run(args, out, err, nabuHome, keyServer, System.getenv());
+    }
+
+    /** @param environment where the policy of the organization is found, for the pins that it makes */
+    public static int run(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome, final KeyServer keyServer,
+                          final java.util.Map<String, String> environment) {
         if (args.isEmpty()) {
             err.println(usage());
             return 2;
@@ -52,12 +58,12 @@ public final class KeysCommand {
         final var rest = args.subList(1, args.size());
         try {
             return switch (args.get(0)) {
-                case "list" -> list(rest, out, err, nabuHome);
+                case "list" -> list(rest, out, err, nabuHome, environment);
                 case "fetch" -> fetch(rest, out, err, nabuHome, keyServer);
                 case "pin" -> pin(rest, out, err, nabuHome);
                 case "unpin" -> unpin(rest, out, err);
                 case "refresh" -> refresh(rest, out, err, nabuHome, keyServer);
-                case "suggest" -> suggest(rest, out, err, nabuHome);
+                case "suggest" -> suggest(rest, out, err, nabuHome, environment);
                 default -> {
                     err.println("nabu security deps keys: unknown command " + args.get(0));
                     err.println(usage());
@@ -93,7 +99,7 @@ public final class KeysCommand {
 
     // list
 
-    private static int list(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome) throws IOException {
+    private static int list(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome, final java.util.Map<String, String> environment) throws IOException {
         final var options = new Options(args, Set.of("--project"));
         options.noPositionals();
         final var pins = pinsOf(options.project());
@@ -105,6 +111,15 @@ public final class KeysCommand {
             out.println("Pins in " + options.project().resolve("nabu.lock") + ":");
             for (final var pin : pins) {
                 out.println("  " + pin.group() + "  " + pin.fingerprint() + "  " + state(store, store.read(pin.fingerprint()), pin.fingerprint()));
+                stored.remove(pin.fingerprint());
+            }
+        }
+        final var policyPins = policyPinsOf(options.project(), nabuHome, environment);
+        if (!policyPins.isEmpty()) {
+            out.println("Pins of the policy (they count for every build that the policy covers):");
+            for (final var sourced : policyPins) {
+                final var pin = sourced.pin();
+                out.println("  " + pin.group() + "  " + pin.fingerprint() + "  " + state(store, store.read(pin.fingerprint()), pin.fingerprint()) + "  # " + sourced.origin());
                 stored.remove(pin.fingerprint());
             }
         }
@@ -308,13 +323,14 @@ public final class KeysCommand {
      * shown with its primary fingerprint and the command to pin it; for others, the command is {@code fetch}, and the person has to get the fingerprint from a source
      * they trust (the publisher's site, a signed release note), since a fingerprint that a repository gives for its own files proves nothing. Nothing is fetched or written.
      */
-    private static int suggest(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome) throws IOException {
+    private static int suggest(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome, final java.util.Map<String, String> environment) throws IOException {
         final var options = new Options(args, Set.of("--project", "--repository"));
         options.noPositionals();
         lockOf(options.project());
         final var repo = (options.value("--repository") == null ? nabuHome.resolve("repository") : Path.of(options.value("--repository"))).toAbsolutePath().normalize();
         final var pinned = new TreeSet<String>();
         pinsOf(options.project()).forEach(p -> pinned.add(p.group()));
+        policyPinsOf(options.project(), nabuHome, environment).forEach(p -> pinned.add(p.pin().group()));
         // group -> issuer -> artifacts
         final var found = new java.util.TreeMap<String, java.util.Map<PgpKeys.Issuer, List<String>>>();
         int unreadable = 0;
@@ -389,6 +405,19 @@ public final class KeysCommand {
     }
 
     // helpers
+
+    /** The pins that the policy of the project makes (none if the project has no {@code project.toml}). */
+    private static List<io.github.potjerodekool.nabu.security.policy.EffectivePolicy.SourcedKeyPin> policyPinsOf(final Path project, final Path nabuHome,
+                                                                                                                  final java.util.Map<String, String> environment) {
+        if (!Files.exists(project.resolve("project.toml"))) {
+            return List.of();
+        }
+        try {
+            return io.github.potjerodekool.nabu.security.policy.PolicyFiles.load(project, nabuHome, environment).keyPins();
+        } catch (final RuntimeException e) {
+            throw new IllegalArgumentException(e.getMessage());
+        }
+    }
 
     private static List<LockedPin> pinsOf(final Path project) {
         final var lock = project.resolve("nabu.lock");

@@ -25,14 +25,20 @@ public final class EffectivePolicy {
     public record SourcedSignatureExemption(SignatureExemption exemption, Origin origin) {
     }
 
+    /** A pinned key of the policy together with the layer that it was in. */
+    public record SourcedKeyPin(KeyPin pin, Origin origin) {
+    }
+
     private final List<SourcedSignatureExemption> signatureExemptions;
+    private final List<SourcedKeyPin> keyPins;
     private final Map<String, Object> values;
     private final Map<String, Origin> origins;
     private final List<SourcedExemption> exemptions;
 
     EffectivePolicy(final Map<String, Object> values, final Map<String, Origin> origins, final List<SourcedExemption> exemptions,
-                    final List<SourcedSignatureExemption> signatureExemptions) {
+                    final List<SourcedSignatureExemption> signatureExemptions, final List<SourcedKeyPin> keyPins) {
         this.signatureExemptions = List.copyOf(signatureExemptions);
+        this.keyPins = List.copyOf(keyPins);
         this.values = new TreeMap<>(values);
         this.origins = new TreeMap<>(origins);
         this.exemptions = List.copyOf(exemptions);
@@ -181,6 +187,14 @@ public final class EffectivePolicy {
         return (String) get("dependencies.keyring");
     }
 
+    /**
+     * The keys that the organization and the project pin for groups in their policy ({@code [[security.dependencies.signature-keys]]}), in addition to the {@code pin} lines of
+     * {@code nabu.lock}: a signature counts if a key of either verifies it.
+     */
+    public List<SourcedKeyPin> keyPins() {
+        return keyPins;
+    }
+
     /** The exceptions to {@code dependencies.require-signature} of the organization and the project, in the order of the layers and the files. */
     public List<SourcedSignatureExemption> signatureExemptions() {
         return signatureExemptions;
@@ -210,6 +224,9 @@ public final class EffectivePolicy {
         for (final var sourced : signatureExemptions) {
             final var e = sourced.exemption();
             lines.add("signature exception " + e.artifact() + " until " + e.expires() + " owner " + e.owner() + "  # " + sourced.origin());
+        }
+        for (final var sourced : keyPins) {
+            lines.add("signature key " + sourced.pin().group() + " " + sourced.pin().fingerprint() + "  # " + sourced.origin());
         }
         return String.join("\n", lines) + "\n";
     }

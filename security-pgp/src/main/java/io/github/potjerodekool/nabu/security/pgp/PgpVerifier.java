@@ -102,12 +102,21 @@ public final class PgpVerifier {
      * @param pinnedFingerprint the fingerprint of the primary key that is trusted for this file
      */
     public static Result verify(final Path file, final Path signature, final byte[] keyData, final String pinnedFingerprint) {
+        return verify(file, signature, keyData, pinnedFingerprint, fingerprint -> null);
+    }
+
+    /**
+     * As {@link #verify(Path, Path, byte[], String)}; {@code revokers} gives the key data of a key by its full fingerprint (40 lower case hexadecimal characters), or null, for the check of a
+     * revocation by a designated revoker: with the key of the revoker the revocation signature is checked, and one that does not hold is ignored; without it the revocation counts.
+     */
+    public static Result verify(final Path file, final Path signature, final byte[] keyData, final String pinnedFingerprint,
+                                final java.util.function.Function<String, byte[]> revokers) {
         final var pin = normalizeFingerprint(pinnedFingerprint);
         if (pin == null) {
             return new Result(Status.MALFORMED, "the pinned fingerprint is not 40 hexadecimal characters", null, null);
         }
         try {
-            return verifyChecked(file, signature, keyData, pin);
+            return verifyChecked(file, signature, keyData, pin, revokers);
         } catch (final PGPException | IOException | RuntimeException e) {
             // never e.getMessage() of an unknown source in full: keep it to the kind
             return new Result(Status.MALFORMED, "cannot be verified: " + e.getClass().getSimpleName()
@@ -115,8 +124,8 @@ public final class PgpVerifier {
         }
     }
 
-    private static Result verifyChecked(final Path file, final Path signatureFile, final byte[] keyData, final String pin)
-            throws PGPException, IOException {
+    private static Result verifyChecked(final Path file, final Path signatureFile, final byte[] keyData, final String pin,
+                                        final java.util.function.Function<String, byte[]> revokerData) throws PGPException, IOException {
         final List<PGPSignature> signatures = readSignatures(signatureFile);
         if (signatures.isEmpty()) {
             return new Result(Status.MALFORMED, "the file holds no signature", null, null);
@@ -146,13 +155,22 @@ public final class PgpVerifier {
         }
 
         // what the key is, from its own signatures that verify
-        final var masterFacts = KeyFacts.of(master, master);
+        final java.util.function.Function<String, PGPPublicKey> revokers = fingerprint -> {
+            try {
+                final var data = revokerData.apply(fingerprint);
+                final var revokerRing = data == null ? null : findRing(data, fingerprint);
+                return revokerRing == null ? null : revokerRing.getPublicKey();
+            } catch (final IOException | PGPException | RuntimeException e) {
+                return null;   // key data that cannot be read is a key that is not known
+            }
+        };
+        final var masterFacts = KeyFacts.of(master, master, revokers);
         if (!masterFacts.certified()) {
             return new Result(Status.MALFORMED, "the primary key has no certification or direct-key signature that verifies", pin, signedAt);
         }
         if (masterFacts.revoked()) {
             return new Result(Status.KEY_REVOKED, masterFacts.designatedRevoker() == null ? "the primary key " + pin + " was revoked"
-                    : "the primary key " + pin + " has a revocation by its designated revoker " + masterFacts.designatedRevoker() + ", which cannot be checked without the key of the revoker and is treated as a revocation (if it is not genuine, a signature exception of the project covers the group, with an owner and an end date)", pin, signedAt);
+                    : "the primary key " + pin + " has a revocation by its designated revoker " + masterFacts.designatedRevoker() + (masterFacts.designatedVerified() ? ", checked against the key of the revoker" : ", which cannot be checked without the key of the revoker (fetch it: nabu security deps keys fetch " + masterFacts.designatedRevoker() + ") and is treated as a revocation (if it is not genuine, a signature exception of the project covers the group, with an owner and an end date)"), pin, signedAt);
         }
         final var signerFacts = signer == master ? masterFacts : KeyFacts.of(signer, master);
         if (signer != master && !signerFacts.certified()) {

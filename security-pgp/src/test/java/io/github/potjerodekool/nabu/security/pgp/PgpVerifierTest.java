@@ -354,6 +354,46 @@ class PgpVerifierTest {
         assertEquals(Status.VALID, PgpVerifier.verify(file, sign(key, key.sub(), file, LATER), key.armored(), key.fingerprint()).status());
     }
 
+    /** A revocation of {@code key} that says that {@code claimed} made it, but is signed by {@code by}. */
+    private static PGPSignature revocationClaiming(final Key key, final Key by, final Key claimed) throws Exception {
+        final var generator = new PGPSignatureGenerator(new JcaPGPContentSignerBuilder(PGPPublicKey.RSA_GENERAL, HashAlgorithmTags.SHA256), by.master());
+        generator.init(PGPSignature.KEY_REVOCATION, by.privateOf(by.master()));
+        final var packets = new PGPSignatureSubpacketGenerator();
+        packets.setIssuerKeyID(true, claimed.master().getKeyID());
+        packets.setIssuerFingerprint(false, claimed.master());
+        generator.setHashedSubpackets(packets.generate());
+        return generator.generateCertification(key.master());
+    }
+
+    @Test
+    void theRevocationOfADesignatedRevokerIsCheckedWhenItsKeyIsKnownAndAForgeryIsIgnored() throws Exception {
+        final var file = content();
+        final var key = generate(0, 0, true);
+        final var revoker = generate(0, 0, true);
+        final var attacker = generate(0, 0, true);
+        final var revokerData = revoker.armored();
+        final java.util.function.Function<String, byte[]> revokerKeys = fingerprint -> fingerprint.equals(revoker.fingerprint()) ? revokerData : null;
+        final var signature = sign(key, key.sub(), file, LATER);
+
+        // a genuine revocation: refused, and the message says that it was checked
+        final var genuine = withOnMaster(key, declaring(key, key, revoker), revocationBy(key, revoker));
+        final var checked = PgpVerifier.verify(file, signature, genuine, key.fingerprint(), revokerKeys);
+        assertEquals(Status.KEY_REVOKED, checked.status(), checked.message());
+        assertTrue(checked.message().contains("checked against the key of the revoker"), checked.message());
+
+        // a revocation that says it is the revoker's, but is signed by someone else: without the key of the revoker it counts (the safe side), with it it is nothing
+        final var forged = withOnMaster(key, declaring(key, key, revoker), revocationClaiming(key, attacker, revoker));
+        final var unchecked = PgpVerifier.verify(file, signature, forged, key.fingerprint());
+        assertEquals(Status.KEY_REVOKED, unchecked.status(), unchecked.message());
+        assertTrue(unchecked.message().contains("cannot be checked without the key of the revoker") && unchecked.message().contains("deps keys fetch " + revoker.fingerprint()), unchecked.message());
+        assertEquals(Status.VALID, PgpVerifier.verify(file, signature, forged, key.fingerprint(), revokerKeys).status());
+
+        // with the key of another one given for the revoker, or data that is no key, the revocation counts as before
+        assertEquals(Status.KEY_REVOKED, PgpVerifier.verify(file, signature, genuine, key.fingerprint(), fingerprint -> "no key".getBytes()).status());
+        final var attackerData = attacker.armored();
+        assertEquals(Status.KEY_REVOKED, PgpVerifier.verify(file, signature, genuine, key.fingerprint(), fingerprint -> attackerData).status(), "a key that is not the revoker's is not the revoker");
+    }
+
     @Test
     void aRevocationBySomeoneElseDoesNothing() throws Exception {
         final var victim = generate(0, 0, true);

@@ -179,7 +179,7 @@ public final class SignatureCheck {
             }
             final PgpVerifier.Result result;
             try {
-                result = PgpVerifier.verify(file, signature, data, pin.fingerprint());
+                result = PgpVerifier.verify(file, signature, data, pin.fingerprint(), revoker -> keyData(revoker, store, keyring));
             } catch (final RuntimeException e) {
                 worst = new PgpVerifier.Result(PgpVerifier.Status.MALFORMED, "the check failed: " + e.getClass().getSimpleName(), null, null);
                 continue;

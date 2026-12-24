@@ -29,12 +29,19 @@ final class KeyFacts {
      * @param flags         the key flags of the newest signature that verifies and says them ({@code -1}: none said)
      * @param designatedRevoker the fingerprint (40 lower case hexadecimal characters) of a designated revoker whose revocation is in the key data, or null. The key names its
      *                      revokers itself, in a signature that verifies, but the revocation signature is by another key, which is not in this key data and so cannot be checked
-     *                      here: it counts as a revocation (see {@link PgpVerifier}), and {@code revoked} is true.
+     *                      here unless the caller gives the key of the revoker: it counts as a revocation (see {@link PgpVerifier}), and {@code revoked} is true.
+     * @param designatedVerified the revocation signature of the designated revoker was checked against the key of the revoker, and holds. A revocation by a revoker whose key is
+     *                      given but that does not hold is not a revocation: it is ignored.
      */
-    record Facts(boolean certified, boolean revoked, long expirySeconds, int flags, String designatedRevoker) {
+    record Facts(boolean certified, boolean revoked, long expirySeconds, int flags, String designatedRevoker, boolean designatedVerified) {
     }
 
     static Facts of(final PGPPublicKey key, final PGPPublicKey master) throws PGPException {
+        return of(key, master, fingerprint -> null);
+    }
+
+    /** As {@link #of(PGPPublicKey, PGPPublicKey)}; {@code revokers} gives the primary key of a designated revoker by its fingerprint (40 lower case hexadecimal characters), or null if it is not known. */
+    static Facts of(final PGPPublicKey key, final PGPPublicKey master, final java.util.function.Function<String, PGPPublicKey> revokers) throws PGPException {
         final var good = new ArrayList<PGPSignature>();
         boolean revoked = false;
         final var foreignRevocations = new ArrayList<PGPSignature>();
@@ -106,19 +113,27 @@ final class KeyFacts {
             }
         }
         String designated = null;
+        boolean designatedVerified = false;
         if (key == master && !foreignRevocations.isEmpty()) {
-            designated = designatedRevocation(good, foreignRevocations);
+            final var found = designatedRevocation(key, good, foreignRevocations, revokers);
+            designated = found == null ? null : found.fingerprint();
+            designatedVerified = found != null && found.verified();
             revoked = revoked || designated != null;
         }
-        return new Facts(!good.isEmpty(), revoked, expiry, flags, designated);
+        return new Facts(!good.isEmpty(), revoked, expiry, flags, designated, designatedVerified);
     }
 
     /**
      * The fingerprint of the designated revoker of a revocation in {@code revocations}, or null. A revoker is named by the key itself, in the {@code Revocation Key} subpacket of a
-     * signature that verifies (the class must have the bit {@code 0x80}); a revocation counts if its issuer is one of them. Whether the revocation signature itself holds cannot be
-     * checked without the key of the revoker, which this key data does not hold, so this is the safe side to be wrong on: the key is treated as revoked.
+     * signature that verifies (the class must have the bit {@code 0x80}); a revocation counts if its issuer is one of them. The revocation signature itself is checked if the key of the revoker
+     * is known (a signature that does not hold is ignored); without that key it cannot be, which is the safe side to be wrong on: the key is treated as revoked.
      */
-    private static String designatedRevocation(final java.util.List<PGPSignature> good, final java.util.List<PGPSignature> revocations) {
+    private record Designated(String fingerprint, boolean verified) {
+    }
+
+    private static Designated designatedRevocation(final PGPPublicKey target, final java.util.List<PGPSignature> good, final java.util.List<PGPSignature> revocations,
+                                                   final java.util.function.Function<String, PGPPublicKey> revokers) {
+        Designated unverified = null;
         for (final var s : good) {
             final var hashed = s.getHashedSubPackets();
             if (hashed == null) {
@@ -137,13 +152,21 @@ final class KeyFacts {
                     final var stated = revocation.getHashedSubPackets() == null ? null : revocation.getHashedSubPackets().getIssuerFingerprint();
                     final boolean sameIssuer = revocation.getKeyID() == keyId
                             && (stated == null || java.util.Arrays.equals(stated.getFingerprint(), fingerprint));
-                    if (sameIssuer) {
-                        return java.util.HexFormat.of().formatHex(fingerprint);
+                    if (!sameIssuer) {
+                        continue;
                     }
+                    final var hex = java.util.HexFormat.of().formatHex(fingerprint);
+                    final var revokerKey = revokers.apply(hex);
+                    if (revokerKey == null) {
+                        unverified = new Designated(hex, false);   // its key is not known: the safe side to be wrong on
+                    } else if (verifies(revocation, revokerKey, () -> revocation.verifyCertification(target))) {
+                        return new Designated(hex, true);
+                    }
+                    // its key is known and the signature does not hold: not made by the revoker, so it is nothing
                 }
             }
         }
-        return null;
+        return unverified;
     }
 
     private static boolean isCertification(final int type) {

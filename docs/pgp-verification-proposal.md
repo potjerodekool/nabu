@@ -43,11 +43,29 @@ The JDK has no OpenPGP. Three ways:
    and the key packets with subkeys, expiry and revocation. The JDK has RSA, EC and Ed25519, so it is possible. The danger is parsing:
    OpenPGP has many edge cases, and a verifier with a bug that accepts something it should not is worse than none. Needs fuzzing and a test
    set of real signatures.
-3. **An external verifier through the tool manager** (`gpgv` of GnuPG, or Sequoia's `sqv`): it fits the architecture we already have
-   (catalog entry, SHA-256, trust level, offline, no script) and the verification code is not ours. Open: whether usable binaries exist for
-   all five platforms (Windows in particular for GnuPG), which I have **not** checked.
+3. **An external verifier through the tool manager** (`gpgv` of GnuPG, or Sequoia's `sqv`): checked on 2026-12-24, **it does not fit**. The tool manager
+   needs, per version and platform, a URL with a fixed SHA-256 and one executable. Neither tool offers that:
+   - `gpgv`: gnupg.org says it does not distribute binaries in general. Windows has only Gpg4win (a full installer, not `gpgv` alone), macOS has GPGTools or
+     Homebrew/MacPorts/Nix, Linux has the package of the distribution.
+   - `sqv`: packages exist for Debian, Arch, Red Hat and Homebrew (with bottles for macOS), but the upstream project has no release or package for download
+     (the GitLab API lists none), and for Windows only `cargo install` was found (an inference from finding nothing, not a confirmed fact).
+   An entry in the catalog would point at an installer, or at a binary that we build and publish ourselves, which makes us the publisher of a
+   security tool. **Dropped**, unless a publisher starts to offer standalone binaries.
 
-Recommendation: decide between 1 and 3 after checking the binaries for 3; take 2 only if both fail, and then only behind a long test set.
+**Bouncy Castle, what it would mean** (looked up 2026-12-24 on Maven Central and in the pom; **not tried in Nabu**):
+- Artifacts: `org.bouncycastle:bcpg-jdk18on` (the OpenPGP part, 781 KB), which depends on `bcprov-jdk18on` (7.3 MB) and `bcutil-jdk18on` (804 KB); version 1.87,
+  last updated 2026-11-11. About **8.9 MB** in three jars, to read a few hundred bytes of signature.
+- Licence: the Bouncy Castle Licence (an MIT style licence) and Apache 2.0 are both named in the pom.
+- Each of the three jars has an `.asc` on Central, so the signature check that we are building would apply to our own dependency from the first day.
+- A dependency of the **build** itself, not of a project: it would be in the supply chain of every Nabu user, in the tool that is meant to reduce risk. It needs the
+  same pinning, review and update routine as the tools of the catalog, and a decision on whether the native executable of Nabu can carry it (the
+  providers are found by reflection; **not checked**, and the size of the executable grows).
+- Alternative: a verifier of our own (option 2) is about the size of the formats it reads (V4 signatures, the key packets with subkeys, expiry and revocation,
+  RSA/EdDSA/ECDSA) but then **we** own the parsing; with a library the parsing is someone else's and widely used.
+
+Recommendation, after this look: **Bouncy Castle (the three jars: `bcpg` needs the other two), loaded in a separate class loader or a separate module of the build, so that only
+the verification of signatures can reach it**, with a test set of real signatures of Maven Central
+(both armor forms, RSA and EdDSA). Option 2 is the fallback if the size or the native image rules it out. This is a recommendation, not a decision.
 
 ## What the policy and the report get
 
@@ -91,7 +109,7 @@ the maintainers'. That is step 2, and it needs the decisions below.
 
 ## Decisions for the owner
 
-1. Library, external verifier or our own (above), after the check of the binaries.
+1. Library (Bouncy Castle) or our own verifier; the external verifier is dropped (above). Needs a try-out: does it fit the native executable, and how much does it add to it?
 2. Default of `require-signature` (recommended: `off`, then `warn` for new projects once step 1 shows how much is signed).
 3. Granularity of a pin: per group (fewer pins, wider trust) or per artifact.
 4. Which keyserver(s), and whether asking one reveals too much about a project's dependencies (a lookup by fingerprint tells the server which key

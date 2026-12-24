@@ -30,6 +30,7 @@ public final class PolicyResolver {
         }
         final Set<String> floors = new HashSet<>();
         final var exemptions = new ArrayList<EffectivePolicy.SourcedExemption>();
+        final var signatureExemptions = new ArrayList<EffectivePolicy.SourcedSignatureExemption>();
 
         LayerKind previous = null;
         for (final var layer : layers) {
@@ -38,7 +39,7 @@ public final class PolicyResolver {
                         + " (" + layer.name() + " after " + previous + ")");
             }
             previous = layer.kind();
-            if (layer.kind() == LayerKind.DEVELOPER && !layer.exemptions().isEmpty()) {
+            if (layer.kind() == LayerKind.DEVELOPER && (!layer.exemptions().isEmpty() || !layer.signatureExemptions().isEmpty())) {
                 throw new PolicyException(layer.file(), layer.name() + " may not have exceptions: they would relax the gates of the project"
                         + " (put them in the project policy, where they are reviewed)");
             }
@@ -57,8 +58,11 @@ public final class PolicyResolver {
             for (int i = 0; i < layer.exemptions().size(); i++) {
                 exemptions.add(new EffectivePolicy.SourcedExemption(layer.exemptions().get(i), layer.origin("exceptions[" + i + "]")));
             }
+            for (int i = 0; i < layer.signatureExemptions().size(); i++) {
+                signatureExemptions.add(new EffectivePolicy.SourcedSignatureExemption(layer.signatureExemptions().get(i), layer.origin("signature-exceptions[" + i + "]")));
+            }
         }
-        return new EffectivePolicy(values, origins, exemptions);
+        return new EffectivePolicy(values, origins, exemptions, signatureExemptions);
     }
 
     private static String at(final PolicyLayer layer, final String key) {

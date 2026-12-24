@@ -22,7 +22,7 @@ final class Settings {
     /** The version of the format that this code reads and writes. */
     static final int FORMAT = 1;
 
-    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, TOOLS, REVOCATIONS, CONFIG_FILE, CREDENTIAL }
+    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, TOOLS, REVOCATIONS, CONFIG_FILE, CREDENTIAL, SIGNATURE_MODE }
 
     record Setting(String key, Kind kind, Object defaultValue) {
     }
@@ -61,6 +61,8 @@ final class Settings {
         add("gates.release.require-provenance", Kind.BOOLEAN, false);
         add("gates.release.require-reproducible", Kind.BOOLEAN, false);
         add("dependencies.allowed-repositories", Kind.NAMES, Set.of());
+        add("dependencies.require-signature", Kind.SIGNATURE_MODE, SignatureMode.OFF);
+        add("dependencies.keyring", Kind.CONFIG_FILE, null);
         add("signing.trusted-keys", Kind.NAMES, Set.of());
         add("signing.revoked-keys", Kind.REVOCATIONS, Set.of());
         add("vulnerability-data.max-age-days", Kind.DAYS, 7);
@@ -165,6 +167,13 @@ final class Settings {
                 }
                 return Set.copyOf(roles);
             }
+            case SIGNATURE_MODE -> {
+                final var mode = raw instanceof String s ? SignatureMode.parse(s) : null;
+                if (mode == null) {
+                    problem.add("must be one of off, warn, fail, not " + show(raw));
+                }
+                return mode;
+            }
             case CONFIG_FILE -> {
                 if (raw instanceof String s && !s.isBlank()) {
                     return s;
@@ -194,6 +203,7 @@ final class Settings {
             case CONFIG_FILE -> candidate.equals(floor);
             case BOOLEAN -> !((Boolean) floor) || (Boolean) candidate;
             case PROFILE -> ((Profile) candidate).compareTo((Profile) floor) >= 0;
+            case SIGNATURE_MODE -> ((SignatureMode) candidate).compareTo((SignatureMode) floor) >= 0;
             case SEVERITIES -> ((Set<Severity>) candidate).containsAll((Set<Severity>) floor);
             case DAYS -> (Integer) candidate <= (Integer) floor;
             case TOOLS, REVOCATIONS -> ((Set<String>) candidate).containsAll((Set<String>) floor);
@@ -211,6 +221,9 @@ final class Settings {
         }
         if (value instanceof Profile p) {
             return p.toml();
+        }
+        if (value instanceof SignatureMode m) {
+            return "\"" + m.toml() + "\"";
         }
         if (value instanceof Set<?> set) {
             final var items = new ArrayList<String>();

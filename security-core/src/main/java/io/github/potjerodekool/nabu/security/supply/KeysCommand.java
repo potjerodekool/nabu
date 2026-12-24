@@ -145,7 +145,7 @@ public final class KeysCommand {
 
     private static String shown(final Set<String> revokedByPolicy, final KeyStore store, final String fingerprint) throws IOException {
         final var state = state(store, store.read(fingerprint), fingerprint);
-        return revokedByPolicy.contains(fingerprint) ? "ON THE REVOCATION LIST OF THE ORGANIZATION (dependencies.revoked-keys), signatures by it count for nothing; " + state : state;
+        return revokedByPolicy.contains(fingerprint) ? "ON THE REVOCATION LIST OF THE ORGANIZATION (dependencies.revoked-keys, revoked-keys-file or revoked-keys-url), signatures by it count for nothing; " + state : state;
     }
 
     private static String state(final KeyStore store, final byte[] data, final String fingerprint) throws IOException {
@@ -234,7 +234,7 @@ public final class KeysCommand {
         options.noMorePositionals(2);
         final var lock = lockOf(options.project());
         if (revokedByPolicy(options.project(), nabuHome, environment).contains(fingerprint)) {
-            err.println("nabu security deps keys: the key " + fingerprint + " is on the revocation list of the organization (dependencies.revoked-keys); it is not pinned");
+            err.println("nabu security deps keys: the key " + fingerprint + " is on the revocation list of the organization (dependencies.revoked-keys, revoked-keys-file or revoked-keys-url); it is not pinned");
             return 1;
         }
         final var data = new KeyStore(nabuHome).read(fingerprint);
@@ -354,6 +354,7 @@ public final class KeysCommand {
         // group -> issuer -> artifacts
         final var found = new java.util.TreeMap<String, java.util.Map<PgpKeys.Issuer, List<String>>>();
         int unreadable = 0;
+        int unsigned = 0;
         final var seen = new java.util.HashSet<String>();
         try {
             for (final var module : LockReader.read(options.project().resolve("nabu.lock"))) {
@@ -363,6 +364,7 @@ public final class KeysCommand {
                     }
                     final var file = SignatureReport.fileOf(repo, a);
                     if (file == null || !Files.isRegularFile(file.resolveSibling(file.getFileName() + ".asc"))) {
+                        unsigned++;
                         continue;
                     }
                     final var issuer = PgpKeys.issuerOf(file.resolveSibling(file.getFileName() + ".asc"));
@@ -377,8 +379,15 @@ public final class KeysCommand {
             throw new IllegalArgumentException(e.getMessage());
         }
         if (found.isEmpty()) {
-            out.println("Nothing to suggest: every group of " + options.project().resolve("nabu.lock") + " with a signature in " + repo + " has a pin"
-                    + (unreadable == 0 ? "." : " (" + unreadable + " signature files cannot be read)."));
+            final var lock = options.project().resolve("nabu.lock");
+            if (unsigned == 0 && unreadable == 0) {
+                out.println("Nothing to suggest: every group of " + lock + " has a pin.");
+            } else {
+                // not "all is pinned": there are artifacts without a pin, and nothing here says which key signed them
+                out.println("Nothing to suggest, but not every group of " + lock + " has a pin: of the artifacts of groups without one, " + unsigned + " have no signature in " + repo
+                        + (unreadable == 0 ? "" : " and " + unreadable + " have a signature file that cannot be read")
+                        + " (unsigned, not fetched, or cached before the build kept signatures; see: nabu security signatures).");
+            }
             return 0;
         }
         final var store = new KeyStore(nabuHome);

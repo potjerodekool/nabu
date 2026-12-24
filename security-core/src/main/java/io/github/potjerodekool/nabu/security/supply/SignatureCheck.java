@@ -168,7 +168,7 @@ public final class SignatureCheck {
         final var missing = new ArrayList<String>();
         for (final var pin : pins) {
             if (revokedKeys.contains(pin.fingerprint())) {
-                worst = new PgpVerifier.Result(PgpVerifier.Status.KEY_REVOKED, "the key " + pin.fingerprint() + " is on the revocation list of the organization (dependencies.revoked-keys): "
+                worst = new PgpVerifier.Result(PgpVerifier.Status.KEY_REVOKED, "the key " + pin.fingerprint() + " is on the revocation list of the organization (dependencies.revoked-keys, revoked-keys-file or revoked-keys-url): "
                         + "a signature by it counts for nothing, whatever the key data in the key store says", pin.fingerprint(), null);
                 continue;
             }

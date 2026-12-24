@@ -1,0 +1,96 @@
+package io.github.potjerodekool.nabu.security.policy;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.List;
+
+import static io.github.potjerodekool.nabu.security.policy.PolicyTestSupport.developer;
+import static io.github.potjerodekool.nabu.security.policy.PolicyTestSupport.organization;
+import static io.github.potjerodekool.nabu.security.policy.PolicyTestSupport.project;
+import static io.github.potjerodekool.nabu.security.policy.PolicyTestSupport.write;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** The settings of the check of OpenPGP signatures of dependencies (#289, part 2d-1): they are read, layered and shown; nothing uses them yet. */
+class PolicySignatureTest {
+
+    private static final String EXCEPTION = "[[security.dependencies.signature-exceptions]]\nartifact = \"javax.inject:javax.inject\"\n"
+            + "reason = \"never signed\"\nowner = \"team\"\nexpires = 2027-03-31\n";
+
+    @TempDir
+    Path dir;
+
+    private String error(final LayerKind kind, final String text) {
+        final var file = write(dir, "e" + Math.abs(text.hashCode()) + "/x.toml", "[security]\nformat = 1\n" + text);
+        return assertThrows(PolicyException.class, () -> PolicyParser.parse(kind, file, true)).getMessage();
+    }
+
+    @Test
+    void withoutASettingNothingIsChecked() {
+        final var policy = PolicyResolver.resolve(List.of());
+        assertEquals(SignatureMode.OFF, policy.requireDependencySignature());
+        assertNull(policy.dependencyKeyring());
+        assertTrue(policy.signatureExemptions().isEmpty());
+        assertTrue(policy.describe().contains("dependencies.require-signature = \"off\""), policy.describe());
+    }
+
+    @Test
+    void theModeTheKeyringAndTheExceptionsAreRead() {
+        final var policy = PolicyResolver.resolve(List.of(organization(dir,
+                "[security.dependencies]\nrequire-signature = \"warn\"\nkeyring = \"keys/org.asc\"\n" + EXCEPTION
+                        + "[[security.dependencies.signature-exceptions]]\nartifact = \"org.example\"\nreason = \"r\"\nowner = \"o\"\nexpires = 2027-01-01\n")));
+        assertEquals(SignatureMode.WARN, policy.requireDependencySignature());
+        assertEquals(dir.resolve("keys/org.asc").toAbsolutePath().normalize().toString(), policy.dependencyKeyring(), "relative to the policy file");
+        final var all = policy.signatureExemptions();
+        assertEquals(2, all.size());
+        final var first = all.get(0).exemption();
+        assertEquals(new SignatureExemption("javax.inject:javax.inject", "never signed", "team", LocalDate.of(2027, 3, 31)), first);
+        assertTrue(first.covers("javax.inject", "javax.inject"));
+        assertFalse(first.covers("javax.inject", "other"));
+        assertTrue(all.get(1).exemption().covers("org.example", "anything"), "a group covers its artifacts");
+        assertTrue(first.isActiveOn(LocalDate.of(2027, 3, 31)));
+        assertFalse(first.isActiveOn(LocalDate.of(2027, 4, 1)));
+        assertTrue(policy.describe().contains("signature exception javax.inject:javax.inject until 2027-03-31 owner team"), policy.describe());
+        assertTrue(all.get(0).origin().toString().contains("org-policy.toml"));
+    }
+
+    @Test
+    void aProjectCanMakeTheModeStricterButNotWeaker() {
+        final var org = organization(dir, "[security.dependencies]\nrequire-signature = \"warn\"\n");
+        assertEquals(SignatureMode.FAIL, PolicyResolver.resolve(List.of(org, project(dir, "[security.dependencies]\nrequire-signature = \"fail\"\n"))).requireDependencySignature());
+        final var weaker = assertThrows(PolicyException.class, () -> PolicyResolver.resolve(List.of(org, project(dir, "[security.dependencies]\nrequire-signature = \"off\"\n"))));
+        assertTrue(weaker.getMessage().contains("weaker"), weaker.getMessage());
+        // the project may relax what the defaults say (nothing was required by a higher layer)
+        assertEquals(SignatureMode.OFF, PolicyResolver.resolve(List.of(project(dir, "[security.dependencies]\nrequire-signature = \"off\"\n"))).requireDependencySignature());
+    }
+
+    @Test
+    void developerPreferencesCannotHaveSignatureExceptions() {
+        final var layers = List.of(developer(dir, EXCEPTION));
+        final var e = assertThrows(PolicyException.class, () -> PolicyResolver.resolve(layers));
+        assertTrue(e.getMessage().contains("may not have exceptions"), e.getMessage());
+    }
+
+    @Test
+    void aWrongModeOrAnIncompleteOrWideExceptionIsAnError() {
+        assertTrue(error(LayerKind.PROJECT, "[security.dependencies]\nrequire-signature = \"strict\"\n").contains("must be one of off, warn, fail"));
+        assertTrue(error(LayerKind.PROJECT, "[security.dependencies]\nrequire-signature = true\n").contains("must be one of off, warn, fail"));
+        final var all = "artifact = \"org.example\"\nreason = \"r\"\nowner = \"o\"\nexpires = 2027-01-01\n";
+        final var head = "[[security.dependencies.signature-exceptions]]\n";
+        for (final var missing : List.of("artifact", "reason", "owner", "expires")) {
+            final var without = String.join("\n", java.util.Arrays.stream(all.split("\n")).filter(l -> !l.startsWith(missing + " ")).toList()) + "\n";
+            assertTrue(error(LayerKind.PROJECT, head + without).contains(missing), "without " + missing);
+        }
+        assertTrue(error(LayerKind.PROJECT, head + all.replace("org.example", "org.*")).contains("no wildcard"));
+        assertTrue(error(LayerKind.PROJECT, head + all.replace("org.example", "org.example:a:1.0")).contains("no wildcard, no version"));
+        assertTrue(error(LayerKind.PROJECT, head + all.replace("expires = 2027-01-01", "expires = \"never\"")).contains("must be a date"));
+        assertTrue(error(LayerKind.PROJECT, head + all + "forever = true\n").contains("unknown key forever"));
+        assertTrue(error(LayerKind.PROJECT, "[security.dependencies]\nsignature-exceptions = 3\n").contains("must be a list of tables"));
+    }
+}

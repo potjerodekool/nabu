@@ -120,10 +120,10 @@ Each part is its own pull request, in this order (2b and 2c can go in either ord
   organization keyring named in the policy (it arrives with the policy setting in 2d; `--from` covers the need for now).
 - **2d. The check**, in four PRs, each of which can be merged and used on its own. Until 2d-3 nothing a build does changes: the earlier parts only add what a person can
   look at.
-  - **2d-1. The settings.** `dependencies.require-signature = off | warn | fail` (default `off`), `dependencies.signature-exceptions` (one entry per
+  - **2d-1. The settings (built).** `dependencies.require-signature = off | warn | fail` (default `off`), `dependencies.signature-exceptions` (one entry per
     `group:artifact` or `group`, with reason, owner and an end date, validated like the exceptions for findings: no entry without end date, none longer than
-    `exception-policy.max-days`), and `dependencies.keyring` (a file with the keys of the organization, so no keyserver is asked). Only `Settings`, `PolicyResolver`,
-    `EffectivePolicy` and the policy documentation; no behaviour yet. Pins in `nabu.lock` can be preconfigured in the policy (decision 2) and the lock wins on a conflict.
+    `exception-policy.max-days`), and `dependencies.keyring` (a file with the keys of the organization, so no keyserver is asked). The exceptions are `[[security.dependencies.signature-exceptions]]` with `artifact` (`group` or `group:artifact`, no wildcard, no version), `reason`, `owner`, `expires`; developer preferences may not have them, and a lower layer can make the mode stricter but not weaker. Whether an end date is within `exception-policy.max-days` is judged when the exceptions are used (2d-3), as for findings. Only `Settings`, `PolicyResolver`,
+    `EffectivePolicy` and the policy documentation; no behaviour yet. Pins preconfigured in the policy (decision 2) come with 2d-2, because only the check reads them.
   - **2d-2. The check as a command.** `SignatureCheck` in `security-core`: for every artifact of `nabu.lock` it looks at the kept `.asc`, the pin of its group and the key
     in the store (or the keyring), and gives one state: `VERIFIED`, `UNSIGNED` (no `.asc`), `NOT_PINNED` (group without pin), `KEY_MISSING` (pin without a key in the store),
     `BAD` (signature does not verify, or key revoked, not valid at signing, cannot sign) or `EXCEPTED` (with the end date). Shown by

@@ -340,6 +340,10 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
 - **Pins in `nabu.lock` (#289, part 2b).** `pin <groupId> <fingerprint>` lines (the full 40 character fingerprint of a primary key, a group matched exactly, several allowed for one group)
   before the first module; a lock with pins says `format 2`, one without is written as before. The build keeps them when it writes the lock; `LockReader.readPins` reads them.
   Nothing uses them yet.
+- **Settings for the check of signatures (#289, part 2d-1).** `dependencies.require-signature = "off" | "warn" | "fail"` (default `off`; a lower layer may make it stricter, not weaker),
+  `dependencies.keyring` (a file with the keys of the organization, relative to the policy file) and `[[security.dependencies.signature-exceptions]]` (`artifact` = `group` or
+  `group:artifact`, `reason`, `owner`, `expires`; not allowed in developer preferences). They are read, layered and shown by `nabu security config effective`; **nothing uses them yet**
+  (the check is 2d-2, the gate 2d-3).
 - **The key command (#289, part 2c).** `nabu security deps keys list | fetch <fingerprint> [--keyserver <https url>] [--from <file>] | pin <group> <fingerprint> [--accept <fingerprint>] |
   unpin <group> | refresh`. Keys are kept in `~/.nabu/keys/<fingerprint>.asc` (the module `security-pgp` reads them), only if the answer holds a key with exactly the fingerprint asked and
   that key has a self-signature that verifies; a pin is written to `nabu.lock` only with `--accept` and the full fingerprint again. Only `fetch` and `refresh` use the network.

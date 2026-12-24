@@ -21,11 +21,18 @@ public final class EffectivePolicy {
     public record SourcedExemption(Exemption exemption, Origin origin) {
     }
 
+    /** An exception to the check of signatures together with the layer that it was in. */
+    public record SourcedSignatureExemption(SignatureExemption exemption, Origin origin) {
+    }
+
+    private final List<SourcedSignatureExemption> signatureExemptions;
     private final Map<String, Object> values;
     private final Map<String, Origin> origins;
     private final List<SourcedExemption> exemptions;
 
-    EffectivePolicy(final Map<String, Object> values, final Map<String, Origin> origins, final List<SourcedExemption> exemptions) {
+    EffectivePolicy(final Map<String, Object> values, final Map<String, Origin> origins, final List<SourcedExemption> exemptions,
+                    final List<SourcedSignatureExemption> signatureExemptions) {
+        this.signatureExemptions = List.copyOf(signatureExemptions);
         this.values = new TreeMap<>(values);
         this.origins = new TreeMap<>(origins);
         this.exemptions = List.copyOf(exemptions);
@@ -156,6 +163,21 @@ public final class EffectivePolicy {
         return (Set<String>) get("exception-policy.approver-roles");
     }
 
+    /** What is done with the OpenPGP signatures of dependencies; {@link SignatureMode#OFF} unless the policy says otherwise. */
+    public SignatureMode requireDependencySignature() {
+        return (SignatureMode) get("dependencies.require-signature");
+    }
+
+    /** The file with the public keys of the organization (an absolute path), or null: then keys come from the key store only. */
+    public String dependencyKeyring() {
+        return (String) get("dependencies.keyring");
+    }
+
+    /** The exceptions to {@code dependencies.require-signature} of the organization and the project, in the order of the layers and the files. */
+    public List<SourcedSignatureExemption> signatureExemptions() {
+        return signatureExemptions;
+    }
+
     /** The exceptions of the organization and the project, in the order of the layers and the files. */
     public List<SourcedExemption> exemptions() {
         return exemptions;
@@ -176,6 +198,10 @@ public final class EffectivePolicy {
             final var e = sourced.exemption();
             lines.add("exception " + e.fingerprint().substring(0, 12) + " scope " + e.scope() + " until " + e.expires() + " owner " + e.owner()
                     + "  # " + sourced.origin());
+        }
+        for (final var sourced : signatureExemptions) {
+            final var e = sourced.exemption();
+            lines.add("signature exception " + e.artifact() + " until " + e.expires() + " owner " + e.owner() + "  # " + sourced.origin());
         }
         return String.join("\n", lines) + "\n";
     }

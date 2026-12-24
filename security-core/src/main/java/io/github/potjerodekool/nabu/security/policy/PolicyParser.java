@@ -29,6 +29,8 @@ public final class PolicyParser {
 
     private static final Pattern FINGERPRINT = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern SCOPE = Pattern.compile("project|module:[A-Za-z0-9_.-]+");
+    private static final Pattern ARTIFACT = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]*)?");
+    private static final Set<String> SIGNATURE_EXEMPTION_KEYS = Set.of("artifact", "reason", "owner", "expires");
     private static final Set<String> EXEMPTION_KEYS = Set.of("fingerprint", "reason", "owner", "scope", "expires", "approved-by");
 
     private PolicyParser() {
@@ -67,19 +69,20 @@ public final class PolicyParser {
         final var values = new TreeMap<String, Object>();
         final var exemptions = new ArrayList<Exemption>();
         final var exemptionLines = new HashMap<String, Integer>();
+        final var signatureExemptions = new ArrayList<SignatureExemption>();
         if (root.contains("security")) {
             final Object security = root.get("security");
             if (!(security instanceof Config table)) {
                 throw new PolicyException(file, "security must be a table");
             }
-            readTable(file, "", table, lines, values, exemptions, exemptionLines);
+            readTable(file, "", table, lines, values, exemptions, exemptionLines, signatureExemptions);
         }
         final var allLines = new HashMap<String, Integer>();
         for (final var key : values.keySet()) {
             allLines.put(key, lines.getOrDefault("security." + key, 0));
         }
         allLines.putAll(exemptionLines);
-        final var layer = new PolicyLayer(kind, file, values, allLines, exemptions);
+        final var layer = new PolicyLayer(kind, file, values, allLines, exemptions, signatureExemptions);
         if (standalone && !values.containsKey("format")) {
             throw new PolicyException(file, "security.format is required in this file (use format = " + Settings.FORMAT + ")");
         }
@@ -88,13 +91,17 @@ public final class PolicyParser {
 
     private static void readTable(final Path file, final String prefix, final Config table, final Map<String, Integer> lines,
                                   final Map<String, Object> values, final List<Exemption> exemptions,
-                                  final Map<String, Integer> exemptionLines) {
+                                  final Map<String, Integer> exemptionLines, final List<SignatureExemption> signatureExemptions) {
         for (final var entry : table.entrySet()) {
             final var key = prefix.isEmpty() ? entry.getKey() : prefix + "." + entry.getKey();
             final Object raw = entry.getValue();
             final var line = lines.getOrDefault("security." + key, 0);
             if (key.equals("exceptions")) {
                 readExemptions(file, raw, lines, exemptions, exemptionLines);
+                continue;
+            }
+            if (key.equals("dependencies.signature-exceptions")) {
+                readSignatureExemptions(file, raw, lines, signatureExemptions, exemptionLines);
                 continue;
             }
             final var setting = Settings.find(key);
@@ -108,10 +115,10 @@ public final class PolicyParser {
                 values.put(key, setting.kind() == Settings.Kind.CONFIG_FILE
                         ? file.toAbsolutePath().normalize().getParent().resolve((String) value).normalize().toString() : value);
             } else if (raw instanceof Config nested && isTableKey(key)) {
-                readTable(file, key, nested, lines, values, exemptions, exemptionLines);
+                readTable(file, key, nested, lines, values, exemptions, exemptionLines, signatureExemptions);
             } else {
                 throw new PolicyException(file, at(line) + "unknown key security." + key + " (known: " + Settings.keys()
-                        + ", credentials.<name>, and [[security.exceptions]])");
+                        + ", credentials.<name>, [[security.exceptions]] and [[security.dependencies.signature-exceptions]])");
             }
         }
     }
@@ -162,6 +169,41 @@ public final class PolicyParser {
             }
             exemptions.add(new Exemption(fingerprint, reason, owner, scope, expires, (String) approved));
             exemptionLines.put("exceptions[" + index + "]", line);
+            index++;
+        }
+    }
+
+    private static void readSignatureExemptions(final Path file, final Object raw, final Map<String, Integer> lines,
+                                                final List<SignatureExemption> result, final Map<String, Integer> exemptionLines) {
+        final var name = "security.dependencies.signature-exceptions";
+        if (!(raw instanceof List<?> list)) {
+            throw new PolicyException(file, at(lines.getOrDefault(name, 0)) + name + " must be a list of tables, written as [[" + name + "]]");
+        }
+        int index = 0;
+        for (final var item : list) {
+            final var line = lines.getOrDefault(name + "[" + index + "]", 0);
+            final var where = at(line) + name + "[" + index + "] ";
+            if (!(item instanceof Config table)) {
+                throw new PolicyException(file, where + "must be a table");
+            }
+            for (final var entry : table.entrySet()) {
+                if (!SIGNATURE_EXEMPTION_KEYS.contains(entry.getKey())) {
+                    throw new PolicyException(file, where + "has an unknown key " + entry.getKey() + " (allowed: "
+                            + new TreeSet<>(SIGNATURE_EXEMPTION_KEYS) + ")");
+                }
+            }
+            final var artifact = requiredText(file, where, table, "artifact");
+            if (!ARTIFACT.matcher(artifact).matches()) {
+                throw new PolicyException(file, where + "artifact must be a group id or groupId:artifactId (no wildcard, no version), not \"" + artifact + "\"");
+            }
+            final var reason = requiredText(file, where, table, "reason");
+            final var owner = requiredText(file, where, table, "owner");
+            final Object expiresRaw = table.get("expires");
+            if (!(expiresRaw instanceof LocalDate expires)) {
+                throw new PolicyException(file, where + "expires is required and must be a date (for example 2027-03-31), not " + Settings.show(expiresRaw));
+            }
+            result.add(new SignatureExemption(artifact, reason, owner, expires));
+            exemptionLines.put("signature-exceptions[" + index + "]", line);
             index++;
         }
     }

@@ -61,7 +61,7 @@ public final class SignatureGate {
         try {
             final byte[] keyring = policy.dependencyKeyring() == null ? null : Files.readAllBytes(Path.of(policy.dependencyKeyring()));
             return SignatureCheck.check(projectDirectory, nabuHome.resolve("repository"), new KeyStore(nabuHome), keyring, exemptions, today, policy.keyMaxAgeDays(), pinsOf(policy),
-                    io.github.potjerodekool.nabu.security.policy.RevokedKeysFile.all(policy));
+                    io.github.potjerodekool.nabu.security.supply.RevokedList.all(policy, nabuHome, now));
         } catch (final IOException | RuntimeException e) {
             return List.of();
         }
@@ -127,9 +127,9 @@ public final class SignatureGate {
         }
         java.util.Set<String> revoked = policy.revokedDependencyKeys();
         try {
-            revoked = io.github.potjerodekool.nabu.security.policy.RevokedKeysFile.all(policy);
+            revoked = io.github.potjerodekool.nabu.security.supply.RevokedList.all(policy, nabuHome, now);
         } catch (final RuntimeException e) {
-            incomplete.add(e.getMessage() + " (dependencies.revoked-keys-file = " + policy.revokedDependencyKeysFile() + "): without it a withdrawn key could still count");
+            incomplete.add(e.getMessage() + ": without it a withdrawn key could still count");
         }
         final List<SignatureCheck.Entry> entries;
         try {

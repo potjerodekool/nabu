@@ -206,7 +206,7 @@ public final class SupplyCommand {
         }
         final java.util.Set<String> revoked;
         try {
-            revoked = io.github.potjerodekool.nabu.security.policy.RevokedKeysFile.all(policy);
+            revoked = RevokedList.all(policy, nabuHome, now);
         } catch (final IllegalArgumentException e) {
             throw new SupplyException(e.getMessage());
         }

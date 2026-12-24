@@ -27,6 +27,7 @@ import java.util.regex.Pattern;
  * pin     &lt;group&gt; &lt;fingerprint&gt; [--accept &lt;fingerprint&gt;] [--project &lt;dir&gt;]   shows the key; with --accept it is written to nabu.lock
  * unpin   &lt;group&gt; [&lt;fingerprint&gt;] [--project &lt;dir&gt;]           takes a pin away
  * refresh [&lt;fingerprint&gt;] [--keyserver &lt;https url&gt;] [--project &lt;dir&gt;]   gets the key data of the pinned keys again
+ * revocations [--project &lt;dir&gt;]                                     fetches the signed revocation list of the organization (dependencies.revoked-keys-url)
  * suggest [--project &lt;dir&gt;] [--repository &lt;dir&gt;]                  which key each group without a pin was signed with, as a question to ask, not as a pin
  * </pre>
  *
@@ -64,6 +65,7 @@ public final class KeysCommand {
                 case "unpin" -> unpin(rest, out, err);
                 case "refresh" -> refresh(rest, out, err, nabuHome, keyServer);
                 case "suggest" -> suggest(rest, out, err, nabuHome, environment);
+                case "revocations" -> revocations(rest, out, err, nabuHome, keyServer, environment);
                 default -> {
                     err.println("nabu security deps keys: unknown command " + args.get(0));
                     err.println(usage());
@@ -92,6 +94,8 @@ public final class KeysCommand {
                                                             takes a pin away
                   refresh [<fingerprint>] [--keyserver <https url>] [--project <dir>]
                                                             gets the key data of the pinned keys (or this key) again, to learn of an extended or revoked key
+                  revocations [--project <dir>]
+                                                            fetches the signed revocation list of the organization (dependencies.revoked-keys-url) and keeps it
                   suggest [--project <dir>] [--repository <dir>]
                                                             for each group without a pin: the key that its signatures say they were made with (offline; pins nothing)
                 """;
@@ -104,7 +108,13 @@ public final class KeysCommand {
         options.noPositionals();
         final var pins = pinsOf(options.project());
         final var store = new KeyStore(nabuHome);
-        final var revoked = revokedByPolicy(options.project(), nabuHome, environment);
+        Set<String> revoked;
+        try {
+            revoked = revokedByPolicy(options.project(), nabuHome, environment);
+        } catch (final IllegalArgumentException e) {
+            err.println("warning: the revocation list of the organization cannot be used, so the keys on it are not marked: " + e.getMessage());
+            revoked = Set.of();
+        }
         final var stored = new TreeSet<>(store.list());
         if (pins.isEmpty()) {
             out.println("No pins in " + options.project().resolve("nabu.lock") + ".");
@@ -414,6 +424,28 @@ public final class KeysCommand {
         return 0;
     }
 
+    // revocations
+
+    /**
+     * {@code revocations}: fetches the list of {@code dependencies.revoked-keys-url} and its signature, checks that the key of {@code dependencies.revoked-keys-signer} made it, and keeps
+     * it for the builds, which are offline. Nothing is replaced by a list that is not signed, or older than the one that is kept.
+     */
+    private static int revocations(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome, final KeyServer transport,
+                                   final java.util.Map<String, String> environment) {
+        final var options = new Options(args, Set.of("--project"));
+        options.noPositionals();
+        if (!Files.exists(options.project().resolve("project.toml"))) {
+            throw new IllegalArgumentException(options.project() + " has no project.toml: the address of the list is in the policy");
+        }
+        final var policy = io.github.potjerodekool.nabu.security.policy.PolicyFiles.load(options.project(), nabuHome, environment);
+        out.println("Asking " + policy.revokedDependencyKeysUrl() + " for the list and its signature (it learns that you ask).");
+        final var result = RevokedList.refresh(policy, nabuHome, transport, java.time.Instant.now());
+        out.println("Kept: " + result.keys().size() + " keys, signed by " + policy.revokedDependencyKeysSigner() + (result.signedAt() == null ? "" : " at " + result.signedAt())
+                + "; " + result.added().size() + " not on the list that you had before" + (result.added().isEmpty() ? "." : ":"));
+        result.added().forEach(key -> out.println("  " + key));
+        return 0;
+    }
+
     // helpers
 
     /** The keys that the policy of the project has withdrawn its trust from (none if the project has no {@code project.toml}). */
@@ -422,7 +454,7 @@ public final class KeysCommand {
             return Set.of();
         }
         try {
-            return io.github.potjerodekool.nabu.security.policy.RevokedKeysFile.all(io.github.potjerodekool.nabu.security.policy.PolicyFiles.load(project, nabuHome, environment));
+            return RevokedList.all(io.github.potjerodekool.nabu.security.policy.PolicyFiles.load(project, nabuHome, environment), nabuHome, java.time.Instant.now());
         } catch (final RuntimeException e) {
             throw new IllegalArgumentException(e.getMessage());
         }

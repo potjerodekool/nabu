@@ -349,7 +349,15 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   revocation that the key data does not show: the organization hears of it and puts it in the policy it distributes.
   `dependencies.revoked-keys-file` names a file with more of them (relative to the policy file that names it; one full fingerprint per line, then perhaps a reason; empty lines and `#` lines are comments),
   so that the list can be kept and updated without editing the policy. The keys of both count. A line that is not a key is an error with its line number (the gate is INCOMPLETE, never a shorter list), and
-  a lower layer cannot name another file. Not built: a list that Nabu fetches from a URL.
+  a lower layer cannot name another file.
+  `dependencies.revoked-keys-url` (https; http only to localhost) with `dependencies.revoked-keys-signer` (the full fingerprint of a key) is a list that Nabu fetches: the same text format, with a detached OpenPGP
+  signature at the same address plus `.asc`. `nabu security deps keys revocations` fetches both (it is the only network use, and the server learns that you ask), checks that the signer made the signature,
+  and keeps them in `<nabu home>/revoked-keys/`. A build is offline and uses the kept copy, **checked against the signature again each time**, so a copy that was changed on the disk counts for nothing. Three things
+  keep it honest. (1) The signature: a list that the key of the policy did not sign is not kept and does not replace what is there; the signer's key comes from the key store (`deps keys fetch`) or the keyring.
+  (2) The date in the signature: a validly signed list that is older than the one that is kept is refused, since an old list is the one without the newest revocations. (3) The age:
+  `dependencies.revoked-keys-max-age-days` (7 by default; a lower layer may only shorten it) is how long the fetched copy may be used; a copy that is older, or was never fetched, makes the gate INCOMPLETE (never a pass),
+  with `run: nabu security deps keys revocations`. The keys of the policy, of the file and of the fetched list all count. The list names keys, not artifacts, and its signature is the only trust it needs: the
+  transport (https) is not trusted for it. Not built: a list that is signed by more than one key, or that has an expiry of its own.
 - **Pins in the policy (#289).** `[[security.dependencies.signature-keys]]` with `group` (one group id, matched exactly), `fingerprint` (the full 40 hexadecimal characters of the primary key, never a key id) and an
   optional `reason` says once, for every build that the policy covers, which key may sign what a group publishes: the same statement as a `pin` line of `nabu.lock`. The organization and the project may
   have them; the developer preferences may not (what to trust is decided where it is reviewed). A signature counts if a key of the policy or of the lock verifies it; the key data still comes from the key

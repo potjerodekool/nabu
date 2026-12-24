@@ -214,6 +214,7 @@ public final class ModuleBuilder {
         final DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
         boolean ok;
         try (StandardJavaFileManager files = compiler.getStandardFileManager(diagnostics, Locale.ROOT, StandardCharsets.UTF_8)) {
+            final javax.tools.JavaFileManager manager = new ProcessorLoaderFileManager(files, processorPath);
             files.setLocation(StandardLocation.CLASS_OUTPUT, List.of(classes.toFile()));
             files.setLocation(StandardLocation.CLASS_PATH, classpath.stream().map(Path::toFile).toList());
             // annotation processors run only when the module names them ([annotation-processors]): they are not looked for on the class path,
@@ -230,7 +231,7 @@ public final class ModuleBuilder {
                 arguments.add("-proc:full");
             }
             final Iterable<? extends JavaFileObject> units = files.getJavaFileObjectsFromPaths(sources);
-            ok = compiler.getTask(null, files, diagnostics, arguments, null, units).call();
+            ok = compiler.getTask(null, manager, diagnostics, arguments, null, units).call();
         } catch (final IOException e) {
             throw new BuildException(module.name() + ": " + e.getMessage(), e);
         } catch (final IllegalArgumentException e) {

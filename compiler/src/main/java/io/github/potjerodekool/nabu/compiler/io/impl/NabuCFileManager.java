@@ -10,7 +10,6 @@ import io.github.potjerodekool.nabu.util.Pair;
 import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URL;
-import java.net.URLClassLoader;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
@@ -546,7 +545,7 @@ public class NabuCFileManager implements FileManager {
                 })
                 .filter(Objects::nonNull)
                 .toArray(URL[]::new);
-        return new URLClassLoader(urls);
+        return new io.github.potjerodekool.nabu.compiler.extension.ProcessorClassLoader(urls, ClassLoader.getSystemClassLoader());
     }
 }
 

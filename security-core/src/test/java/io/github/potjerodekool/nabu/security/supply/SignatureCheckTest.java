@@ -56,6 +56,10 @@ class SignatureCheckTest {
         }
     }
 
+    private String sha(final String path) throws Exception {
+        return Signatures.sha256(repo.resolve(path));
+    }
+
     @BeforeEach
     void setUp() throws Exception {
         project = Files.createDirectories(dir.resolve("project"));
@@ -66,11 +70,10 @@ class SignatureCheckTest {
         artifact("com/example/plain/1", "plain-1.jar", null);
         artifact("org/nopin/x/1", "x-1.jar", "jspecify-1.0.0.jar.asc");
         artifact("org/nokey/y/1", "y-1.jar", "jspecify-1.0.0.jar.asc");
-        final var sha = "1".repeat(64);
         Files.writeString(project.resolve("nabu.lock"), "# nabu.lock\nformat 2\npin org.hamcrest " + HAMCREST + "\npin org.jspecify " + JSPECIFY + "\npin org.nokey " + OTHER
-                + "\n\nmodule m\ndeclared " + "c".repeat(64) + "\nartifact org.jspecify:jspecify:1.0.0 compile " + sha + "\nartifact org.hamcrest:hamcrest:3.0 compile " + sha
-                + "\nartifact com.example:plain:1 compile " + sha + "\nartifact org.nopin:x:1 compile " + sha + "\nartifact org.nokey:y:1 compile " + sha
-                + "\nartifact org.unknown:z:1 compile " + sha + "\n");
+                + "\n\nmodule m\ndeclared " + "c".repeat(64) + "\nartifact org.jspecify:jspecify:1.0.0 compile " + sha("org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar") + "\nartifact org.hamcrest:hamcrest:3.0 compile " + sha("org/hamcrest/hamcrest/3.0/hamcrest-3.0.jar")
+                + "\nartifact com.example:plain:1 compile " + sha("com/example/plain/1/plain-1.jar") + "\nartifact org.nopin:x:1 compile " + sha("org/nopin/x/1/x-1.jar") + "\nartifact org.nokey:y:1 compile " + sha("org/nokey/y/1/y-1.jar")
+                + "\nartifact org.unknown:z:1 compile " + "1".repeat(64) + "\n");
         store.write(JSPECIFY, resource("jspecify.key.asc"));
         store.write(HAMCREST, resource("hamcrest.key.asc"));
     }
@@ -161,7 +164,7 @@ class SignatureCheckTest {
     @Test
     void strictFailsForAnythingThatIsNotVerifiedOrExcepted() throws IOException {
         // without the bad one and the unknown one: unsigned, not pinned and key missing remain
-        final var lock = Files.readString(project.resolve("nabu.lock")).replace("artifact org.hamcrest:hamcrest:3.0 compile " + "1".repeat(64) + "\n", "")
+        final var lock = Files.readString(project.resolve("nabu.lock")).replaceAll("artifact org.hamcrest:hamcrest:3.0 compile [0-9a-f]{64}\n", "")
                 .replace("artifact org.unknown:z:1 compile " + "1".repeat(64) + "\n", "");
         Files.writeString(project.resolve("nabu.lock"), lock);
         assertEquals(0, command("--verify", "--project", project.toString(), "--repository", repo.toString()).code(), "without --strict only a bad signature fails");

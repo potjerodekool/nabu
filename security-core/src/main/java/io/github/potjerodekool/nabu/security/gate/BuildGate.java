@@ -107,6 +107,8 @@ public final class BuildGate {
         final var failures = new ArrayList<String>();
         final var names = modules != null ? modules : SbomGenerator.moduleNames(projectDirectory);
         allowedRepositories(projectDirectory, names, policy, failures);
+        final var warnings = new ArrayList<String>();
+        SignatureGate.run(projectDirectory, nabuHome.resolve("repository"), nabuHome, policy, now, failures, incomplete, warnings, notes);
         final var toolFingerprints = new java.util.HashSet<String>();
         externalTools(projectDirectory, phase, nabuHome, policy, runtime, now, findings, incomplete, problems, notes, toolFingerprints);
         if (policy.enabled("dependency-scan")) {
@@ -152,7 +154,7 @@ public final class BuildGate {
             release(projectDirectory, names, policy, toolVersion, now, incomplete, notes, failures);
         }
 
-        final var judgement = GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes, failures);
+        final var judgement = GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes, failures, warnings);
         final var report = new SecurityReport("nabu", toolVersion, now, judgement.findings(), List.of(judgement.gate()),
                 new ArrayList<>(incomplete), data);
         try {
@@ -161,7 +163,7 @@ public final class BuildGate {
             Files.writeString(file, JsonReport.write(report));
         } catch (final IOException e) {
             incomplete.add("the result could not be written to " + LAST_RESULT + ": " + e.getMessage());
-            return new Result(true, GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes, failures), report, policy);
+            return new Result(true, GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes, failures, warnings), report, policy);
         }
         return new Result(true, judgement, report, policy);
     }

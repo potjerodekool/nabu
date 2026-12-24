@@ -151,7 +151,8 @@ public final class PgpVerifier {
             return new Result(Status.MALFORMED, "the primary key has no certification or direct-key signature that verifies", pin, signedAt);
         }
         if (masterFacts.revoked()) {
-            return new Result(Status.KEY_REVOKED, "the primary key " + pin + " was revoked", pin, signedAt);
+            return new Result(Status.KEY_REVOKED, masterFacts.designatedRevoker() == null ? "the primary key " + pin + " was revoked"
+                    : "the primary key " + pin + " has a revocation by its designated revoker " + masterFacts.designatedRevoker() + ", which cannot be checked without the key of the revoker and is treated as a revocation (if it is not genuine, a signature exception of the project covers the group, with an owner and an end date)", pin, signedAt);
         }
         final var signerFacts = signer == master ? masterFacts : KeyFacts.of(signer, master);
         if (signer != master && !signerFacts.certified()) {

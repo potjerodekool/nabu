@@ -24,16 +24,20 @@ final class KeyFacts {
      * What the signatures that verify say about a key.
      *
      * @param certified     a certification (primary key) or binding signature (subkey) that verifies exists
-     * @param revoked       a revocation that verifies exists
+     * @param revoked       a revocation that verifies exists, or one by a designated revoker (see {@code designatedRevoker})
      * @param expirySeconds the validity from the newest signature that verifies and says one ({@code 0}: none)
      * @param flags         the key flags of the newest signature that verifies and says them ({@code -1}: none said)
+     * @param designatedRevoker the fingerprint (40 lower case hexadecimal characters) of a designated revoker whose revocation is in the key data, or null. The key names its
+     *                      revokers itself, in a signature that verifies, but the revocation signature is by another key, which is not in this key data and so cannot be checked
+     *                      here: it counts as a revocation (see {@link PgpVerifier}), and {@code revoked} is true.
      */
-    record Facts(boolean certified, boolean revoked, long expirySeconds, int flags) {
+    record Facts(boolean certified, boolean revoked, long expirySeconds, int flags, String designatedRevoker) {
     }
 
     static Facts of(final PGPPublicKey key, final PGPPublicKey master) throws PGPException {
         final var good = new ArrayList<PGPSignature>();
         boolean revoked = false;
+        final var foreignRevocations = new ArrayList<PGPSignature>();
         if (key == master) {
             // the primary key: certifications of its user ids and direct-key signatures, all by itself
             final Iterator<String> ids = key.getUserIDs();
@@ -57,8 +61,12 @@ final class KeyFacts {
             final Iterator<PGPSignature> revocations = key.getSignaturesOfType(PGPSignature.KEY_REVOCATION);
             while (revocations.hasNext()) {
                 final PGPSignature s = revocations.next();
-                if (s.getKeyID() == key.getKeyID() && verifies(s, key, () -> s.verifyCertification(key))) {
-                    revoked = true;
+                if (s.getKeyID() == key.getKeyID()) {
+                    if (verifies(s, key, () -> s.verifyCertification(key))) {
+                        revoked = true;
+                    }
+                } else {
+                    foreignRevocations.add(s);
                 }
             }
         } else {
@@ -97,7 +105,45 @@ final class KeyFacts {
                 flags = hashed.getKeyFlags();
             }
         }
-        return new Facts(!good.isEmpty(), revoked, expiry, flags);
+        String designated = null;
+        if (key == master && !foreignRevocations.isEmpty()) {
+            designated = designatedRevocation(good, foreignRevocations);
+            revoked = revoked || designated != null;
+        }
+        return new Facts(!good.isEmpty(), revoked, expiry, flags, designated);
+    }
+
+    /**
+     * The fingerprint of the designated revoker of a revocation in {@code revocations}, or null. A revoker is named by the key itself, in the {@code Revocation Key} subpacket of a
+     * signature that verifies (the class must have the bit {@code 0x80}); a revocation counts if its issuer is one of them. Whether the revocation signature itself holds cannot be
+     * checked without the key of the revoker, which this key data does not hold, so this is the safe side to be wrong on: the key is treated as revoked.
+     */
+    private static String designatedRevocation(final java.util.List<PGPSignature> good, final java.util.List<PGPSignature> revocations) {
+        for (final var s : good) {
+            final var hashed = s.getHashedSubPackets();
+            if (hashed == null) {
+                continue;
+            }
+            for (final var revoker : hashed.getRevocationKeys()) {
+                if ((revoker.getSignatureClass() & 0x80) == 0 || revoker.getFingerprint() == null || revoker.getFingerprint().length < 8) {
+                    continue;
+                }
+                final var fingerprint = revoker.getFingerprint();
+                long keyId = 0;
+                for (int i = fingerprint.length - 8; i < fingerprint.length; i++) {
+                    keyId = (keyId << 8) | (fingerprint[i] & 0xff);
+                }
+                for (final var revocation : revocations) {
+                    final var stated = revocation.getHashedSubPackets() == null ? null : revocation.getHashedSubPackets().getIssuerFingerprint();
+                    final boolean sameIssuer = revocation.getKeyID() == keyId
+                            && (stated == null || java.util.Arrays.equals(stated.getFingerprint(), fingerprint));
+                    if (sameIssuer) {
+                        return java.util.HexFormat.of().formatHex(fingerprint);
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     private static boolean isCertification(final int type) {

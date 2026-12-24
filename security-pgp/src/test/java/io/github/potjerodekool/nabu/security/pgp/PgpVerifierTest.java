@@ -293,6 +293,67 @@ class PgpVerifierTest {
         assertEquals(Status.VALID, PgpVerifier.verify(file, sign(key2, key2.master(), file, LATER), out2.toByteArray(), key2.fingerprint()).status());
     }
 
+    /** The key data of {@code key} with the signatures added to its primary key. */
+    private static byte[] withOnMaster(final Key key, final PGPSignature... signatures) throws Exception {
+        PGPPublicKey master = key.master();
+        for (final var s : signatures) {
+            master = PGPPublicKey.addCertification(master, s);
+        }
+        final var out = new ByteArrayOutputStream();
+        try (var armor = new ArmoredOutputStream(out)) {
+            PGPPublicKeyRing.insertPublicKey(key.publicRing(), master).encode(armor);
+        }
+        return out.toByteArray();
+    }
+
+    /** A direct-key signature of {@code key} by {@code by} (the key itself, or another one), naming {@code revoker} as the designated revoker. */
+    private static PGPSignature declaring(final Key key, final Key by, final Key revoker) throws Exception {
+        final var generator = new PGPSignatureGenerator(new JcaPGPContentSignerBuilder(PGPPublicKey.RSA_GENERAL, HashAlgorithmTags.SHA256), by.master());
+        generator.init(PGPSignature.DIRECT_KEY, by.privateOf(by.master()));
+        final var packets = new PGPSignatureSubpacketGenerator();
+        packets.setSignatureCreationTime(false, Date.from(CREATED));
+        packets.setKeyFlags(false, KeyFlags.CERTIFY_OTHER | KeyFlags.SIGN_DATA);
+        packets.setRevocationKey(false, PGPPublicKey.RSA_GENERAL, revoker.master().getFingerprint());
+        generator.setHashedSubpackets(packets.generate());
+        return generator.generateCertification(key.master());
+    }
+
+    private static PGPSignature revocationBy(final Key key, final Key by) throws Exception {
+        final var generator = new PGPSignatureGenerator(new JcaPGPContentSignerBuilder(PGPPublicKey.RSA_GENERAL, HashAlgorithmTags.SHA256), by.master());
+        generator.init(PGPSignature.KEY_REVOCATION, by.privateOf(by.master()));
+        return generator.generateCertification(key.master());
+    }
+
+    @Test
+    void aRevocationByTheDesignatedRevokerOfTheKeyCountsAndOthersDoNot() throws Exception {
+        final var file = content();
+        final var key = generate(0, 0, true);
+        final var revoker = generate(0, 0, true);
+        final var attacker = generate(0, 0, true);
+
+        // the key names the revoker itself, and the revoker revoked it: refused, and the message says why
+        final var revoked = withOnMaster(key, declaring(key, key, revoker), revocationBy(key, revoker));
+        final var result = PgpVerifier.verify(file, sign(key, key.sub(), file, LATER), revoked, key.fingerprint());
+        assertEquals(Status.KEY_REVOKED, result.status(), result.message());
+        assertTrue(result.message().contains("designated revoker " + HexFormat.of().formatHex(revoker.master().getFingerprint())), result.message());
+        assertTrue(PgpKeys.describe(revoked, key.fingerprint()).revoked(), "the key command shows it too");
+
+        // the revoker is named, but a revocation by another key does nothing
+        final var byAttacker = withOnMaster(key, declaring(key, key, revoker), revocationBy(key, attacker));
+        assertEquals(Status.VALID, PgpVerifier.verify(file, sign(key, key.sub(), file, LATER), byAttacker, key.fingerprint()).status());
+
+        // a revoker that the key did not name does nothing
+        final var unnamed = withOnMaster(key, revocationBy(key, revoker));
+        assertEquals(Status.VALID, PgpVerifier.verify(file, sign(key, key.sub(), file, LATER), unnamed, key.fingerprint()).status());
+
+        // a naming by someone else (a signature that does not verify against the key) is not the key naming a revoker
+        final var forgedNaming = withOnMaster(key, declaring(key, attacker, revoker), revocationBy(key, revoker));
+        assertEquals(Status.VALID, PgpVerifier.verify(file, sign(key, key.sub(), file, LATER), forgedNaming, key.fingerprint()).status());
+
+        // the key without any of it
+        assertEquals(Status.VALID, PgpVerifier.verify(file, sign(key, key.sub(), file, LATER), key.armored(), key.fingerprint()).status());
+    }
+
     @Test
     void aRevocationBySomeoneElseDoesNothing() throws Exception {
         final var victim = generate(0, 0, true);

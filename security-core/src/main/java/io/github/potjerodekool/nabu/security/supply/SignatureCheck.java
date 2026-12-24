@@ -89,11 +89,18 @@ public final class SignatureCheck {
         return check(projectRoot, repository, store, keyring, exemptions, today, maxKeyAgeDays, List.of());
     }
 
-    /**
-     * @param policyPins the keys that the policy pins for groups, in addition to the pins of {@code nabu.lock}
-     */
     public static List<Entry> check(final Path projectRoot, final Path repository, final KeyStore store, final byte[] keyring,
                                     final List<SignatureExemption> exemptions, final LocalDate today, final Integer maxKeyAgeDays, final List<LockedPin> policyPins) {
+        return check(projectRoot, repository, store, keyring, exemptions, today, maxKeyAgeDays, policyPins, java.util.Set.of());
+    }
+
+    /**
+     * @param policyPins  the keys that the policy pins for groups, in addition to the pins of {@code nabu.lock}
+     * @param revokedKeys the primary keys (full fingerprints, lower case) that the organization has withdrawn its trust from: a signature by one of them does not count
+     */
+    public static List<Entry> check(final Path projectRoot, final Path repository, final KeyStore store, final byte[] keyring,
+                                    final List<SignatureExemption> exemptions, final LocalDate today, final Integer maxKeyAgeDays, final List<LockedPin> policyPins,
+                                    final java.util.Set<String> revokedKeys) {
         final var lock = projectRoot.resolve("nabu.lock");
         if (!Files.isRegularFile(lock)) {
             return List.of();
@@ -115,7 +122,7 @@ public final class SignatureCheck {
             for (final var module : modules) {
                 for (final var a : module.artifacts()) {
                     if (!entries.containsKey(a.purl())) {
-                        final var entry = checkOne(a, repo, pins, store, keyring, exemptions, today, maxKeyAgeDays);
+                        final var entry = checkOne(a, repo, pins, store, keyring, exemptions, today, maxKeyAgeDays, revokedKeys);
                         entries.put(a.purl(), entry.state() == State.UNKNOWN && !usedByTheBuild.contains(a.purl())
                                 ? new Entry(a.purl(), a.groupId(), State.NOT_USED, State.NOT_USED, "only for running tests and not fetched by this build (" + entry.detail() + ")", null, null)
                                 : entry);
@@ -129,7 +136,7 @@ public final class SignatureCheck {
     }
 
     private static Entry checkOne(final LockedArtifact a, final Path repo, final List<LockedPin> allPins, final KeyStore store, final byte[] keyring,
-                                  final List<SignatureExemption> exemptions, final LocalDate today, final Integer maxKeyAgeDays) {
+                                  final List<SignatureExemption> exemptions, final LocalDate today, final Integer maxKeyAgeDays, final java.util.Set<String> revokedKeys) {
         final var file = SignatureReport.fileOf(repo, a);
         if (file == null) {
             return entry(a, State.UNKNOWN, "the file is not in " + repo + " (not fetched, or fetched somewhere else)");
@@ -160,6 +167,11 @@ public final class SignatureCheck {
         String stale = null;
         final var missing = new ArrayList<String>();
         for (final var pin : pins) {
+            if (revokedKeys.contains(pin.fingerprint())) {
+                worst = new PgpVerifier.Result(PgpVerifier.Status.KEY_REVOKED, "the key " + pin.fingerprint() + " is on the revocation list of the organization (dependencies.revoked-keys): "
+                        + "a signature by it counts for nothing, whatever the key data in the key store says", pin.fingerprint(), null);
+                continue;
+            }
             final var data = keyData(pin.fingerprint(), store, keyring);
             if (data == null) {
                 missing.add(pin.fingerprint());

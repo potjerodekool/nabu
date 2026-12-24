@@ -50,6 +50,19 @@ class PolicySignatureTest {
     }
 
     @Test
+    void theRevocationListOfTheOrganizationHoldsFullFingerprintsAndOnlyGrows() {
+        final var org = organization(dir, "[security.dependencies]\nrevoked-keys = [\"41CD 49B4EF5876F9E9F691DABAC30622339994C4\"]\n");
+        assertEquals(java.util.Set.of("41cd49b4ef5876f9e9f691dabac30622339994c4"), PolicyResolver.resolve(List.of(org)).revokedDependencyKeys());
+        final var more = PolicyResolver.resolve(List.of(org, project(dir, "[security.dependencies]\nrevoked-keys = [\"41cd49b4ef5876f9e9f691dabac30622339994c4\", \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]\n"))).revokedDependencyKeys();
+        assertEquals(2, more.size());
+        final var fewer = assertThrows(PolicyException.class, () -> PolicyResolver.resolve(List.of(org, project(dir, "[security.dependencies]\nrevoked-keys = []\n"))));
+        assertTrue(fewer.getMessage().contains("weaker"), fewer.getMessage());
+        assertTrue(PolicyResolver.resolve(List.of()).revokedDependencyKeys().isEmpty());
+        assertTrue(error(LayerKind.ORGANIZATION, "[security.dependencies]\nrevoked-keys = [\"BAC30622339994C4\"]\n").contains("full fingerprint"));
+        assertTrue(error(LayerKind.ORGANIZATION, "[security.dependencies]\nrevoked-keys = \"x\"\n").contains("list of full fingerprints"));
+    }
+
+    @Test
     void aPinOfThePolicyNeedsAFullFingerprintAndOneGroup() {
         assertTrue(error(LayerKind.ORGANIZATION, "[[security.dependencies.signature-keys]]\ngroup = \"org.jspecify\"\nfingerprint = \"BAC30622339994C4\"\n").contains("40 hexadecimal"));
         assertTrue(error(LayerKind.ORGANIZATION, "[[security.dependencies.signature-keys]]\ngroup = \"org.jspecify:jspecify\"\nfingerprint = \"41cd49b4ef5876f9e9f691dabac30622339994c4\"\n").contains("one group id"));

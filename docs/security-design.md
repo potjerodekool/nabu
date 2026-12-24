@@ -343,6 +343,10 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
 - **Revocation when offline (#289, part 2e).** `dependencies.key-max-age-days` (default 30; a lower layer may only shorten it) is how old the data of a key in the key store may be: a build
   cannot learn of a revocation, only `deps keys refresh` can. A signature that verifies with older data is `KEY_STALE` (a warning in `warn`; INCOMPLETE, never a pass, in `fail`, with the
   refresh command). The keyring of the organization is not judged by it.
+- **A revocation list of the organization (#289).** `dependencies.revoked-keys = ["<40 hexadecimal characters>", ...]` in the organization policy (or a lower one: it only grows) names primary keys that the
+  organization no longer trusts. A signature by such a key counts for nothing (`BAD`, a failure in `fail`, a warning in `warn`; an exception of the project can cover it), also when the key data in the key store
+  is older than the revocation, and `deps keys pin` refuses the key; `deps keys list` shows it. Only full fingerprints are accepted (a key id would never match a pin). This is the offline answer to a
+  revocation that the key data does not show: the organization hears of it and puts it in the policy it distributes.
 - **Pins in the policy (#289).** `[[security.dependencies.signature-keys]]` with `group` (one group id, matched exactly), `fingerprint` (the full 40 hexadecimal characters of the primary key, never a key id) and an
   optional `reason` says once, for every build that the policy covers, which key may sign what a group publishes: the same statement as a `pin` line of `nabu.lock`. The organization and the project may
   have them; the developer preferences may not (what to trust is decided where it is reviewed). A signature counts if a key of the policy or of the lock verifies it; the key data still comes from the key

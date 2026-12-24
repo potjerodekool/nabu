@@ -22,7 +22,7 @@ final class Settings {
     /** The version of the format that this code reads and writes. */
     static final int FORMAT = 1;
 
-    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, TOOLS, REVOCATIONS, CONFIG_FILE, CREDENTIAL, SIGNATURE_MODE }
+    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, TOOLS, REVOCATIONS, KEY_FINGERPRINTS, CONFIG_FILE, CREDENTIAL, SIGNATURE_MODE }
 
     record Setting(String key, Kind kind, Object defaultValue) {
     }
@@ -64,6 +64,7 @@ final class Settings {
         add("dependencies.require-signature", Kind.SIGNATURE_MODE, SignatureMode.OFF);
         add("dependencies.keyring", Kind.CONFIG_FILE, null);
         add("dependencies.key-max-age-days", Kind.DAYS, 30);
+        add("dependencies.revoked-keys", Kind.KEY_FINGERPRINTS, Set.of());
         add("signing.trusted-keys", Kind.NAMES, Set.of());
         add("signing.revoked-keys", Kind.REVOCATIONS, Set.of());
         add("vulnerability-data.max-age-days", Kind.DAYS, 7);
@@ -168,6 +169,22 @@ final class Settings {
                 }
                 return Set.copyOf(roles);
             }
+            case KEY_FINGERPRINTS -> {
+                if (!(raw instanceof List<?> list)) {
+                    problem.add("must be a list of full fingerprints (40 hexadecimal characters), not " + show(raw));
+                    return null;
+                }
+                final var fingerprints = new TreeSet<String>();
+                for (final var item : list) {
+                    final var normalized = item instanceof String s ? s.replace(" ", "").toLowerCase(Locale.ROOT) : null;
+                    if (normalized == null || !normalized.matches("[0-9a-f]{40}")) {
+                        problem.add("has " + show(item) + ", which is not a full fingerprint of 40 hexadecimal characters (a key id would never match a pinned key, so it is refused)");
+                        return null;
+                    }
+                    fingerprints.add(normalized);
+                }
+                return Set.copyOf(fingerprints);
+            }
             case SIGNATURE_MODE -> {
                 final var mode = raw instanceof String s ? SignatureMode.parse(s) : null;
                 if (mode == null) {
@@ -207,7 +224,7 @@ final class Settings {
             case SIGNATURE_MODE -> ((SignatureMode) candidate).compareTo((SignatureMode) floor) >= 0;
             case SEVERITIES -> ((Set<Severity>) candidate).containsAll((Set<Severity>) floor);
             case DAYS -> (Integer) candidate <= (Integer) floor;
-            case TOOLS, REVOCATIONS -> ((Set<String>) candidate).containsAll((Set<String>) floor);
+            case TOOLS, REVOCATIONS, KEY_FINGERPRINTS -> ((Set<String>) candidate).containsAll((Set<String>) floor);
             case ROLES, NAMES -> {
                 final var higher = (Set<String>) floor;
                 final var lower = (Set<String>) candidate;

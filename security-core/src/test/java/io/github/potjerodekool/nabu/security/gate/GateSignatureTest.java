@@ -120,6 +120,19 @@ class GateSignatureTest {
     }
 
     @Test
+    void aKeyOnTheRevocationListOfTheOrganizationFailsTheGateWhateverTheKeyDataSays() throws Exception {
+        project("[security.dependencies]\nrequire-signature = \"fail\"\nrevoked-keys = [\"" + JSPECIFY.toUpperCase() + "\"]\n", false);
+        final var result = gate("build");
+        assertEquals(1, result.code(), result.out());
+        assertTrue(result.out().contains("signature of pkg:maven/org.jspecify/jspecify@1.0.0 does not hold: ") && result.out().contains("on the revocation list of the organization"), result.out());
+        // warn: a warning, as for every signature that does not hold
+        Files.writeString(project.resolve("project.toml"), Files.readString(project.resolve("project.toml")).replace("\"fail\"", "\"warn\""));
+        final var warned = gate("build");
+        assertEquals(0, warned.code(), warned.out());
+        assertTrue(warned.out().contains("on the revocation list of the organization"), warned.out());
+    }
+
+    @Test
     void keyDataThatIsTooOldMakesTheGateIncompleteUntilTheKeysAreRefreshed() throws Exception {
         project("[security.dependencies]\nrequire-signature = \"fail\"\n", false);
         Files.setLastModifiedTime(home.resolve("keys/" + JSPECIFY + ".asc"), java.nio.file.attribute.FileTime.from(NOW.minus(java.time.Duration.ofDays(45))));

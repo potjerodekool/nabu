@@ -1,6 +1,6 @@
 # Proposal: verifying the PGP signatures of dependencies (part 1 of #289)
 
-Status: proposal, nothing built. Written 2026-12-24 from the code of `nabu build` and `docs/security-design.md`. The facts about Maven Central,
+Status: proposal; step 1 is built (#292, #293) and the decisions at the end are taken; step 2 is not built. Written 2026-12-24 from the code of `nabu build` and `docs/security-design.md`. The facts about Maven Central,
 GnuPG, Sequoia and Gradle below are from memory and **not checked for this document**; check them before a decision rests on them.
 
 ## What the build does today
@@ -135,11 +135,21 @@ library can verify, not that a key belongs to a maintainer.
 What this says: Bouncy Castle does what is needed for the signatures of Maven Central, with little code. What it costs is 8.9 MB of dependency and a place in the
 supply chain of every user. The remaining risk is in the key handling (expiry, refresh, revocation), which is the same with any verifier.
 
-## Decisions for the owner
+## Decisions (owner, 2026-12-24)
 
-1. Library (Bouncy Castle) or our own verifier; the external verifier is dropped (above). The trial above shows it can verify; what is left is the key handling (expiry, refresh, revocation) and whether the cost of 8.9 MB is accepted.
-2. Default of `require-signature` (recommended: `off`, then `warn` for new projects once step 1 shows how much is signed).
-3. Granularity of a pin: per group (fewer pins, wider trust) or per artifact.
-4. Which keyserver(s), and whether asking one reveals too much about a project's dependencies (a lookup by fingerprint tells the server which key
-   we want; a cache or a mirror of the organization could answer instead).
-5. Whether step 1 alone is enough for now.
+Taken as recommended in the overview of 2026-12-24 (the numbers are those of that overview; step 1 is built, step 2 follows from these):
+
+1. **Verifier: Bouncy Castle** (`bcpg`, `bcprov`, `bcutil`), kept in a separate class loader or module of the build so that only the verification of signatures can reach
+   it, with the same pinning and update routine as the tools of the catalog. A verifier of our own is the fallback if the size or the supply-chain cost
+   proves unacceptable. The external verifier (`gpgv`, `sqv`) is dropped.
+2. **Pin per group, by the full fingerprint** (never a short key id), recorded in `nabu.lock`; the policy can preconfigure pins. An exception for one artifact stays possible.
+   A key that is trusted for a group may sign everything of that group.
+3. **`dependencies.require-signature` defaults to `off`**; `warn` may become the default for new projects later. Exceptions have an end date, like the exceptions to findings.
+   Known without a signature on Maven Central: `aopalliance:aopalliance:1.0`, `javax.inject:javax.inject:1`, `org.jboss.logging:jboss-logging:3.6.1.Final`.
+4. **Keys are never fetched by the build.** An explicit command fetches a key by its fingerprint from one configured keyserver (default `keyserver.ubuntu.com`, what the trial used;
+   `keys.openpgp.org` is the alternative), shows fingerprint, user ids and expiry, and writes the pin only after consent. An organization can put its own keyring in the
+   policy, so that no keyserver is asked. A lookup tells the server which key a project wants; that is accepted for the default, and the keyring is the way around it.
+5. **A signature by a key that was expired when it signed does not count as valid.** The refresh command first fetches the newest key data (the keyserver can hold an old copy);
+   if the key stays expired, an exception with an end date can allow it (the case of `hamcrest 3.0`). The check must read the binding signature of the subkey: the crude check of the trial is not enough.
+
+Not decided here: revocation (how a revoked key is learned of when the build is offline), and the format of the pins in `nabu.lock`; both belong to step 2.

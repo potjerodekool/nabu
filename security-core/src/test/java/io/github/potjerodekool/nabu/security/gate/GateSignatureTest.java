@@ -111,6 +111,19 @@ class GateSignatureTest {
     }
 
     @Test
+    void keyDataThatIsTooOldMakesTheGateIncompleteUntilTheKeysAreRefreshed() throws Exception {
+        project("[security.dependencies]\nrequire-signature = \"fail\"\n", false);
+        Files.setLastModifiedTime(home.resolve("keys/" + JSPECIFY + ".asc"), java.nio.file.attribute.FileTime.from(NOW.minus(java.time.Duration.ofDays(45))));
+        final var stale = gate("build");
+        assertEquals(1, stale.code(), stale.out());
+        assertTrue(stale.out().contains("INCOMPLETE: signatures cannot be checked, KEY_STALE: pkg:maven/org.jspecify/jspecify@1.0.0"), stale.out());
+        assertTrue(stale.out().contains("deps keys refresh " + JSPECIFY), stale.out());
+        // a longer limit in the policy, or a refresh, and it passes
+        Files.writeString(project.resolve("project.toml"), Files.readString(project.resolve("project.toml")) + "key-max-age-days = 60\n");
+        assertEquals(0, gate("build").code());
+    }
+
+    @Test
     void warnTurnsABadSignatureIntoAWarningThatDoesNotBlock() throws Exception {
         project("[security.dependencies]\nrequire-signature = \"warn\"\n", true);
         final var result = gate("build");

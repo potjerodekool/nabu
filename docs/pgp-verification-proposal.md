@@ -135,8 +135,14 @@ Each part is its own pull request, in this order (2b and 2c can go in either ord
     as no exception and says so. The build never fetches a key or a signature to get there.
   - **2d-4. The report and the SBOM (built).** The states per artifact in `SecurityReport` and as properties of the CycloneDX component (`nabu:signature`, `nabu:signing-key`),
     and in `nabu security status`; the same text that the gate gave. No new judgement.
-- **2e. Revocation and the rest.** How a revoked key becomes known when the build is offline (refresh), and the class loader of its own for Bouncy Castle if the module
-  is not fence enough.
+- **2e. Revocation and the rest (built).** A build is offline, so it can never learn that a key was revoked since the key data was fetched; only `nabu security deps keys refresh`
+  does. What can be done is to bound how long that can go on: `dependencies.key-max-age-days` (default 30, as `tools.revocation-max-age-days`; a lower layer may only shorten it) is the
+  oldest that the data of a key in the key store may be (the date the file was last fetched or refreshed). A signature that verifies with older key data is `KEY_STALE`: a warning in
+  `warn`, INCOMPLETE (never a pass) in `fail`, with the `refresh` command; an exception can cover it. `refresh` writes the data again, also when nothing changed, which is what makes it
+  current. `deps keys list` shows how old each key's data is. The keyring of the organization is not judged by this (the organization keeps it).
+  **Not built, on purpose:** a class loader of its own for Bouncy Castle. Nabu's tests run in another JVM and annotation processors get the class path of their own lock group, so
+  I know of no place where Bouncy Castle of Nabu meets that of a project; I did not try a project that brings its own Bouncy Castle. Also not built: revocation by a designated
+  revoker, and a revocation list that the organization distributes.
 
 ## What step 1 found (2026-12-24)
 

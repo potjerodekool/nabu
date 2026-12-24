@@ -159,6 +159,7 @@ class KeysCommandTest {
         final var listed = run("list", "--project", project.toString());
         assertEquals(0, listed.code());
         assertTrue(listed.out().contains("org.jspecify  " + JSPECIFY + "  key fetched"), listed.out());
+        assertTrue(listed.out().contains("data from today (nabu security deps keys refresh " + JSPECIFY + " to learn of a revocation)"), listed.out());
 
         final var gone = run("unpin", "org.jspecify", "--project", project.toString());
         assertEquals(0, gone.code(), gone.err());

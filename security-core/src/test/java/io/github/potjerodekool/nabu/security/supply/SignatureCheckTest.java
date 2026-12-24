@@ -148,6 +148,41 @@ class SignatureCheckTest {
         assertEquals(UNKNOWN, by.get("org.unknown/z@1").state(), "also in a module that the build uses");
     }
 
+    private void ageTheKey(final String fingerprint, final int days) throws Exception {
+        Files.setLastModifiedTime(dir.resolve("home/keys/" + fingerprint + ".asc"), java.nio.file.attribute.FileTime.from(TODAY.minusDays(days).atStartOfDay().toInstant(java.time.ZoneOffset.UTC)));
+    }
+
+    @Test
+    void keyDataThatIsTooOldCannotRuleOutARevocationAndRefreshingMakesItCurrent() throws Exception {
+        ageTheKey(JSPECIFY, 40);
+        final java.util.function.Function<Integer, SignatureCheck.State> state = max -> SignatureCheck.check(project, repo, store, null, List.of(), TODAY, max).stream()
+                .filter(e -> e.purl().contains("jspecify")).findFirst().orElseThrow().state();
+        assertEquals(SignatureCheck.State.KEY_STALE, state.apply(30));
+        assertEquals(VERIFIED, state.apply(40), "exactly as old as allowed");
+        assertEquals(VERIFIED, state.apply(60));
+        assertEquals(VERIFIED, state.apply(null), "without a limit");
+        final var stale = SignatureCheck.check(project, repo, store, null, List.of(), TODAY, 30).stream().filter(e -> e.purl().contains("jspecify")).findFirst().orElseThrow();
+        assertTrue(stale.detail().contains("40 days ago") && stale.detail().contains("deps keys refresh " + JSPECIFY), stale.detail());
+        assertTrue(stale.problem());
+        // what refresh does: the data is written again
+        store.write(JSPECIFY, resource("jspecify.key.asc"));
+        Files.setLastModifiedTime(dir.resolve("home/keys/" + JSPECIFY + ".asc"), java.nio.file.attribute.FileTime.from(TODAY.atStartOfDay().toInstant(java.time.ZoneOffset.UTC)));
+        assertEquals(VERIFIED, state.apply(30));
+        // an exception can cover it, like the other states
+        ageTheKey(JSPECIFY, 40);
+        final var excepted = SignatureCheck.check(project, repo, store, null, List.of(new SignatureExemption("org.jspecify", "r", "o", TODAY)), TODAY, 30).stream()
+                .filter(e -> e.purl().contains("jspecify")).findFirst().orElseThrow();
+        assertEquals(EXCEPTED, excepted.state());
+        assertEquals(SignatureCheck.State.KEY_STALE, excepted.underlying());
+    }
+
+    @Test
+    void theKeyringOfTheOrganizationIsNotJudgedByTheAgeOfTheKeyStore() throws Exception {
+        final var empty = new KeyStore(dir.resolve("other-home"));
+        final var entries = SignatureCheck.check(project, repo, empty, resource("jspecify.key.asc"), List.of(), TODAY, 1);
+        assertEquals(VERIFIED, entries.stream().filter(e -> e.purl().contains("jspecify")).findFirst().orElseThrow().state());
+    }
+
     @Test
     void withoutALockThereIsNothing() {
         assertTrue(SignatureCheck.check(dir, repo, store, null, List.of(), TODAY).isEmpty());

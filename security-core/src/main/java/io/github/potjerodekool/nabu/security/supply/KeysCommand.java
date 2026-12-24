@@ -104,26 +104,29 @@ public final class KeysCommand {
         } else {
             out.println("Pins in " + options.project().resolve("nabu.lock") + ":");
             for (final var pin : pins) {
-                out.println("  " + pin.group() + "  " + pin.fingerprint() + "  " + state(store.read(pin.fingerprint()), pin.fingerprint()));
+                out.println("  " + pin.group() + "  " + pin.fingerprint() + "  " + state(store, store.read(pin.fingerprint()), pin.fingerprint()));
                 stored.remove(pin.fingerprint());
             }
         }
         if (!stored.isEmpty()) {
             out.println("Fetched, not pinned in this project (a key in the store is not trusted for anything):");
             for (final var fingerprint : stored) {
-                out.println("  " + fingerprint + "  " + state(store.read(fingerprint), fingerprint));
+                out.println("  " + fingerprint + "  " + state(store, store.read(fingerprint), fingerprint));
             }
         }
         return 0;
     }
 
-    private static String state(final byte[] data, final String fingerprint) {
+    private static String state(final KeyStore store, final byte[] data, final String fingerprint) throws IOException {
         if (data == null) {
             return "key not fetched (run: nabu security deps keys fetch " + fingerprint + ")";
         }
         try {
             final var info = PgpKeys.describe(data, fingerprint);
-            return (info.revoked() ? "REVOKED" : "key fetched") + (info.expires() == null ? "" : ", expires " + info.expires());
+            final var fetched = store.fetchedAt(fingerprint);
+            final long age = fetched == null ? 0 : java.time.Duration.between(fetched, java.time.Instant.now()).toDays();
+            return (info.revoked() ? "REVOKED" : "key fetched") + (info.expires() == null ? "" : ", expires " + info.expires()) + ", data from " + (age == 0 ? "today" : age + " days ago")
+                    + " (nabu security deps keys refresh " + fingerprint + " to learn of a revocation)";
         } catch (final PgpKeyException e) {
             return "the stored key cannot be read";
         }

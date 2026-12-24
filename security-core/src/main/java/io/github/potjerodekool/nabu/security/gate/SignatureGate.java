@@ -61,7 +61,7 @@ public final class SignatureGate {
                 .filter(e -> !e.expires().isAfter(today.plusDays(policy.maxExceptionDays()))).toList();
         try {
             final byte[] keyring = policy.dependencyKeyring() == null ? null : Files.readAllBytes(Path.of(policy.dependencyKeyring()));
-            return SignatureCheck.check(projectDirectory, nabuHome.resolve("repository"), new KeyStore(nabuHome), keyring, exemptions, today);
+            return SignatureCheck.check(projectDirectory, nabuHome.resolve("repository"), new KeyStore(nabuHome), keyring, exemptions, today, policy.keyMaxAgeDays());
         } catch (final IOException | RuntimeException e) {
             return List.of();
         }
@@ -127,7 +127,7 @@ public final class SignatureGate {
         }
         final List<SignatureCheck.Entry> entries;
         try {
-            entries = SignatureCheck.check(projectDirectory, repository, new KeyStore(nabuHome), keyring, exemptions, today);
+            entries = SignatureCheck.check(projectDirectory, repository, new KeyStore(nabuHome), keyring, exemptions, today, policy.keyMaxAgeDays());
         } catch (final RuntimeException e) {
             incomplete.add("the signatures of the dependencies could not be checked: " + e.getMessage());
             return;

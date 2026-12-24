@@ -154,7 +154,8 @@ Each part is its own pull request, in this order (2b and 2c can go in either ord
   one that holds is a revocation (the message says that it was checked), one that does not hold was not made by the revoker and is ignored. If the key is not known the revocation still counts, and the message
   says to fetch it (`deps keys fetch <fingerprint>`): that is the safe side to be wrong on (key data from a keyserver is untrusted, so someone could add a signature that claims to be the revoker's), and a
   signature exception of the project covers the group when that happens. A naming that is
-  not made by the key itself, a revocation by a key that was not named, and a revoker without the class bit `0x80` do nothing. Not built: a check that the revoker's own key is not revoked or expired.
+  not made by the key itself, a revocation by a key that was not named, and a revoker without the class bit `0x80` do nothing. If the revoker's own key is revoked, or had expired when it signed the revocation, the message says so, but the revocation still counts: a revoker that can no longer be trusted can only make a key
+  unusable, never trusted, so counting it is the safe side, and the note is for the person who decides whether it is genuine (a signature exception covers the group).
 
 ## What step 1 found (2026-12-24)
 

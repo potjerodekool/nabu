@@ -25,6 +25,7 @@ import static io.github.potjerodekool.nabu.security.supply.SignatureCheck.State.
 import static io.github.potjerodekool.nabu.security.supply.SignatureCheck.State.UNSIGNED;
 import static io.github.potjerodekool.nabu.security.supply.SignatureCheck.State.VERIFIED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The check of the signatures that the build kept, with real signatures (jspecify 1.0.0, hamcrest 3.0) and the pins of a lock. */
@@ -133,6 +134,18 @@ class SignatureCheckTest {
         assertEquals(VERIFIED, check(null, List.of(new SignatureExemption("org.jspecify", "r", "o", TODAY.plusDays(5)))).get("org.jspecify/jspecify@1.0.0").state(),
                 "a verified artifact stays verified");
         assertEquals(UNKNOWN, check(null, List.of(new SignatureExemption("org.unknown", "r", "o", TODAY))).get("org.unknown/z@1").state(), "what was not looked at is not excepted");
+    }
+
+    @Test
+    void whatIsOnlyForRunningTestsAndWasNotFetchedIsNotUsedButWhatTheBuildUsesIsUnknown() throws Exception {
+        final var sha = "1".repeat(64);
+        Files.writeString(project.resolve("nabu.lock"), Files.readString(project.resolve("nabu.lock"))
+                + "\nmodule m:junit-console\ndeclared " + "d".repeat(64) + "\nartifact org.junit.platform:junit-platform-console:1 compile " + sha
+                + "\nartifact org.unknown:z:1 compile " + sha + "\n");
+        final var by = check(null, List.of());
+        assertEquals(SignatureCheck.State.NOT_USED, by.get("org.junit.platform/junit-platform-console@1").state());
+        assertFalse(by.get("org.junit.platform/junit-platform-console@1").problem());
+        assertEquals(UNKNOWN, by.get("org.unknown/z@1").state(), "also in a module that the build uses");
     }
 
     @Test

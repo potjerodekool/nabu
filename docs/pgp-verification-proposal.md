@@ -145,7 +145,12 @@ Each part is its own pull request, in this order (2b and 2c can go in either ord
   processor locked to `bcprov-jdk18on:1.80`, for the JDK compiler and for the Nabu compiler). `ProcessorClassLoader` now loads `org.bouncycastle.*` from the jars of the processor first
   (the same processor then gets 1.80 on both paths); a processor that does not bring it gets that of Nabu, and everything else is parent-first as before. Other libraries that Nabu and
   a processor both have are still the copy of Nabu; ASM (`org.objectweb.asm.*`) is in the list as well, tried the same way (a processor locked to `asm:9.5` got the 9.11.1 of Nabu
-  before, and its own 9.5 after). Not built: revocation by a designated revoker, and a revocation list that the organization distributes.
+  before, and its own 9.5 after). Not built: a revocation list that the organization distributes.
+  **Designated revoker (built).** A key can name another key that may revoke it (the `Revocation Key` subpacket in one of its own signatures that verifies; the subpacket is deprecated in RFC 9580
+  and I found it on none of the 41 keys of the petstore demo). A revocation signature in the key data whose issuer is such a named revoker counts as a revocation: `KEY_REVOKED`, with the message
+  naming the revoker. The signature itself is not verified, since it needs the key of the revoker, which the key data of the pinned key does not hold: this is the safe side to be wrong on
+  (key data from a keyserver is untrusted, so someone could add a signature that claims to be the revoker's), and a signature exception of the project covers the group when that happens. A naming that is
+  not made by the key itself, a revocation by a key that was not named, and a revoker without the class bit `0x80` do nothing. Not built: verifying the revoker's signature when its key is in the key store.
 
 ## What step 1 found (2026-12-24)
 

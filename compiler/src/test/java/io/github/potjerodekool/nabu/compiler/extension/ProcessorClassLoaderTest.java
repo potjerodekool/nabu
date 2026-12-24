@@ -53,11 +53,11 @@ class ProcessorClassLoaderTest {
     }
 
     @Test
-    void theProcessorGetsItsOwnBouncyCastleButTheParentWinsForTheRest() throws Exception {
+    void theProcessorGetsItsOwnCopyOfWhatItBringsAndNabusOfWhatItDoesNot() throws Exception {
         try (var parent = new URLClassLoader(new URL[]{jar("nabu", true)}, null);
              var loader = new ProcessorClassLoader(new URL[]{jar("processor", true)}, parent)) {
             assertEquals("processor", id(loader, "org.bouncycastle.Lib"), "the copy that the processor was locked to");
-            assertEquals("nabu", id(loader, "other.Lib"), "any other class: the parent first, as with every URLClassLoader");
+            assertEquals("processor", id(loader, "other.Lib"), "any library that is not the JDK or the API of Nabu");
             assertEquals(loader.loadClass("org.bouncycastle.Lib"), loader.loadClass("org.bouncycastle.Lib"), "loaded once");
         }
     }
@@ -66,20 +66,24 @@ class ProcessorClassLoaderTest {
     void aProcessorWithoutBouncyCastleGetsTheOneOfNabu() throws Exception {
         try (var parent = new URLClassLoader(new URL[]{jar("nabu", true)}, null);
              var loader = new ProcessorClassLoader(new URL[]{jar("processor", false)}, parent)) {
-            assertEquals("nabu", id(loader, "org.bouncycastle.Lib"));
-            assertEquals("nabu", id(loader, "other.Lib"));
+            assertEquals("nabu", id(loader, "org.bouncycastle.Lib"), "not brought: the one of Nabu");
+            assertEquals("processor", id(loader, "other.Lib"));
         }
     }
 
     @Test
-    void asmIsTreatedLikeBouncyCastle() throws Exception {
-        final var dirs = new String[]{"org.objectweb.asm.Lib", "org.objectweb.asm.tree.Lib"};
-        try (var parent = new URLClassLoader(new URL[]{libs("nabu", dirs)}, null);
-             var loader = new ProcessorClassLoader(new URL[]{libs("processor", dirs)}, parent)) {
-            for (final var name : dirs) {
-                assertEquals("processor", id(loader, name));
+    void everyLibraryOfTheProcessorIsItsOwnExceptTheJdkAndTheApiOfNabu() throws Exception {
+        final var own = new String[]{"org.bouncycastle.Lib", "org.objectweb.asm.Lib", "org.objectweb.asm.tree.Lib", "org.antlr.v4.Lib", "picocli.Lib", "com.google.Lib", "other.Lib"};
+        final var shared = new String[]{"javax.shared.Lib", "io.github.potjerodekool.nabu.Lib", "io.github.potjerodekool.compiler.api.Lib", "com.sun.shared.Lib", "org.w3c.shared.Lib"};
+        final var all = java.util.stream.Stream.concat(java.util.Arrays.stream(own), java.util.Arrays.stream(shared)).toArray(String[]::new);
+        try (var parent = new URLClassLoader(new URL[]{libs("nabu", all)}, null);
+             var loader = new ProcessorClassLoader(new URL[]{libs("processor", all)}, parent)) {
+            for (final var name : own) {
+                assertEquals("processor", id(loader, name), name);
             }
-            assertEquals(java.util.List.of("org.bouncycastle.", "org.objectweb.asm."), ProcessorClassLoader.OWN_FIRST);
+            for (final var name : shared) {
+                assertEquals("nabu", id(loader, name), name + " is one class for Nabu and the processor");
+            }
         }
     }
 

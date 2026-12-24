@@ -6,20 +6,25 @@ import java.util.List;
 
 /**
  * The class loader of the annotation processors. Like any {@link URLClassLoader} it asks its parent first, and its parent is the class path of Nabu itself, so a library that Nabu
- * has (and a processor brings its own copy of) would be the copy of Nabu, not the one that the processor was locked to. For the packages in {@link #OWN_FIRST} the jars of the
- * processor come first; a processor that does not bring them gets those of Nabu, as before.
+ * has (ASM, ANTLR, Bouncy Castle, picocli, ...) and that a processor brings its own copy of would be the copy of Nabu, not the version that the processor was locked to. Processors
+ * that read or rewrite classes, or sign, or parse, bring the version that they were tested with, and the copy of Nabu may be too old or too new for them.
  * <p>
- * ASM is in the list because Nabu reads and writes class files with it, and processors that inspect or rewrite classes (Dagger, MapStruct, Immutables and others, with or without a
- * relocated copy) bring the version that they were tested with; ASM versions differ in the class file versions they accept, so the copy of Nabu may be too old or too new for them.
- * A processor that brings {@code asm} and not the other ASM jars that it uses ({@code asm-tree}, {@code asm-commons}) would mix the two copies; its own dependencies say which it needs.
+ * So for every class that is <b>not</b> in {@link #SHARED} the jars of the processor come first, as under Maven or Gradle; a processor that does not bring a library gets that of
+ * Nabu, as before. {@link #SHARED} is what the processor and Nabu must see as one class, because they hand each other objects of it: the JDK (including the annotation processing
+ * and the model API, which are part of it) and Nabu's own API. Resources and services are still parent-first.
  * <p>
- * Bouncy Castle is in the list because Nabu uses it to check signatures (#289) and a processor that signs, encrypts or reads keys brings its own version, which may differ
- * in what it offers and in the providers that it registers. The check of Nabu itself runs in the loader of Nabu and never sees the copy of a processor.
+ * A processor that brings {@code asm} and not the other ASM jars that it uses ({@code asm-tree}, {@code asm-commons}) would mix its ASM with that of Nabu; its own dependencies
+ * say what it needs, as under Maven. The check of signatures in Nabu itself runs in the loader of Nabu and never sees the copy of a processor.
+ * <p>
+ * Not used for plug-ins ({@code PluginClassLoader}): they are handed ASM objects by the compiler and must share its copy.
  */
 public final class ProcessorClassLoader extends URLClassLoader {
 
-    /** Class name prefixes that are loaded from the jars of the processor when they are there. */
-    public static final List<String> OWN_FIRST = List.of("org.bouncycastle.", "org.objectweb.asm.");
+    /**
+     * Class name prefixes that are always the parent's, when it has them: the JDK, and the API that Nabu and a processor exchange objects through (everything of
+     * {@code io.github.potjerodekool}, the compiler and its API).
+     */
+    public static final List<String> SHARED = List.of("java.", "javax.", "jdk.", "sun.", "com.sun.", "org.w3c.", "org.xml.", "org.ietf.", "io.github.potjerodekool.");
 
     static {
         ClassLoader.registerAsParallelCapable();
@@ -31,7 +36,7 @@ public final class ProcessorClassLoader extends URLClassLoader {
 
     @Override
     protected Class<?> loadClass(final String name, final boolean resolve) throws ClassNotFoundException {
-        if (OWN_FIRST.stream().noneMatch(name::startsWith)) {
+        if (SHARED.stream().anyMatch(name::startsWith)) {
             return super.loadClass(name, resolve);
         }
         synchronized (getClassLoadingLock(name)) {

@@ -142,10 +142,10 @@ Each part is its own pull request, in this order (2b and 2c can go in either ord
   current. `deps keys list` shows how old each key's data is. The keyring of the organization is not judged by this (the organization keeps it).
   **Bouncy Castle of a project.** The check of Nabu runs in the class loader of Nabu and never sees a project's copy; Nabu's tests run in another JVM. The one place where they met
   was the class loader of the annotation processors: its parent is the class path of Nabu, so a processor that brings Bouncy Castle 1.80 got the 1.87 of Nabu (tried with a real
-  processor locked to `bcprov-jdk18on:1.80`, for the JDK compiler and for the Nabu compiler). `ProcessorClassLoader` now loads `org.bouncycastle.*` from the jars of the processor first
-  (the same processor then gets 1.80 on both paths); a processor that does not bring it gets that of Nabu, and everything else is parent-first as before. Other libraries that Nabu and
-  a processor both have are still the copy of Nabu; ASM (`org.objectweb.asm.*`) is in the list as well, tried the same way (a processor locked to `asm:9.5` got the 9.11.1 of Nabu
-  before, and its own 9.5 after). Not built: a revocation list that the organization distributes.
+  processor locked to `bcprov-jdk18on:1.80`, for the JDK compiler and for the Nabu compiler). `ProcessorClassLoader` now loads it from the jars of the processor first
+  (the same processor then gets 1.80 on both paths); a processor that does not bring it gets that of Nabu. ASM was found the same way (a processor locked to `asm:9.5` got the 9.11.1 of Nabu). Both are now one rule: `ProcessorClassLoader` takes **every** class from the jars of the processor first, except the JDK
+  and the API that Nabu and a processor exchange objects through (`io.github.potjerodekool.*`); tried with Bouncy Castle 1.80, ASM 9.5, ANTLR 4.10.1 and picocli 4.7.6, on the JDK compiler path and on the Nabu compiler path.
+  Resources and services stay parent-first, and the loader of plug-ins is not changed (the compiler hands them ASM objects). Not built: a revocation list that the organization distributes.
   **Designated revoker (built).** A key can name another key that may revoke it (the `Revocation Key` subpacket in one of its own signatures that verifies; the subpacket is deprecated in RFC 9580
   and I found it on none of the 41 keys of the petstore demo). A revocation signature in the key data whose issuer is such a named revoker counts as a revocation: `KEY_REVOKED`, with the message
   naming the revoker. The signature itself is not verified, since it needs the key of the revoker, which the key data of the pinned key does not hold: this is the safe side to be wrong on

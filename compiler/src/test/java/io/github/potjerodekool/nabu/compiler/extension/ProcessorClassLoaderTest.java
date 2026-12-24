@@ -110,6 +110,54 @@ class ProcessorClassLoaderTest {
         return jar.toUri().toURL();
     }
 
+    /** A jar with the given entries (name, text). */
+    private URL resources(final String id, final String... entries) throws Exception {
+        final var jar = dir.resolve("res-" + id + ".jar");
+        try (var o = new JarOutputStream(Files.newOutputStream(jar))) {
+            for (int i = 0; i < entries.length; i += 2) {
+                o.putNextEntry(new JarEntry(entries[i]));
+                o.write(entries[i + 1].getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                o.closeEntry();
+            }
+        }
+        return jar.toUri().toURL();
+    }
+
+    private static java.util.List<String> texts(final java.util.Enumeration<URL> urls) throws IOException {
+        final var result = new java.util.ArrayList<String>();
+        while (urls.hasMoreElements()) {
+            final var connection = urls.nextElement().openConnection();
+            connection.setUseCaches(false);   // a cached jar stays open, and a temporary directory with an open jar cannot be removed on Windows
+            try (var in = connection.getInputStream()) {
+                result.add(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).strip());
+            }
+        }
+        return result;
+    }
+
+    @Test
+    void resourcesAndServicesOfALibraryTheProcessorBringsAreItsOwnButTheSharedOnesAreListedAsBefore() throws Exception {
+        final var service = "META-INF/services/org.example.lib.Provider";
+        final var processors = "META-INF/services/javax.annotation.processing.Processor";
+        try (var parent = new URLClassLoader(new URL[]{resources("nabu", "lib.properties", "nabu", service, "nabu.Provider", processors, "nabu.Processor", "only-nabu.txt", "nabu")}, null);
+             var loader = new ProcessorClassLoader(new URL[]{resources("processor", "lib.properties", "processor", service, "processor.Provider", processors, "processor.Processor")}, parent)) {
+            // a resource that the processor has is its own, and the one of Nabu is not listed next to it
+            try (var in = loader.getResourceAsStream("lib.properties")) {
+                assertEquals("processor", new String(in.readAllBytes()).strip());
+            }
+            assertEquals(java.util.List.of("processor"), texts(loader.getResources("lib.properties")));
+            // the providers of a library that the processor brings are its own
+            assertEquals(java.util.List.of("processor.Provider"), texts(loader.getResources(service)));
+            // what only Nabu has is still found
+            assertEquals("nabu", texts(java.util.Collections.enumeration(java.util.List.of(loader.getResource("only-nabu.txt")))).get(0));
+            // the processors of a service of the JDK are those of Nabu and the processor, the parent first as before
+            assertEquals(java.util.List.of("nabu.Processor", "processor.Processor"), texts(loader.getResources(processors)));
+            assertEquals(null, loader.getResource("nobody.txt"));
+            // the class files of the JDK are the JDK's
+            assertEquals(true, loader.getResource("java/lang/Object.class") != null);
+        }
+    }
+
     @Test
     void aMissingClassIsStillAnError() throws Exception {
         try (var loader = new ProcessorClassLoader(new URL[]{jar("processor", true)}, null)) {

@@ -29,9 +29,17 @@ class LockFormatCrossCheckTest {
                         new LockFile.Artifact(new MavenCoordinates("org.example", "lib", "1.0", "sources", "jar"), "provided", "01".repeat(32)),
                         new LockFile.Artifact(new MavenCoordinates("org.example", "data", "2.0", null, "zip"), "runtime", "02".repeat(32)),
                         new LockFile.Artifact(new MavenCoordinates("org.example", "both", "3.0", "tests", "zip"), "test", "03".repeat(32)))),
-                new LockFile.ModuleLock("com.example.core:processors", "d".repeat(64), List.of())));
+                new LockFile.ModuleLock("com.example.core:processors", "d".repeat(64), List.of())),
+                List.of(new LockFile.Pin("org.example", "1".repeat(40)), new LockFile.Pin("com.google.guava", "ab".repeat(20)),
+                        new LockFile.Pin("org.example", "0".repeat(40))));
         final var file = dir.resolve(LockFile.NAME);
         Files.writeString(file, lock.format());
+
+        assertEquals(lock.pins().size(), LockReader.readPins(file).size());
+        for (int i = 0; i < lock.pins().size(); i++) {
+            assertEquals(lock.pins().get(i).group(), LockReader.readPins(file).get(i).group());
+            assertEquals(lock.pins().get(i).fingerprint(), LockReader.readPins(file).get(i).fingerprint());
+        }
 
         final var read = LockReader.read(file);
         assertEquals(lock.modules().size(), read.size());

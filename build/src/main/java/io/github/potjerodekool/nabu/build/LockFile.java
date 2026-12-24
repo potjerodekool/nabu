@@ -27,6 +27,13 @@ import java.util.regex.Pattern;
  *
  * {@code declared} is the hash of what the module asks for (its dependencies and repositories): when module.toml changes it, the lock is
  * out of date.
+ *
+ * <p><b>Pins</b> (Nabu Secure, #289): {@code pin <groupId> <fingerprint>} lines, before the first module, say which key may sign what a group
+ * publishes: the full fingerprint (40 lower case hexadecimal characters) of its primary OpenPGP key. A group may have several (a key that is
+ * replaced). The group is matched exactly ({@code org.apache} does not cover {@code org.apache.commons}). Pins are not part of
+ * {@code declared}: they do not change what is resolved. A lock with pins says {@code format 2}, so that an older Nabu refuses it by the format
+ * instead of by an unknown line; a lock without pins is written exactly as before ({@code format 1}). The build keeps the pins of the lock when
+ * it writes it; only the key command of Nabu Secure adds or removes one.
  */
 final class LockFile {
 
@@ -42,17 +49,63 @@ final class LockFile {
     record ModuleLock(String name, String declared, List<Artifact> artifacts) {
     }
 
+    /** A key that may sign what a group publishes: the group, and the full fingerprint of the primary key. */
+    record Pin(String group, String fingerprint) implements Comparable<Pin> {
+
+        Pin {
+            if (!GROUP.matcher(group).matches()) {
+                throw new IllegalArgumentException("not a group id: " + group);
+            }
+            if (!FINGERPRINT.matcher(fingerprint).matches()) {
+                throw new IllegalArgumentException("not a full fingerprint (40 lower case hexadecimal characters): " + fingerprint);
+            }
+        }
+
+        @Override
+        public int compareTo(final Pin other) {
+            final int byGroup = group.compareTo(other.group);
+            return byGroup != 0 ? byGroup : fingerprint.compareTo(other.fingerprint);
+        }
+
+        String format() {
+            return "pin " + group + " " + fingerprint;
+        }
+    }
+
     static final String NAME = "nabu.lock";
     private static final Pattern SHA = Pattern.compile("[0-9a-f]{64}");
+    private static final Pattern GROUP = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]*");
+    private static final Pattern FINGERPRINT = Pattern.compile("[0-9a-f]{40}");
 
     private final List<ModuleLock> modules;
+    private final List<Pin> pins;
 
     LockFile(final List<ModuleLock> modules) {
+        this(modules, List.of());
+    }
+
+    LockFile(final List<ModuleLock> modules, final java.util.Collection<Pin> pins) {
         this.modules = List.copyOf(modules);
+        this.pins = List.copyOf(new java.util.TreeSet<>(pins));
     }
 
     static LockFile empty() {
         return new LockFile(List.of());
+    }
+
+    /** The pins, sorted by group and fingerprint. */
+    List<Pin> pins() {
+        return pins;
+    }
+
+    /** The fingerprints that are pinned for a group (exactly this group id), sorted. */
+    List<String> pinsOf(final String group) {
+        return pins.stream().filter(p -> p.group().equals(group)).map(Pin::fingerprint).toList();
+    }
+
+    /** A lock with these pins and nothing else changed (the pins that it had are replaced; the same pin twice is one). */
+    LockFile withPins(final java.util.Collection<Pin> newPins) {
+        return new LockFile(modules, newPins);
     }
 
     List<ModuleLock> modules() {
@@ -78,11 +131,12 @@ final class LockFile {
         if (!replaced) {
             result.add(lock);
         }
-        return new LockFile(result);
+        return new LockFile(result, pins);
     }
 
     String format() {
-        final StringBuilder sb = new StringBuilder("# nabu.lock: written by nabu build. Commit it.\nformat 1\n");
+        final StringBuilder sb = new StringBuilder("# nabu.lock: written by nabu build. Commit it.\nformat ").append(pins.isEmpty() ? "1" : "2").append('\n');
+        pins.forEach(p -> sb.append(p.format()).append('\n'));
         for (final ModuleLock m : modules) {
             sb.append("\nmodule ").append(m.name()).append("\ndeclared ").append(m.declared()).append('\n');
             m.artifacts().forEach(a -> sb.append(a.format()).append('\n'));
@@ -101,6 +155,8 @@ final class LockFile {
         String name = null;
         String declared = null;
         List<Artifact> artifacts = null;
+        final java.util.TreeSet<Pin> pins = new java.util.TreeSet<>();
+        int formatVersion = 0;
         boolean format = false;
         int number = 0;
         for (final String raw : lines) {
@@ -113,10 +169,22 @@ final class LockFile {
             final String[] p = line.split("\\s+");
             switch (p[0]) {
                 case "format" -> {
-                    if (p.length != 2 || !p[1].equals("1")) {
-                        throw new BuildException(where + "unknown format (this nabu reads format 1): " + line);
+                    if (p.length != 2 || !(p[1].equals("1") || p[1].equals("2"))) {
+                        throw new BuildException(where + "unknown format (this nabu reads format 1 and 2): " + line);
                     }
                     format = true;
+                    formatVersion = Integer.parseInt(p[1]);
+                }
+                case "pin" -> {
+                    if (formatVersion != 2 || name != null) {
+                        throw new BuildException(where + "a pin needs \"format 2\" and goes before the first module: " + line);
+                    }
+                    if (p.length != 3 || !GROUP.matcher(p[1]).matches() || !FINGERPRINT.matcher(p[2]).matches()) {
+                        throw new BuildException(where + "expected: pin <groupId> <fingerprint: 40 lower case hexadecimal characters>");
+                    }
+                    if (!pins.add(new Pin(p[1], p[2]))) {
+                        throw new BuildException(where + "this pin is there twice: " + line);
+                    }
                 }
                 case "module" -> {
                     finish(result, name, declared, artifacts, where);
@@ -146,7 +214,7 @@ final class LockFile {
         if (!format) {
             throw new BuildException(file.getFileName() + ": the line \"format 1\" is missing");
         }
-        return new LockFile(result);
+        return new LockFile(result, pins);
     }
 
     private static void finish(final List<ModuleLock> result, final String name, final String declared, final List<Artifact> artifacts,

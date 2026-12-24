@@ -343,7 +343,7 @@ class WorkspaceBuilderTest {
         final String sha = "0".repeat(64);
         for (final String text : List.of(
                 "module a\ndeclared " + sha + "\n",                                        // no format line
-                "format 2\n",                                                              // another format
+                "format 3\n",                                                              // another format
                 "format 1\nmodule a\n",                                                    // no declared
                 "format 1\nmodule a\ndeclared nothex\n",
                 "format 1\nartifact g:a:1 compile " + sha + "\n",                          // before a module
@@ -370,6 +370,73 @@ class WorkspaceBuilderTest {
         assertEquals("zip", artifacts.get(1).coordinates().extension());
         assertEquals(Files.readString(file), LockFile.read(file).format().replace("# nabu.lock: written by nabu build. Commit it.\n", "")
                 .replace("\nmodule a", "module a").replaceFirst("^", ""));
+    }
+
+    private static final String PIN_A = "a".repeat(40);
+    private static final String PIN_B = "b".repeat(40);
+
+    @Test
+    void pinsAreReadWrittenSortedAndNeedFormat2() throws Exception {
+        final Path file = dir.resolve("pins.lock");
+        final String sha = "f".repeat(64);
+        Files.writeString(file, "format 2\npin org.zeta " + PIN_A + "\npin org.alpha " + PIN_B + "\npin org.alpha " + PIN_A + "\nmodule a\ndeclared " + sha + "\n");
+        final var lock = LockFile.read(file);
+        assertEquals(List.of("org.alpha", "org.alpha", "org.zeta"), lock.pins().stream().map(LockFile.Pin::group).toList());
+        assertEquals(List.of(PIN_A, PIN_B), lock.pinsOf("org.alpha"));
+        assertEquals(List.of(), lock.pinsOf("org"), "a group is matched exactly");
+        assertEquals("# nabu.lock: written by nabu build. Commit it.\nformat 2\npin org.alpha " + PIN_A + "\npin org.alpha " + PIN_B + "\npin org.zeta " + PIN_A
+                + "\n\nmodule a\ndeclared " + sha + "\n", lock.format());
+
+        // no pins: written exactly as before, format 1
+        final var without = lock.withPins(List.of());
+        assertTrue(without.format().contains("\nformat 1\n"));
+        assertFalse(without.format().contains("pin "));
+        // the same pin twice in the API is one; the pins survive a module being set
+        final var again = without.withPins(List.of(new LockFile.Pin("g", PIN_A), new LockFile.Pin("g", PIN_A)));
+        assertEquals(1, again.pins().size());
+        assertEquals(1, again.with(new LockFile.ModuleLock("b", sha, List.of())).pins().size());
+        assertEquals(2, again.with(new LockFile.ModuleLock("b", sha, List.of())).modules().size());
+    }
+
+    @Test
+    void aPinThatIsWrongIsRefusedWithTheLine() throws Exception {
+        final Path file = dir.resolve("badpin.lock");
+        final String sha = "f".repeat(64);
+        for (final String text : List.of(
+                "format 1\npin org.a " + PIN_A + "\n",                                            // a pin needs format 2
+                "pin org.a " + PIN_A + "\nformat 2\n",                                            // before the format line
+                "format 2\nmodule a\ndeclared " + sha + "\npin org.a " + PIN_A + "\n",          // after a module
+                "format 2\npin org.a " + PIN_A.substring(8) + "\n",                               // not a full fingerprint
+                "format 2\npin org.a " + PIN_A.toUpperCase() + "\n",                              // not lower case
+                "format 2\npin org.a bac30622339994c4\n",                                         // a short key id
+                "format 2\npin org.a\n",
+                "format 2\npin org.a " + PIN_A + " extra\n",
+                "format 2\npin  " + PIN_A + "\n",
+                "format 2\npin org.a " + PIN_A + "\npin org.a " + PIN_A + "\n",                  // twice
+                "format 2\npin ../x " + PIN_A + "\n")) {
+            Files.writeString(file, text);
+            assertThrows(BuildException.class, () -> LockFile.read(file), text);
+        }
+        Files.writeString(file, "format 2\n\npin org.a " + PIN_A + "\npin org.b nothex\n");
+        assertTrue(assertThrows(BuildException.class, () -> LockFile.read(file)).getMessage().contains("badpin.lock:4:"));
+    }
+
+    @Test
+    void thePinsOfTheLockSurviveABuildThatWritesTheLockAgain() throws Exception {
+        build();
+        final Path lockFile = workspace.resolve("nabu.lock");
+        LockFile.read(lockFile).withPins(List.of(new LockFile.Pin("lib", PIN_A), new LockFile.Pin("org.example", PIN_B))).write(lockFile);
+        assertTrue(Files.readString(lockFile).contains("\nformat 2\n"));
+        assertEquals(all(Status.UP_TO_DATE, Status.UP_TO_DATE, Status.UP_TO_DATE), statuses(build()), "pins are not part of what the modules declare");
+
+        // a resolve that writes the lock again
+        publish("lib2", "lib2", "1", libJar, "");
+        final Path toml = workspace.resolve("core/module.toml");
+        Files.writeString(toml, Files.readString(toml) + "\"lib2:lib2\" = { version = \"1\" }\n");
+        assertTrue(build(new WorkspaceBuilder.Options(false, true, null)).lockWritten());
+        final var after = LockFile.read(lockFile);
+        assertTrue(Files.readString(lockFile).contains("artifact lib2:lib2:1 compile"));
+        assertEquals(List.of(new LockFile.Pin("lib", PIN_A), new LockFile.Pin("org.example", PIN_B)), after.pins());
     }
 
     // The security gate (Nabu Secure, issue 225)

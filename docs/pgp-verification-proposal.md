@@ -118,8 +118,23 @@ Each part is its own pull request, in this order (2b and 2c can go in either ord
   `unpin` takes pins away, and a lock that loses its last pin is `format 1` again, byte for byte. `refresh` asks again for the pinned keys and tells what changed (expiry, revoked); a key
   that cannot be had again, or that comes back wrong, leaves the store as it was. A short key id is refused everywhere. Only `fetch` and `refresh` use the network. Not built: an
   organization keyring named in the policy (it arrives with the policy setting in 2d; `--from` covers the need for now).
-- **2d. The check.** `dependencies.require-signature = off | warn | fail`, exceptions with an end date, the verification of the `.asc` files that step 1 keeps, in the build and
-  the gates; INCOMPLETE (never a pass) when it is required and a key or a signature is missing; the states in the report, the SBOM and `nabu security signatures`.
+- **2d. The check**, in four PRs, each of which can be merged and used on its own. Until 2d-3 nothing a build does changes: the earlier parts only add what a person can
+  look at.
+  - **2d-1. The settings.** `dependencies.require-signature = off | warn | fail` (default `off`), `dependencies.signature-exceptions` (one entry per
+    `group:artifact` or `group`, with reason, owner and an end date, validated like the exceptions for findings: no entry without end date, none longer than
+    `exception-policy.max-days`), and `dependencies.keyring` (a file with the keys of the organization, so no keyserver is asked). Only `Settings`, `PolicyResolver`,
+    `EffectivePolicy` and the policy documentation; no behaviour yet. Pins in `nabu.lock` can be preconfigured in the policy (decision 2) and the lock wins on a conflict.
+  - **2d-2. The check as a command.** `SignatureCheck` in `security-core`: for every artifact of `nabu.lock` it looks at the kept `.asc`, the pin of its group and the key
+    in the store (or the keyring), and gives one state: `VERIFIED`, `UNSIGNED` (no `.asc`), `NOT_PINNED` (group without pin), `KEY_MISSING` (pin without a key in the store),
+    `BAD` (signature does not verify, or key revoked, not valid at signing, cannot sign) or `EXCEPTED` (with the end date). Shown by
+    `nabu security signatures --verify [--project] [--repository]`, exit code 1 if anything is `BAD`, and 1 with `--strict` for anything not `VERIFIED` or `EXCEPTED`.
+    It reads and writes nothing else, so it can be tried on the petstore lock (125 signed artifacts, 41 keys) before a gate depends on it.
+  - **2d-3. The gate.** `BuildGate` runs `SignatureCheck` when `require-signature` is not `off`. `warn`: every state but `VERIFIED` and `EXCEPTED` is a WARN reason.
+    `fail`: `BAD` is a failure (no severity set or exception for a finding turns it into a warning; only a signature exception for that artifact does), and `UNSIGNED`,
+    `NOT_PINNED` and `KEY_MISSING` make the gate INCOMPLETE, never a pass, with the command that fixes each (`fetch`, `pin`). An exception past its end date counts
+    as no exception and says so. The build never fetches a key or a signature to get there.
+  - **2d-4. The report and the SBOM.** The states per artifact in `SecurityReport` and as properties of the CycloneDX component (`nabu:signature`, `nabu:signing-key`),
+    and in `nabu security status`; the same text that the gate gave. No new judgement.
 - **2e. Revocation and the rest.** How a revoked key becomes known when the build is offline (refresh), and the class loader of its own for Bouncy Castle if the module
   is not fence enough.
 

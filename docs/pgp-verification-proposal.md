@@ -73,6 +73,22 @@ Recommendation: decide between 1 and 3 after checking the binaries for 3; take 2
 2. **Verify against a pin:** the chosen verifier, the pins in the lock, the policy setting, the gate.
 3. **Key management:** `nabu security deps keys` (fetch, show, accept, refresh), organization keyring in the policy.
 
+## What step 1 found (2026-12-24)
+
+Two samples, both against Maven Central, nothing verified (only whether a detached signature file exists):
+
+- **The petstore demo** (`nabu.lock`: 130 lines, 125 different artifacts): fetched with the real `ArtifactFetcher` into an empty cache; all 130 matched the
+  SHA-256 of the lock; **125 of 125 have a signature**, none without, none not looked at.
+- **Nabu's own Maven build**: the third-party jars of the modules (107, all scopes; the list is not complete, because Maven could not resolve one module offline),
+  checked directly against Central: **104 have a signature, 3 have none** (`aopalliance:aopalliance:1.0`, `javax.inject:javax.inject:1`,
+  `org.jboss.logging:jboss-logging:3.6.1.Final`).
+- **A format the first version missed:** five of the 107 (picocli, picocli-codegen, MapStruct, mapstruct-processor, Jandex) publish the detached signature with
+  the armor header `PGP MESSAGE` instead of `PGP SIGNATURE`; the fetcher accepts both now (#293). A real verifier has to read that form too.
+
+What this says: for Maven Central, signatures are the rule, not the exception, so a policy of "require a signature, with exceptions per group" is workable
+(the exceptions would be a handful, with an expiry date). What it does not say: that the signatures are valid, which keys signed them, or whether those keys are
+the maintainers'. That is step 2, and it needs the decisions below.
+
 ## Decisions for the owner
 
 1. Library, external verifier or our own (above), after the check of the binaries.

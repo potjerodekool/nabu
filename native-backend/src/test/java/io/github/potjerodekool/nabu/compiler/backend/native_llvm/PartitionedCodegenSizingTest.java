@@ -45,4 +45,16 @@ class PartitionedCodegenSizingTest {
         assertTrue(p >= 2 && p <= 8, "partitions: " + p);
         assertEquals(1, PartitionedCodegen.partitionCount(10));
     }
+
+    @Test
+    void aReproducibleBuildHasTheSameNumberOfPartitionsOnEveryMachine() {
+        if (System.getProperty("nabu.llvm.partitions") != null) {
+            return;
+        }
+        for (final int processors : new int[]{1, 8, 16, 64}) {
+            assertEquals(4, PartitionedCodegen.partitionCount(100_000, processors, true), "processors: " + processors);
+        }
+        assertEquals(2, PartitionedCodegen.partitionCount(100_000, 1, false));
+        assertEquals(8, PartitionedCodegen.partitionCount(100_000, 64, false));
+    }
 }

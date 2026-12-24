@@ -39,7 +39,7 @@ public final class Nabu {
             case "doctor" -> doctor();
             case "self-update" -> selfUpdate(rest);
             case "native-image" -> nativeImage(rest);
-            case "build", "test", "run", "native", "clean", "deps", "check" -> invokeBuild(args);
+            case "build", "test", "run", "native", "clean", "deps", "check", "reproduce" -> invokeBuild(args);
             case "security" -> invokeSecurity(rest);
             default -> {
                 err.println("nabu: unknown command: " + args.get(0));
@@ -65,6 +65,7 @@ public final class Nabu {
                   clean              remove what build made (target/nabu)
                   deps [module]      show the dependencies a module resolves to
                   check              read project.toml and the module.toml files and report what is wrong
+                  reproduce [module...]  build twice and compare (--native: the executable too)
                   security ...       security policy (see: nabu security --help)
                 """;
     }

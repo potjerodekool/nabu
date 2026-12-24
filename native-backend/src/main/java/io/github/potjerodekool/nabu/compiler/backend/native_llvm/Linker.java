@@ -131,6 +131,9 @@ public class Linker {
                 // The main thread runs Java too, and a Windows program has the stack its file says (1 MB): the 64 MB that
                 // the interpreter asks of a Linux process (nabu_interp_init), reserved here, committed as it is used.
                 cmd.add("-Wl,--stack," + (64L << 20));
+                // No link time in the PE header (and in the debug directory): the same inputs give the same executable.
+                // Windows does not use it to load a program; both lld and GNU ld know the option.
+                cmd.add("-Wl,--no-insert-timestamp");
                 if (linkStatic()) {
                     // The MinGW runtime (libgcc, libwinpthread, libstdc++) inside the executable: it then runs
                     // without the toolchain's bin directory on the PATH, and an older libwinpthread-1.dll that comes

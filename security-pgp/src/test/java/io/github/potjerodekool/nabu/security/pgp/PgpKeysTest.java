@@ -65,4 +65,20 @@ class PgpKeysTest {
         assertThrows(PgpKeyException.class, () -> PgpKeys.describe("not a key".getBytes(StandardCharsets.UTF_8), JSPECIFY));
         assertFalse(PgpKeys.holds(new byte[0], JSPECIFY));
     }
+
+    @Test
+    void whoASignatureClaimsToBeFromAndWhichPrimaryKeyThatIs() throws Exception {
+        final var asc = Path.of(PgpKeysTest.class.getResource("/real/jspecify-1.0.0.jar.asc").toURI());
+        final var issuer = PgpKeys.issuerOf(asc);
+        assertNotNull(issuer);
+        assertEquals(16, issuer.keyId().length());
+        // the key id of a subkey or of the primary key leads to the primary key, which is what is pinned
+        assertEquals(JSPECIFY, PgpKeys.primaryOf(bytes("jspecify.key.asc"), issuer.keyId()));
+        assertEquals(JSPECIFY, PgpKeys.primaryOf(bytes("jspecify.key.asc"), JSPECIFY.substring(24)), "the key id of the primary key itself");
+        assertNull(PgpKeys.primaryOf(bytes("hamcrest.key.asc"), issuer.keyId()), "another key does not have it");
+        assertNull(PgpKeys.primaryOf(new byte[0], issuer.keyId()));
+        final var garbage = Files.writeString(Files.createTempFile("not-a-signature", ".asc"), "nothing");
+        assertNull(PgpKeys.issuerOf(garbage));
+        assertNull(PgpKeys.issuerOf(Path.of("does-not-exist.asc")));
+    }
 }

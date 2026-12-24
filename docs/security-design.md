@@ -340,6 +340,9 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
 - **Pins in `nabu.lock` (#289, part 2b).** `pin <groupId> <fingerprint>` lines (the full 40 character fingerprint of a primary key, a group matched exactly, several allowed for one group)
   before the first module; a lock with pins says `format 2`, one without is written as before. The build keeps them when it writes the lock; `LockReader.readPins` reads them.
   Nothing uses them yet.
+- **Which key to pin (`deps keys suggest`).** `nabu security deps keys suggest [--project] [--repository]` reads the kept `.asc` files of the groups that have no pin and says which key each
+  *claims* to be made with (key id, and the fingerprint if the signature says it), and, for a key that is in the key store, the primary fingerprint and the `pin` command. Offline, writes and fetches
+  nothing. The claim comes with the files that it is about, so it only saves looking for the key; the fingerprint must be compared with a source that the person trusts before `--accept`.
 - **Settings for the check of signatures (#289, part 2d-1).** `dependencies.require-signature = "off" | "warn" | "fail"` (default `off`; a lower layer may make it stricter, not weaker),
   `dependencies.keyring` (a file with the keys of the organization, relative to the policy file) and `[[security.dependencies.signature-exceptions]]` (`artifact` = `group` or
   `group:artifact`, `reason`, `owner`, `expires`; not allowed in developer preferences). They are read, layered and shown by `nabu security config effective`; **nothing uses them yet**
@@ -358,7 +361,6 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
 - **The key command (#289, part 2c).** `nabu security deps keys list | fetch <fingerprint> [--keyserver <https url>] [--from <file>] | pin <group> <fingerprint> [--accept <fingerprint>] |
   unpin <group> | refresh`. Keys are kept in `~/.nabu/keys/<fingerprint>.asc` (the module `security-pgp` reads them), only if the answer holds a key with exactly the fingerprint asked and
   that key has a self-signature that verifies; a pin is written to `nabu.lock` only with `--accept` and the full fingerprint again. Only `fetch` and `refresh` use the network.
-  The check with the pins (part 2d) is not built: a pin does nothing yet.
 - **Not done:** verification of repository signatures (`.asc`, PGP; proposal in `docs/pgp-verification-proposal.md`, issue #289). A
   checksum file is already required (a missing one is an error, `allowMissingChecksum` is not set by anything), but it comes from the same
   repository as the file, so it does not protect against a repository that serves a bad file on the first resolve; only a signature of the

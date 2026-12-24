@@ -150,9 +150,11 @@ Each part is its own pull request, in this order (2b and 2c can go in either ord
   in the same order). The loader of plug-ins is not changed (the compiler hands them ASM objects). A revocation list of the organization is built: `dependencies.revoked-keys` (full fingerprints; a lower layer can only add), see `docs/security-design.md`.
   **Designated revoker (built).** A key can name another key that may revoke it (the `Revocation Key` subpacket in one of its own signatures that verifies; the subpacket is deprecated in RFC 9580
   and I found it on none of the 41 keys of the petstore demo). A revocation signature in the key data whose issuer is such a named revoker counts as a revocation: `KEY_REVOKED`, with the message
-  naming the revoker. The signature itself is not verified, since it needs the key of the revoker, which the key data of the pinned key does not hold: this is the safe side to be wrong on
-  (key data from a keyserver is untrusted, so someone could add a signature that claims to be the revoker's), and a signature exception of the project covers the group when that happens. A naming that is
-  not made by the key itself, a revocation by a key that was not named, and a revoker without the class bit `0x80` do nothing. Not built: verifying the revoker's signature when its key is in the key store.
+  naming the revoker. The signature itself needs the key of the revoker, which the key data of the pinned key does not hold. If that key is in the key store (or the keyring of the organization) the signature is checked against it:
+  one that holds is a revocation (the message says that it was checked), one that does not hold was not made by the revoker and is ignored. If the key is not known the revocation still counts, and the message
+  says to fetch it (`deps keys fetch <fingerprint>`): that is the safe side to be wrong on (key data from a keyserver is untrusted, so someone could add a signature that claims to be the revoker's), and a
+  signature exception of the project covers the group when that happens. A naming that is
+  not made by the key itself, a revocation by a key that was not named, and a revoker without the class bit `0x80` do nothing. Not built: a check that the revoker's own key is not revoked or expired.
 
 ## What step 1 found (2026-12-24)
 

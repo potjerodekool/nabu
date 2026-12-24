@@ -329,8 +329,10 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   native executable that are not in the lock left out) as the one made from `nabu.lock` now, and a signed **provenance** must be for the `nabu.lock` and
   the jar that are there; otherwise the gate fails and says to make and sign them again. A project with no `[repositories]` has **no default
   repository** (the fetcher says so), so there is nothing to check against `dependencies.allowed-repositories` for it.
-- **Not done:** verification of repository signatures (`.asc`, PGP) and a policy for artifacts without a checksum file (the build does
-  not tell the gate which artifacts had one, and PGP verification is a project of its own); Sigstore/Cosign and keys in the OS keychain,
+- **Not done:** verification of repository signatures (`.asc`, PGP; proposal in `docs/pgp-verification-proposal.md`, issue #289). A
+  checksum file is already required (a missing one is an error, `allowMissingChecksum` is not set by anything), but it comes from the same
+  repository as the file, so it does not protect against a repository that serves a bad file on the first resolve; only a signature of the
+  publisher does. Also not done: Sigstore/Cosign and keys in the OS keychain,
   a hardware token or a KMS (a file outside the repository or an environment variable for now); reproducibility of **native executables** (only the jars are compared; what makes two native images differ is not investigated) and
   a check under another working directory or time; recording the parameters of a build beyond `SOURCE_DATE_EPOCH`.
 - **Algorithm.** Ed25519 was chosen because the JDK has it. A hook of the tooling pointed at an announcement (2 December 2026) that

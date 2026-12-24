@@ -76,7 +76,7 @@ public final class SignatureCheck {
      */
     public static List<Entry> check(final Path projectRoot, final Path repository, final KeyStore store, final byte[] keyring,
                                     final List<SignatureExemption> exemptions, final LocalDate today) {
-        return check(projectRoot, repository, store, keyring, exemptions, today, null);
+        return check(projectRoot, repository, store, keyring, exemptions, today, null, List.of());
     }
 
     /**
@@ -86,6 +86,14 @@ public final class SignatureCheck {
      */
     public static List<Entry> check(final Path projectRoot, final Path repository, final KeyStore store, final byte[] keyring,
                                     final List<SignatureExemption> exemptions, final LocalDate today, final Integer maxKeyAgeDays) {
+        return check(projectRoot, repository, store, keyring, exemptions, today, maxKeyAgeDays, List.of());
+    }
+
+    /**
+     * @param policyPins the keys that the policy pins for groups, in addition to the pins of {@code nabu.lock}
+     */
+    public static List<Entry> check(final Path projectRoot, final Path repository, final KeyStore store, final byte[] keyring,
+                                    final List<SignatureExemption> exemptions, final LocalDate today, final Integer maxKeyAgeDays, final List<LockedPin> policyPins) {
         final var lock = projectRoot.resolve("nabu.lock");
         if (!Files.isRegularFile(lock)) {
             return List.of();
@@ -94,7 +102,9 @@ public final class SignatureCheck {
         final Map<String, Entry> entries = new LinkedHashMap<>();
         final List<LockedPin> pins;
         try {
-            pins = LockReader.readPins(lock);
+            final var all = new ArrayList<>(LockReader.readPins(lock));
+            policyPins.stream().filter(p -> !all.contains(p)).forEach(all::add);
+            pins = all;
             final var modules = LockReader.read(lock);
             final var usedByTheBuild = new java.util.HashSet<String>();
             for (final var module : modules) {

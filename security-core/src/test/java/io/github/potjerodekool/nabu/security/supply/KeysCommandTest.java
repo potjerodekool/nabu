@@ -232,6 +232,24 @@ class KeysCommandTest {
     }
 
     @Test
+    void aKeyThatThePolicyPinsIsListedAndNotSuggestedAgain() throws Exception {
+        final var project = project();
+        final var jar = Files.createDirectories(dir.resolve("home/repository/org/jspecify/jspecify/1.0.0"));
+        Files.write(jar.resolve("jspecify-1.0.0.jar"), key("jspecify-1.0.0.jar"));
+        Files.write(jar.resolve("jspecify-1.0.0.jar.asc"), key("jspecify-1.0.0.jar.asc"));
+        Files.writeString(project.resolve("nabu.lock"), LOCK + "artifact org.jspecify:jspecify:1.0.0 compile " + io.github.potjerodekool.nabu.security.supply.Signatures.sha256(jar.resolve("jspecify-1.0.0.jar")) + "\n");
+        assertTrue(run("suggest", "--project", project.toString()).out().contains("org.jspecify (1 artifact)"));
+        Files.writeString(project.resolve("project.toml"), "[security.dependencies]\nrequire-signature = \"warn\"\n[[security.dependencies.signature-keys]]\ngroup = \"org.jspecify\"\nfingerprint = \"" + JSPECIFY + "\"\n");
+        assertTrue(run("suggest", "--project", project.toString()).out().contains("Nothing to suggest"));
+        server.put(JSPECIFY, key("jspecify.key.asc"));
+        assertEquals(0, run("fetch", JSPECIFY).code());
+        final var listed = run("list", "--project", project.toString()).out();
+        assertTrue(listed.contains("Pins of the policy"), listed);
+        assertTrue(listed.contains("org.jspecify  " + JSPECIFY + "  key fetched"), listed);
+        assertFalse(listed.contains("Fetched, not pinned"), listed);
+    }
+
+    @Test
     void whatAKeySaysOfItselfIsShownWithoutControlCharacters() {
         assertEquals("evil?[2J name", KeysCommand.clean("evil\u001b[2J name"));
         assertEquals(120, KeysCommand.clean("x".repeat(500)).length());

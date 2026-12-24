@@ -30,6 +30,9 @@ public final class PolicyParser {
     private static final Pattern FINGERPRINT = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern SCOPE = Pattern.compile("project|module:[A-Za-z0-9_.-]+");
     private static final Pattern ARTIFACT = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]*(:[A-Za-z0-9_][A-Za-z0-9_.-]*)?");
+    private static final Pattern KEY_FINGERPRINT = Pattern.compile("[0-9a-fA-F]{40}");
+    private static final Pattern GROUP = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]*");
+    private static final Set<String> KEY_PIN_KEYS = Set.of("group", "fingerprint", "reason");
     private static final Set<String> SIGNATURE_EXEMPTION_KEYS = Set.of("artifact", "reason", "owner", "expires");
     private static final Set<String> EXEMPTION_KEYS = Set.of("fingerprint", "reason", "owner", "scope", "expires", "approved-by");
 
@@ -70,19 +73,20 @@ public final class PolicyParser {
         final var exemptions = new ArrayList<Exemption>();
         final var exemptionLines = new HashMap<String, Integer>();
         final var signatureExemptions = new ArrayList<SignatureExemption>();
+        final var keyPins = new ArrayList<KeyPin>();
         if (root.contains("security")) {
             final Object security = root.get("security");
             if (!(security instanceof Config table)) {
                 throw new PolicyException(file, "security must be a table");
             }
-            readTable(file, "", table, lines, values, exemptions, exemptionLines, signatureExemptions);
+            readTable(file, "", table, lines, values, exemptions, exemptionLines, signatureExemptions, keyPins);
         }
         final var allLines = new HashMap<String, Integer>();
         for (final var key : values.keySet()) {
             allLines.put(key, lines.getOrDefault("security." + key, 0));
         }
         allLines.putAll(exemptionLines);
-        final var layer = new PolicyLayer(kind, file, values, allLines, exemptions, signatureExemptions);
+        final var layer = new PolicyLayer(kind, file, values, allLines, exemptions, signatureExemptions, keyPins);
         if (standalone && !values.containsKey("format")) {
             throw new PolicyException(file, "security.format is required in this file (use format = " + Settings.FORMAT + ")");
         }
@@ -91,7 +95,7 @@ public final class PolicyParser {
 
     private static void readTable(final Path file, final String prefix, final Config table, final Map<String, Integer> lines,
                                   final Map<String, Object> values, final List<Exemption> exemptions,
-                                  final Map<String, Integer> exemptionLines, final List<SignatureExemption> signatureExemptions) {
+                                  final Map<String, Integer> exemptionLines, final List<SignatureExemption> signatureExemptions, final List<KeyPin> keyPins) {
         for (final var entry : table.entrySet()) {
             final var key = prefix.isEmpty() ? entry.getKey() : prefix + "." + entry.getKey();
             final Object raw = entry.getValue();
@@ -102,6 +106,10 @@ public final class PolicyParser {
             }
             if (key.equals("dependencies.signature-exceptions")) {
                 readSignatureExemptions(file, raw, lines, signatureExemptions, exemptionLines);
+                continue;
+            }
+            if (key.equals("dependencies.signature-keys")) {
+                readKeyPins(file, raw, lines, keyPins, exemptionLines);
                 continue;
             }
             final var setting = Settings.find(key);
@@ -115,10 +123,10 @@ public final class PolicyParser {
                 values.put(key, setting.kind() == Settings.Kind.CONFIG_FILE
                         ? file.toAbsolutePath().normalize().getParent().resolve((String) value).normalize().toString() : value);
             } else if (raw instanceof Config nested && isTableKey(key)) {
-                readTable(file, key, nested, lines, values, exemptions, exemptionLines, signatureExemptions);
+                readTable(file, key, nested, lines, values, exemptions, exemptionLines, signatureExemptions, keyPins);
             } else {
                 throw new PolicyException(file, at(line) + "unknown key security." + key + " (known: " + Settings.keys()
-                        + ", credentials.<name>, [[security.exceptions]] and [[security.dependencies.signature-exceptions]])");
+                        + ", credentials.<name>, [[security.exceptions]] and [[security.dependencies.signature-exceptions]] and [[security.dependencies.signature-keys]])");
             }
         }
     }
@@ -169,6 +177,42 @@ public final class PolicyParser {
             }
             exemptions.add(new Exemption(fingerprint, reason, owner, scope, expires, (String) approved));
             exemptionLines.put("exceptions[" + index + "]", line);
+            index++;
+        }
+    }
+
+    private static void readKeyPins(final Path file, final Object raw, final Map<String, Integer> lines, final List<KeyPin> result,
+                                    final Map<String, Integer> pinLines) {
+        final var name = "security.dependencies.signature-keys";
+        if (!(raw instanceof List<?> list)) {
+            throw new PolicyException(file, at(lines.getOrDefault(name, 0)) + name + " must be a list of tables, written as [[" + name + "]]");
+        }
+        int index = 0;
+        for (final var item : list) {
+            final var line = lines.getOrDefault(name + "[" + index + "]", 0);
+            final var where = at(line) + name + "[" + index + "] ";
+            if (!(item instanceof Config table)) {
+                throw new PolicyException(file, where + "must be a table");
+            }
+            for (final var entry : table.entrySet()) {
+                if (!KEY_PIN_KEYS.contains(entry.getKey())) {
+                    throw new PolicyException(file, where + "has an unknown key " + entry.getKey() + " (allowed: " + new TreeSet<>(KEY_PIN_KEYS) + ")");
+                }
+            }
+            final var group = requiredText(file, where, table, "group");
+            if (!GROUP.matcher(group).matches()) {
+                throw new PolicyException(file, where + "group must be one group id (no wildcard, no artifact id), not \"" + group + "\"");
+            }
+            final var fingerprint = requiredText(file, where, table, "fingerprint").toLowerCase(java.util.Locale.ROOT);
+            if (!KEY_FINGERPRINT.matcher(fingerprint).matches()) {
+                throw new PolicyException(file, where + "fingerprint must be the full fingerprint of the primary key: 40 hexadecimal characters (not a key id, which anyone can make up)");
+            }
+            final Object reason = table.get("reason");
+            if (reason != null && !(reason instanceof String)) {
+                throw new PolicyException(file, where + "reason must be a text");
+            }
+            result.add(new KeyPin(group, fingerprint, (String) reason));
+            pinLines.put("signature-keys[" + index + "]", line);
             index++;
         }
     }

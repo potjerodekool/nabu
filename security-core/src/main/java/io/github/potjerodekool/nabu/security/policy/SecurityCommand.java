@@ -66,7 +66,7 @@ public final class SecurityCommand {
         if (!args.isEmpty() && args.get(0).equals("deps")) {
             if (args.size() >= 2 && args.get(1).equals("keys")) {
                 return io.github.potjerodekool.nabu.security.supply.KeysCommand.run(args.subList(2, args.size()), out, err, nabuHome,
-                        io.github.potjerodekool.nabu.security.supply.KeyServer.http());
+                        io.github.potjerodekool.nabu.security.supply.KeyServer.http(), environment);
             }
             err.println("nabu security deps: only \"keys\" is known");
             err.println(usage());

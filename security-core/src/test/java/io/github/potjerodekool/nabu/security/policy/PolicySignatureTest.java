@@ -31,6 +31,33 @@ class PolicySignatureTest {
         return assertThrows(PolicyException.class, () -> PolicyParser.parse(kind, file, true)).getMessage();
     }
 
+    private static final String KEY = "[[security.dependencies.signature-keys]]\ngroup = \"org.jspecify\"\nfingerprint = \"41CD49B4EF5876F9E9F691DABAC30622339994C4\"\nreason = \"compared with jspecify.dev\"\n";
+
+    @Test
+    void aPolicyCanPinTheKeyOfAGroupAndOnlyTheOrganizationAndTheProjectMay() {
+        final var org = organization(dir, "[security.dependencies]\nrequire-signature = \"fail\"\n" + KEY);
+        final var policy = PolicyResolver.resolve(List.of(org, project(dir, KEY.replace("jspecify", "other").replace("41CD49B4EF5876F9E9F691DABAC30622339994C4", "a".repeat(40)))));
+        assertEquals(2, policy.keyPins().size());
+        assertEquals("org.jspecify", policy.keyPins().get(0).pin().group());
+        assertEquals("41cd49b4ef5876f9e9f691dabac30622339994c4", policy.keyPins().get(0).pin().fingerprint(), "lower case");
+        assertEquals("compared with jspecify.dev", policy.keyPins().get(0).pin().reason());
+        assertTrue(policy.describe().contains("signature key org.jspecify 41cd49b4ef5876f9e9f691dabac30622339994c4"), policy.describe());
+        assertTrue(PolicyResolver.resolve(List.of()).keyPins().isEmpty());
+
+        final var developer = write(dir, "dev/security.toml", "[security]\nformat = 1\n" + KEY);
+        final var refused = assertThrows(PolicyException.class, () -> PolicyResolver.resolve(List.of(org, PolicyParser.parse(LayerKind.DEVELOPER, developer, true))));
+        assertTrue(refused.getMessage().contains("may not pin keys"), refused.getMessage());
+    }
+
+    @Test
+    void aPinOfThePolicyNeedsAFullFingerprintAndOneGroup() {
+        assertTrue(error(LayerKind.ORGANIZATION, "[[security.dependencies.signature-keys]]\ngroup = \"org.jspecify\"\nfingerprint = \"BAC30622339994C4\"\n").contains("40 hexadecimal"));
+        assertTrue(error(LayerKind.ORGANIZATION, "[[security.dependencies.signature-keys]]\ngroup = \"org.jspecify:jspecify\"\nfingerprint = \"41cd49b4ef5876f9e9f691dabac30622339994c4\"\n").contains("one group id"));
+        assertTrue(error(LayerKind.ORGANIZATION, "[[security.dependencies.signature-keys]]\ngroup = \"org.*\"\nfingerprint = \"41cd49b4ef5876f9e9f691dabac30622339994c4\"\n").contains("one group id"));
+        assertTrue(error(LayerKind.ORGANIZATION, "[[security.dependencies.signature-keys]]\nfingerprint = \"41cd49b4ef5876f9e9f691dabac30622339994c4\"\n").contains("group is required"));
+        assertTrue(error(LayerKind.ORGANIZATION, "[[security.dependencies.signature-keys]]\ngroup = \"a\"\nfingerprint = \"41cd49b4ef5876f9e9f691dabac30622339994c4\"\nowner = \"x\"\n").contains("unknown key owner"));
+    }
+
     @Test
     void withoutASettingNothingIsChecked() {
         final var policy = PolicyResolver.resolve(List.of());

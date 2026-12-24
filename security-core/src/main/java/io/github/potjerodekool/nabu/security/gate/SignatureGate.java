@@ -60,7 +60,7 @@ public final class SignatureGate {
                 .filter(e -> !e.expires().isAfter(today.plusDays(policy.maxExceptionDays()))).toList();
         try {
             final byte[] keyring = policy.dependencyKeyring() == null ? null : Files.readAllBytes(Path.of(policy.dependencyKeyring()));
-            return SignatureCheck.check(projectDirectory, nabuHome.resolve("repository"), new KeyStore(nabuHome), keyring, exemptions, today, policy.keyMaxAgeDays());
+            return SignatureCheck.check(projectDirectory, nabuHome.resolve("repository"), new KeyStore(nabuHome), keyring, exemptions, today, policy.keyMaxAgeDays(), pinsOf(policy));
         } catch (final IOException | RuntimeException e) {
             return List.of();
         }
@@ -126,7 +126,7 @@ public final class SignatureGate {
         }
         final List<SignatureCheck.Entry> entries;
         try {
-            entries = SignatureCheck.check(projectDirectory, repository, new KeyStore(nabuHome), keyring, exemptions, today, policy.keyMaxAgeDays());
+            entries = SignatureCheck.check(projectDirectory, repository, new KeyStore(nabuHome), keyring, exemptions, today, policy.keyMaxAgeDays(), pinsOf(policy));
         } catch (final RuntimeException e) {
             incomplete.add("the signatures of the dependencies could not be checked: " + e.getMessage());
             return;
@@ -174,6 +174,11 @@ public final class SignatureGate {
                 incomplete.add("signatures cannot be checked, " + describe(state.getKey(), items));
             }
         }
+    }
+
+    /** The keys that the policy pins, as pins of {@code nabu.lock} are. */
+    static List<io.github.potjerodekool.nabu.security.sbom.LockedPin> pinsOf(final EffectivePolicy policy) {
+        return policy.keyPins().stream().map(p -> new io.github.potjerodekool.nabu.security.sbom.LockedPin(p.pin().group(), p.pin().fingerprint())).toList();
     }
 
     /** How many artifacts a line names before it says "and N more"; the complete list is one command away. */

@@ -109,8 +109,15 @@ Each part is its own pull request, in this order (2b and 2c can go in either ord
   (`format 1`, no change for existing projects). The pins are sorted, not part of `declared` (they do not change what is resolved), kept when the build writes the lock again,
   and read by `LockFile` of the build and by `LockReader.readPins` of the security core; the cross-check test covers both. A short key id, upper case, a
   pin after a module, a pin in a format 1 lock and a pin twice are refused with the line. Nothing writes a pin yet except `LockFile.withPins`: the command is 2c.
-- **2c. Keys and the command.** `nabu security deps keys` (fetch by full fingerprint from one keyserver over https, show fingerprint, user ids and expiry, write the pin only
-  after consent; list; refresh), a key store outside the project, and the organization keyring of the policy. A short key id is refused.
+- **2c. Keys and the command (built).** `nabu security deps keys list | fetch | pin | unpin | refresh`. `fetch <fingerprint>` asks one keyserver over https
+  (`keyserver.ubuntu.com` unless `--keyserver`; HKP `pks/lookup` by the full fingerprint; at most 1 MiB; it says that the server learns which key is wanted), or reads a file with `--from`
+  (an organization's own keyring, no network). The answer is not trusted: it is kept only if it holds a key with exactly that fingerprint and that key has a self-signature that verifies,
+  and what is kept is only that key, in `<nabu home>/keys/<fingerprint>.asc` (outside every project; a key in the store is trusted for nothing). The command shows fingerprint, algorithm,
+  creation and expiry, user ids (with control characters taken out; they are not an identity) and subkeys (a subkey without a binding that verifies is marked ignored; revoked keys say so).
+  `pin <group> <fingerprint>` shows the key and writes nothing; only with `--accept <the full fingerprint again>` is the pin written to `nabu.lock` (the consent), never for a revoked key.
+  `unpin` takes pins away, and a lock that loses its last pin is `format 1` again, byte for byte. `refresh` asks again for the pinned keys and tells what changed (expiry, revoked); a key
+  that cannot be had again, or that comes back wrong, leaves the store as it was. A short key id is refused everywhere. Only `fetch` and `refresh` use the network. Not built: an
+  organization keyring named in the policy (it arrives with the policy setting in 2d; `--from` covers the need for now).
 - **2d. The check.** `dependencies.require-signature = off | warn | fail`, exceptions with an end date, the verification of the `.asc` files that step 1 keeps, in the build and
   the gates; INCOMPLETE (never a pass) when it is required and a key or a signature is missing; the states in the report, the SBOM and `nabu security signatures`.
 - **2e. Revocation and the rest.** How a revoked key becomes known when the build is offline (refresh), and the class loader of its own for Bouncy Castle if the module

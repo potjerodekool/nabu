@@ -273,6 +273,7 @@ class PgpVerifierTest {
         }
         final var result = PgpVerifier.verify(file, sign(key, key.sub(), file, LATER), out.toByteArray(), key.fingerprint());
         assertEquals(Status.KEY_REVOKED, result.status(), result.message());
+        assertTrue(PgpKeys.describe(out.toByteArray(), key.fingerprint()).revoked(), "the key command shows it");
 
         final var key2 = generate(0, 0, true);
         final var generatorOfSub = new PGPSignatureGenerator(new JcaPGPContentSignerBuilder(PGPPublicKey.RSA_GENERAL, HashAlgorithmTags.SHA256), key2.master());
@@ -285,6 +286,9 @@ class PgpVerifierTest {
             revokedRing2.encode(armor);
         }
         assertEquals(Status.KEY_REVOKED, PgpVerifier.verify(file, sign(key2, key2.sub(), file, LATER), out2.toByteArray(), key2.fingerprint()).status());
+        final var shown = PgpKeys.describe(out2.toByteArray(), key2.fingerprint());
+        assertFalse(shown.revoked());
+        assertTrue(shown.subKeys().get(0).revoked());
         // the primary key of that ring is not revoked
         assertEquals(Status.VALID, PgpVerifier.verify(file, sign(key2, key2.master(), file, LATER), out2.toByteArray(), key2.fingerprint()).status());
     }

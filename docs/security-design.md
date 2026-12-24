@@ -339,7 +339,11 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   of `docs/pgp-verification-proposal.md`.
 - **Pins in `nabu.lock` (#289, part 2b).** `pin <groupId> <fingerprint>` lines (the full 40 character fingerprint of a primary key, a group matched exactly, several allowed for one group)
   before the first module; a lock with pins says `format 2`, one without is written as before. The build keeps them when it writes the lock; `LockReader.readPins` reads them.
-  Nothing uses them yet and nothing writes them but the API: the key command is part 2c.
+  Nothing uses them yet.
+- **The key command (#289, part 2c).** `nabu security deps keys list | fetch <fingerprint> [--keyserver <https url>] [--from <file>] | pin <group> <fingerprint> [--accept <fingerprint>] |
+  unpin <group> | refresh`. Keys are kept in `~/.nabu/keys/<fingerprint>.asc` (the module `security-pgp` reads them), only if the answer holds a key with exactly the fingerprint asked and
+  that key has a self-signature that verifies; a pin is written to `nabu.lock` only with `--accept` and the full fingerprint again. Only `fetch` and `refresh` use the network.
+  The check with the pins (part 2d) is not built: a pin does nothing yet.
 - **Not done:** verification of repository signatures (`.asc`, PGP; proposal in `docs/pgp-verification-proposal.md`, issue #289). A
   checksum file is already required (a missing one is an error, `allowMissingChecksum` is not set by anything), but it comes from the same
   repository as the file, so it does not protect against a repository that serves a bad file on the first resolve; only a signature of the

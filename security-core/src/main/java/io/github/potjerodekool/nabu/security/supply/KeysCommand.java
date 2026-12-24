@@ -1,0 +1,389 @@
+package io.github.potjerodekool.nabu.security.supply;
+
+import io.github.potjerodekool.nabu.security.pgp.PgpKeyException;
+import io.github.potjerodekool.nabu.security.pgp.PgpKeys;
+import io.github.potjerodekool.nabu.security.pgp.PgpVerifier;
+import io.github.potjerodekool.nabu.security.sbom.LockPins;
+import io.github.potjerodekool.nabu.security.sbom.LockReader;
+import io.github.potjerodekool.nabu.security.sbom.LockedPin;
+import io.github.potjerodekool.nabu.security.sbom.SbomException;
+
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Pattern;
+
+/**
+ * {@code nabu security deps keys}: which OpenPGP key may sign what a group publishes (decisions of 2026-12-24 in {@code docs/pgp-verification-proposal.md}).
+ *
+ * <pre>
+ * list    [--project &lt;dir&gt;]                                   the pins of nabu.lock and the keys that were fetched
+ * fetch   &lt;fingerprint&gt; [--keyserver &lt;https url&gt;] [--from &lt;file&gt;]   gets a key and shows it; pins nothing
+ * pin     &lt;group&gt; &lt;fingerprint&gt; [--accept &lt;fingerprint&gt;] [--project &lt;dir&gt;]   shows the key; with --accept it is written to nabu.lock
+ * unpin   &lt;group&gt; [&lt;fingerprint&gt;] [--project &lt;dir&gt;]           takes a pin away
+ * refresh [&lt;fingerprint&gt;] [--keyserver &lt;https url&gt;] [--project &lt;dir&gt;]   gets the key data of the pinned keys again
+ * </pre>
+ *
+ * <b>Only {@code fetch} and {@code refresh} use the network</b>, and only to ask the keyserver for a key by its full fingerprint (a short key id is refused:
+ * it can be forged). {@code --from <file>} reads the key from a file instead, for an organization that hands out its keys itself. The answer of the
+ * keyserver is not trusted: it is kept only if it holds a key with exactly that fingerprint and that key has a self-signature that verifies. A key that was
+ * fetched is not trusted for anything; <b>the pin is the consent</b>, and it is written only when the person repeats the full fingerprint with
+ * {@code --accept} after seeing the key. What the key says about itself (user ids) is shown with control characters taken out; it is not an identity.
+ * Exit code: 0, 1 (something was refused or could not be done), 2 (the command line).
+ */
+public final class KeysCommand {
+
+    private static final Pattern GROUP = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]*");
+
+    private KeysCommand() {
+    }
+
+    public static int run(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome, final KeyServer keyServer) {
+        if (args.isEmpty()) {
+            err.println(usage());
+            return 2;
+        }
+        final var rest = args.subList(1, args.size());
+        try {
+            return switch (args.get(0)) {
+                case "list" -> list(rest, out, err, nabuHome);
+                case "fetch" -> fetch(rest, out, err, nabuHome, keyServer);
+                case "pin" -> pin(rest, out, err, nabuHome);
+                case "unpin" -> unpin(rest, out, err);
+                case "refresh" -> refresh(rest, out, err, nabuHome, keyServer);
+                default -> {
+                    err.println("nabu security deps keys: unknown command " + args.get(0));
+                    err.println(usage());
+                    yield 2;
+                }
+            };
+        } catch (final UsageException e) {
+            err.println("nabu security deps keys: " + e.getMessage());
+            return 2;
+        } catch (final SbomException | PgpKeyException | IOException | IllegalArgumentException e) {
+            err.println("nabu security deps keys: " + e.getMessage());
+            return 1;
+        }
+    }
+
+    public static String usage() {
+        return """
+                Usage: nabu security deps keys <command>
+
+                  list [--project <dir>]                    the pins of nabu.lock and the keys that were fetched
+                  fetch <fingerprint> [--keyserver <https url>] [--from <file>]
+                                                            gets the key (from the keyserver, or from a file) and shows it; nothing is pinned
+                  pin <group> <fingerprint> [--accept <fingerprint>] [--project <dir>]
+                                                            shows the key; with --accept (the full fingerprint again) the pin is written to nabu.lock
+                  unpin <group> [<fingerprint>] [--project <dir>]
+                                                            takes a pin away
+                  refresh [<fingerprint>] [--keyserver <https url>] [--project <dir>]
+                                                            gets the key data of the pinned keys (or this key) again, to learn of an extended or revoked key
+                """;
+    }
+
+    // list
+
+    private static int list(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome) throws IOException {
+        final var options = new Options(args, Set.of("--project"));
+        options.noPositionals();
+        final var pins = pinsOf(options.project());
+        final var store = new KeyStore(nabuHome);
+        final var stored = new TreeSet<>(store.list());
+        if (pins.isEmpty()) {
+            out.println("No pins in " + options.project().resolve("nabu.lock") + ".");
+        } else {
+            out.println("Pins in " + options.project().resolve("nabu.lock") + ":");
+            for (final var pin : pins) {
+                out.println("  " + pin.group() + "  " + pin.fingerprint() + "  " + state(store.read(pin.fingerprint()), pin.fingerprint()));
+                stored.remove(pin.fingerprint());
+            }
+        }
+        if (!stored.isEmpty()) {
+            out.println("Fetched, not pinned in this project (a key in the store is not trusted for anything):");
+            for (final var fingerprint : stored) {
+                out.println("  " + fingerprint + "  " + state(store.read(fingerprint), fingerprint));
+            }
+        }
+        return 0;
+    }
+
+    private static String state(final byte[] data, final String fingerprint) {
+        if (data == null) {
+            return "key not fetched (run: nabu security deps keys fetch " + fingerprint + ")";
+        }
+        try {
+            final var info = PgpKeys.describe(data, fingerprint);
+            return (info.revoked() ? "REVOKED" : "key fetched") + (info.expires() == null ? "" : ", expires " + info.expires());
+        } catch (final PgpKeyException e) {
+            return "the stored key cannot be read";
+        }
+    }
+
+    // fetch
+
+    private static int fetch(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome, final KeyServer keyServer) throws IOException {
+        final var options = new Options(args, Set.of("--keyserver", "--from"));
+        final var fingerprint = fingerprint(options.positional(0, "<fingerprint>"));
+        options.noMorePositionals(1);
+        final var data = obtain(fingerprint, options.value("--keyserver"), options.value("--from"), keyServer, out);
+        final var cut = accept(data, fingerprint);
+        final var store = new KeyStore(nabuHome);
+        final var before = store.read(fingerprint);
+        store.write(fingerprint, cut);
+        out.println(before == null ? "Fetched the key and kept it in the key store." : "Fetched the key again; the key store is updated.");
+        show(out, PgpKeys.describe(cut, fingerprint));
+        out.println("Nothing is trusted yet. To trust it for a group: nabu security deps keys pin <group> " + fingerprint);
+        return 0;
+    }
+
+    /** The data of the key from the keyserver or from the file; never trusted. */
+    private static byte[] obtain(final String fingerprint, final String server, final String from, final KeyServer keyServer, final PrintStream out) throws IOException {
+        if (from != null) {
+            final var file = Path.of(from);
+            if (!Files.isRegularFile(file)) {
+                throw new IOException(from + " does not exist");
+            }
+            if (Files.size(file) > KeyServer.MAX_BYTES) {
+                throw new IOException(from + " is more than " + KeyServer.MAX_BYTES + " bytes: not a key");
+            }
+            return Files.readAllBytes(file);
+        }
+        final var uri = KeyServer.lookup(server == null ? KeyServer.DEFAULT : server, fingerprint);
+        out.println("Asking " + uri.getHost() + " for the key " + fingerprint + " (it learns which key you want).");
+        return keyServer.get(uri);
+    }
+
+    /** The data of just this key, if it holds it and the key is usable; never what the other side said it was. */
+    private static byte[] accept(final byte[] data, final String fingerprint) {
+        if (!PgpKeys.holds(data, fingerprint)) {
+            throw new PgpKeyException("the answer holds no key with the fingerprint " + fingerprint + "; nothing was kept");
+        }
+        final var cut = PgpKeys.extract(data, fingerprint);
+        if (!PgpKeys.describe(cut, fingerprint).certified()) {
+            throw new PgpKeyException("the key " + fingerprint + " has no self-signature that verifies, so its data cannot be used; nothing was kept");
+        }
+        return cut;
+    }
+
+    private static void show(final PrintStream out, final PgpKeys.Info info) {
+        out.println("  fingerprint  " + info.fingerprint());
+        out.println("  key          " + info.algorithm() + (info.bits() > 0 ? " " + info.bits() : "") + ", created " + info.created()
+                + (info.expires() == null ? ", does not expire" : ", expires " + info.expires()));
+        for (final var user : info.userIds()) {
+            out.println("  user id      " + clean(user) + "   (the key says this of itself; it is not checked)");
+        }
+        for (final var sub : info.subKeys()) {
+            out.println("  subkey       " + sub.keyId() + " " + sub.algorithm() + (sub.bits() > 0 ? " " + sub.bits() : "") + (sub.canSign() ? ", signs" : ", does not sign")
+                    + (sub.expires() == null ? "" : ", expires " + sub.expires()) + (sub.bound() ? "" : ", NOT BOUND to the key (ignored)") + (sub.revoked() ? ", REVOKED" : ""));
+        }
+        if (info.revoked()) {
+            out.println("  WARNING      this key was REVOKED: signatures by it will be refused");
+        }
+    }
+
+    // pin and unpin
+
+    private static int pin(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome) throws IOException {
+        final var options = new Options(args, Set.of("--accept", "--project"));
+        final var group = group(options.positional(0, "<group>"));
+        final var fingerprint = fingerprint(options.positional(1, "<fingerprint>"));
+        options.noMorePositionals(2);
+        final var lock = lockOf(options.project());
+        final var data = new KeyStore(nabuHome).read(fingerprint);
+        if (data == null) {
+            err.println("nabu security deps keys: the key " + fingerprint + " is not in the key store; run: nabu security deps keys fetch " + fingerprint);
+            return 1;
+        }
+        final var info = PgpKeys.describe(data, fingerprint);
+        show(out, info);
+        if (info.revoked()) {
+            err.println("nabu security deps keys: the key is revoked; it is not pinned");
+            return 1;
+        }
+        final var accept = options.value("--accept");
+        if (accept == null) {
+            out.println("Nothing was written. To trust this key for everything that the group " + group + " publishes, repeat the command with --accept " + fingerprint);
+            return 1;
+        }
+        if (!fingerprint.equals(PgpVerifier.normalizeFingerprint(accept))) {
+            err.println("nabu security deps keys: --accept must be the full fingerprint of this key, " + fingerprint);
+            return 2;
+        }
+        final var pins = pinsOf(options.project());
+        final var pin = new LockedPin(group, fingerprint);
+        if (pins.contains(pin)) {
+            out.println("The key is already pinned for " + group + ".");
+            return 0;
+        }
+        LockPins.write(lock, LockPins.with(pins, pin));
+        out.println("Pinned: " + group + " " + fingerprint + " in " + lock + ". Commit nabu.lock.");
+        return 0;
+    }
+
+    private static int unpin(final List<String> args, final PrintStream out, final PrintStream err) throws IOException {
+        final var options = new Options(args, Set.of("--project"));
+        final var group = group(options.positional(0, "<group>"));
+        final var fingerprint = options.positionals().size() > 1 ? fingerprint(options.positional(1, "<fingerprint>")) : null;
+        options.noMorePositionals(2);
+        final var lock = lockOf(options.project());
+        final var pins = pinsOf(options.project());
+        final var kept = new ArrayList<LockedPin>();
+        int removed = 0;
+        for (final var pin : pins) {
+            if (pin.group().equals(group) && (fingerprint == null || pin.fingerprint().equals(fingerprint))) {
+                removed++;
+            } else {
+                kept.add(pin);
+            }
+        }
+        if (removed == 0) {
+            err.println("nabu security deps keys: no such pin for " + group);
+            return 1;
+        }
+        LockPins.write(lock, kept);
+        out.println("Removed " + removed + (removed == 1 ? " pin" : " pins") + " of " + group + " from " + lock + ".");
+        return 0;
+    }
+
+    // refresh
+
+    private static int refresh(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome, final KeyServer keyServer) throws IOException {
+        final var options = new Options(args, Set.of("--keyserver", "--project"));
+        options.noMorePositionals(1);
+        final var fingerprints = new TreeSet<String>();
+        if (!options.positionals().isEmpty()) {
+            fingerprints.add(fingerprint(options.positional(0, "<fingerprint>")));
+        } else {
+            pinsOf(options.project()).forEach(p -> fingerprints.add(p.fingerprint()));
+        }
+        if (fingerprints.isEmpty()) {
+            out.println("Nothing to refresh: no pins in " + options.project().resolve("nabu.lock") + ".");
+            return 0;
+        }
+        final var store = new KeyStore(nabuHome);
+        int failed = 0;
+        for (final var fingerprint : fingerprints) {
+            try {
+                final var data = obtain(fingerprint, options.value("--keyserver"), null, keyServer, out);
+                final var cut = accept(data, fingerprint);
+                final var old = store.read(fingerprint);
+                final var info = PgpKeys.describe(cut, fingerprint);
+                final var oldInfo = old == null ? null : PgpKeys.describe(old, fingerprint);
+                store.write(fingerprint, cut);
+                if (oldInfo == null) {
+                    out.println(fingerprint + ": fetched (it was not in the key store)");
+                } else if (oldInfo.equals(info)) {
+                    out.println(fingerprint + ": unchanged");
+                } else {
+                    out.println(fingerprint + ": CHANGED" + (info.revoked() && !oldInfo.revoked() ? ", now REVOKED" : "")
+                            + (java.util.Objects.equals(info.expires(), oldInfo.expires()) ? "" : ", expiry " + oldInfo.expires() + " -> " + info.expires()));
+                    show(out, info);
+                }
+            } catch (final IOException | PgpKeyException | IllegalArgumentException e) {
+                err.println(fingerprint + ": not refreshed, the key store is unchanged: " + e.getMessage());
+                failed++;
+            }
+        }
+        return failed == 0 ? 0 : 1;
+    }
+
+    // helpers
+
+    private static List<LockedPin> pinsOf(final Path project) {
+        final var lock = project.resolve("nabu.lock");
+        return Files.isRegularFile(lock) ? LockReader.readPins(lock) : List.of();
+    }
+
+    private static Path lockOf(final Path project) {
+        final var lock = project.resolve("nabu.lock");
+        if (!Files.isRegularFile(lock)) {
+            throw new IllegalArgumentException("there is no nabu.lock in " + project + " (the build writes it; run nabu build first)");
+        }
+        return lock;
+    }
+
+    private static String fingerprint(final String text) {
+        final var normal = PgpVerifier.normalizeFingerprint(text);
+        if (normal == null) {
+            throw new IllegalArgumentException("not a full fingerprint: " + clean(text) + " (40 hexadecimal characters; a short key id can be forged and is not accepted)");
+        }
+        return normal;
+    }
+
+    private static String group(final String text) {
+        if (!GROUP.matcher(text).matches()) {
+            throw new IllegalArgumentException("not a group id: " + clean(text));
+        }
+        return text;
+    }
+
+    /** Text of someone else, for a terminal: control characters (and so escape sequences) are replaced, and it is cut at a sensible length. */
+    static String clean(final String text) {
+        final var sb = new StringBuilder();
+        text.codePoints().limit(120).forEach(c -> sb.appendCodePoint(c < 0x20 || (c >= 0x7f && c < 0xa0) ? '?' : c));
+        return sb.toString();
+    }
+
+    private static final class UsageException extends RuntimeException {
+
+        UsageException(final String message) {
+            super(message);
+        }
+    }
+
+    /** The positional arguments and the options with a value of one command. */
+    private static final class Options {
+
+        private final List<String> positionals = new ArrayList<>();
+        private final java.util.Map<String, String> values = new java.util.HashMap<>();
+
+        Options(final List<String> args, final java.util.Set<String> known) {
+            for (int i = 0; i < args.size(); i++) {
+                final var arg = args.get(i);
+                if (arg.startsWith("--")) {
+                    if (!known.contains(arg) || i + 1 >= args.size()) {
+                        throw new UsageException(known.contains(arg) ? arg + " needs a value" : "unknown option " + arg);
+                    }
+                    values.put(arg, args.get(++i));
+                } else {
+                    positionals.add(arg);
+                }
+            }
+        }
+
+        List<String> positionals() {
+            return positionals;
+        }
+
+        String positional(final int index, final String name) {
+            if (index >= positionals.size()) {
+                throw new UsageException(name + " is required");
+            }
+            return positionals.get(index);
+        }
+
+        void noMorePositionals(final int allowed) {
+            if (positionals.size() > allowed) {
+                throw new UsageException("unexpected argument " + positionals.get(allowed));
+            }
+        }
+
+        void noPositionals() {
+            noMorePositionals(0);
+        }
+
+        String value(final String option) {
+            return values.get(option);
+        }
+
+        Path project() {
+            return values.containsKey("--project") ? Path.of(values.get("--project")).toAbsolutePath() : Path.of("").toAbsolutePath();
+        }
+    }
+}

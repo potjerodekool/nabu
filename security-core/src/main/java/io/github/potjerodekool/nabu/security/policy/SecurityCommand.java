@@ -62,6 +62,15 @@ public final class SecurityCommand {
                     io.github.potjerodekool.nabu.security.tools.Installer.currentPlatform(), java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS),
                     nabuVersion(), io.github.potjerodekool.nabu.security.tools.OfficialKeys.keys());
         }
+        if (!args.isEmpty() && args.get(0).equals("deps")) {
+            if (args.size() >= 2 && args.get(1).equals("keys")) {
+                return io.github.potjerodekool.nabu.security.supply.KeysCommand.run(args.subList(2, args.size()), out, err, nabuHome,
+                        io.github.potjerodekool.nabu.security.supply.KeyServer.http());
+            }
+            err.println("nabu security deps: only \"keys\" is known");
+            err.println(usage());
+            return 2;
+        }
         if (!args.isEmpty() && args.get(0).equals("sbom")) {
             return sbom(args.subList(1, args.size()), out, err);
         }
@@ -163,6 +172,10 @@ public final class SecurityCommand {
                                                        external tools from a catalog (hash checked, in ~/.nabu/tools); run <id> shows what one finds;
                                                        pin writes the installed versions to nabu.tools.lock of the project;
                                                        catalog fetches the signed catalog of this Nabu release (only if the signature is valid for a trusted key)
+                  deps keys list | fetch <fingerprint> | pin <group> <fingerprint> [--accept <fingerprint>] | unpin <group> | refresh [<fingerprint>]
+                       [--keyserver <https url>] [--from <file>] [--project <dir>]
+                                                       which OpenPGP key may sign what a group publishes: keys are fetched by their full fingerprint, nothing
+                                                       is trusted until pinned in nabu.lock (--accept); only fetch and refresh use the network (nabu security deps keys for more)
                   status [--project <dir>]             the result of the last gate
                   update [--from <zip|dir|file>] [--url <https url>] [--sha256 <hex>] [--data <dir>]
                                                        fetches the OSV data of Maven (uses the network, and not with --from; so does tools install)

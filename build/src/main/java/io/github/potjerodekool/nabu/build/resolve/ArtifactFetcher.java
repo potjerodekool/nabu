@@ -134,7 +134,8 @@ public final class ArtifactFetcher {
 
     /** The most that a detached signature may be: a real one is a few hundred bytes. */
     static final long MAX_SIGNATURE_BYTES = 64 * 1024;
-    private static final String SIGNATURE_START = "-----BEGIN PGP SIGNATURE-----";
+    /** Both armor headers are found in Maven Central for a detached signature: {@code PGP SIGNATURE}, and {@code PGP MESSAGE} (picocli, MapStruct, Jandex). */
+    private static final List<String> SIGNATURE_STARTS = List.of("-----BEGIN PGP SIGNATURE-----", "-----BEGIN PGP MESSAGE-----");
 
     /**
      * Keeps the detached signature that the repository publishes next to a file, as {@code <file>.asc} in the cache, or says that there is none:
@@ -153,7 +154,7 @@ public final class ArtifactFetcher {
                 Files.write(none, new byte[0]);
                 return;
             }
-            if (Files.size(part) > MAX_SIGNATURE_BYTES || !Files.readString(part, StandardCharsets.ISO_8859_1).stripLeading().startsWith(SIGNATURE_START)) {
+            if (Files.size(part) > MAX_SIGNATURE_BYTES || !isArmored(Files.readString(part, StandardCharsets.ISO_8859_1))) {
                 Files.write(none, new byte[0]);
                 return;
             }
@@ -165,6 +166,11 @@ public final class ArtifactFetcher {
         } finally {
             deleteQuietly(part);
         }
+    }
+
+    private static boolean isArmored(final String text) {
+        final String start = text.stripLeading();
+        return SIGNATURE_STARTS.stream().anyMatch(start::startsWith);
     }
 
     private static Path signatureOf(final Path file) {

@@ -125,6 +125,17 @@ class ArtifactFetcherTest {
     }
 
     @Test
+    void aSignatureWithTheMessageArmorOfPicocliIsAlsoKept() throws Exception {
+        final Path root = repo("central");
+        publish(root, GUAVA.path(), JAR, true, false);
+        final String message = "-----BEGIN PGP MESSAGE-----\r\nVersion: BCPG v1.80\r\n\r\niQEzBAABCAAdFiEE\r\n-----END PGP MESSAGE-----\r\n";
+        Files.writeString(root.resolve(GUAVA.path() + ".asc"), message);
+        final var fetched = fetcher(false, false).fetch(GUAVA, List.of(repository("central", root)));
+        assertEquals(message, Files.readString(fetched.file().resolveSibling(fetched.file().getFileName() + ".asc")));
+        assertFalse(Files.exists(fetched.file().resolveSibling(fetched.file().getFileName() + ".asc.none")));
+    }
+
+    @Test
     void noSignatureIsRecordedAsNone() throws Exception {
         final Path root = repo("central");
         publish(root, GUAVA.path(), JAR, true, false);

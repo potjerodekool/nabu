@@ -144,7 +144,8 @@ Each part is its own pull request, in this order (2b and 2c can go in either ord
   was the class loader of the annotation processors: its parent is the class path of Nabu, so a processor that brings Bouncy Castle 1.80 got the 1.87 of Nabu (tried with a real
   processor locked to `bcprov-jdk18on:1.80`, for the JDK compiler and for the Nabu compiler). `ProcessorClassLoader` now loads `org.bouncycastle.*` from the jars of the processor first
   (the same processor then gets 1.80 on both paths); a processor that does not bring it gets that of Nabu, and everything else is parent-first as before. Other libraries that Nabu and
-  a processor both have (ASM, for instance) are still the copy of Nabu. Not built: revocation by a designated revoker, and a revocation list that the organization distributes.
+  a processor both have are still the copy of Nabu; ASM (`org.objectweb.asm.*`) is in the list as well, tried the same way (a processor locked to `asm:9.5` got the 9.11.1 of Nabu
+  before, and its own 9.5 after). Not built: revocation by a designated revoker, and a revocation list that the organization distributes.
 
 ## What step 1 found (2026-12-24)
 

@@ -9,13 +9,17 @@ import java.util.List;
  * has (and a processor brings its own copy of) would be the copy of Nabu, not the one that the processor was locked to. For the packages in {@link #OWN_FIRST} the jars of the
  * processor come first; a processor that does not bring them gets those of Nabu, as before.
  * <p>
+ * ASM is in the list because Nabu reads and writes class files with it, and processors that inspect or rewrite classes (Dagger, MapStruct, Immutables and others, with or without a
+ * relocated copy) bring the version that they were tested with; ASM versions differ in the class file versions they accept, so the copy of Nabu may be too old or too new for them.
+ * A processor that brings {@code asm} and not the other ASM jars that it uses ({@code asm-tree}, {@code asm-commons}) would mix the two copies; its own dependencies say which it needs.
+ * <p>
  * Bouncy Castle is in the list because Nabu uses it to check signatures (#289) and a processor that signs, encrypts or reads keys brings its own version, which may differ
  * in what it offers and in the providers that it registers. The check of Nabu itself runs in the loader of Nabu and never sees the copy of a processor.
  */
 public final class ProcessorClassLoader extends URLClassLoader {
 
     /** Class name prefixes that are loaded from the jars of the processor when they are there. */
-    public static final List<String> OWN_FIRST = List.of("org.bouncycastle.");
+    public static final List<String> OWN_FIRST = List.of("org.bouncycastle.", "org.objectweb.asm.");
 
     static {
         ClassLoader.registerAsParallelCapable();

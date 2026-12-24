@@ -44,7 +44,7 @@ public final class PolicyFiles {
         final var project = projectDirectory.resolve("project.toml");
         if (Files.exists(project)) {
             final var layer = PolicyParser.parse(LayerKind.PROJECT, project, false);
-            if (!layer.values().isEmpty() || !layer.exemptions().isEmpty()) {
+            if (!layer.values().isEmpty() || !layer.exemptions().isEmpty() || !layer.signatureExemptions().isEmpty()) {
                 layers.add(layer);
             }
         }

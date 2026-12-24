@@ -37,7 +37,7 @@ public final class SupplyCommand {
                 case "keygen" -> keygen(args, out, err);
                 case "sign" -> sign(args, out, err, environment, now);
                 case "verify" -> verify(args, out, err, nabuHome, environment);
-                case "signatures" -> signatures(args, out, err);
+                case "signatures" -> signatures(args, out, err, nabuHome, environment, now);
                 default -> provenance(args, out, err, environment, now, toolVersion);
             };
         } catch (final SupplyException | PolicyException e) {
@@ -142,8 +142,11 @@ public final class SupplyCommand {
         return result.valid() ? 0 : 1;
     }
 
-    /** {@code signatures [--project <dir>] [--repository <dir>]}: says which artifacts of nabu.lock have a signature (not verified). */
-    private static int signatures(final List<String> args, final PrintStream out, final PrintStream err) {
+    /** {@code signatures [--verify [--strict]] [--project <dir>] [--repository <dir>]}: says which artifacts of nabu.lock have a signature (not verified). */
+    private static int signatures(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome,
+                                  final Map<String, String> environment, final Instant now) {
+        boolean verify = false;
+        boolean strict = false;
         Path project = Path.of("").toAbsolutePath();
         Path repository = io.github.potjerodekool.nabu.security.tools.ArtifactFiles.defaultRepository();
         for (int i = 0; i < args.size(); i++) {
@@ -152,10 +155,21 @@ public final class SupplyCommand {
                 project = Path.of(args.get(++i)).toAbsolutePath();
             } else if (arg.equals("--repository") && i + 1 < args.size()) {
                 repository = Path.of(args.get(++i)).toAbsolutePath();
+            } else if (arg.equals("--verify")) {
+                verify = true;
+            } else if (arg.equals("--strict")) {
+                strict = true;
             } else {
                 err.println("nabu security signatures: unknown option " + arg);
                 return 2;
             }
+        }
+        if (strict && !verify) {
+            err.println("nabu security signatures: --strict needs --verify");
+            return 2;
+        }
+        if (verify) {
+            return verifySignatures(project, repository, strict, out, nabuHome, environment, now);
         }
         final var entries = SignatureReport.of(project, repository);
         if (entries.isEmpty()) {
@@ -175,6 +189,54 @@ public final class SupplyCommand {
             }
         }
         return 0;
+    }
+
+    /** {@code signatures --verify [--strict]}: checks the signatures that the build kept against the pins of nabu.lock and the keys that were fetched. */
+    private static int verifySignatures(final Path project, final Path repository, final boolean strict, final PrintStream out, final Path nabuHome,
+                                        final Map<String, String> environment, final Instant now) {
+        final var policy = Files.exists(project.resolve("project.toml")) ? PolicyFiles.load(project, nabuHome, environment)
+                : io.github.potjerodekool.nabu.security.policy.PolicyResolver.resolve(List.of());
+        byte[] keyring = null;
+        if (policy.dependencyKeyring() != null) {
+            try {
+                keyring = Files.readAllBytes(Path.of(policy.dependencyKeyring()));
+            } catch (final java.io.IOException e) {
+                throw new SupplyException("the keyring dependencies.keyring = " + policy.dependencyKeyring() + " cannot be read: " + e.getMessage());
+            }
+        }
+        final var today = now.atZone(java.time.ZoneOffset.UTC).toLocalDate();
+        final var entries = SignatureCheck.check(project, repository, new KeyStore(nabuHome), keyring,
+                policy.signatureExemptions().stream().map(s -> s.exemption()).toList(), today);
+        if (entries.isEmpty()) {
+            out.println("nabu security: no artifacts in nabu.lock of " + project);
+            return 0;
+        }
+        final var counts = new java.util.EnumMap<SignatureCheck.State, Integer>(SignatureCheck.State.class);
+        entries.forEach(e -> counts.merge(e.state(), 1, Integer::sum));
+        final var summary = new StringBuilder();
+        for (final var state : SignatureCheck.State.values()) {
+            if (counts.containsKey(state)) {
+                summary.append(summary.length() == 0 ? "" : ", ").append(counts.get(state)).append(' ').append(state);
+            }
+        }
+        out.println("nabu security: " + entries.size() + " artifacts in nabu.lock: " + summary + ". Checked offline against the pins of nabu.lock and the keys that were fetched.");
+        for (final var state : List.of(SignatureCheck.State.BAD, SignatureCheck.State.KEY_MISSING, SignatureCheck.State.NOT_PINNED, SignatureCheck.State.UNSIGNED,
+                SignatureCheck.State.UNKNOWN, SignatureCheck.State.EXCEPTED)) {
+            final var list = entries.stream().filter(e -> e.state() == state).toList();
+            if (list.isEmpty()) {
+                continue;
+            }
+            out.println(state + ":");
+            final var byGroup = list.stream().collect(java.util.stream.Collectors.groupingBy(SignatureCheck.Entry::group, java.util.TreeMap::new, java.util.stream.Collectors.toList()));
+            if (state == SignatureCheck.State.NOT_PINNED || state == SignatureCheck.State.KEY_MISSING) {
+                byGroup.forEach((group, items) -> out.println("  " + group + " (" + items.size() + " artifacts): " + items.get(0).detail()));
+            } else {
+                list.forEach(e -> out.println("  " + e.purl() + ": " + e.detail()));
+            }
+        }
+        final boolean bad = counts.containsKey(SignatureCheck.State.BAD);
+        final boolean notClean = entries.stream().anyMatch(SignatureCheck.Entry::problem);
+        return bad || (strict && notClean) ? 1 : 0;
     }
 
     private static int provenance(final List<String> args, final PrintStream out, final PrintStream err, final Map<String, String> environment,

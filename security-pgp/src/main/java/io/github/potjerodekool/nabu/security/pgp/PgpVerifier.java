@@ -170,7 +170,7 @@ public final class PgpVerifier {
         }
         if (masterFacts.revoked()) {
             return new Result(Status.KEY_REVOKED, masterFacts.designatedRevoker() == null ? "the primary key " + pin + " was revoked"
-                    : "the primary key " + pin + " has a revocation by its designated revoker " + masterFacts.designatedRevoker() + (masterFacts.designatedVerified() ? ", checked against the key of the revoker" : ", which cannot be checked without the key of the revoker (fetch it: nabu security deps keys fetch " + masterFacts.designatedRevoker() + ") and is treated as a revocation (if it is not genuine, a signature exception of the project covers the group, with an owner and an end date)"), pin, signedAt);
+                    : "the primary key " + pin + " has a revocation by its designated revoker " + masterFacts.designatedRevoker() + (masterFacts.designatedVerified() ? ", checked against the key of the revoker" + (masterFacts.designatedNote() == null ? "" : " (" + masterFacts.designatedNote() + "; the revocation counts all the same: a revoker that cannot be trusted can only make a key unusable)") : ", which cannot be checked without the key of the revoker (fetch it: nabu security deps keys fetch " + masterFacts.designatedRevoker() + ") and is treated as a revocation (if it is not genuine, a signature exception of the project covers the group, with an owner and an end date)"), pin, signedAt);
         }
         final var signerFacts = signer == master ? masterFacts : KeyFacts.of(signer, master);
         if (signer != master && !signerFacts.certified()) {

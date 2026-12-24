@@ -32,8 +32,11 @@ final class KeyFacts {
      *                      here unless the caller gives the key of the revoker: it counts as a revocation (see {@link PgpVerifier}), and {@code revoked} is true.
      * @param designatedVerified the revocation signature of the designated revoker was checked against the key of the revoker, and holds. A revocation by a revoker whose key is
      *                      given but that does not hold is not a revocation: it is ignored.
+     * @param designatedNote what is odd about the key of a revoker whose revocation holds (its own key is revoked, or had expired when it signed), or null. It changes nothing about the
+     *                      outcome: the revocation counts, since a revoker that cannot be trusted any more can only make a key unusable, never trusted, so the safe side is to count it; the note is
+     *                      there for the person who has to decide whether the revocation is genuine.
      */
-    record Facts(boolean certified, boolean revoked, long expirySeconds, int flags, String designatedRevoker, boolean designatedVerified) {
+    record Facts(boolean certified, boolean revoked, long expirySeconds, int flags, String designatedRevoker, boolean designatedVerified, String designatedNote) {
     }
 
     static Facts of(final PGPPublicKey key, final PGPPublicKey master) throws PGPException {
@@ -114,13 +117,15 @@ final class KeyFacts {
         }
         String designated = null;
         boolean designatedVerified = false;
+        String designatedNote = null;
         if (key == master && !foreignRevocations.isEmpty()) {
             final var found = designatedRevocation(key, good, foreignRevocations, revokers);
             designated = found == null ? null : found.fingerprint();
             designatedVerified = found != null && found.verified();
+            designatedNote = found == null ? null : found.note();
             revoked = revoked || designated != null;
         }
-        return new Facts(!good.isEmpty(), revoked, expiry, flags, designated, designatedVerified);
+        return new Facts(!good.isEmpty(), revoked, expiry, flags, designated, designatedVerified, designatedNote);
     }
 
     /**
@@ -128,7 +133,7 @@ final class KeyFacts {
      * signature that verifies (the class must have the bit {@code 0x80}); a revocation counts if its issuer is one of them. The revocation signature itself is checked if the key of the revoker
      * is known (a signature that does not hold is ignored); without that key it cannot be, which is the safe side to be wrong on: the key is treated as revoked.
      */
-    private record Designated(String fingerprint, boolean verified) {
+    private record Designated(String fingerprint, boolean verified, String note) {
     }
 
     private static Designated designatedRevocation(final PGPPublicKey target, final java.util.List<PGPSignature> good, final java.util.List<PGPSignature> revocations,
@@ -158,15 +163,31 @@ final class KeyFacts {
                     final var hex = java.util.HexFormat.of().formatHex(fingerprint);
                     final var revokerKey = revokers.apply(hex);
                     if (revokerKey == null) {
-                        unverified = new Designated(hex, false);   // its key is not known: the safe side to be wrong on
+                        unverified = new Designated(hex, false, null);   // its key is not known: the safe side to be wrong on
                     } else if (verifies(revocation, revokerKey, () -> revocation.verifyCertification(target))) {
-                        return new Designated(hex, true);
+                        return new Designated(hex, true, stateOf(revokerKey, revocation));
                     }
                     // its key is known and the signature does not hold: not made by the revoker, so it is nothing
                 }
             }
         }
         return unverified;
+    }
+
+    /** What is odd about the key of a revoker at the moment it signed {@code revocation}: its own revocation, or an expiry that had passed. Null if nothing is. */
+    private static String stateOf(final PGPPublicKey revoker, final PGPSignature revocation) {
+        try {
+            final var facts = of(revoker, revoker);
+            if (facts.revoked()) {
+                return "the key of the revoker is itself revoked";
+            }
+            if (facts.expirySeconds() > 0 && revocation.getCreationTime().toInstant().isAfter(revoker.getCreationTime().toInstant().plusSeconds(facts.expirySeconds()))) {
+                return "the key of the revoker had expired when it signed the revocation";
+            }
+        } catch (final PGPException | RuntimeException e) {
+            return null;
+        }
+        return null;
     }
 
     private static boolean isCertification(final int type) {

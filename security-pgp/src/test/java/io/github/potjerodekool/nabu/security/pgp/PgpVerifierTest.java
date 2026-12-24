@@ -395,6 +395,34 @@ class PgpVerifierTest {
     }
 
     @Test
+    void aRevokerWhoseOwnKeyIsRevokedOrExpiredStillRevokesButTheMessageSaysSo() throws Exception {
+        final var file = content();
+        final var key = generate(0, 0, true);
+        final var signature = sign(key, key.sub(), file, LATER);
+
+        final var expired = generate(3600, 0, true);   // valid for an hour after 2020-ish creation; it signs now
+        final var byExpired = withOnMaster(key, declaring(key, key, expired), revocationBy(key, expired));
+        final var expiredData = expired.armored();
+        final var first = PgpVerifier.verify(file, signature, byExpired, key.fingerprint(), fingerprint -> fingerprint.equals(expired.fingerprint()) ? expiredData : null);
+        assertEquals(Status.KEY_REVOKED, first.status(), first.message());
+        assertTrue(first.message().contains("checked against the key of the revoker") && first.message().contains("had expired when it signed the revocation"), first.message());
+
+        final var gone = generate(0, 0, true);
+        final var byGone = withOnMaster(key, declaring(key, key, gone), revocationBy(key, gone));
+        final var goneData = withOnMaster(gone, revocationBy(gone, gone));
+        final var second = PgpVerifier.verify(file, signature, byGone, key.fingerprint(), fingerprint -> fingerprint.equals(gone.fingerprint()) ? goneData : null);
+        assertEquals(Status.KEY_REVOKED, second.status(), second.message());
+        assertTrue(second.message().contains("the key of the revoker is itself revoked"), second.message());
+
+        // a revoker that is fine has no note
+        final var fine = generate(0, 0, true);
+        final var byFine = withOnMaster(key, declaring(key, key, fine), revocationBy(key, fine));
+        final var fineData = fine.armored();
+        final var third = PgpVerifier.verify(file, signature, byFine, key.fingerprint(), fingerprint -> fineData);
+        assertTrue(third.message().contains("checked against the key of the revoker") && !third.message().contains("itself revoked") && !third.message().contains("expired"), third.message());
+    }
+
+    @Test
     void aRevocationBySomeoneElseDoesNothing() throws Exception {
         final var victim = generate(0, 0, true);
         final var attacker = generate(0, 0, true);

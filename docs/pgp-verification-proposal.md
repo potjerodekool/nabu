@@ -91,6 +91,27 @@ the verification of signatures can reach it**, with a test set of real signature
 2. **Verify against a pin:** the chosen verifier, the pins in the lock, the policy setting, the gate.
 3. **Key management:** `nabu security deps keys` (fetch, show, accept, refresh), organization keyring in the policy.
 
+### Step 2 in parts
+
+Each part is its own pull request, in this order (2b and 2c can go in either order; 2d needs all three before it):
+
+- **2a. The verifier (built).** The module `security-pgp` is the only place that depends on Bouncy Castle (1.87: `bcpg`, `bcprov`, `bcutil`). One class,
+  `PgpVerifier.verify(file, signature, keyData, pinnedFingerprint)`, answers VALID, BAD_SIGNATURE, MALFORMED, NOT_PINNED, KEY_REVOKED, KEY_NOT_VALID_AT_SIGNING
+  or KEY_CANNOT_SIGN; only VALID is a pass. The key data is not trusted: a subkey counts only with a binding signature that verifies against the pinned primary
+  key, and expiry, key flags and revocations are read only from signatures that verify. A signature by any other key is NOT_PINNED. The tests use real
+  signatures (RSA, ECDSA, DSA, legacy EdDSA, the `PGP MESSAGE` armor, the expired key of `hamcrest 3.0`) and keys made in the test (expiry of the primary key and of a
+  subkey, an encrypt-only subkey, a revoked key and subkey, a revocation by someone else, a subkey that an attacker grafted into the key data). Not checked, and
+  said in the class: the back-signature of a signing subkey, a lifetime in the signature itself, and the difference between a hard and a "superseded" revocation (both refuse).
+  Nothing calls the class yet, and Bouncy Castle is not yet behind a class loader of its own (the module is the first fence).
+- **2b. Pins in `nabu.lock`.** A `pin <group> <fingerprint>` line (full fingerprint only), read by `LockFile` of the build and `LockReader` of the security core, with
+  the rules of the lock: not part of what `declared` hashes, written only by the key command, and a changed pin is a change that the build reports.
+- **2c. Keys and the command.** `nabu security deps keys` (fetch by full fingerprint from one keyserver over https, show fingerprint, user ids and expiry, write the pin only
+  after consent; list; refresh), a key store outside the project, and the organization keyring of the policy. A short key id is refused.
+- **2d. The check.** `dependencies.require-signature = off | warn | fail`, exceptions with an end date, the verification of the `.asc` files that step 1 keeps, in the build and
+  the gates; INCOMPLETE (never a pass) when it is required and a key or a signature is missing; the states in the report, the SBOM and `nabu security signatures`.
+- **2e. Revocation and the rest.** How a revoked key becomes known when the build is offline (refresh), and the class loader of its own for Bouncy Castle if the module
+  is not fence enough.
+
 ## What step 1 found (2026-12-24)
 
 Two samples, both against Maven Central, nothing verified (only whether a detached signature file exists):

@@ -102,6 +102,7 @@
         <module>build</module>
         <module>security-api</module>
         <module>security-core</module>
+        <module>security-pgp</module>
     </modules>
 
     <repositories>

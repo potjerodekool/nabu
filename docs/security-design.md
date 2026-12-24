@@ -334,6 +334,9 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   it could not be asked (a network error; a file that was in the cache already and an offline build do not ask). The download never fails because of it.
   `nabu security signatures [--project] [--repository]` says per artifact of `nabu.lock` whether the repository has a signature, has none, or was not looked at.
   **Nothing is verified:** no key is trusted for any artifact yet, so a signature here only says that one exists.
+- **The PGP verifier (#289, part 2a).** The module `security-pgp` holds `PgpVerifier`, which verifies a detached signature against one pinned primary key (the full
+  fingerprint) with Bouncy Castle, the only dependency of that kind. Nothing calls it yet: the pins, the key command and the check in the build and the gates are parts 2b to 2e
+  of `docs/pgp-verification-proposal.md`.
 - **Not done:** verification of repository signatures (`.asc`, PGP; proposal in `docs/pgp-verification-proposal.md`, issue #289). A
   checksum file is already required (a missing one is an error, `allowMissingChecksum` is not set by anything), but it comes from the same
   repository as the file, so it does not protect against a repository that serves a bad file on the first resolve; only a signature of the

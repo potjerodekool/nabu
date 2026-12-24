@@ -344,6 +344,10 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   `dependencies.keyring` (a file with the keys of the organization, relative to the policy file) and `[[security.dependencies.signature-exceptions]]` (`artifact` = `group` or
   `group:artifact`, `reason`, `owner`, `expires`; not allowed in developer preferences). They are read, layered and shown by `nabu security config effective`; **nothing uses them yet**
   (the check is 2d-2, the gate 2d-3).
+- **The check of signatures (#289, part 2d-2).** `nabu security signatures --verify [--strict]` checks, offline, the `.asc` files that the build kept against the pin of the group
+  in `nabu.lock` and the key of that pin (`~/.nabu/keys`, or `dependencies.keyring`), and tells per artifact: `VERIFIED`, `UNSIGNED`, `NOT_PINNED`, `KEY_MISSING`, `BAD`, `EXCEPTED`
+  (a signature exception of the policy that still counts) or `UNKNOWN` (no signature was looked for). Exit code 1 for `BAD`, with `--strict` for anything that is not `VERIFIED` or `EXCEPTED`.
+  Not yet part of any gate (2d-3).
 - **The key command (#289, part 2c).** `nabu security deps keys list | fetch <fingerprint> [--keyserver <https url>] [--from <file>] | pin <group> <fingerprint> [--accept <fingerprint>] |
   unpin <group> | refresh`. Keys are kept in `~/.nabu/keys/<fingerprint>.asc` (the module `security-pgp` reads them), only if the answer holds a key with exactly the fingerprint asked and
   that key has a self-signature that verifies; a pin is written to `nabu.lock` only with `--accept` and the full fingerprint again. Only `fetch` and `refresh` use the network.

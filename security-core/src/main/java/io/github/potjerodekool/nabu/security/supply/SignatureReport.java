@@ -56,17 +56,24 @@ public final class SignatureReport {
     }
 
     private static State stateOf(final Path repo, final LockedArtifact a) {
-        if (a.groupId().contains("..") || a.artifactId().contains("..") || a.version().contains("..")) {
+        final var file = fileOf(repo, a);
+        if (file == null) {
             return State.UNKNOWN;
         }
-        final var name = a.artifactId() + "-" + a.version() + (a.classifier() == null ? "" : "-" + a.classifier()) + "." + a.extension();
-        final var file = repo.resolve(a.groupId().replace('.', '/')).resolve(a.artifactId()).resolve(a.version()).resolve(name).normalize();
-        if (!file.startsWith(repo) || !Files.isRegularFile(file) || Files.isSymbolicLink(file)) {
-            return State.UNKNOWN;
-        }
+        final var name = file.getFileName().toString();
         if (Files.isRegularFile(file.resolveSibling(name + ".asc"))) {
             return State.SIGNATURE;
         }
         return Files.isRegularFile(file.resolveSibling(name + ".asc.none")) ? State.NONE : State.UNKNOWN;
+    }
+
+    /** The file of the artifact in the local repository, or null if it is not there, is a link, or its coordinates would leave the repository. */
+    static Path fileOf(final Path repo, final LockedArtifact a) {
+        if (a.groupId().contains("..") || a.artifactId().contains("..") || a.version().contains("..")) {
+            return null;
+        }
+        final var name = a.artifactId() + "-" + a.version() + (a.classifier() == null ? "" : "-" + a.classifier()) + "." + a.extension();
+        final var file = repo.resolve(a.groupId().replace('.', '/')).resolve(a.artifactId()).resolve(a.version()).resolve(name).normalize();
+        return file.startsWith(repo) && Files.isRegularFile(file) && !Files.isSymbolicLink(file) ? file : null;
     }
 }

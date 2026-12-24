@@ -165,7 +165,7 @@ public final class SecurityCommand {
                   verify <file> [--sig <file>] [--key <ed25519:... | file>]...
                                                        checks it against the keys given, or signing.trusted-keys of the policy
                   provenance [module] [--project <dir>]     writes target/nabu/security/<module>.provenance.json
-                  signatures [--project <dir>] [--repository <dir>]
+                  signatures [--verify [--strict]] [--project <dir>] [--repository <dir>]
                                                        which artifacts of nabu.lock came with a PGP signature (.asc) of their repository; not verified
                   tools [list] | search <text> | install <id> [--version <v>] [--accept-unverified <sha256>] | uninstall <id> | update [id] | run <id> | pin [id...] | unpin <id> | catalog [--url <https url>] | check [id] [--run-unisolated]
                        [--catalog <file>] [--key <ed25519:... | file>] [--project <dir>]

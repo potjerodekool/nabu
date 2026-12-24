@@ -1,0 +1,171 @@
+package io.github.potjerodekool.nabu.security.supply;
+
+import io.github.potjerodekool.nabu.security.pgp.PgpKeyException;
+import io.github.potjerodekool.nabu.security.pgp.PgpKeys;
+import io.github.potjerodekool.nabu.security.pgp.PgpVerifier;
+import io.github.potjerodekool.nabu.security.policy.SignatureExemption;
+import io.github.potjerodekool.nabu.security.sbom.LockReader;
+import io.github.potjerodekool.nabu.security.sbom.LockedArtifact;
+import io.github.potjerodekool.nabu.security.sbom.LockedPin;
+import io.github.potjerodekool.nabu.security.sbom.SbomException;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Checks the OpenPGP signatures that the build kept ({@code <file>.asc}, see {@link SignatureReport}) of the artifacts of {@code nabu.lock} against the pin of their
+ * group and the key of that pin (the key store, or the keyring of the organization). It reads and writes nothing else, and uses no network. What the result means
+ * for a build is up to the policy ({@code dependencies.require-signature}, part 2d-3); this class only says what is the case.
+ */
+public final class SignatureCheck {
+
+    /** The state of one artifact. */
+    public enum State {
+        /** The signature verifies with the pinned key of the group. */
+        VERIFIED,
+        /** The repository has no signature for it. */
+        UNSIGNED,
+        /** There is a signature, and the group has no pin in nabu.lock. */
+        NOT_PINNED,
+        /** There is a signature and a pin, and the key of the pin is not in the key store or the keyring. */
+        KEY_MISSING,
+        /** There is a signature, a pin and a key, and the signature does not hold: it does not verify, or the key is revoked, was not valid at signing, or cannot sign. */
+        BAD,
+        /** One of the states above, accepted by a signature exception that still counts. */
+        EXCEPTED,
+        /** Not looked at: the file or the signature was never fetched (cached before signatures were kept, fetched offline). Nothing can be said. */
+        UNKNOWN
+    }
+
+    /**
+     * @param purl    the package URL
+     * @param group   the group id
+     * @param state   the state; for {@code EXCEPTED} {@code underlying} says what was excepted
+     * @param detail  what is the case and what to do about it, one line
+     * @param until   for {@code EXCEPTED} the last day of the exception, else null
+     */
+    public record Entry(String purl, String group, State state, State underlying, String detail, LocalDate until) {
+
+        public boolean problem() {
+            return state != State.VERIFIED && state != State.EXCEPTED;
+        }
+    }
+
+    private SignatureCheck() {
+    }
+
+    /**
+     * @param keyring the data of the keyring of the organization, or null
+     */
+    public static List<Entry> check(final Path projectRoot, final Path repository, final KeyStore store, final byte[] keyring,
+                                    final List<SignatureExemption> exemptions, final LocalDate today) {
+        final var lock = projectRoot.resolve("nabu.lock");
+        if (!Files.isRegularFile(lock)) {
+            return List.of();
+        }
+        final var repo = repository.toAbsolutePath().normalize();
+        final Map<String, Entry> entries = new LinkedHashMap<>();
+        final List<LockedPin> pins;
+        try {
+            pins = LockReader.readPins(lock);
+            for (final var module : LockReader.read(lock)) {
+                for (final var a : module.artifacts()) {
+                    if (!entries.containsKey(a.purl())) {
+                        entries.put(a.purl(), checkOne(a, repo, pins, store, keyring, exemptions, today));
+                    }
+                }
+            }
+        } catch (final SbomException e) {
+            throw new SupplyException(e.getMessage());
+        }
+        return new ArrayList<>(entries.values());
+    }
+
+    private static Entry checkOne(final LockedArtifact a, final Path repo, final List<LockedPin> allPins, final KeyStore store, final byte[] keyring,
+                                  final List<SignatureExemption> exemptions, final LocalDate today) {
+        final var file = SignatureReport.fileOf(repo, a);
+        if (file == null) {
+            return entry(a, State.UNKNOWN, "the file is not in " + repo + " (not fetched, or fetched somewhere else)");
+        }
+        final var name = file.getFileName().toString();
+        final var signature = file.resolveSibling(name + ".asc");
+        if (!Files.isRegularFile(signature)) {
+            if (Files.isRegularFile(file.resolveSibling(name + ".asc.none"))) {
+                return excepted(a, State.UNSIGNED, "the repository has no signature for it", exemptions, today);
+            }
+            return entry(a, State.UNKNOWN, "no signature was looked for (cached before the build kept signatures, or fetched offline)");
+        }
+        final var pins = allPins.stream().filter(p -> p.group().equals(a.groupId())).toList();
+        if (pins.isEmpty()) {
+            return excepted(a, State.NOT_PINNED, "the group " + a.groupId() + " has no pinned key; to pin one: nabu security deps keys fetch <fingerprint>, then pin " + a.groupId() + " <fingerprint>",
+                    exemptions, today);
+        }
+        PgpVerifier.Result worst = null;
+        final var missing = new ArrayList<String>();
+        for (final var pin : pins) {
+            final var data = keyData(pin.fingerprint(), store, keyring);
+            if (data == null) {
+                missing.add(pin.fingerprint());
+                continue;
+            }
+            final PgpVerifier.Result result;
+            try {
+                result = PgpVerifier.verify(file, signature, data, pin.fingerprint());
+            } catch (final RuntimeException e) {
+                worst = new PgpVerifier.Result(PgpVerifier.Status.MALFORMED, "the check failed: " + e.getClass().getSimpleName(), null, null);
+                continue;
+            }
+            if (result.valid()) {
+                return entry(a, State.VERIFIED, "signed by " + result.fingerprint() + (result.signedAt() == null ? "" : " at " + result.signedAt()));
+            }
+            worst = result;
+        }
+        if (worst != null) {
+            return excepted(a, State.BAD, worst.status() + ": " + worst.message(), exemptions, today);
+        }
+        return excepted(a, State.KEY_MISSING, "the key " + String.join(", ", missing) + " is pinned for " + a.groupId() + " but is not in the key store; run: nabu security deps keys fetch "
+                + missing.get(0), exemptions, today);
+    }
+
+    /** The data of the key from the key store, else from the keyring; null if neither has it. */
+    private static byte[] keyData(final String fingerprint, final KeyStore store, final byte[] keyring) {
+        try {
+            final var stored = store.read(fingerprint);
+            if (stored != null) {
+                return stored;
+            }
+            if (keyring != null && PgpKeys.holds(keyring, fingerprint)) {
+                return PgpKeys.extract(keyring, fingerprint);
+            }
+        } catch (final IOException | PgpKeyException e) {
+            return null;
+        }
+        return null;
+    }
+
+    private static Entry entry(final LockedArtifact a, final State state, final String detail) {
+        return new Entry(a.purl(), a.groupId(), state, state, detail, null);
+    }
+
+    /** The state, or EXCEPTED if an exception that still counts covers the artifact; one that has ended is said, and changes nothing. */
+    private static Entry excepted(final LockedArtifact a, final State state, final String detail, final List<SignatureExemption> exemptions, final LocalDate today) {
+        SignatureExemption ended = null;
+        for (final var exemption : exemptions) {
+            if (!exemption.covers(a.groupId(), a.artifactId())) {
+                continue;
+            }
+            if (exemption.isActiveOn(today)) {
+                return new Entry(a.purl(), a.groupId(), State.EXCEPTED, state, detail + " (exception of " + exemption.owner() + " until " + exemption.expires() + ": "
+                        + exemption.reason() + ")", exemption.expires());
+            }
+            ended = exemption;
+        }
+        return new Entry(a.purl(), a.groupId(), state, state, detail + (ended == null ? "" : " (the exception of " + ended.owner() + " ended on " + ended.expires() + ")"), null);
+    }
+}

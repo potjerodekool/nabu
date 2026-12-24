@@ -93,6 +93,66 @@ public final class PgpKeys {
         }
     }
 
+    /**
+     * Who a detached signature says it was made by.
+     *
+     * @param keyId       the 16 hexadecimal characters of the key id of the signing key (a subkey or the primary key)
+     * @param fingerprint the full fingerprint of the signing key if the signature says it (an issuer fingerprint subpacket), else null
+     */
+    public record Issuer(String keyId, String fingerprint) {
+    }
+
+    /**
+     * The issuer that a signature file claims. This is only a claim of whoever made the file: it says which key to look for, it proves nothing, and a person must get the
+     * fingerprint from a source they trust before pinning. Null if the file holds no signature.
+     */
+    public static Issuer issuerOf(final java.nio.file.Path signatureFile) {
+        try (InputStream in = PGPUtil.getDecoderStream(new java.io.BufferedInputStream(java.nio.file.Files.newInputStream(signatureFile)))) {
+            Object o = new org.bouncycastle.openpgp.jcajce.JcaPGPObjectFactory(in).nextObject();
+            if (o instanceof org.bouncycastle.openpgp.PGPCompressedData data) {
+                o = new org.bouncycastle.openpgp.jcajce.JcaPGPObjectFactory(data.getDataStream()).nextObject();
+            }
+            if (!(o instanceof org.bouncycastle.openpgp.PGPSignatureList list) || list.isEmpty()) {
+                return null;
+            }
+            final var signature = list.get(0);
+            String fingerprint = null;
+            final var hashed = signature.getHashedSubPackets();
+            final var issuer = hashed == null ? null : hashed.getIssuerFingerprint();
+            if (issuer != null && issuer.getFingerprint() != null && issuer.getFingerprint().length == 20) {
+                fingerprint = HexFormat.of().formatHex(issuer.getFingerprint());
+            }
+            return new Issuer(String.format("%016x", signature.getKeyID()), fingerprint);
+        } catch (final IOException | PGPException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * The full fingerprint of the primary key of the key in this data that has this key id (or this fingerprint) as its primary key or one of its subkeys, or null if the data
+     * has no such key. A pin is always the primary key.
+     */
+    public static String primaryOf(final byte[] keyData, final String keyIdOrFingerprint) {
+        final var wanted = keyIdOrFingerprint.toLowerCase(java.util.Locale.ROOT);
+        try (InputStream in = PGPUtil.getDecoderStream(new ByteArrayInputStream(keyData))) {
+            final var rings = new PGPPublicKeyRingCollection(in, new JcaKeyFingerprintCalculator());
+            final Iterator<PGPPublicKeyRing> all = rings.getKeyRings();
+            while (all.hasNext()) {
+                final PGPPublicKeyRing ring = all.next();
+                final Iterator<PGPPublicKey> keys = ring.getPublicKeys();
+                while (keys.hasNext()) {
+                    final PGPPublicKey key = keys.next();
+                    if (String.format("%016x", key.getKeyID()).equals(wanted) || HexFormat.of().formatHex(key.getFingerprint()).equals(wanted)) {
+                        return HexFormat.of().formatHex(ring.getPublicKey().getFingerprint());
+                    }
+                }
+            }
+        } catch (final IOException | PGPException | RuntimeException e) {
+            return null;
+        }
+        return null;
+    }
+
     /** Whether the data holds a key with this fingerprint as its primary key. */
     public static boolean holds(final byte[] keyData, final String fingerprint) {
         try {

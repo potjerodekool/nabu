@@ -201,6 +201,36 @@ class KeysCommandTest {
     }
 
     @Test
+    void suggestSaysWhichKeyTheSignaturesClaimAndPinsNothing() throws Exception {
+        final var project = project();
+        final var jar = Files.createDirectories(dir.resolve("home/repository/org/jspecify/jspecify/1.0.0"));
+        Files.write(jar.resolve("jspecify-1.0.0.jar"), key("jspecify-1.0.0.jar"));
+        Files.write(jar.resolve("jspecify-1.0.0.jar.asc"), key("jspecify-1.0.0.jar.asc"));
+        Files.writeString(project.resolve("nabu.lock"), LOCK + "artifact org.jspecify:jspecify:1.0.0 compile " + io.github.potjerodekool.nabu.security.supply.Signatures.sha256(jar.resolve("jspecify-1.0.0.jar")) + "\n");
+
+        final var before = run("suggest", "--project", project.toString());
+        assertEquals(0, before.code(), before.err());
+        assertTrue(before.out().contains("only SAY which key made them"), before.out());
+        assertTrue(before.out().contains("org.jspecify (1 artifact)"), before.out());
+        assertTrue(before.out().contains("signed with key id "), before.out());
+        assertTrue(before.out().contains("not in your key store"), before.out());
+        assertFalse(before.out().contains("keys pin org.jspecify"), "it does not offer a pin for a key that has not been looked at: " + before.out());
+
+        server.put(JSPECIFY, key("jspecify.key.asc"));
+        assertEquals(0, run("fetch", JSPECIFY).code());
+        final var after = run("suggest", "--project", project.toString());
+        assertTrue(after.out().contains("in your key store, primary key " + JSPECIFY), after.out());
+        assertTrue(after.out().contains("nabu security deps keys pin org.jspecify " + JSPECIFY + " --accept " + JSPECIFY), after.out());
+        assertEquals(LOCK + "artifact org.jspecify:jspecify:1.0.0 compile " + io.github.potjerodekool.nabu.security.supply.Signatures.sha256(jar.resolve("jspecify-1.0.0.jar")) + "\n",
+                Files.readString(project.resolve("nabu.lock")), "nothing is written");
+
+        // once the group has a pin there is nothing left to suggest for it
+        assertEquals(0, run("pin", "org.jspecify", JSPECIFY, "--accept", JSPECIFY, "--project", project.toString()).code());
+        assertTrue(run("suggest", "--project", project.toString()).out().contains("Nothing to suggest"));
+        assertEquals(2, run("suggest", "extra").code());
+    }
+
+    @Test
     void whatAKeySaysOfItselfIsShownWithoutControlCharacters() {
         assertEquals("evil?[2J name", KeysCommand.clean("evil\u001b[2J name"));
         assertEquals(120, KeysCommand.clean("x".repeat(500)).length());

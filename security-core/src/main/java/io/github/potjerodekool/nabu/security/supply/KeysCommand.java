@@ -27,6 +27,7 @@ import java.util.regex.Pattern;
  * pin     &lt;group&gt; &lt;fingerprint&gt; [--accept &lt;fingerprint&gt;] [--project &lt;dir&gt;]   shows the key; with --accept it is written to nabu.lock
  * unpin   &lt;group&gt; [&lt;fingerprint&gt;] [--project &lt;dir&gt;]           takes a pin away
  * refresh [&lt;fingerprint&gt;] [--keyserver &lt;https url&gt;] [--project &lt;dir&gt;]   gets the key data of the pinned keys again
+ * suggest [--project &lt;dir&gt;] [--repository &lt;dir&gt;]                  which key each group without a pin was signed with, as a question to ask, not as a pin
  * </pre>
  *
  * <b>Only {@code fetch} and {@code refresh} use the network</b>, and only to ask the keyserver for a key by its full fingerprint (a short key id is refused:
@@ -56,6 +57,7 @@ public final class KeysCommand {
                 case "pin" -> pin(rest, out, err, nabuHome);
                 case "unpin" -> unpin(rest, out, err);
                 case "refresh" -> refresh(rest, out, err, nabuHome, keyServer);
+                case "suggest" -> suggest(rest, out, err, nabuHome);
                 default -> {
                     err.println("nabu security deps keys: unknown command " + args.get(0));
                     err.println(usage());
@@ -84,6 +86,8 @@ public final class KeysCommand {
                                                             takes a pin away
                   refresh [<fingerprint>] [--keyserver <https url>] [--project <dir>]
                                                             gets the key data of the pinned keys (or this key) again, to learn of an extended or revoked key
+                  suggest [--project <dir>] [--repository <dir>]
+                                                            for each group without a pin: the key that its signatures say they were made with (offline; pins nothing)
                 """;
     }
 
@@ -291,6 +295,94 @@ public final class KeysCommand {
             }
         }
         return failed == 0 ? 0 : 1;
+    }
+
+    // suggest
+
+    /**
+     * For every group of {@code nabu.lock} that has no pin: the keys that the kept signatures of its artifacts <b>say</b> they were made with. This is a claim of the files
+     * that are checked, not something to trust: it saves looking for the key id in the files, and it says which key to ask for. A key that is in the key store is
+     * shown with its primary fingerprint and the command to pin it; for others, the command is {@code fetch}, and the person has to get the fingerprint from a source
+     * they trust (the publisher's site, a signed release note), since a fingerprint that a repository gives for its own files proves nothing. Nothing is fetched or written.
+     */
+    private static int suggest(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome) throws IOException {
+        final var options = new Options(args, Set.of("--project", "--repository"));
+        options.noPositionals();
+        lockOf(options.project());
+        final var repo = (options.value("--repository") == null ? nabuHome.resolve("repository") : Path.of(options.value("--repository"))).toAbsolutePath().normalize();
+        final var pinned = new TreeSet<String>();
+        pinsOf(options.project()).forEach(p -> pinned.add(p.group()));
+        // group -> issuer -> artifacts
+        final var found = new java.util.TreeMap<String, java.util.Map<PgpKeys.Issuer, List<String>>>();
+        int unreadable = 0;
+        final var seen = new java.util.HashSet<String>();
+        try {
+            for (final var module : LockReader.read(options.project().resolve("nabu.lock"))) {
+                for (final var a : module.artifacts()) {
+                    if (pinned.contains(a.groupId()) || !seen.add(a.purl())) {
+                        continue;
+                    }
+                    final var file = SignatureReport.fileOf(repo, a);
+                    if (file == null || !Files.isRegularFile(file.resolveSibling(file.getFileName() + ".asc"))) {
+                        continue;
+                    }
+                    final var issuer = PgpKeys.issuerOf(file.resolveSibling(file.getFileName() + ".asc"));
+                    if (issuer == null) {
+                        unreadable++;
+                        continue;
+                    }
+                    found.computeIfAbsent(a.groupId(), g -> new java.util.LinkedHashMap<>()).computeIfAbsent(issuer, i -> new ArrayList<>()).add(a.purl());
+                }
+            }
+        } catch (final SbomException e) {
+            throw new IllegalArgumentException(e.getMessage());
+        }
+        if (found.isEmpty()) {
+            out.println("Nothing to suggest: every group of " + options.project().resolve("nabu.lock") + " with a signature in " + repo + " has a pin"
+                    + (unreadable == 0 ? "." : " (" + unreadable + " signature files cannot be read)."));
+            return 0;
+        }
+        final var store = new KeyStore(nabuHome);
+        final var stored = new java.util.LinkedHashMap<String, byte[]>();
+        for (final var fingerprint : store.list()) {
+            final var data = store.read(fingerprint);
+            if (data != null) {
+                stored.put(fingerprint, data);
+            }
+        }
+        out.println("The signatures below only SAY which key made them: the repository that gave you the files gave you these too. Nothing here is pinned or fetched; get the full");
+        out.println("fingerprint of each key from a source you trust (the publisher's site or release notes) and compare, before you pin.");
+        for (final var group : found.entrySet()) {
+            final int count = group.getValue().values().stream().mapToInt(List::size).sum();
+            out.println();
+            out.println(group.getKey() + " (" + count + (count == 1 ? " artifact" : " artifacts") + ")");
+            for (final var entry : group.getValue().entrySet()) {
+                final var issuer = entry.getKey();
+                final var wanted = issuer.fingerprint() != null ? issuer.fingerprint() : issuer.keyId();
+                String primary = null;
+                for (final var data : stored.values()) {
+                    primary = PgpKeys.primaryOf(data, wanted);
+                    if (primary != null) {
+                        break;
+                    }
+                }
+                out.println("  signed with key id " + issuer.keyId() + (issuer.fingerprint() == null ? "" : ", fingerprint " + issuer.fingerprint()) + " (" + entry.getValue().size() + " files)");
+                if (primary != null) {
+                    out.println("    in your key store, primary key " + primary + ":");
+                    out.println("    nabu security deps keys pin " + group.getKey() + " " + primary + " --accept " + primary + "   (after comparing it with the publisher's)");
+                } else if (issuer.fingerprint() != null) {
+                    out.println("    not in your key store. If this fingerprint is the primary key of the publisher: nabu security deps keys fetch " + issuer.fingerprint());
+                    out.println("    (if it is a subkey, fetch refuses it: use the fingerprint of the primary key)");
+                } else {
+                    out.println("    not in your key store, and the signature gives only the short key id: find the full fingerprint of the primary key, then: nabu security deps keys fetch <fingerprint>");
+                }
+            }
+        }
+        if (unreadable > 0) {
+            out.println();
+            out.println(unreadable + " signature files cannot be read.");
+        }
+        return 0;
     }
 
     // helpers

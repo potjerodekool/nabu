@@ -315,6 +315,13 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   every module byte for byte; when they differ it says which entries (content, time, order). It prints the JDK, the system and
   `SOURCE_DATE_EPOCH` of both builds. The jars of Nabu are written in a fixed order with a fixed time, which the check confirms
   on the test workspace.
+- **Native executables (#289, part 3).** `nabu reproduce --native` makes the executable of the main module twice, each in an empty output directory and a JVM
+  of its own, and compares them; when they differ it names the PE or ELF sections. Two things made executables differ, and both are handled. The link time that the
+  Windows linker writes in the PE header and the debug directory: Nabu links with `--no-insert-timestamp`. The number of partitions of the code generation, which follows the number
+  of processors: with `SOURCE_DATE_EPOCH` set it is 4 (`-Dnabu.llvm.partitions` still wins); without it, two machines may give different bytes. Seen on Windows x86-64:
+  two builds give the same bytes, in different directories too, with and without `-g`. **Not shown:** that two machines, or two versions of gcc, lld, libgc or the JDK,
+  give the same bytes; Linux and macOS; a PGO build. **Known:** two native builds in one JVM give different executables (state that the backend keeps); a command makes one build per JVM.
+  The result of `--native` is printed only; the release gate and the provenance keep to the jar.
 - **Release gate** (`nabu security gate release`): with `gates.release.require-sbom` the SBOM is written, and with `gates.release.
   require-provenance` the provenance (a signed file is never rewritten by the gate: it would not be the one that was signed). With
   `gates.release.require-signature` the jar, the SBOM and the provenance each need a VALID signature of a trusted key; anything else
@@ -389,8 +396,8 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   checksum file is already required (a missing one is an error, `allowMissingChecksum` is not set by anything), but it comes from the same
   repository as the file, so it does not protect against a repository that serves a bad file on the first resolve; only a signature of the
   publisher does. Also not done: Sigstore/Cosign and keys in the OS keychain,
-  a hardware token or a KMS (a file outside the repository or an environment variable for now); reproducibility of **native executables** (only the jars are compared; what makes two native images differ is not investigated) and
-  a check under another working directory or time; recording the parameters of a build beyond `SOURCE_DATE_EPOCH`.
+  a hardware token or a KMS (a file outside the repository or an environment variable for now); the result of `reproduce --native` in the provenance or the release gate; recording the parameters of a native build (toolchain versions, partitions) beyond
+  `SOURCE_DATE_EPOCH`.
 - **Algorithm.** Ed25519 was chosen because the JDK has it. A hook of the tooling pointed at an announcement (2 December 2026) that
   names ML-DSA-87 for signatures; the JDK of this build has no ML-DSA, and the format names its algorithm (`"algorithm": "Ed25519"`),
   so another one can be added without breaking the files that exist.

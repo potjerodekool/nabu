@@ -53,6 +53,16 @@ class SmallPartsTest {
     }
 
     @Test
+    void everyCommandOfTheBuildIsACommandOfNabu() {
+        for (final var command : List.of("build", "test", "run", "native", "clean", "deps", "check", "reproduce")) {
+            final ByteArrayOutputStream err = new ByteArrayOutputStream();
+            new Nabu(new Settings(null, "0.1.0", "linux-x86_64", "x"), new PrintStream(new ByteArrayOutputStream()), new PrintStream(err)).run(List.of(command, "--help"));
+
+            assertTrue(!err.toString(StandardCharsets.UTF_8).contains("unknown command"), command);
+        }
+    }
+
+    @Test
     void versionAndDoctorWorkWithoutTheNativeBackend() {
         final ByteArrayOutputStream out = new ByteArrayOutputStream();
         final Nabu nabu = new Nabu(new Settings(Path.of("no-such-home"), "0.1.0", "linux-x86_64", "x"),

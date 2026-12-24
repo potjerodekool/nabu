@@ -77,6 +77,39 @@ class RunCommandTest {
         assertTrue(out().contains("core fail"), out());
     }
 
+    /** A fake native backend that writes an executable into the output directory; the content differs per call when {@code stamped}. */
+    private int reproduceNative(final boolean stamped) {
+        final var calls = new java.util.concurrent.atomic.AtomicInteger();
+        outBytes.reset();
+        errBytes.reset();
+        return new BuildCommand(ws, dir.resolve("cache"), new Transport.Default(), new PrintStream(outBytes, true, StandardCharsets.UTF_8),
+                new PrintStream(errBytes, true, StandardCharsets.UTF_8))
+                .withNativeLauncher((arguments, o, e) -> {
+                    final var directory = Path.of(arguments.get(arguments.indexOf("-d") + 1));
+                    try {
+                        Files.createDirectories(directory);
+                        assertEquals(false, Files.exists(directory.resolve("app")), "each build starts in an empty directory");
+                        Files.writeString(directory.resolve("app"), "program " + (stamped ? calls.incrementAndGet() : 0));
+                    } catch (final java.io.IOException failure) {
+                        throw new java.io.UncheckedIOException(failure);
+                    }
+                    return 0;
+                }).execute(List.of("reproduce", "--native", "app"));
+    }
+
+    @Test
+    void reproduceNativeMakesTheExecutableTwiceAndCompares() {
+        assertEquals(0, reproduceNative(false), out() + err());
+        assertTrue(out().contains("app (native): reproducible (two builds gave the same 9 bytes)"), out());
+        assertEquals(1, reproduceNative(true), out() + err());
+        assertTrue(out().contains("app (native): NOT reproducible:") && out().contains("first difference at offset 8"), out());
+    }
+
+    @Test
+    void theNativeOptionIsForReproduceOnly() {
+        assertEquals(2, run("build", "--native"), out() + err());
+    }
+
     @Test
     void aModuleWithoutAMainClassIsAnError() {
         assertEquals(1, run("run", "core"), out() + err());

@@ -30,6 +30,7 @@ public final class BuildCommand {
               nabu run [module] [options] [-- args]   build the module, then run its main class (module.main) with the class path of its jar and dependencies
               nabu native [module] [options] [-- args]   build the module, then compile it to an executable with the native backend (args go to nabu native-image)
               nabu reproduce [module...] [options]   build twice from a clean state and compare the jars: says per module if the same inputs gave the same bytes
+                                         (--native: also make the native executable of the main module twice and compare it)
               nabu clean [options]               remove target/nabu of every module (not nabu.lock)
               nabu deps [module] [options]       show the dependencies a module resolves to, as a tree
               nabu check [options]               read project.toml and the module.toml files and report what is wrong, without building
@@ -51,7 +52,8 @@ public final class BuildCommand {
     private final Path cacheRoot;
     private final PrintStream out;
     private final PrintStream err;
-    private NativeLauncher nativeLauncher = BuildCommand::reflectNative;
+    private final NativeLauncher inProcess = BuildCommand::reflectNative;
+    private NativeLauncher nativeLauncher = inProcess;
 
     BuildCommand(final Path workingDirectory, final Path cacheRoot, final Transport transport, final PrintStream out, final PrintStream err) {
         this.workingDirectory = workingDirectory.toAbsolutePath().normalize();
@@ -85,7 +87,7 @@ public final class BuildCommand {
     }
 
     private record Parsed(String command, List<String> names, Path project, boolean offline, boolean update, boolean locked, Integer release,
-                          int jobs, TestSelection selection, List<String> programArguments) {
+                          int jobs, TestSelection selection, List<String> programArguments, boolean alsoNative) {
     }
 
     int execute(final List<String> args) {
@@ -135,6 +137,7 @@ public final class BuildCommand {
         boolean locked = false;
         Integer release = null;
         int jobs = 0;
+        boolean alsoNative = false;
         final List<String> tests = new ArrayList<>();
         final List<String> includeTags = new ArrayList<>();
         final List<String> excludeTags = new ArrayList<>();
@@ -151,6 +154,12 @@ public final class BuildCommand {
                 }
                 case "--offline" -> offline = true;
                 case "--update" -> update = true;
+                case "--native" -> {
+                    if (!command.equals("reproduce")) {
+                        throw new IllegalArgumentException(a + " is for nabu reproduce");
+                    }
+                    alsoNative = true;
+                }
                 case "--locked" -> locked = true;
                 case "--project", "-p" -> {
                     if (++i >= args.size()) {
@@ -207,7 +216,7 @@ public final class BuildCommand {
         if (locked && update) {
             throw new IllegalArgumentException("--locked and --update cannot be combined");
         }
-        return new Parsed(command, names, project != null ? project : workingDirectory.resolve("project.toml"), offline, update, locked, release, jobs, new TestSelection(tests, includeTags, excludeTags), programArguments);
+        return new Parsed(command, names, project != null ? project : workingDirectory.resolve("project.toml"), offline, update, locked, release, jobs, new TestSelection(tests, includeTags, excludeTags), programArguments, alsoNative);
     }
 
     private Path projectFile(final Parsed parsed) {
@@ -297,6 +306,34 @@ public final class BuildCommand {
         int run(List<String> arguments, PrintStream out, PrintStream err);
     }
 
+    /** Runs the native backend in a new JVM with the class path and the options of this one. */
+    private static int inNewProcess(final List<String> arguments, final PrintStream out, final PrintStream err) {
+        try {
+            Class.forName("io.github.potjerodekool.nabu.nativeimage.NativeImage", false, BuildCommand.class.getClassLoader());
+        } catch (final ClassNotFoundException | NoClassDefFoundError e) {
+            throw new BuildException("the native backend is not installed. Install it with: nabu self-update --native");
+        }
+        final List<String> command = new ArrayList<>();
+        command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+        command.addAll(java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments());
+        command.add("-cp");
+        command.add(System.getProperty("java.class.path"));
+        command.add("io.github.potjerodekool.nabu.nativeimage.NativeImage");
+        command.addAll(arguments);
+        try {
+            final Process process = new ProcessBuilder(command).redirectErrorStream(true).redirectInput(ProcessBuilder.Redirect.INHERIT).start();
+            try (var in = process.getInputStream()) {
+                in.transferTo(out);
+            }
+            return process.waitFor();
+        } catch (final IOException e) {
+            throw new BuildException("cannot start the native backend: " + e.getMessage(), e);
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BuildException("interrupted", e);
+        }
+    }
+
     private static int reflectNative(final List<String> arguments, final PrintStream out, final PrintStream err) {
         final java.lang.reflect.Method run;
         try {
@@ -353,7 +390,7 @@ public final class BuildCommand {
     /**
      * Builds the modules, removes target/nabu of every module, builds them again and compares the two jars of every module, byte by byte
      * and (when they differ) entry by entry. The environment of both builds is the same: what is recorded is what a reader needs to repeat
-     * it (JDK, system, SOURCE_DATE_EPOCH). Only the jars are compared: the native executables are not (they are the hard case, see the design).
+     * it (JDK, system, SOURCE_DATE_EPOCH). The native executable is compared only with {@code --native}, see {@link #reproduceNative}.
      */
     private int reproduce(final Parsed parsed) {
         final Path projectFile = projectFile(parsed);
@@ -394,7 +431,8 @@ public final class BuildCommand {
             }
             final int modules = second.modules().size();
             out.println(modules + (modules == 1 ? " module: " : " modules: ") + (modules - different) + " reproducible, " + different + " not");
-            return different == 0 ? 0 : 1;
+            final int nativeResult = parsed.alsoNative() ? reproduceNative(parsed) : 0;
+            return different == 0 && nativeResult == 0 ? 0 : 1;
         } finally {
             try (Stream<Path> walk = Files.walk(copies)) {
                 for (final Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
@@ -403,6 +441,64 @@ public final class BuildCommand {
             } catch (final IOException e) {
                 // the copies are in the temporary directory; leaving them is harmless
             }
+        }
+    }
+
+    /**
+     * {@code reproduce --native}: makes the native executable of the module twice, each time in an empty output directory, and compares the two; if they differ it says in which sections.
+     * It compares on this machine, with this toolchain: that two machines give the same bytes is not shown by it.
+     */
+    private int reproduceNative(final Parsed parsed) {
+        // each build in a JVM of its own, as two nabu native commands would: what the backend keeps in memory after one build changes what the next one gives in the same JVM
+        final NativeLauncher before = nativeLauncher;
+        if (before == inProcess) {
+            nativeLauncher = BuildCommand::inNewProcess;
+        }
+        try {
+            return reproduceNativeTwice(parsed);
+        } finally {
+            nativeLauncher = before;
+        }
+    }
+
+    private int reproduceNativeTwice(final Parsed parsed) {
+        final Module module = mainModule(parsed, projectFile(parsed));
+        final Path directory = module.directory().resolve("target").resolve("nabu").resolve("native");
+        final byte[][] built = new byte[2][];
+        for (int i = 0; i < built.length; i++) {
+            delete(directory);
+            final int code = nativeImage(parsed);
+            if (code != 0) {
+                out.println(module.name() + " (native): not checked, the native build failed with exit code " + code);
+                return 1;
+            }
+            final Path executable = Files.isRegularFile(directory.resolve(module.name() + ".exe")) ? directory.resolve(module.name() + ".exe") : directory.resolve(module.name());
+            try {
+                built[i] = Files.readAllBytes(executable);
+            } catch (final IOException e) {
+                throw new BuildException("cannot read the executable " + executable + ": " + e.getMessage(), e);
+            }
+        }
+        final List<String> differences = ExecutableDiff.compare(built[0], built[1]);
+        if (differences.isEmpty()) {
+            out.println(module.name() + " (native): reproducible (two builds gave the same " + built[0].length + " bytes)");
+            return 0;
+        }
+        out.println(module.name() + " (native): NOT reproducible:");
+        differences.forEach(d -> out.println("    " + d));
+        return 1;
+    }
+
+    private static void delete(final Path directory) {
+        if (!Files.isDirectory(directory)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(directory)) {
+            for (final Path p : walk.sorted(Comparator.reverseOrder()).toList()) {
+                Files.delete(p);
+            }
+        } catch (final IOException e) {
+            throw new BuildException("cannot remove " + directory + ": " + e.getMessage(), e);
         }
     }
 

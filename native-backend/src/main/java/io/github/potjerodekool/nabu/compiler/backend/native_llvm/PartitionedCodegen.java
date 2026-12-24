@@ -82,8 +82,15 @@ final class PartitionedCodegen {
      * 8 min 14 s, 8 partitions on 4 threads in 10 min 15 s: every partition
      * gets a copy of the small functions it calls, so more partitions is more
      * work in total; a program in 2 partitions on one thread took 14 min 56 s.)
+     * <p>
+     * The number is part of what comes out: other partitions give other bytes. With {@code SOURCE_DATE_EPOCH} set (the build
+     * is meant to be reproducible) it therefore does not follow the machine: 4, unless the property says otherwise.
      */
     static int partitionCount(final int definedFunctions) {
+        return partitionCount(definedFunctions, Runtime.getRuntime().availableProcessors(), System.getenv("SOURCE_DATE_EPOCH") != null);
+    }
+
+    static int partitionCount(final int definedFunctions, final int processors, final boolean reproducible) {
         final String configured = System.getProperty("nabu.llvm.partitions");
         if (configured != null) {
             try {
@@ -95,7 +102,7 @@ final class PartitionedCodegen {
         if (definedFunctions < 2000) {
             return 1;
         }
-        return Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors() / 4));
+        return reproducible ? 4 : Math.max(2, Math.min(8, processors / 4));
     }
 
     static int countDefinedFunctions(final LLVMModuleRef mod) {

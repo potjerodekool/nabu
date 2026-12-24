@@ -43,7 +43,7 @@ public final class SecurityCommand {
                 return 1;
             }
         }
-        if (!args.isEmpty() && List.of("keygen", "sign", "verify", "provenance").contains(args.get(0))) {
+        if (!args.isEmpty() && List.of("keygen", "sign", "verify", "provenance", "signatures").contains(args.get(0))) {
             return io.github.potjerodekool.nabu.security.supply.SupplyCommand.run(args.get(0), args.subList(1, args.size()), out, err, nabuHome,
                     environment, java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS), nabuVersion());
         }
@@ -156,6 +156,8 @@ public final class SecurityCommand {
                   verify <file> [--sig <file>] [--key <ed25519:... | file>]...
                                                        checks it against the keys given, or signing.trusted-keys of the policy
                   provenance [module] [--project <dir>]     writes target/nabu/security/<module>.provenance.json
+                  signatures [--project <dir>] [--repository <dir>]
+                                                       which artifacts of nabu.lock came with a PGP signature (.asc) of their repository; not verified
                   tools [list] | search <text> | install <id> [--version <v>] [--accept-unverified <sha256>] | uninstall <id> | update [id] | run <id> | pin [id...] | unpin <id> | catalog [--url <https url>] | check [id] [--run-unisolated]
                        [--catalog <file>] [--key <ed25519:... | file>] [--project <dir>]
                                                        external tools from a catalog (hash checked, in ~/.nabu/tools); run <id> shows what one finds;

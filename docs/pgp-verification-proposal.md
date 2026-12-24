@@ -68,7 +68,7 @@ Recommendation: decide between 1 and 3 after checking the binaries for 3; take 2
 
 ## Order of work
 
-1. **Report only:** fetch the `.asc`, store it, show per artifact whether one exists. No verification, no key. Costs little and tells how
+1. **Report only (built, 2026-12-24):** fetch the `.asc`, store it, show per artifact whether one exists. No verification, no key. Costs little and tells how
    many of the real dependencies (the petstore, Nabu itself) are signed at all, which decides whether the rest is worth doing.
 2. **Verify against a pin:** the chosen verifier, the pins in the lock, the policy setting, the gate.
 3. **Key management:** `nabu security deps keys` (fetch, show, accept, refresh), organization keyring in the policy.

@@ -30,7 +30,8 @@ import java.util.regex.Pattern;
  * <p>A file is in the cache only when its checksum was right: it is downloaded to a temporary file, checked against the
  * {@code .sha256} or else the {@code .sha1} file of the repository, and then moved into place. A checksum that does not match is an
  * error, not a reason to try the next repository. Next to the file the cache keeps {@code <file>.sha256}, the hash of what was
- * stored, for the lock file. In offline mode only the cache is used.
+ * stored, for the lock file. It also keeps the detached PGP signature ({@code <file>.asc}) when the repository has one, or {@code <file>.asc.none}
+ * when it has not; the signature is not verified (see {@code fetchSignature}). In offline mode only the cache is used.
  */
 public final class ArtifactFetcher {
 
@@ -120,6 +121,7 @@ public final class ArtifactFetcher {
                 part = null;
                 Files.writeString(sidecar, sha256, StandardCharsets.US_ASCII);
                 origins.put(target, repository.name());
+                fetchSignature(repository, coordinates.path(), target);
                 return new Fetched(target, sha256, repository.name());
             } catch (final IOException e) {
                 notes.add(repository.name() + ": " + e.getMessage());
@@ -128,6 +130,45 @@ public final class ArtifactFetcher {
             }
         }
         throw new ResolveException("cannot get " + coordinates + ":\n  " + String.join("\n  ", notes));
+    }
+
+    /** The most that a detached signature may be: a real one is a few hundred bytes. */
+    static final long MAX_SIGNATURE_BYTES = 64 * 1024;
+    private static final String SIGNATURE_START = "-----BEGIN PGP SIGNATURE-----";
+
+    /**
+     * Keeps the detached signature that the repository publishes next to a file, as {@code <file>.asc} in the cache, or says that there is none:
+     * an empty {@code <file>.asc.none}. <b>Nothing is verified here</b> (that needs a key that is trusted for the artifact, see
+     * {@code docs/pgp-verification-proposal.md}); the point is to learn how much of what a build uses is signed at all. It never fails the
+     * download: a signature that cannot be had (an error of the network, a file that is not a signature, a file that is too big) is
+     * "none" or, when nothing could be said, nothing written ("not looked at").
+     */
+    private void fetchSignature(final Repository repository, final String path, final Path target) {
+        final Path signature = signatureOf(target);
+        final Path none = signature.resolveSibling(signature.getFileName() + ".none");
+        Path part = null;
+        try {
+            part = Files.createTempFile(target.getParent(), ".part-", ".tmp");
+            if (!transport.download(uriOf(repository, path + ".asc"), part)) {
+                Files.write(none, new byte[0]);
+                return;
+            }
+            if (Files.size(part) > MAX_SIGNATURE_BYTES || !Files.readString(part, StandardCharsets.ISO_8859_1).stripLeading().startsWith(SIGNATURE_START)) {
+                Files.write(none, new byte[0]);
+                return;
+            }
+            Files.deleteIfExists(none);
+            Files.move(part, signature, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            part = null;
+        } catch (final IOException | RuntimeException e) {
+            // not looked at: the file itself is fine
+        } finally {
+            deleteQuietly(part);
+        }
+    }
+
+    private static Path signatureOf(final Path file) {
+        return file.resolveSibling(file.getFileName() + ".asc");
     }
 
     /** Checks the downloaded file against the checksum of the repository; returns its SHA-256. */

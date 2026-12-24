@@ -62,6 +62,49 @@ class SupplyTest {
     }
 
     @Test
+    void theSignaturesCommandSaysWhichArtifactsHaveOneAndVerifiesNothing() throws Exception {
+        setUp();
+        final var repo = Files.createDirectories(dir.resolve("repo"));
+        Files.writeString(project.resolve("nabu.lock"), "format 1\n\nmodule com.example.core\ndeclared " + "a".repeat(64) + "\n"
+                + "artifact com.google.guava:guava:32.1.3-jre compile " + "1".repeat(64) + "\n"
+                + "artifact org.example:plain:1.0 compile " + "2".repeat(64) + "\n"
+                + "artifact org.example:old:1.0 compile " + "3".repeat(64) + "\n"
+                + "artifact org.example:absent:1.0 test " + "4".repeat(64) + "\n");
+        final var guava = Files.createDirectories(repo.resolve("com/google/guava/guava/32.1.3-jre"));
+        Files.writeString(guava.resolve("guava-32.1.3-jre.jar"), "x");
+        Files.writeString(guava.resolve("guava-32.1.3-jre.jar.asc"), "-----BEGIN PGP SIGNATURE-----\n");   // not checked: only that it is there
+        final var plain = Files.createDirectories(repo.resolve("org/example/plain/1.0"));
+        Files.writeString(plain.resolve("plain-1.0.jar"), "x");
+        Files.writeString(plain.resolve("plain-1.0.jar.asc.none"), "");
+        final var old = Files.createDirectories(repo.resolve("org/example/old/1.0"));
+        Files.writeString(old.resolve("old-1.0.jar"), "x");
+
+        final var entries = SignatureReport.of(project, repo);
+        assertEquals(SignatureReport.State.SIGNATURE, entries.get(0).state());
+        assertEquals("pkg:maven/com.google.guava/guava@32.1.3-jre", entries.get(0).purl());
+        assertEquals(SignatureReport.State.NONE, entries.get(1).state());
+        assertEquals(SignatureReport.State.UNKNOWN, entries.get(2).state());
+        assertEquals(SignatureReport.State.UNKNOWN, entries.get(3).state(), "a file that is not in the repository is not looked at");
+
+        final var result = command("signatures", Map.of(), "--project", project.toString(), "--repository", repo.toString());
+        assertEquals(0, result.code(), result.err());
+        assertTrue(result.out().contains("4 artifacts in nabu.lock: 1 with a signature of the repository, 1 without, 2 not looked at"), result.out());
+        assertTrue(result.out().contains("Nothing is verified"), result.out());
+        assertTrue(result.out().contains("pkg:maven/org.example/plain@1.0"), result.out());
+        assertFalse(result.out().contains("pkg:maven/com.google.guava/guava@32.1.3-jre"), "a signed artifact is not listed");
+    }
+
+    @Test
+    void theSignaturesCommandWithoutALockOrWithABadOption() throws Exception {
+        setUp();
+        Files.delete(project.resolve("nabu.lock"));
+        final var none = command("signatures", Map.of(), "--project", project.toString(), "--repository", dir.toString());
+        assertEquals(0, none.code());
+        assertTrue(none.out().contains("no artifacts"), none.out());
+        assertEquals(2, command("signatures", Map.of(), "--bogus").code());
+    }
+
+    @Test
     void aJarAndAnSbomRoundTripWithATestKey() throws Exception {
         setUp();
         final var publicKey = keygen();

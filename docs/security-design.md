@@ -320,7 +320,8 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   Windows linker writes in the PE header and the debug directory: Nabu links with `--no-insert-timestamp`. The number of partitions of the code generation, which follows the number
   of processors: with `SOURCE_DATE_EPOCH` set it is 4 (`-Dnabu.llvm.partitions` still wins); without it, two machines may give different bytes. Seen on Windows x86-64:
   two builds give the same bytes, in different directories too, with and without `-g`. **Not shown:** that two machines, or two versions of gcc, lld, libgc or the JDK,
-  give the same bytes; Linux and macOS; a PGO build. **Known:** two native builds in one JVM give different executables (state that the backend keeps); a command makes one build per JVM.
+  give the same bytes; macOS; a PGO build. On Linux x86-64 two builds give the same bytes too, without and with `-g`: `ReproducibleNativeImageIT` checks that in CI
+  (`native-reproducible.yml`, for changes of the compiler, the backend or the runtime). **Known:** two native builds in one JVM give different executables (state that the backend keeps); a command makes one build per JVM.
   The result of `--native` is printed only; the release gate and the provenance keep to the jar.
 - **Release gate** (`nabu security gate release`): with `gates.release.require-sbom` the SBOM is written, and with `gates.release.
   require-provenance` the provenance (a signed file is never rewritten by the gate: it would not be the one that was signed). With

@@ -227,7 +227,7 @@ class KeysCommandTest {
 
         // once the group has a pin there is nothing left to suggest for it
         assertEquals(0, run("pin", "org.jspecify", JSPECIFY, "--accept", JSPECIFY, "--project", project.toString()).code());
-        assertTrue(run("suggest", "--project", project.toString()).out().contains("Nothing to suggest"));
+        assertTrue(run("suggest", "--project", project.toString()).out().contains("has a pin."));
         assertEquals(2, run("suggest", "extra").code());
     }
 
@@ -239,6 +239,11 @@ class KeysCommandTest {
         Files.write(jar.resolve("jspecify-1.0.0.jar.asc"), key("jspecify-1.0.0.jar.asc"));
         Files.writeString(project.resolve("nabu.lock"), LOCK + "artifact org.jspecify:jspecify:1.0.0 compile " + io.github.potjerodekool.nabu.security.supply.Signatures.sha256(jar.resolve("jspecify-1.0.0.jar")) + "\n");
         assertTrue(run("suggest", "--project", project.toString()).out().contains("org.jspecify (1 artifact)"));
+        // without a kept signature there is nothing to suggest, which is not the same as everything being pinned
+        Files.delete(jar.resolve("jspecify-1.0.0.jar.asc"));
+        final var unsigned = run("suggest", "--project", project.toString()).out();
+        assertTrue(unsigned.contains("not every group") && unsigned.contains("1 have no signature in") && !unsigned.contains("has a pin."), unsigned);
+        Files.write(jar.resolve("jspecify-1.0.0.jar.asc"), key("jspecify-1.0.0.jar.asc"));
         Files.writeString(project.resolve("project.toml"), "[security.dependencies]\nrequire-signature = \"warn\"\n[[security.dependencies.signature-keys]]\ngroup = \"org.jspecify\"\nfingerprint = \"" + JSPECIFY + "\"\n");
         assertTrue(run("suggest", "--project", project.toString()).out().contains("Nothing to suggest"));
         server.put(JSPECIFY, key("jspecify.key.asc"));

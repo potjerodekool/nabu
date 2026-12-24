@@ -248,7 +248,7 @@ class SupplyTest {
         assertEquals(1, broken.code());
         assertFalse(broken.err().contains("SECRETSECRETSECRET"));
         assertTrue(command("sign", Map.of(), jar.toString(), "--key", "env:NOT_SET", "--project", project.toString()).err().contains("is not set"));
-        assertTrue(command("sign", Map.of(), jar.toString(), "--key", "keychain:release", "--project", project.toString()).err().contains("not supported yet"));
+        assertTrue(command("sign", Map.of(), jar.toString(), "--key", "keychain:not a name", "--project", project.toString()).err().contains("the name of a keychain entry"));   // the keychain of the system is not asked
     }
 
     @Test

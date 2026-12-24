@@ -23,8 +23,8 @@ import java.util.Map;
  *
  * <p><b>The private key is only ever read from a reference, and never from inside the project.</b> {@code env:NAME} is an environment
  * variable that holds the text above; anything else is the path of a file. A file in the project directory, or in a directory that has
- * a {@code .git}, is refused: a key there ends up in the repository. {@code keychain:NAME} is a reference that is not supported yet
- * and says so. The key is not put in a message, not in the arguments of a command and not in an exception.
+ * a {@code .git}, is refused: a key there ends up in the repository. {@code keychain:NAME} is kept by the
+ * keychain of the operating system ({@link Keychain}), as the base64 of that text. The key is not put in a message, not in the arguments of a command and not in an exception.
  */
 public final class KeyFiles {
 
@@ -66,7 +66,39 @@ public final class KeyFiles {
         }
     }
 
+    /** Writes a new key pair with the private key in the keychain under {@code name}; a key that is there is not replaced. */
+    public static String generateInKeychain(final String name, final Path publicFile, final Keychain keychain) {
+        checkName(name);
+        if (Files.exists(publicFile)) {
+            throw new SupplyException("not overwriting " + publicFile);
+        }
+        if (keychain.read(name) != null) {
+            throw new SupplyException("not overwriting keychain:" + name);
+        }
+        try {
+            final var pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+            final var publicText = PUBLIC_PREFIX + Base64.getEncoder().encodeToString(pair.getPublic().getEncoded());
+            final var privateText = HEADER + "\n" + Base64.getEncoder().encodeToString(pair.getPrivate().getEncoded()) + "\n" + publicText + "\n";
+            keychain.write(name, Base64.getEncoder().encodeToString(privateText.getBytes(StandardCharsets.UTF_8)));
+            Files.createDirectories(publicFile.toAbsolutePath().getParent());
+            Files.writeString(publicFile, publicText + "\n", StandardCharsets.UTF_8);
+            return publicText;
+        } catch (final GeneralSecurityException | IOException e) {
+            throw new SupplyException("cannot write the key pair: " + e.getMessage());
+        }
+    }
+
+    private static void checkName(final String name) {
+        if (!name.matches("[A-Za-z0-9_./-]+") || name.startsWith("-")) {
+            throw new SupplyException("the name of a keychain entry has letters, digits, '_', '.', '/' and '-' only, and does not start with '-'");
+        }
+    }
+
     public static Pair loadPrivate(final String reference, final Path projectDirectory, final Map<String, String> environment) {
+        return loadPrivate(reference, projectDirectory, environment, Keychain.system());
+    }
+
+    static Pair loadPrivate(final String reference, final Path projectDirectory, final Map<String, String> environment, final Keychain keychain) {
         final String text;
         if (reference.startsWith("env:")) {
             text = environment.get(reference.substring(4));
@@ -74,7 +106,17 @@ public final class KeyFiles {
                 throw new SupplyException("the environment variable " + reference.substring(4) + " is not set");
             }
         } else if (reference.startsWith("keychain:")) {
-            throw new SupplyException("keychain: references are not supported yet; use env:NAME or the path of a key file outside the project");
+            final var name = reference.substring("keychain:".length());
+            checkName(name);
+            final var secret = keychain.read(name);
+            if (secret == null) {
+                throw new SupplyException("there is no keychain:" + name + "; make one with: nabu security keygen --private keychain:" + name + " --public <file>");
+            }
+            try {
+                text = new String(Base64.getDecoder().decode(secret), StandardCharsets.UTF_8);
+            } catch (final IllegalArgumentException e) {
+                throw new SupplyException("keychain:" + name + " is not a key that nabu wrote; nothing of it is shown here");
+            }
         } else {
             final var file = Path.of(reference).toAbsolutePath();
             if (insideRepository(file, projectDirectory)) {

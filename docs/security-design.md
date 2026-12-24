@@ -299,14 +299,18 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
 
 ### As built (#229)
 
-- **Signing.** `nabu security keygen --private <file> --public <file>`, `sign <file> --key <env:NAME | key file>`, `verify <file>
+- **Signing.** `nabu security keygen --private <file> --public <file>`, `sign <file> --key <env:NAME | keychain:NAME | key file>`, `verify <file>
   [--sig <file>] [--key <ed25519:... | file>]...`. Ed25519 (the JDK's own; nothing to install). A signature is `<file>.nabu-sig`, JSON with the
   SHA-256 of the file, the time, the signing public key and the signature over `nabu-signature/1`, hash, file name and time. A valid
   signature of a key that is not trusted is not valid: the keys that count are `signing.trusted-keys` of the policy (or `--key`);
   with none, nothing is trusted. Results: VALID, MISSING, MALFORMED, CHANGED (the file is not what was signed), BAD_SIGNATURE, UNTRUSTED.
 - **Keys.** The private key is read only from a reference: `env:NAME` (the variable holds the three-line key text) or the path of a
   file. A file in the project directory or below a directory with `.git` or `project.toml` is refused, and `keygen` will not write one
-  there. `keychain:NAME` is a recognized reference that says it is not supported yet. The key is not in an argument (only the
+  there. `keychain:NAME` is the keychain of the operating system: `keygen --private keychain:NAME` keeps the key there and
+  `sign --key keychain:NAME` reads it: the Credential Manager of Windows (generic credential `nabu:NAME`), the keychain of
+  macOS (`security`, service `nabu`) and the Secret Service of Linux (`secret-tool` of libsecret, with a keyring daemon).
+  Nabu never replaces or removes an entry. This keeps the key out of files that are copied or committed; it does not protect
+  against a program that runs as the same user, which can ask the keychain for it too. The key is not in an argument (only the
   reference is), a message, an exception or the signature file; a key that cannot be read is reported without any of its content.
 - **Provenance.** `nabu security provenance [module]` writes `target/nabu/security/<module>.provenance.json` (`nabu-provenance/1`,
   in the spirit of SLSA): the jar and its SHA-256, the Git revision and whether the tree was dirty, Nabu, JDK and system, `SOURCE_DATE_EPOCH`,
@@ -396,7 +400,7 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
 - **Not done:** verification of repository signatures (`.asc`, PGP; proposal in `docs/pgp-verification-proposal.md`, issue #289). A
   checksum file is already required (a missing one is an error, `allowMissingChecksum` is not set by anything), but it comes from the same
   repository as the file, so it does not protect against a repository that serves a bad file on the first resolve; only a signature of the
-  publisher does. Also not done: Sigstore/Cosign and keys in the OS keychain,
+  publisher does. Also not done: Sigstore/Cosign and keys in an HSM,
   a hardware token or a KMS (a file outside the repository or an environment variable for now); the result of `reproduce --native` in the provenance or the release gate; recording the parameters of a native build (toolchain versions, partitions) beyond
   `SOURCE_DATE_EPOCH`.
 - **Algorithm.** Ed25519 was chosen because the JDK has it. A hook of the tooling pointed at an announcement (2 December 2026) that

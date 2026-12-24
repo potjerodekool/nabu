@@ -1,0 +1,56 @@
+name: Keychain Tests
+
+# keychain:NAME against the real keychain of each system (the other tests replace the programs of the systems).
+on:
+  pull_request:
+    paths:
+      - 'security-core/src/**/Keychain*.java'
+      - 'security-core/src/**/KeyFiles.java'
+      - '.github/workflows/keychain.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keychain:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, macos-latest, windows-latest ]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v5
+
+    - name: Setup Java
+      uses: actions/setup-java@v5
+      with:
+        distribution: 'temurin'
+        java-version: '25'
+        cache: maven
+
+    - name: Install a Secret Service
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libsecret-tools gnome-keyring dbus-x11
+
+    # A runner has no desktop session: a bus of its own and a keyring unlocked with a throwaway password
+    - name: Test with a keyring (Linux)
+      if: runner.os == 'Linux'
+      timeout-minutes: 20
+      env:
+        NABU_TEST_REAL_KEYCHAIN: 'true'
+      run: >
+        dbus-run-session -- bash -c 'echo ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null &&
+        mvn -B test -pl security-core -am -Dtest=KeychainTest -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false -Dmaven.javadoc.skip=true'
+
+    - name: Test (macOS, Windows)
+      if: runner.os != 'Linux'
+      timeout-minutes: 20
+      shell: bash
+      env:
+        NABU_TEST_REAL_KEYCHAIN: 'true'
+      run: mvn -B test -pl security-core -am -Dtest=KeychainTest -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false -Dmaven.javadoc.skip=true

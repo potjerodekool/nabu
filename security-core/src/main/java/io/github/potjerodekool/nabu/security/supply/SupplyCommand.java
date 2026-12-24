@@ -48,11 +48,19 @@ public final class SupplyCommand {
 
     private static int keygen(final List<String> args, final PrintStream out, final PrintStream err) {
         Path privateFile = null;
+        String keychainName = null;
         Path publicFile = null;
         Path project = Path.of("").toAbsolutePath();
         for (int i = 0; i < args.size(); i++) {
             switch (args.get(i)) {
-                case "--private" -> privateFile = i + 1 < args.size() ? Path.of(args.get(++i)).toAbsolutePath() : null;
+                case "--private" -> {
+                    final var value = i + 1 < args.size() ? args.get(++i) : null;
+                    if (value != null && value.startsWith("keychain:")) {
+                        keychainName = value.substring("keychain:".length());
+                    } else {
+                        privateFile = value == null ? null : Path.of(value).toAbsolutePath();
+                    }
+                }
                 case "--public" -> publicFile = i + 1 < args.size() ? Path.of(args.get(++i)).toAbsolutePath() : null;
                 case "--project" -> project = i + 1 < args.size() ? Path.of(args.get(++i)).toAbsolutePath() : project;
                 default -> {
@@ -61,12 +69,14 @@ public final class SupplyCommand {
                 }
             }
         }
-        if (privateFile == null || publicFile == null) {
-            err.println("nabu security keygen: --private <file> and --public <file> are required");
+        if (privateFile == null && keychainName == null || publicFile == null) {
+            err.println("nabu security keygen: --private <file | keychain:NAME> and --public <file> are required");
             return 2;
         }
-        final var publicKey = KeyFiles.generate(privateFile, publicFile, project);
-        out.println("nabu security: wrote the private key to " + privateFile + " (keep it out of the repository) and the public key to " + publicFile);
+        final var publicKey = keychainName == null ? KeyFiles.generate(privateFile, publicFile, project) : KeyFiles.generateInKeychain(keychainName, publicFile, Keychain.system());
+        out.println(keychainName == null
+                ? "nabu security: wrote the private key to " + privateFile + " (keep it out of the repository) and the public key to " + publicFile
+                : "nabu security: kept the private key as keychain:" + keychainName + " (sign with --key keychain:" + keychainName + ") and wrote the public key to " + publicFile);
         out.println("nabu security: key id " + KeyFiles.keyId(publicKey) + "; to trust it, put this in the policy: signing.trusted-keys = [\"" + publicKey + "\"]");
         return 0;
     }
@@ -90,7 +100,7 @@ public final class SupplyCommand {
             }
         }
         if (file == null || key == null) {
-            err.println("nabu security sign: <file> and --key <env:NAME | key file> are required");
+            err.println("nabu security sign: <file> and --key <env:NAME | keychain:NAME | key file> are required");
             return 2;
         }
         if (!Files.isRegularFile(file)) {

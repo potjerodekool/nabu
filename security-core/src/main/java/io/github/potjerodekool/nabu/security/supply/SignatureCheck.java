@@ -39,6 +39,11 @@ public final class SignatureCheck {
         BAD,
         /** One of the states above, accepted by a signature exception that still counts. */
         EXCEPTED,
+        /**
+         * In the lock only for running the tests (the test launcher, a lock group {@code <module>:junit-console}), and this build did not fetch it, so nothing of it ran.
+         * {@code nabu test} fetches it before the gate looks, and then it is checked like the rest.
+         */
+        NOT_USED,
         /** Not looked at: the file or the signature was never fetched (cached before signatures were kept, fetched offline). Nothing can be said. */
         UNKNOWN
     }
@@ -54,7 +59,7 @@ public final class SignatureCheck {
     public record Entry(String purl, String group, State state, State underlying, String detail, LocalDate until, String key) {
 
         public boolean problem() {
-            return state != State.VERIFIED && state != State.EXCEPTED;
+            return state != State.VERIFIED && state != State.EXCEPTED && state != State.NOT_USED;
         }
     }
 
@@ -75,10 +80,20 @@ public final class SignatureCheck {
         final List<LockedPin> pins;
         try {
             pins = LockReader.readPins(lock);
-            for (final var module : LockReader.read(lock)) {
+            final var modules = LockReader.read(lock);
+            final var usedByTheBuild = new java.util.HashSet<String>();
+            for (final var module : modules) {
+                if (!module.name().endsWith(":junit-console")) {
+                    module.artifacts().forEach(a -> usedByTheBuild.add(a.purl()));
+                }
+            }
+            for (final var module : modules) {
                 for (final var a : module.artifacts()) {
                     if (!entries.containsKey(a.purl())) {
-                        entries.put(a.purl(), checkOne(a, repo, pins, store, keyring, exemptions, today));
+                        final var entry = checkOne(a, repo, pins, store, keyring, exemptions, today);
+                        entries.put(a.purl(), entry.state() == State.UNKNOWN && !usedByTheBuild.contains(a.purl())
+                                ? new Entry(a.purl(), a.groupId(), State.NOT_USED, State.NOT_USED, "only for running tests and not fetched by this build (" + entry.detail() + ")", null, null)
+                                : entry);
                     }
                 }
             }

@@ -205,4 +205,15 @@ class GateSignatureTest {
         assertFalse(Files.readString(project.resolve("target/nabu/security/com.example.core.cdx.json")).contains("nabu:signature"));
         assertFalse(Files.readString(project.resolve("target/nabu/security/last-gate.json")).contains("dependency-signatures"));
     }
+
+    @Test
+    void theTestLauncherThatThisBuildDidNotFetchDoesNotMakeTheGateIncomplete() throws Exception {
+        project("[security.dependencies]\nrequire-signature = \"fail\"\n", false);
+        Files.writeString(project.resolve("nabu.lock"), Files.readString(project.resolve("nabu.lock"))
+                + "\nmodule com.example.core:junit-console\ndeclared " + "d".repeat(64) + "\nartifact org.junit.platform:junit-platform-console:6.0.3 compile " + "1".repeat(64) + "\n");
+        final var result = gate("build");
+        assertEquals(0, result.code(), result.out());
+        assertTrue(result.out().contains("1 of 2 verified"), result.out());
+        assertTrue(result.out().contains("1 only for running tests and not fetched by this build"), result.out());
+    }
 }

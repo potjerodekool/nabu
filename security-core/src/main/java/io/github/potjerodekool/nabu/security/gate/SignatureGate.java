@@ -137,10 +137,12 @@ public final class SignatureGate {
         }
         int verified = 0;
         int excepted = 0;
+        int notUsed = 0;
         final var problems = new TreeMap<String, List<SignatureCheck.Entry>>();   // "STATE group" -> entries
         for (final var entry : entries) {
             switch (entry.state()) {
                 case VERIFIED -> verified++;
+                case NOT_USED -> notUsed++;
                 case EXCEPTED -> {
                     excepted++;
                     notes.add("signature of " + entry.purl() + " excepted (" + entry.underlying() + "): " + entry.detail());
@@ -149,7 +151,8 @@ public final class SignatureGate {
             }
         }
         notes.add("signatures of dependencies (dependencies.require-signature = " + mode.toml() + "): " + verified + " of " + entries.size() + " verified"
-                + (excepted == 0 ? "" : ", " + excepted + " excepted"));
+                + (excepted == 0 ? "" : ", " + excepted + " excepted")
+                + (notUsed == 0 ? "" : ", " + notUsed + " only for running tests and not fetched by this build"));
         data.put("dependency-signatures", summary(entries));
         for (final Map.Entry<String, List<SignatureCheck.Entry>> group : problems.entrySet()) {
             final var items = group.getValue();

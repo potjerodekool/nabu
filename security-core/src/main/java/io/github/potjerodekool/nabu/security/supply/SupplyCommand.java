@@ -221,7 +221,7 @@ public final class SupplyCommand {
         }
         out.println("nabu security: " + entries.size() + " artifacts in nabu.lock: " + summary + ". Checked offline against the pins of nabu.lock and the keys that were fetched.");
         for (final var state : List.of(SignatureCheck.State.BAD, SignatureCheck.State.KEY_MISSING, SignatureCheck.State.NOT_PINNED, SignatureCheck.State.UNSIGNED,
-                SignatureCheck.State.UNKNOWN, SignatureCheck.State.EXCEPTED)) {
+                SignatureCheck.State.UNKNOWN, SignatureCheck.State.NOT_USED, SignatureCheck.State.EXCEPTED)) {
             final var list = entries.stream().filter(e -> e.state() == state).toList();
             if (list.isEmpty()) {
                 continue;

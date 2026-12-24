@@ -350,6 +350,8 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   **The gate (#289, part 2d-3):** with `dependencies.require-signature = "warn"` every state but `VERIFIED` and `EXCEPTED` is a warning; with `"fail"` a `BAD` signature fails the gate and
   `UNSIGNED`, `NOT_PINNED`, `KEY_MISSING` and `UNKNOWN` make it INCOMPLETE (never a pass, each with the command that fixes it). The file must be the one of `nabu.lock` (same SHA-256). An exception
   that has ended, or that ends later than `exception-policy.max-days` from today, does not count (the second one is a warning). The gate reads only what is on disk: it never fetches a key or a signature.
+  **The test launcher:** `nabu test` fetches the JUnit console launcher (lock group `<module>:junit-console`) before the gate looks, so that it is checked like the rest; the files that only
+  that group names and that a build without tests did not fetch are `NOT_USED` (a note, not a problem), because nothing of them ran.
   **The report and the SBOM (#289, part 2d-4):** with the setting on, `last-gate.json` and `nabu security status` have `dependency-signatures: 120 VERIFIED, 3 UNSIGNED (of 123)`, and the SBOM
   (`nabu security sbom`, and the one of the release gate) has per component `nabu:signature` (the state), `nabu:signing-key` (the full fingerprint, for `VERIFIED`) and, for `EXCEPTED`,
   `nabu:signature-excepted` and `nabu:signature-exception-until`. With the setting off the SBOM and the report are as they were.

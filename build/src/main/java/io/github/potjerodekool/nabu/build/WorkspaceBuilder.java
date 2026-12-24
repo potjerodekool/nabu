@@ -259,6 +259,22 @@ public final class WorkspaceBuilder {
                 lockWritten = box.written;
             }
 
+            // 1c. the test launcher, when tests are run: it executes code, so it must be fetched (and its signatures kept) before the security gate looks at the lock,
+            // not after it. If it cannot be had now, the test step reports that, as it always did.
+            if (options.test() && (only.isEmpty() || only.contains(module.name()))) {
+                final String platform = platformVersion(artifacts);
+                if (platform != null) {
+                    final LockBox box = new LockBox(lock, lockWritten, lockPath);
+                    try {
+                        consoleArtifacts(module, options, fetcher, repositories, box, files, platform);
+                        lock = box.lock;
+                        lockWritten = box.written;
+                    } catch (final BuildException e) {
+                        warnings.add(module.name() + ": the test launcher could not be fetched before the security gate: " + e.getMessage());
+                    }
+                }
+            }
+
             resolvedOf.put(module.name(), new Resolved(artifacts, files, processors));
         }
 
@@ -509,15 +525,7 @@ public final class WorkspaceBuilder {
         }
         compiled.messages().forEach(m -> warnings.add(module.name() + " (tests): " + m));
 
-        String platform = null;
-        for (final LockFile.Artifact a : artifacts) {
-            final MavenCoordinates c = a.coordinates();
-            if (c.groupId().equals("org.junit.platform") && (c.artifactId().equals("junit-platform-engine")
-                    || c.artifactId().equals("junit-platform-commons") || c.artifactId().equals("junit-platform-launcher"))) {
-                platform = c.version();
-                break;
-            }
-        }
+        final String platform = platformVersion(artifacts);
         if (platform == null) {
             throw new BuildException(module.name() + " has tests, but no JUnit on its class path: add a dependency such as "
                     + "\"org.junit.jupiter:junit-jupiter\" = { version = \"...\", scope = \"test\" } to its module.toml");
@@ -530,6 +538,18 @@ public final class WorkspaceBuilder {
             throw new BuildException(module.name() + ": the test launcher ended with exit code " + code + " (no tests found, or it failed)");
         }
         return new TestOutcome(module.name(), code == 0 ? "passed" : "failed");
+    }
+
+    /** The version of the JUnit Platform that the artifacts have, or null if they have none. */
+    private static String platformVersion(final List<LockFile.Artifact> artifacts) {
+        for (final LockFile.Artifact a : artifacts) {
+            final MavenCoordinates c = a.coordinates();
+            if (c.groupId().equals("org.junit.platform") && (c.artifactId().equals("junit-platform-engine")
+                    || c.artifactId().equals("junit-platform-commons") || c.artifactId().equals("junit-platform-launcher"))) {
+                return c.version();
+            }
+        }
+        return null;
     }
 
     /** The console launcher of the JUnit Platform {@code version}, from the lock or resolved and written to it. */

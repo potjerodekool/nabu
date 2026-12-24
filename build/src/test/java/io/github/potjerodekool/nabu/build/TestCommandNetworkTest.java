@@ -65,6 +65,24 @@ class TestCommandNetworkTest {
     }
 
     @Test
+    void theTestLauncherIsFetchedBeforeTheSecurityGateLooksAtTheLock() throws Exception {
+        Files.writeString(ws.resolve("project.toml"), Files.readString(ws.resolve("project.toml"))
+                + "\n[security]\nprofile = \"standard\"\n[security.analysis]\ndependency-scan = false\n[security.dependencies]\nrequire-signature = \"warn\"\n");
+        // the gate looks in <nabu home>/repository, as the real command does: that is where the build fetches
+        final Path home = Files.createDirectories(dir.resolve("nabu-home"));
+        outBytes.reset();
+        errBytes.reset();
+        final int code = new BuildCommand(ws, home.resolve("repository"), new Transport.Default(), new PrintStream(outBytes, true, StandardCharsets.UTF_8),
+                new PrintStream(errBytes, true, StandardCharsets.UTF_8)).withSecurity(home, java.util.Map.of(), null).execute(List.of("test"));
+        final String text = out() + err();
+        assertEquals(0, code, text);
+        // the gate saw the launcher on disk (so it could look for a signature and a pin): it is NOT_PINNED, not "not fetched" and not UNKNOWN
+        assertTrue(text.contains("NOT_PINNED: 5 artifacts of org.junit.platform") && text.contains("0 of 11 verified"), text);   // 11 with the launcher, which is in the group
+        assertFalse(text.contains("UNKNOWN"), text);
+        assertFalse(text.contains("only for running tests and not fetched"), text);
+    }
+
+    @Test
     void passingTestsPassAndTheLauncherIsLocked() throws Exception {
         assertEquals(0, run("test"), out() + err());
         assertTrue(out().contains("tests successful"), out());

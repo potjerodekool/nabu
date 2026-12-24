@@ -33,6 +33,12 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
+            <!-- the only module that depends on Bouncy Castle: the verification of signatures and the reading of keys -->
+            <groupId>io.github.potjerodekool</groupId>
+            <artifactId>nabu-security-pgp</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
             <groupId>com.electronwill.night-config</groupId>
             <artifactId>toml</artifactId>
             <version>3.9.0</version>

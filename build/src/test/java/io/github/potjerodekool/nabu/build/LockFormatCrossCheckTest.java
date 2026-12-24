@@ -41,6 +41,18 @@ class LockFormatCrossCheckTest {
             assertEquals(lock.pins().get(i).fingerprint(), LockReader.readPins(file).get(i).fingerprint());
         }
 
+        // the key command edits the lock with its own writer: the same text as the build writes for the same pins
+        final var plain = new LockFile(lock.modules());
+        Files.writeString(file, plain.format());
+        final var pins = List.of(new io.github.potjerodekool.nabu.security.sbom.LockedPin("org.example", "1".repeat(40)),
+                new io.github.potjerodekool.nabu.security.sbom.LockedPin("com.google.guava", "ab".repeat(20)));
+        io.github.potjerodekool.nabu.security.sbom.LockPins.write(file, pins);
+        assertEquals(plain.withPins(List.of(new LockFile.Pin("org.example", "1".repeat(40)), new LockFile.Pin("com.google.guava", "ab".repeat(20)))).format(),
+                Files.readString(file));
+        io.github.potjerodekool.nabu.security.sbom.LockPins.write(file, List.of());
+        assertEquals(plain.format(), Files.readString(file));
+        Files.writeString(file, lock.format());
+
         final var read = LockReader.read(file);
         assertEquals(lock.modules().size(), read.size());
         for (int i = 0; i < read.size(); i++) {

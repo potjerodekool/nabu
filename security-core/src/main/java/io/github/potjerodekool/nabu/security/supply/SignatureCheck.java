@@ -35,6 +35,11 @@ public final class SignatureCheck {
         NOT_PINNED,
         /** There is a signature and a pin, and the key of the pin is not in the key store or the keyring. */
         KEY_MISSING,
+        /**
+         * There is a signature, a pin and a key, and the signature verifies, but the key data in the key store is older than {@code dependencies.key-max-age-days}: a
+         * revocation since then cannot be known to an offline build. {@code nabu security deps keys refresh} makes it current.
+         */
+        KEY_STALE,
         /** There is a signature, a pin and a key, and the signature does not hold: it does not verify, or the key is revoked, was not valid at signing, or cannot sign. */
         BAD,
         /** One of the states above, accepted by a signature exception that still counts. */
@@ -71,6 +76,16 @@ public final class SignatureCheck {
      */
     public static List<Entry> check(final Path projectRoot, final Path repository, final KeyStore store, final byte[] keyring,
                                     final List<SignatureExemption> exemptions, final LocalDate today) {
+        return check(projectRoot, repository, store, keyring, exemptions, today, null);
+    }
+
+    /**
+     * @param keyring        the data of the keyring of the organization, or null
+     * @param maxKeyAgeDays  how old (in days) the data of a key in the key store may be, or null for no limit; the keyring of the organization is not judged by this, the
+     *                       organization keeps it
+     */
+    public static List<Entry> check(final Path projectRoot, final Path repository, final KeyStore store, final byte[] keyring,
+                                    final List<SignatureExemption> exemptions, final LocalDate today, final Integer maxKeyAgeDays) {
         final var lock = projectRoot.resolve("nabu.lock");
         if (!Files.isRegularFile(lock)) {
             return List.of();
@@ -90,7 +105,7 @@ public final class SignatureCheck {
             for (final var module : modules) {
                 for (final var a : module.artifacts()) {
                     if (!entries.containsKey(a.purl())) {
-                        final var entry = checkOne(a, repo, pins, store, keyring, exemptions, today);
+                        final var entry = checkOne(a, repo, pins, store, keyring, exemptions, today, maxKeyAgeDays);
                         entries.put(a.purl(), entry.state() == State.UNKNOWN && !usedByTheBuild.contains(a.purl())
                                 ? new Entry(a.purl(), a.groupId(), State.NOT_USED, State.NOT_USED, "only for running tests and not fetched by this build (" + entry.detail() + ")", null, null)
                                 : entry);
@@ -104,7 +119,7 @@ public final class SignatureCheck {
     }
 
     private static Entry checkOne(final LockedArtifact a, final Path repo, final List<LockedPin> allPins, final KeyStore store, final byte[] keyring,
-                                  final List<SignatureExemption> exemptions, final LocalDate today) {
+                                  final List<SignatureExemption> exemptions, final LocalDate today, final Integer maxKeyAgeDays) {
         final var file = SignatureReport.fileOf(repo, a);
         if (file == null) {
             return entry(a, State.UNKNOWN, "the file is not in " + repo + " (not fetched, or fetched somewhere else)");
@@ -132,6 +147,7 @@ public final class SignatureCheck {
                     exemptions, today);
         }
         PgpVerifier.Result worst = null;
+        String stale = null;
         final var missing = new ArrayList<String>();
         for (final var pin : pins) {
             final var data = keyData(pin.fingerprint(), store, keyring);
@@ -147,16 +163,35 @@ public final class SignatureCheck {
                 continue;
             }
             if (result.valid()) {
+                final var age = ageInDays(pin.fingerprint(), store, today);
+                if (maxKeyAgeDays != null && age != null && age > maxKeyAgeDays) {
+                    stale = "the signature verifies, but the data of the key " + pin.fingerprint() + " was fetched " + age + " days ago (dependencies.key-max-age-days = " + maxKeyAgeDays
+                            + "), and a revocation since then is not known to an offline build; run: nabu security deps keys refresh " + pin.fingerprint();
+                    continue;
+                }
                 return new Entry(a.purl(), a.groupId(), State.VERIFIED, State.VERIFIED, "signed by " + result.fingerprint()
                         + (result.signedAt() == null ? "" : " at " + result.signedAt()), null, result.fingerprint());
             }
             worst = result;
+        }
+        if (stale != null) {
+            return excepted(a, State.KEY_STALE, stale, exemptions, today);
         }
         if (worst != null) {
             return excepted(a, State.BAD, worst.status() + ": " + worst.message(), exemptions, today);
         }
         return excepted(a, State.KEY_MISSING, "the key " + String.join(", ", missing) + " is pinned for " + a.groupId() + " but is not in the key store; run: nabu security deps keys fetch "
                 + missing.get(0), exemptions, today);
+    }
+
+    /** How many days ago the data of the key in the key store was fetched, or null if the key is not in the store (then it is from the keyring, or not there). */
+    private static Long ageInDays(final String fingerprint, final KeyStore store, final LocalDate today) {
+        try {
+            final var fetched = store.fetchedAt(fingerprint);
+            return fetched == null ? null : Math.max(0, java.time.temporal.ChronoUnit.DAYS.between(fetched.atZone(java.time.ZoneOffset.UTC).toLocalDate(), today));
+        } catch (final IOException e) {
+            return null;
+        }
     }
 
     /** The data of the key from the key store, else from the keyring; null if neither has it. */

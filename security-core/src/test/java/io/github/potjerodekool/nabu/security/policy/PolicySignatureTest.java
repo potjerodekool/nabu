@@ -36,6 +36,7 @@ class PolicySignatureTest {
         final var policy = PolicyResolver.resolve(List.of());
         assertEquals(SignatureMode.OFF, policy.requireDependencySignature());
         assertNull(policy.dependencyKeyring());
+        assertEquals(30, policy.keyMaxAgeDays());
         assertTrue(policy.signatureExemptions().isEmpty());
         assertTrue(policy.describe().contains("dependencies.require-signature = \"off\""), policy.describe());
     }
@@ -58,6 +59,15 @@ class PolicySignatureTest {
         assertFalse(first.isActiveOn(LocalDate.of(2027, 4, 1)));
         assertTrue(policy.describe().contains("signature exception javax.inject:javax.inject until 2027-03-31 owner team"), policy.describe());
         assertTrue(all.get(0).origin().toString().contains("org-policy.toml"));
+    }
+
+    @Test
+    void theAgeOfKeyDataCanBeShortenedByALowerLayerButNotLengthened() {
+        final var org = organization(dir, "[security.dependencies]\nkey-max-age-days = 14\n");
+        assertEquals(7, PolicyResolver.resolve(List.of(org, project(dir, "[security.dependencies]\nkey-max-age-days = 7\n"))).keyMaxAgeDays());
+        final var longer = assertThrows(PolicyException.class, () -> PolicyResolver.resolve(List.of(org, project(dir, "[security.dependencies]\nkey-max-age-days = 60\n"))));
+        assertTrue(longer.getMessage().contains("weaker"), longer.getMessage());
+        assertTrue(error(LayerKind.PROJECT, "[security.dependencies]\nkey-max-age-days = 0\n").contains("from 1 to 36500"));
     }
 
     @Test

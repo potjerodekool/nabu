@@ -48,6 +48,15 @@ public final class KeyStore {
         }
     }
 
+    /**
+     * When the data of the key was last fetched or refreshed (what the file says), or null if it is not in the store. A revocation that the key has had since is
+     * not in this data: the build is offline, so only {@code refresh} learns of it, and this date says how long ago that was.
+     */
+    public java.time.Instant fetchedAt(final String fingerprint) throws IOException {
+        final var file = file(fingerprint);
+        return Files.isRegularFile(file) && !Files.isSymbolicLink(file) ? Files.getLastModifiedTime(file).toInstant() : null;
+    }
+
     /** The fingerprints of the keys in the store, sorted. */
     public List<String> list() throws IOException {
         if (!Files.isDirectory(directory)) {

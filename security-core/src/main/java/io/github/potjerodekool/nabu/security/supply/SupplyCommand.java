@@ -206,7 +206,7 @@ public final class SupplyCommand {
         }
         final var today = now.atZone(java.time.ZoneOffset.UTC).toLocalDate();
         final var entries = SignatureCheck.check(project, repository, new KeyStore(nabuHome), keyring,
-                policy.signatureExemptions().stream().map(s -> s.exemption()).toList(), today);
+                policy.signatureExemptions().stream().map(s -> s.exemption()).toList(), today, policy.keyMaxAgeDays());
         if (entries.isEmpty()) {
             out.println("nabu security: no artifacts in nabu.lock of " + project);
             return 0;
@@ -220,7 +220,7 @@ public final class SupplyCommand {
             }
         }
         out.println("nabu security: " + entries.size() + " artifacts in nabu.lock: " + summary + ". Checked offline against the pins of nabu.lock and the keys that were fetched.");
-        for (final var state : List.of(SignatureCheck.State.BAD, SignatureCheck.State.KEY_MISSING, SignatureCheck.State.NOT_PINNED, SignatureCheck.State.UNSIGNED,
+        for (final var state : List.of(SignatureCheck.State.BAD, SignatureCheck.State.KEY_STALE, SignatureCheck.State.KEY_MISSING, SignatureCheck.State.NOT_PINNED, SignatureCheck.State.UNSIGNED,
                 SignatureCheck.State.UNKNOWN, SignatureCheck.State.NOT_USED, SignatureCheck.State.EXCEPTED)) {
             final var list = entries.stream().filter(e -> e.state() == state).toList();
             if (list.isEmpty()) {

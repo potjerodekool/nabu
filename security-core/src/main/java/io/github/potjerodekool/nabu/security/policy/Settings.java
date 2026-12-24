@@ -63,6 +63,7 @@ final class Settings {
         add("dependencies.allowed-repositories", Kind.NAMES, Set.of());
         add("dependencies.require-signature", Kind.SIGNATURE_MODE, SignatureMode.OFF);
         add("dependencies.keyring", Kind.CONFIG_FILE, null);
+        add("dependencies.key-max-age-days", Kind.DAYS, 30);
         add("signing.trusted-keys", Kind.NAMES, Set.of());
         add("signing.revoked-keys", Kind.REVOCATIONS, Set.of());
         add("vulnerability-data.max-age-days", Kind.DAYS, 7);

@@ -168,6 +168,14 @@ public final class EffectivePolicy {
         return (SignatureMode) get("dependencies.require-signature");
     }
 
+    /**
+     * How old (in days) the data of a key in the key store may be for a signature that it verifies to count: a revocation that the key has had since is only known after
+     * {@code nabu security deps keys refresh}, and the build is offline. A lower layer may only make it smaller.
+     */
+    public int keyMaxAgeDays() {
+        return (Integer) get("dependencies.key-max-age-days");
+    }
+
     /** The file with the public keys of the organization (an absolute path), or null: then keys come from the key store only. */
     public String dependencyKeyring() {
         return (String) get("dependencies.keyring");

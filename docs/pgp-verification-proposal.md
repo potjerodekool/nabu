@@ -107,9 +107,37 @@ What this says: for Maven Central, signatures are the rule, not the exception, s
 (the exceptions would be a handful, with an expiry date). What it does not say: that the signatures are valid, which keys signed them, or whether those keys are
 the maintainers'. That is step 2, and it needs the decisions below.
 
+## Trial with Bouncy Castle (2026-12-24)
+
+A throw-away program (not in the repository) with `bcpg`, `bcprov` and `bcutil` 1.87 from Maven Central (the three jars matched the SHA-1 that Central
+publishes), run on the 125 signatures that step 1 had fetched for the petstore demo. For each: read the signature, look the key up at
+`keyserver.ubuntu.com` by key id, verify the jar. **Nothing was trusted:** whatever key the keyserver gave for the id was used, which says that the
+library can verify, not that a key belongs to a maintainer.
+
+- **Reading:** all 125 parse, in both armor forms (`PGP SIGNATURE` and `PGP MESSAGE`), with one call, `PGPUtil.getDecoderStream`.
+- **Verifying:** all 125 verify against their key; 41 different keys were needed and the keyserver had all of them. The signatures use RSA (111, SHA-256 or SHA-512),
+  DSA (3), ECDSA (4) and legacy EdDSA (7): a verifier of our own would have to do all four.
+- **Providers:** the result is the same with the Bouncy Castle provider registered and without it (the JDK's providers). The jars are needed in both cases.
+- **Negative cases**, each refused: one byte of the jar changed, the last byte missing, the signature of another file, a garbage signature (an exception, not a pass).
+- **Its own jars:** `bcpg`, `bcprov` and `bcutil` 1.87 verify against their own signatures, with the same program.
+- **Speed:** the 125 signatures and 41 key lookups took 4.4 seconds in total.
+- **A harness error that matters for the design:** the first run lost 4 keys because key ids were printed without their leading zero (`e325becb6962a24` for
+  `0e325becb6962a24`) and the keyserver answered 404. A key must be identified by its **full fingerprint**, never by a short id.
+- **A real case of an expired key:** `hamcrest 3.0` was signed in August 2024 by a key that, as the keyserver publishes it, was valid for two years from 2018.
+  Either the keyserver has an old copy (a maintainer extends a key with a new self-signature, which only reaches a keyserver if it is uploaded), or the
+  maintainer signs with an expired key. A strict verifier would reject it. The design needs a way to refresh a key (the explicit key command) and an
+  exception for a case like this. My check of the expiry in the trial is crude (the validity of the key, not of the binding signature of the subkey).
+- **Not tried:** revocation, the binding of subkeys, a key with several user ids, key rings with several keys, a signature by a subkey that is expired; and
+  the native executable. **The `nabu` command line is not a native executable:** the release holds `nabu-<version>.zip` with jars that run on a JVM, and a separate
+  zip for the native-image tool (from the lines of `release.yml` that I read), so the verification in `nabu build` would run on the JVM, where the native question
+  does not arise. Whether a native `nabu` is planned I do not know.
+
+What this says: Bouncy Castle does what is needed for the signatures of Maven Central, with little code. What it costs is 8.9 MB of dependency and a place in the
+supply chain of every user. The remaining risk is in the key handling (expiry, refresh, revocation), which is the same with any verifier.
+
 ## Decisions for the owner
 
-1. Library (Bouncy Castle) or our own verifier; the external verifier is dropped (above). Needs a try-out: does it fit the native executable, and how much does it add to it?
+1. Library (Bouncy Castle) or our own verifier; the external verifier is dropped (above). The trial above shows it can verify; what is left is the key handling (expiry, refresh, revocation) and whether the cost of 8.9 MB is accepted.
 2. Default of `require-signature` (recommended: `off`, then `warn` for new projects once step 1 shows how much is signed).
 3. Granularity of a pin: per group (fewer pins, wider trust) or per artifact.
 4. Which keyserver(s), and whether asking one reveals too much about a project's dependencies (a lookup by fingerprint tells the server which key

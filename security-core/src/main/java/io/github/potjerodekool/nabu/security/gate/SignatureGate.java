@@ -60,7 +60,8 @@ public final class SignatureGate {
                 .filter(e -> !e.expires().isAfter(today.plusDays(policy.maxExceptionDays()))).toList();
         try {
             final byte[] keyring = policy.dependencyKeyring() == null ? null : Files.readAllBytes(Path.of(policy.dependencyKeyring()));
-            return SignatureCheck.check(projectDirectory, nabuHome.resolve("repository"), new KeyStore(nabuHome), keyring, exemptions, today, policy.keyMaxAgeDays(), pinsOf(policy), policy.revokedDependencyKeys());
+            return SignatureCheck.check(projectDirectory, nabuHome.resolve("repository"), new KeyStore(nabuHome), keyring, exemptions, today, policy.keyMaxAgeDays(), pinsOf(policy),
+                    io.github.potjerodekool.nabu.security.policy.RevokedKeysFile.all(policy));
         } catch (final IOException | RuntimeException e) {
             return List.of();
         }
@@ -124,9 +125,15 @@ public final class SignatureGate {
                 incomplete.add("the keyring dependencies.keyring = " + policy.dependencyKeyring() + " cannot be read, so keys that are only there cannot be used: " + e.getMessage());
             }
         }
+        java.util.Set<String> revoked = policy.revokedDependencyKeys();
+        try {
+            revoked = io.github.potjerodekool.nabu.security.policy.RevokedKeysFile.all(policy);
+        } catch (final RuntimeException e) {
+            incomplete.add(e.getMessage() + " (dependencies.revoked-keys-file = " + policy.revokedDependencyKeysFile() + "): without it a withdrawn key could still count");
+        }
         final List<SignatureCheck.Entry> entries;
         try {
-            entries = SignatureCheck.check(projectDirectory, repository, new KeyStore(nabuHome), keyring, exemptions, today, policy.keyMaxAgeDays(), pinsOf(policy), policy.revokedDependencyKeys());
+            entries = SignatureCheck.check(projectDirectory, repository, new KeyStore(nabuHome), keyring, exemptions, today, policy.keyMaxAgeDays(), pinsOf(policy), revoked);
         } catch (final RuntimeException e) {
             incomplete.add("the signatures of the dependencies could not be checked: " + e.getMessage());
             return;

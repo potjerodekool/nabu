@@ -268,6 +268,18 @@ class KeysCommandTest {
     }
 
     @Test
+    void aKeyInTheRevocationListFileIsNotPinnedEither() throws Exception {
+        final var project = project();
+        server.put(JSPECIFY, key("jspecify.key.asc"));
+        assertEquals(0, run("fetch", JSPECIFY).code());
+        Files.writeString(project.resolve("revoked.txt"), "# withdrawn\n" + JSPECIFY + " compromised\n");
+        Files.writeString(project.resolve("project.toml"), "[security.dependencies]\nrevoked-keys-file = \"revoked.txt\"\n");
+        final var refused = run("pin", "org.jspecify", JSPECIFY, "--accept", JSPECIFY, "--project", project.toString());
+        assertEquals(1, refused.code());
+        assertTrue(refused.err().contains("revocation list of the organization"), refused.err());
+    }
+
+    @Test
     void whatAKeySaysOfItselfIsShownWithoutControlCharacters() {
         assertEquals("evil?[2J name", KeysCommand.clean("evil\u001b[2J name"));
         assertEquals(120, KeysCommand.clean("x".repeat(500)).length());

@@ -133,6 +133,21 @@ class GateSignatureTest {
     }
 
     @Test
+    void aRevocationListThatIsAFileCountsAndOneThatCannotBeReadMakesTheGateIncomplete() throws Exception {
+        project("[security.dependencies]\nrequire-signature = \"fail\"\nrevoked-keys-file = \"revoked.txt\"\n", false);
+        Files.writeString(project.resolve("revoked.txt"), "# withdrawn\n" + JSPECIFY + " compromised\n");
+        final var listed = gate("build");
+        assertEquals(1, listed.code(), listed.out());
+        assertTrue(listed.out().contains("on the revocation list of the organization"), listed.out());
+        Files.writeString(project.resolve("revoked.txt"), "not a key\n");
+        final var broken = gate("build");
+        assertEquals(1, broken.code(), broken.out());
+        assertTrue(broken.out().contains("INCOMPLETE") && broken.out().contains("line 1") && broken.out().contains("a withdrawn key could still count"), broken.out());
+        Files.delete(project.resolve("revoked.txt"));
+        assertTrue(gate("build").out().contains("cannot be read"));
+    }
+
+    @Test
     void keyDataThatIsTooOldMakesTheGateIncompleteUntilTheKeysAreRefreshed() throws Exception {
         project("[security.dependencies]\nrequire-signature = \"fail\"\n", false);
         Files.setLastModifiedTime(home.resolve("keys/" + JSPECIFY + ".asc"), java.nio.file.attribute.FileTime.from(NOW.minus(java.time.Duration.ofDays(45))));

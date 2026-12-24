@@ -65,6 +65,7 @@ final class Settings {
         add("dependencies.keyring", Kind.CONFIG_FILE, null);
         add("dependencies.key-max-age-days", Kind.DAYS, 30);
         add("dependencies.revoked-keys", Kind.KEY_FINGERPRINTS, Set.of());
+        add("dependencies.revoked-keys-file", Kind.CONFIG_FILE, null);
         add("signing.trusted-keys", Kind.NAMES, Set.of());
         add("signing.revoked-keys", Kind.REVOCATIONS, Set.of());
         add("vulnerability-data.max-age-days", Kind.DAYS, 7);

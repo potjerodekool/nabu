@@ -422,7 +422,7 @@ public final class KeysCommand {
             return Set.of();
         }
         try {
-            return io.github.potjerodekool.nabu.security.policy.PolicyFiles.load(project, nabuHome, environment).revokedDependencyKeys();
+            return io.github.potjerodekool.nabu.security.policy.RevokedKeysFile.all(io.github.potjerodekool.nabu.security.policy.PolicyFiles.load(project, nabuHome, environment));
         } catch (final RuntimeException e) {
             throw new IllegalArgumentException(e.getMessage());
         }

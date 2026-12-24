@@ -63,6 +63,32 @@ class PolicySignatureTest {
     }
 
     @Test
+    void theRevocationListCanBeAFileThatIsReadNextToThePolicyAndAddsToTheList() throws Exception {
+        final var a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        final var b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        java.nio.file.Files.writeString(dir.resolve("revoked.txt"), "# keys that we no longer trust\r\n\r\n41CD 49B4EF5876F9E9F691DABAC30622339994C4 compromised 2026-12-01\r\n  " + b + "  \n# the end\n");
+        final var org = organization(dir, "[security.dependencies]\nrevoked-keys = [\"" + a + "\"]\nrevoked-keys-file = \"revoked.txt\"\n");
+        final var policy = PolicyResolver.resolve(List.of(org));
+        assertTrue(policy.revokedDependencyKeysFile().endsWith("revoked.txt"), policy.revokedDependencyKeysFile());
+        assertEquals(java.util.Set.of("41cd49b4ef5876f9e9f691dabac30622339994c4", a, b), RevokedKeysFile.all(policy));
+        assertEquals(java.util.Set.of(a), policy.revokedDependencyKeys(), "the list in the policy is only what is in the policy");
+        // the layer below cannot name another file (that would replace the list)
+        java.nio.file.Files.writeString(dir.resolve("other.txt"), "");
+        final var other = assertThrows(PolicyException.class, () -> PolicyResolver.resolve(List.of(org, project(dir, "[security.dependencies]\nrevoked-keys-file = \"other.txt\"\n"))));
+        assertTrue(other.getMessage().contains("weaker") || other.getMessage().contains("revoked-keys-file"), other.getMessage());
+    }
+
+    @Test
+    void aRevocationListFileThatIsNotAListOfKeysIsAnErrorWithItsLineAndNeverAShorterList() throws Exception {
+        final var file = dir.resolve("bad.txt");
+        java.nio.file.Files.writeString(file, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n\nBAC30622339994C4 a key id\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n");
+        final var failure = assertThrows(IllegalArgumentException.class, () -> RevokedKeysFile.read(file));
+        assertTrue(failure.getMessage().contains("line 3") && failure.getMessage().contains("full fingerprint"), failure.getMessage());
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> RevokedKeysFile.read(dir.resolve("missing.txt"))).getMessage().contains("cannot be read"));
+        assertEquals(java.util.Set.of(), RevokedKeysFile.read(write(dir, "empty.txt", "# nothing yet\n")));
+    }
+
+    @Test
     void aPinOfThePolicyNeedsAFullFingerprintAndOneGroup() {
         assertTrue(error(LayerKind.ORGANIZATION, "[[security.dependencies.signature-keys]]\ngroup = \"org.jspecify\"\nfingerprint = \"BAC30622339994C4\"\n").contains("40 hexadecimal"));
         assertTrue(error(LayerKind.ORGANIZATION, "[[security.dependencies.signature-keys]]\ngroup = \"org.jspecify:jspecify\"\nfingerprint = \"41cd49b4ef5876f9e9f691dabac30622339994c4\"\n").contains("one group id"));

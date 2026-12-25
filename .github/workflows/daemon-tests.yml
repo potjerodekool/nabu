@@ -38,7 +38,7 @@ jobs:
         sudo apt-get install -y gcc libgc-dev unzip
 
     - name: Build the daemon and what it is made of
-      run: mvn -B install -pl nabu-daemon -am -DskipTests -Dmaven.javadoc.skip=true
+      run: mvn -B install -pl nabu-daemon -am -DskipTests -DskipITs -Dmaven.javadoc.skip=true
 
     - name: Run the tests of the daemon
       timeout-minutes: 30

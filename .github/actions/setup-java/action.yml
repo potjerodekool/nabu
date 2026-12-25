@@ -1,0 +1,43 @@
+name: Java 25
+description: >
+  The newest Temurin 25, and when it cannot be asked for (Adoptium was down for hours on 2026-12-25) the one of the runner image or of the cache.
+  Not for a release: a release must rather fail than be built with an older JDK.
+runs:
+  using: composite
+  steps:
+    - name: Restore the JDK cache
+      id: cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.tool_cache }}/Java_Temurin-Hotspot_jdk/25*
+        # no cache has exactly this key: the newest one with the prefix is restored
+        key: jdk25-${{ runner.os }}-${{ runner.arch }}-
+        restore-keys: jdk25-${{ runner.os }}-${{ runner.arch }}-
+    # check-latest: without it a JDK of the cache would be used for ever, and its security updates missed
+    - name: Set up the newest Java 25
+      id: latest
+      continue-on-error: true
+      uses: actions/setup-java@v5
+      with:
+        distribution: 'temurin-unreachable'
+        java-version: '25'
+        check-latest: true
+    - name: Set up the Java 25 that is here
+      id: here
+      if: steps.latest.outcome == 'failure'
+      uses: actions/setup-java@v5
+      with:
+        distribution: 'temurin'
+        java-version: '25'
+    - name: Say that the newest version could not be asked for
+      if: steps.latest.outcome == 'failure'
+      shell: bash
+      run: echo "::warning::The newest Java 25 could not be set up; using ${{ steps.here.outputs.version }}, which may lack security updates."
+    - name: Save the JDK cache
+      if: steps.latest.outcome == 'success' && steps.cache.outputs.cache-matched-key != format('jdk25-{0}-{1}-{2}', runner.os, runner.arch, steps.latest.outputs.version)
+      # another job may have saved the same version in the meantime: that is not a failure
+      continue-on-error: true
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.tool_cache }}/Java_Temurin-Hotspot_jdk/25*
+        key: jdk25-${{ runner.os }}-${{ runner.arch }}-${{ steps.latest.outputs.version }}

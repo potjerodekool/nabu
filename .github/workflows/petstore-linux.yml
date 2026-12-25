@@ -51,10 +51,7 @@ jobs:
         path: petstore-demo
 
     - name: Setup Java
-      uses: actions/setup-java@v5
-      with:
-        distribution: 'temurin'
-        java-version: '25'
+      uses: ./.github/actions/setup-java
 
     - name: Maven cache
       id: mavencache

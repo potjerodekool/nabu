@@ -51,6 +51,7 @@ mvn compile -Dnabu.daemon=true
 
 - The daemon is started by the first build that uses it, with the JVM of Maven, in `~/.nabu`. Its output is in `~/.nabu/daemon-<port>.log`. It stops itself after 30 minutes without a build (`-Dnabu.daemon.idleTimeoutMs=...` in `daemonJvmArgs`).
 - It listens on `127.0.0.1` only, and compiles the paths it is given: do not forward the port.
+- The daemon makes a token when it starts and keeps it in `~/.nabu/daemon-<port>.token`, readable for you only. It only answers a client that sends it, so another user of the machine cannot give it work. The client does not check the daemon in return: a program of another user that takes the port first receives what the plugin sends.
 - A daemon that is another build of the daemon jar than the one the plugin expects (also a rebuilt `SNAPSHOT`) is stopped and started again.
 - When the daemon cannot be started or reached, the plugin warns and compiles in the process of Maven, as without the option.
 - Messages the compiler writes to the standard output or error (for example the syntax errors of the parser) are in the log of the daemon, not in the output of Maven. Diagnostics of the compiler are in the output of Maven.

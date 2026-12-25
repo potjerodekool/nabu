@@ -15,6 +15,8 @@ import java.util.logging.Logger;
 class ClientHandler implements Runnable {
     private static final Logger LOGGER = Logger.getLogger(ClientHandler.class.getName());
 
+    private static final int TOKEN_TIMEOUT_MS = 5000;
+
     private final LightweightCompilerDaemon lightweightCompilerDaemon;
     private final Socket socket;
 
@@ -31,6 +33,17 @@ class ClientHandler implements Runnable {
     public void run() {
         try (final DataInputStream in = new DataInputStream(socket.getInputStream());
              final DataOutputStream out = new DataOutputStream(socket.getOutputStream())) {
+
+            // The token first. Without the right one nothing is read further and nothing is answered.
+            socket.setSoTimeout(TOKEN_TIMEOUT_MS);
+            final var given = new byte[Protocol.TOKEN_SIZE];
+            in.readFully(given);
+            if (!lightweightCompilerDaemon.token().matches(given)) {
+                LOGGER.warning("Refused a connection without the token of this daemon, from " + socket.getInetAddress());
+                return;
+            }
+            socket.setSoTimeout(0);
+            lightweightCompilerDaemon.used();
 
             // Lees command byte
             byte command = in.readByte();

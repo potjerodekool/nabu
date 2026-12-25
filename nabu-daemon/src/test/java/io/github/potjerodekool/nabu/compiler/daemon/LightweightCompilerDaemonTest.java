@@ -30,6 +30,7 @@ class LightweightCompilerDaemonTest {
 
     @BeforeAll
     static void startDaemon() throws Exception {
+        System.setProperty("nabu.daemon.tokenDir", "target/daemon-token");
         // Start daemon in aparte thread
         daemon = new LightweightCompilerDaemon();
         daemonThread = new Thread(() -> {
@@ -79,6 +80,7 @@ class LightweightCompilerDaemonTest {
              DataInputStream in = new DataInputStream(socket.getInputStream())) {
 
             // Stuur PING
+            out.write(java.nio.file.Files.readAllBytes(Protocol.tokenFile(PORT)));
             out.writeByte(CMD_PING);
             out.flush();
 

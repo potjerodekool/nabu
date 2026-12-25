@@ -24,6 +24,7 @@ class DaemonProtocolTest {
 
     @BeforeAll
     static void startDaemon() throws Exception {
+        System.setProperty("nabu.daemon.tokenDir", "target/daemon-token");
         System.setProperty("nabu.daemon.id", "test-daemon");
         // Port 0: a free port, so the test cannot collide with a daemon that is really running.
         daemon = new LightweightCompilerDaemon(0);
@@ -47,6 +48,35 @@ class DaemonProtocolTest {
     void pingReportsTheIdentityOfTheDaemon() throws Exception {
         assertEquals(Optional.of("test-daemon"), client.pingMessage());
         assertTrue(client.ping());
+    }
+
+    @Test
+    void withoutTheTokenNothingIsAnswered() throws Exception {
+        final var wrong = java.nio.file.Files.readAllBytes(Protocol.tokenFile(daemon.getPort()));
+        wrong[0]++;
+        for (final byte[] token : List.of(wrong, new byte[0])) {
+            try (var socket = new java.net.Socket(java.net.InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), daemon.getPort())) {
+                socket.setSoTimeout(20_000);
+                socket.getOutputStream().write(token);
+                socket.getOutputStream().write(Protocol.CMD_SHUTDOWN);
+                socket.shutdownOutput();
+                assertEquals(-1, socket.getInputStream().read());
+            } catch (final java.net.SocketException reset) {
+                // the daemon closed with bytes still unread: refused as well
+            }
+        }
+        // and the shutdown that was asked was not done
+        assertEquals(Optional.of("test-daemon"), client.pingMessage());
+    }
+
+    @Test
+    void theTokenFileIsForTheOwnerOnly() throws Exception {
+        final var file = Protocol.tokenFile(daemon.getPort());
+        assertEquals(Protocol.TOKEN_SIZE, java.nio.file.Files.size(file));
+        if (file.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            assertEquals("rw-------", java.nio.file.attribute.PosixFilePermissions.toString(java.nio.file.Files.getPosixFilePermissions(file)));
+        }
+        assertEquals(file.getFileName().toString(), io.github.potjerodekool.nabu.compiler.client.Protocol.tokenFile(daemon.getPort()).getFileName().toString());
     }
 
     @Test

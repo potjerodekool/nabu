@@ -1545,7 +1545,10 @@ public class CompleteMethodResolver implements MethodResolver {
         } else if (paramType instanceof TypeVariable paramTv) {
             if (methodTypeVars.stream().anyMatch(mtv -> mtv.asElement().getSimpleName().equals(paramTv.asElement().getSimpleName()))) {
                 if (!(argType instanceof TypeVariable)) {
-                    inferenceMap.putIfAbsent(paramTv.asElement().getSimpleName(), argType);
+                    // a type argument is never primitive: List.of(1, 2) is a List<Integer> (JLS 18.2: inference boxes)
+                    final var argument = asPrimitiveType(argType);
+                    inferenceMap.putIfAbsent(paramTv.asElement().getSimpleName(),
+                            argument instanceof PrimitiveType primitive ? types.boxedClass(primitive).asType() : argType);
                 }
             }
         } else if (paramType instanceof WildcardType wt && wt.getBound() != null

@@ -1332,6 +1332,13 @@ public final class BytecodeReachabilityCompiler {
     /** Resource path → contents of the application resources to embed (see {@link EmbeddedResources}). */
     private Map<String, List<byte[]>> applicationResources = Map.of();
 
+    private LambdaClassNumbers lambdaNumbers = new LambdaClassNumbers();
+
+    /** The numbering shared with the lambdas of the source modules of the same compilation. */
+    public void setLambdaNumbers(final LambdaClassNumbers lambdaNumbers) {
+        this.lambdaNumbers = lambdaNumbers;
+    }
+
     public void setApplicationResources(final Map<String, List<byte[]>> applicationResources) {
         this.applicationResources = applicationResources;
     }
@@ -2488,7 +2495,7 @@ public final class BytecodeReachabilityCompiler {
         final Set<String> typeRefs = new HashSet<>();
         final Set<MethodRef> methodRefs = new HashSet<>();
         final var lowering = new BytecodeMethodLowering(
-                builder, qualifiedName, classNode, methodNode, typeRefs, methodRefs);
+                builder, qualifiedName, classNode, methodNode, typeRefs, methodRefs, lambdaNumbers);
         final int functionsBefore = builder.build().functions().size();
         final long loweringStart = System.nanoTime();
         try {

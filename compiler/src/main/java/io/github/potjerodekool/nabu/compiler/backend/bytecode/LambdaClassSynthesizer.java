@@ -13,7 +13,6 @@ import org.objectweb.asm.Type;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
@@ -42,8 +41,6 @@ import java.util.function.Consumer;
  */
 final class LambdaClassSynthesizer {
 
-    private static final AtomicLong COUNTER = new AtomicLong();
-
     private LambdaClassSynthesizer() {
     }
 
@@ -66,7 +63,8 @@ final class LambdaClassSynthesizer {
      *                                eigenaar) aan de bereikbaarheidssluiting
      *                                toe te voegen.
      */
-    static Result synthesize(final String enclosingQualifiedName,
+    static Result synthesize(final LambdaClassNumbers numbers,
+                             final String enclosingQualifiedName,
                              final String samMethodName,
                              final String factoryDesc,
                              final Object[] bsmArgs,
@@ -139,7 +137,7 @@ final class LambdaClassSynthesizer {
         final Type samReturnType = samMethodTypeConst.getReturnType();
 
         final String syntheticQualifiedName = enclosingQualifiedName
-                + "$$Lambda$" + COUNTER.incrementAndGet();
+                + "$$Lambda$" + numbers.next();
         final String syntheticInternalName = syntheticQualifiedName.replace('.', '/');
         final IRType thisType = new IRType.Ptr(IRType.I8, "L" + syntheticInternalName + ";");
 

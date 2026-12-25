@@ -325,7 +325,7 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   of processors: with `SOURCE_DATE_EPOCH` set it is 4 (`-Dnabu.llvm.partitions` still wins); without it, two machines may give different bytes. Seen on Windows x86-64:
   two builds give the same bytes, in different directories too, with and without `-g`. **Not shown:** that two machines, or two versions of gcc, lld, libgc or the JDK,
   give the same bytes; macOS; a PGO build. On Linux x86-64 two builds give the same bytes too, without and with `-g`: `ReproducibleNativeImageIT` checks that in CI
-  (`native-reproducible.yml`, for changes of the compiler, the backend or the runtime). **Known:** two native builds in one JVM give different executables (state that the backend keeps); a command makes one build per JVM.
+  (`native-reproducible.yml`, for changes of the compiler, the backend or the runtime). Two builds in one JVM give the same bytes as well: the lambda classes are numbered per compilation (they were numbered per JVM).
   **A large program (a Spring and JPA application, Windows x86-64).** Five things made its builds differ, and all are fixed: the compiler wrote the values of an annotation
   in the order of a hash map; the native backend kept the annotation values it read from class files, and a list of classes of the JDK, in maps whose order differs
   from run to run; what Spring AOT generates followed the random hash codes of the JVM (the AOT step runs with `-XX:hashCode=2`); and CGLIB numbered the methods of a

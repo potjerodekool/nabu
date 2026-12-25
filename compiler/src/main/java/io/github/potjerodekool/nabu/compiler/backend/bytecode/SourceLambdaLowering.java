@@ -36,9 +36,11 @@ public final class SourceLambdaLowering {
     /**
      * Rewrites the function references in {@code modules} in place.
      *
+     * @param numbers the numbering of the lambda classes of this compilation
      * @return the synthesized lambda classes, to compile with the modules
      */
-    public static List<IRModule> lower(final List<IRModule> modules) {
+    public static List<IRModule> lower(final List<IRModule> modules,
+                                       final LambdaClassNumbers numbers) {
         final List<IRModule> synthesized = new ArrayList<>();
         int counter = 0;
         for (final IRModule module : modules) {
@@ -54,7 +56,7 @@ public final class SourceLambdaLowering {
                         final int[] made = {0};
                         final IRInstruction replaced = mapOperands(instruction, value -> {
                             if (value instanceof IRValue.FunctionRef ref && isSamConversion(ref)) {
-                                return instantiate(ref, module, function, before, synthesized,
+                                return instantiate(numbers, ref, module, function, before, synthesized,
                                         base + made[0]++, instruction.location());
                             }
                             return value;
@@ -140,7 +142,8 @@ public final class SourceLambdaLowering {
      * {@code before}, its allocation and constructor call with the captured
      * values. Returns the new object as the functional interface.
      */
-    private static IRValue instantiate(final IRValue.FunctionRef ref,
+    private static IRValue instantiate(final LambdaClassNumbers numbers,
+                                       final IRValue.FunctionRef ref,
                                        final IRModule module,
                                        final IRFunction function,
                                        final List<IRInstruction> before,
@@ -167,7 +170,7 @@ public final class SourceLambdaLowering {
                 implName, implDescriptor, false);
         final String instantiated = descriptor(implParams.subList(capturedCount, implParams.size()),
                 ref.fnType().returnType());
-        final var result = LambdaClassSynthesizer.synthesize(ownerQualified, ref.samMethodName(),
+        final var result = LambdaClassSynthesizer.synthesize(numbers, ownerQualified, ref.samMethodName(),
                 factoryDescriptor.toString(),
                 new Object[]{samType, implHandle, Type.getMethodType(instantiated)},
                 internalName -> { }, methodRef -> { });

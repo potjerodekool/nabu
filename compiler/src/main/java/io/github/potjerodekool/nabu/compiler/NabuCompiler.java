@@ -277,8 +277,9 @@ public class NabuCompiler implements Compiler {
                                    final List<Path> classPath) {
                 // Lambdas and method references from source become real
                 // classes, as LambdaMetafactory would make them at run time.
+                final var lambdaNumbers = new io.github.potjerodekool.nabu.compiler.backend.bytecode.LambdaClassNumbers();
                 allModules.addAll(io.github.potjerodekool.nabu.compiler.backend.bytecode.SourceLambdaLowering
-                        .lower(java.util.List.copyOf(allModules)));
+                        .lower(java.util.List.copyOf(allModules), lambdaNumbers));
 
                 final var alreadyCompiled = new java.util.HashSet<String>();
                 for (final var module : allModules) {
@@ -356,6 +357,7 @@ public class NabuCompiler implements Compiler {
                         alreadyCompiled,
                         jdkHomeOverride
                 );
+                reachabilityCompiler.setLambdaNumbers(lambdaNumbers);
                 reachabilityCompiler.setApplicationResources(applicationResources);
                 reachabilityCompiler.setDynamicAccess(
                         io.github.potjerodekool.nabu.compiler.backend.bytecode.ProxySpecs.resolve(

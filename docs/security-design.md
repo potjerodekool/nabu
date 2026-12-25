@@ -331,7 +331,9 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   from run to run; what Spring AOT generates followed the random hash codes of the JVM (the AOT step runs with `-XX:hashCode=2`); and CGLIB numbered the methods of a
   proxied `@Configuration` in the order in which the JVM lists them (for the AOT step Nabu puts a copy of Spring's `FastClassEmitter` that sorts them before the jar; a version of that class that Nabu does not recognize gives a warning).
   Its jar is reproducible, and two native builds gave the same 176 MB.
-  The result of `--native` is printed only; the release gate and the provenance keep to the jar.
+  The result of `--native` is kept in `target/nabu/security/<module>.native-reproducibility.json` with the SHA-256 of the executable; the provenance of a module
+  that has an executable says its path, its hash and what that result says about it (another executable than the checked one is "not checked"). It does not record
+  the version of gcc, lld or libgc. The release gate keeps to the jar.
 - **Release gate** (`nabu security gate release`): with `gates.release.require-sbom` the SBOM is written, and with `gates.release.
   require-provenance` the provenance (a signed file is never rewritten by the gate: it would not be the one that was signed). With
   `gates.release.require-signature` the jar, the SBOM and the provenance each need a VALID signature of a trusted key; anything else

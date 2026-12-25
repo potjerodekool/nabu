@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.annotation.processing.java.element;
 
+import java.util.LinkedHashMap;
 import io.github.potjerodekool.nabu.compiler.annotation.processing.java.type.TypeWrapperFactory;
 import io.github.potjerodekool.nabu.lang.model.element.*;
 import io.github.potjerodekool.nabu.type.TypeMirror;
@@ -38,7 +39,11 @@ public final class ToNabuMapper {
                         final var value = it.getValue().accept(this, null);
                         return Map.entry(key, value);
                     })
-                    .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+                    .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue,
+                        (first, second) -> {
+                            throw new IllegalStateException("an annotation element is given twice");
+                        },
+                        LinkedHashMap::new));
 
             return new CCompoundAttribute(annotationType, values);
         }

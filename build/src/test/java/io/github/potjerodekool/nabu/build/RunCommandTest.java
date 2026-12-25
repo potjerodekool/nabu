@@ -101,6 +101,19 @@ class RunCommandTest {
     void reproduceNativeMakesTheExecutableTwiceAndCompares() {
         assertEquals(0, reproduceNative(false), out() + err());
         assertTrue(out().contains("app (native): reproducible (two builds gave the same 9 bytes)"), out());
+        final var executable = ws.resolve("app/target/nabu/native/app");
+        final var same = io.github.potjerodekool.nabu.security.supply.Reproducibility.ofNative(ws, "app", executable);
+        assertEquals(io.github.potjerodekool.nabu.security.supply.Reproducibility.Status.REPRODUCIBLE, same.status(), same.message());
+        try {
+            final var provenance = io.github.potjerodekool.nabu.security.supply.Provenance.write(ws, "app", "1", java.time.Instant.now(), java.util.Map.of());
+            assertTrue(Files.readString(provenance).contains("reproducible: two native builds gave the same bytes"), Files.readString(provenance));
+            // another executable than the checked one says nothing
+            Files.writeString(executable, "changed");
+            assertEquals(io.github.potjerodekool.nabu.security.supply.Reproducibility.Status.STALE,
+                    io.github.potjerodekool.nabu.security.supply.Reproducibility.ofNative(ws, "app", executable).status());
+        } catch (final java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
         assertEquals(1, reproduceNative(true), out() + err());
         assertTrue(out().contains("app (native): NOT reproducible:") && out().contains("first difference at offset 8"), out());
     }

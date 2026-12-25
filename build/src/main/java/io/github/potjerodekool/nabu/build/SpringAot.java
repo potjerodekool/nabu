@@ -50,8 +50,17 @@ final class SpringAot {
 
         final Path arguments = root.resolve("aot.args");
         try {
+            final List<Path> runPath = new ArrayList<>(classpath);
+            final Path patch = root.resolve("patch");
+            switch (CglibMethodOrder.patch(classpath, patch)) {
+                case PATCHED -> runPath.add(0, patch);
+                case NOT_RECOGNIZED -> out.println("    warning: " + module.name() + ": this version of Spring's FastClassEmitter is not recognized, so the methods of its CGLIB proxies "
+                        + "are not numbered in a fixed order: two builds may give different executables (check with nabu reproduce --native)");
+                case ABSENT -> {
+                }
+            }
             final StringBuilder path = new StringBuilder();
-            for (final Path p : classpath) {
+            for (final Path p : runPath) {
                 if (!path.isEmpty()) {
                     path.append(File.pathSeparatorChar);
                 }
@@ -60,6 +69,10 @@ final class SpringAot {
             Files.writeString(arguments, "-cp\n\"" + path.toString().replace("\\", "\\\\") + "\"\n", StandardCharsets.UTF_8);
             final List<String> command = new ArrayList<>();
             command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+            // What Spring generates follows the order of sets of objects, which follows their hash codes. These are random by default, so two builds of the
+            // same source gave other code. With mode 2 every identity hash code is
+            // the same. Mode 3, a counter, was not enough: its numbers follow the order in which threads ask. A JVM that does not know the option ignores it.
+            command.addAll(List.of("-XX:+IgnoreUnrecognizedVMOptions", "-XX:+UnlockExperimentalVMOptions", "-XX:hashCode=2"));
             command.add("@" + arguments);
             command.add(PROCESSOR);
             command.add(module.mainClass());

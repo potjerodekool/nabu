@@ -61,3 +61,6 @@ site/_site
 
 ### Maven shade plugin output ###
 dependency-reduced-pom.xml
+
+# Python
+__pycache__/

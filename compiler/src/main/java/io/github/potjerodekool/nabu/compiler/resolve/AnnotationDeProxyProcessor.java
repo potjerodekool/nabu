@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.resolve;
 
+import java.util.LinkedHashMap;
 import io.github.potjerodekool.nabu.lang.model.element.*;
 import io.github.potjerodekool.nabu.lang.model.element.builder.AnnotationBuilder;
 import io.github.potjerodekool.nabu.type.DeclaredType;
@@ -44,8 +45,11 @@ public class AnnotationDeProxyProcessor extends AbstractAnnotationValueVisitor<A
                 .filter(java.util.Objects::nonNull)
                 .collect(Collectors.toMap(
                         Map.Entry::getKey,
-                        Map.Entry::getValue
-                ));
+                        Map.Entry::getValue,
+                        (first, second) -> {
+                            throw new IllegalStateException("an annotation element is given twice");
+                        },
+                        LinkedHashMap::new));
 
         return AnnotationBuilder.createAnnotation(
                 annotationType,

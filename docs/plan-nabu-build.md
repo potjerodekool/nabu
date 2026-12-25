@@ -311,3 +311,10 @@ What it cannot do, because an executable cannot load classes from a jar: annotat
 refused with a message) and plugins in `~/.nabu/plugins`. It has no native backend (`nabu native`). The Java version
 that `reproduce` and the provenance name is that of the GraalVM that made the executable, not of the JDK it builds with.
 A path through the code that no run of the agent took may fail for a class or resource that is not in the image.
+
+## Behind a proxy
+
+`nabu` uses `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` (lower or upper case) for everything it fetches itself: dependencies,
+keys, the revocation list, tools and updates. Java properties set in `NABU_JAVA_OPTS` (`-Dhttps.proxyHost` and the like)
+win over them. A proxy that asks for a user name is not supported; `nabu` says so. `NO_PROXY` takes host and domain names,
+not address ranges.

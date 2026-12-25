@@ -56,6 +56,16 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y gcc libgc-dev unzip
 
+    # for the build with a profile: llvm-profdata of the LLVM major version of the backend (22); without it that test is skipped
+    - name: Install llvm-profdata 22 (Linux)
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get install -y lsb-release wget gnupg
+        wget -q https://apt.llvm.org/llvm.sh
+        sudo bash llvm.sh 22
+        sudo apt-get install -y llvm-22
+        llvm-profdata-22 --version
+
     - name: Build twice and compare
       timeout-minutes: 40
       run: >

@@ -13,14 +13,16 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * The same program gives the same executable (#289): built twice, by two JVMs or twice by one, into other directories, the two files are equal byte for byte, without and
- * with debug information. What two machines or two toolchain versions give is not shown here.
+ * with debug information, and with one profile (PGO). What two machines or two toolchain versions give is not shown here.
  */
 class ReproducibleNativeImageIT {
 
@@ -53,6 +55,20 @@ class ReproducibleNativeImageIT {
     @Test
     void twoBuildsWithDebugInformationGiveTheSameBytes() throws Exception {
         compare("debug", "-g");
+    }
+
+    /** One profile of one training run: two runs need not count the same, so what a new training gives is not compared. */
+    @Test
+    void twoBuildsWithOneProfileGiveTheSameBytes() throws Exception {
+        final String profdata = NativeImage.findProfdata();
+        assumeTrue(profdata != null, "llvm-profdata is not installed");
+        final Path instrumented = dir.resolve("instrumented");
+        build(compile(), instrumented, "--pgo", "instrument");
+        final Path raw = dir.resolve("instrumented.profraw");
+        assertTrue(Files.size(raw) > 0, "the training run wrote no profile");
+        final Path profile = dir.resolve("training.profdata");
+        run(List.of(profdata, "merge", raw.toString(), "-o", profile.toString()), dir.resolve("merge.log"));
+        compare("profile", "--pgo", profile.toString());
     }
 
     /** As a daemon or a build tool does: nothing that the first build leaves behind may change the second. */
@@ -101,7 +117,8 @@ class ReproducibleNativeImageIT {
         final Path windows = output.resolve("program.exe");
         final Path executable = Files.isRegularFile(windows) ? windows : output.resolve("program");
         final Path run = dir.resolve(output.getFileName() + ".out");
-        run(List.of(executable.toString()), run);
+        // where a program built with counters writes them; any other program does not look at it
+        run(List.of(executable.toString()), run, Map.of("LLVM_PROFILE_FILE", dir.resolve(output.getFileName() + ".profraw").toString()));
         assertEquals("[20]\n4950\n3.14", Files.readString(run, StandardCharsets.UTF_8).replace("\r\n", "\n").strip());
         // the record of what it was built with, which the provenance takes over: on every system the tools say their version
         final String record = Files.readString(output.resolve("program.build.json"), StandardCharsets.UTF_8);
@@ -113,7 +130,13 @@ class ReproducibleNativeImageIT {
     }
 
     private static void run(final List<String> command, final Path log) throws IOException, InterruptedException {
-        final Process process = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+        run(command, log, Map.of());
+    }
+
+    private static void run(final List<String> command, final Path log, final Map<String, String> environment) throws IOException, InterruptedException {
+        final ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile());
+        builder.environment().putAll(environment);
+        final Process process = builder.start();
         if (!process.waitFor(10, TimeUnit.MINUTES)) {
             process.destroyForcibly();
             throw new AssertionError("did not finish: " + command.get(0));

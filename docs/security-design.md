@@ -329,7 +329,7 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   **A large program (a Spring and JPA application, Windows x86-64).** Five things made its builds differ, and all are fixed: the compiler wrote the values of an annotation
   in the order of a hash map; the native backend kept the annotation values it read from class files, and a list of classes of the JDK, in maps whose order differs
   from run to run; what Spring AOT generates followed the random hash codes of the JVM (the AOT step runs with `-XX:hashCode=2`); and CGLIB numbered the methods of a
-  proxied `@Configuration` in the order in which the JVM lists them (for the AOT step Nabu puts a copy of Spring's `FastClassEmitter` that sorts them before the jar).
+  proxied `@Configuration` in the order in which the JVM lists them (for the AOT step Nabu puts a copy of Spring's `FastClassEmitter` that sorts them before the jar; a version of that class that Nabu does not recognize gives a warning).
   Its jar is reproducible, and two native builds gave the same 176 MB.
   The result of `--native` is printed only; the release gate and the provenance keep to the jar.
 - **Release gate** (`nabu security gate release`): with `gates.release.require-sbom` the SBOM is written, and with `gates.release.

@@ -32,8 +32,13 @@ final class CglibMethodOrder {
     private CglibMethodOrder() {
     }
 
-    /** Writes the copy under {@code directory} if a jar of the class path has the class; false when there is none or it does not look as expected. */
-    static boolean patch(final List<Path> classpath, final Path directory) throws IOException {
+    /** {@code ABSENT}: no jar of the class path has the class, so there is nothing to order. */
+    enum Result {
+        PATCHED, ABSENT, NOT_RECOGNIZED
+    }
+
+    /** Writes the copy under {@code directory} if a jar of the class path has the class and it looks as expected. */
+    static Result patch(final List<Path> classpath, final Path directory) throws IOException {
         for (final Path entry : classpath) {
             if (!Files.isRegularFile(entry)) {
                 continue;
@@ -48,15 +53,15 @@ final class CglibMethodOrder {
                     patched = sortFiltered(in.readAllBytes());
                 }
                 if (patched == null) {
-                    return false;
+                    return Result.NOT_RECOGNIZED;
                 }
                 final Path file = directory.resolve(EMITTER);
                 Files.createDirectories(file.getParent());
                 Files.write(file, patched);
-                return true;
+                return Result.PATCHED;
             }
         }
-        return false;
+        return Result.ABSENT;
     }
 
     /**

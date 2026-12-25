@@ -52,8 +52,12 @@ final class SpringAot {
         try {
             final List<Path> runPath = new ArrayList<>(classpath);
             final Path patch = root.resolve("patch");
-            if (CglibMethodOrder.patch(classpath, patch)) {
-                runPath.add(0, patch);
+            switch (CglibMethodOrder.patch(classpath, patch)) {
+                case PATCHED -> runPath.add(0, patch);
+                case NOT_RECOGNIZED -> out.println("    warning: " + module.name() + ": this version of Spring's FastClassEmitter is not recognized, so the methods of its CGLIB proxies "
+                        + "are not numbered in a fixed order: two builds may give different executables (check with nabu reproduce --native)");
+                case ABSENT -> {
+                }
             }
             final StringBuilder path = new StringBuilder();
             for (final Path p : runPath) {

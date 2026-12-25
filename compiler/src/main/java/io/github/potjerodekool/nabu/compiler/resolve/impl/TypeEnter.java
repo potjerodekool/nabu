@@ -1142,8 +1142,11 @@ public class TypeEnter extends AbstractTreeVisitor<Object, Scope> implements Com
                 .filter(pair -> pair.second() != null)
                 .collect(Collectors.toMap(
                         Pair::first,
-                        Pair::second
-                ));
+                        Pair::second,
+                        (first, second) -> {
+                            throw new IllegalStateException("an annotation element is given twice");
+                        },
+                        LinkedHashMap::new));
 
         return AnnotationBuilder.createAnnotation(
                 annotationType,

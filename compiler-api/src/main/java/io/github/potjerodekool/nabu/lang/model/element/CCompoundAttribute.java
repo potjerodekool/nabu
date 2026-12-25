@@ -1,7 +1,7 @@
 package io.github.potjerodekool.nabu.lang.model.element;
+import java.util.LinkedHashMap;
 import io.github.potjerodekool.nabu.type.DeclaredType;
 
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -11,7 +11,8 @@ import java.util.Objects;
 public final class CCompoundAttribute extends AbstractAttribute implements CompoundAttribute {
 
     private final DeclaredType annotationType;
-    private final Map<ExecutableElement, AnnotationValue> values = new HashMap<>();
+    /** In the order of the source: what is written to a class file must not depend on hash codes, which differ from run to run. */
+    private final Map<ExecutableElement, AnnotationValue> values = new LinkedHashMap<>();
 
     public CCompoundAttribute(final DeclaredType annotationType,
                               final Map<ExecutableElement, AnnotationValue> values) {

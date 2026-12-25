@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.annotation.processing.java.element;
 
+import java.util.LinkedHashMap;
 import io.github.potjerodekool.nabu.compiler.annotation.processing.java.type.TypeWrapperFactory;
 import io.github.potjerodekool.nabu.lang.model.element.CompoundAttribute;
 
@@ -53,8 +54,11 @@ public class JCompoundAttribute extends JAttribute implements AnnotationMirror {
                     })
                     .collect(Collectors.toMap(
                             AbstractMap.SimpleEntry::getKey,
-                            AbstractMap.SimpleEntry::getValue
-                    ));
+                            AbstractMap.SimpleEntry::getValue,
+                        (first, second) -> {
+                            throw new IllegalStateException("an annotation element is given twice");
+                        },
+                        LinkedHashMap::new));
         }
         return values;
     }

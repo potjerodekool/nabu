@@ -50,8 +50,13 @@ final class SpringAot {
 
         final Path arguments = root.resolve("aot.args");
         try {
+            final List<Path> runPath = new ArrayList<>(classpath);
+            final Path patch = root.resolve("patch");
+            if (CglibMethodOrder.patch(classpath, patch)) {
+                runPath.add(0, patch);
+            }
             final StringBuilder path = new StringBuilder();
-            for (final Path p : classpath) {
+            for (final Path p : runPath) {
                 if (!path.isEmpty()) {
                     path.append(File.pathSeparatorChar);
                 }

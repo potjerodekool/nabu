@@ -172,8 +172,10 @@ public final class SecurityCommand {
                   config effective [--project <dir>]   the settings that apply, each with the layer, file and line it comes from
                   gate build|release [--project <dir>] [--module <name>] [--data <dir>]
                                                        runs a gate on its own; exit code 1 if it blocks (nabu build does this itself)
-                  keygen --private <file> --public <file>   a new Ed25519 key pair (the private key outside the project)
-                  sign <file> --key <env:NAME | key file>   writes <file>.nabu-sig
+                  keygen --private <file | keychain:NAME> --public <file>
+                                       a new Ed25519 key pair (the private key outside the project, or in the keychain of the system)
+                  sign <file> --key <env:NAME | keychain:NAME | key file>
+                                       writes <file>.nabu-sig
                   verify <file> [--sig <file>] [--key <ed25519:... | file>]...
                                                        checks it against the keys given, or signing.trusted-keys of the policy
                   provenance [module] [--project <dir>]     writes target/nabu/security/<module>.provenance.json

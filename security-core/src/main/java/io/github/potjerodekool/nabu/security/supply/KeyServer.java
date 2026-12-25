@@ -33,22 +33,19 @@ public interface KeyServer {
         return uri;
     }
 
+    /** Over HTTP, for the keyserver and for any other file that Nabu fetches the same way; the errors say "the server" and the caller names the address. */
     static KeyServer http() {
-        return http("keyserver");
-    }
-
-    /** The same, for another kind of server; {@code what} is how errors name it. */
-    static KeyServer http(final String what) {
         return uri -> {
             final var client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).connectTimeout(Duration.ofSeconds(30)).build();
             try {
                 final var response = client.send(HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(60)).GET().build(), HttpResponse.BodyHandlers.ofInputStream());
                 try (var in = response.body()) {
                     if (response.statusCode() == 404) {
-                        throw new IOException("the " + what + " has no such key or file");
+                        throw new IOException("the server has no such key or file");
                     }
                     if (response.statusCode() != 200) {
-                        throw new IOException("the " + what + " answered HTTP " + response.statusCode());
+                        throw new IOException("the server answered HTTP " + response.statusCode()
+                                + (response.statusCode() / 100 == 3 ? " (a redirect from https to http is not followed)" : ""));
                     }
                     final var data = in.readNBytes(MAX_BYTES + 1);
                     if (data.length > MAX_BYTES) {
@@ -59,6 +56,17 @@ public interface KeyServer {
             } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new IOException("interrupted");
+            } catch (final javax.net.ssl.SSLException e) {
+                // a server with a certificate of the organization itself: the JDK does not know it until it is told
+                final var unknown = e.getMessage() != null && e.getMessage().contains("PKIX");
+                throw new IOException(e.getMessage() + (unknown ? " (the JDK does not trust the certificate of " + uri.getHost()
+                        + "; for a certificate authority of your own set -Djavax.net.ssl.trustStore in NABU_JAVA_OPTS)" : ""), e);
+            } catch (final IOException e) {
+                // a refused connection has no message at all
+                if (e.getMessage() == null) {
+                    throw new IOException("no connection to " + uri.getAuthority(), e);
+                }
+                throw e;
             }
         };
     }

@@ -370,6 +370,8 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   `dependencies.revoked-keys-max-age-days` (7 by default; a lower layer may only shorten it) is how long the fetched copy may be used; a copy that is older, or was never fetched, makes the gate INCOMPLETE (never a pass),
   with `run: nabu security deps keys revocations`. The keys of the policy, of the file and of the fetched list all count. The list names keys, not artifacts, and its signature is the only trust it needs: the
   transport (https) is not trusted for it. Not built: a list that is signed by more than one key, or that has an expiry of its own.
+  A server whose certificate comes from a certificate authority of the organization needs that authority in the trust store
+  of the JDK, for example with `-Djavax.net.ssl.trustStore` in `NABU_JAVA_OPTS`; the message of a failed fetch says so.
 - **Pins in the policy (#289).** `[[security.dependencies.signature-keys]]` with `group` (one group id, matched exactly), `fingerprint` (the full 40 hexadecimal characters of the primary key, never a key id) and an
   optional `reason` says once, for every build that the policy covers, which key may sign what a group publishes: the same statement as a `pin` line of `nabu.lock`. The organization and the project may
   have them; the developer preferences may not (what to trust is decided where it is reviewed). A signature counts if a key of the policy or of the lock verifies it; the key data still comes from the key

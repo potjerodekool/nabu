@@ -1,5 +1,7 @@
 package io.github.potjerodekool.nabu.backend.ir;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -19,6 +21,7 @@ import java.util.Map;
 public record IRAnnotation(String typeInternalName, Map<String, Object> values) {
 
     public IRAnnotation {
-        values = Map.copyOf(values);
+        // in the order of the class file: Map.copyOf iterates in an order that differs from run to run, and that order ends up in the executable
+        values = Collections.unmodifiableMap(new LinkedHashMap<>(values));
     }
 }

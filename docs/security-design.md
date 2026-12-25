@@ -326,10 +326,11 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   two builds give the same bytes, in different directories too, with and without `-g`. **Not shown:** that two machines, or two versions of gcc, lld, libgc or the JDK,
   give the same bytes; macOS; a PGO build. On Linux x86-64 two builds give the same bytes too, without and with `-g`: `ReproducibleNativeImageIT` checks that in CI
   (`native-reproducible.yml`, for changes of the compiler, the backend or the runtime). **Known:** two native builds in one JVM give different executables (state that the backend keeps); a command makes one build per JVM.
-  **A large program (a Spring and JPA application, Windows x86-64).** Two things made its builds differ, and both are fixed: the compiler wrote the values of an annotation
-  in the order of a hash map, and what Spring AOT generates followed the random hash codes of the JVM (the AOT step now runs with `-XX:hashCode=3`). Its jar is now
-  reproducible; its executable is not yet. A CGLIB class of a proxied `@Configuration` numbers the methods in an order that changes from run to run, and with that
-  proxy switched off the two executables still differ in the place of one function and in 64 bytes of `.rdata` (not explained).
+  **A large program (a Spring and JPA application, Windows x86-64).** Four things made its builds differ, and all are fixed: the compiler wrote the values of an annotation
+  in the order of a hash map; the native backend kept the annotation values it read from class files, and a list of classes of the JDK, in maps whose order differs
+  from run to run; and what Spring AOT generates followed the random hash codes of the JVM (the AOT step runs with `-XX:hashCode=2`). Its jar is reproducible, and
+  its executable is too **when no CGLIB proxy is needed**: two builds gave the same 176 MB with `@Configuration(proxyBeanMethods = false)`. **Known:** a CGLIB
+  class of a proxied `@Configuration` numbers the methods in an order that changes from run to run, so such a program still gives different executables.
   The result of `--native` is printed only; the release gate and the provenance keep to the jar.
 - **Release gate** (`nabu security gate release`): with `gates.release.require-sbom` the SBOM is written, and with `gates.release.
   require-provenance` the provenance (a signed file is never rewritten by the gate: it would not be the one that was signed). With

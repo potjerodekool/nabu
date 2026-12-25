@@ -37,4 +37,13 @@ class LinkerDebugInfoTest {
         assertTrue(command("x86_64-w64-windows-gnu", true).contains("-g"));
         assertTrue(command("x86_64-w64-windows-gnu", true).contains("-gdwarf-4"));
     }
+
+    /** macOS: the paths of the object files in the executable are relative to the output directory, only with debug information. */
+    @Test
+    void theAppleLinkerLeavesTheOutputDirectoryOut() throws Exception {
+        final var option = "-Wl,-oso_prefix," + Path.of("a.o").toAbsolutePath().getParent() + "/";
+        assertTrue(command("arm64-apple-macosx", true).contains(option), command("arm64-apple-macosx", true).toString());
+        assertFalse(command("arm64-apple-macosx", false).contains(option));
+        assertFalse(command("x86_64-pc-linux-gnu", true).contains(option));
+    }
 }

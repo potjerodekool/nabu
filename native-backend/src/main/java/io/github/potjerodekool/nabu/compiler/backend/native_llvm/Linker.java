@@ -54,9 +54,11 @@ public class Linker {
         List<String> cmd = buildCommand(objectFiles, executable, targetTriple, gcStrategy,
                 cachedRuntime(targetTriple, gcStrategy, debugInfo), debugInfo);
         try {
-            Process process = new ProcessBuilder(cmd)
-                    .redirectErrorStream(true)
-                    .start();
+            final ProcessBuilder linker = new ProcessBuilder(cmd).redirectErrorStream(true);
+            // Apple's linker writes the modification time of every object file into the debug map of the executable: zero instead, so that the same
+            // input gives the same bytes. Other linkers do not read the variable.
+            linker.environment().put("ZERO_AR_DATE", "1");
+            Process process = linker.start();
             String output = new String(process.getInputStream().readAllBytes());
             int    exit   = process.waitFor();
             if (exit != 0)
@@ -145,7 +147,14 @@ public class Linker {
             }
         } else if (triple != null && triple.contains("apple")) {
             cmd.add("clang");
-            if (debugInfo) { cmd.add("-g"); }
+            if (debugInfo) {
+                cmd.add("-g");
+                // The debug information stays in the object files; the executable only says where they are. Without this, the path of the output
+                // directory is in it: two builds of the same program in two directories differed. A debugger finds them from the output directory.
+                if (!objects.isEmpty()) {
+                    cmd.add("-Wl,-oso_prefix," + objects.get(0).toAbsolutePath().getParent() + "/");
+                }
+            }
             cmd.add("-o"); cmd.add(exe.toString());
             objects.forEach(o -> cmd.add(o.toString()));
             addRuntime(cmd, gcStrategy, runtimeObjects);

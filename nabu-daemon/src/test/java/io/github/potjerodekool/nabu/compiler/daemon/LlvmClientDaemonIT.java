@@ -59,6 +59,9 @@ class LlvmClientDaemonIT {
                 .backend("LLVM")
                 .build();
 
+        // the token of this daemon belongs to the test, not to the profile of the user
+        System.setProperty("nabu.daemon.tokenDir", tempDir.resolve("token").toString());
+
         int port = ephemeralPort();
         final LightweightCompilerDaemon daemon = new LightweightCompilerDaemon(port);
         Thread daemonThread = new Thread(() -> {
@@ -85,15 +88,17 @@ class LlvmClientDaemonIT {
 
             Path exe;
             try (Stream<Path> walk = Files.walk(out)) {
-                exe = walk.filter(p -> p.getFileName().toString().endsWith(".exe"))
+                // the name of an executable has ".exe" on Windows only
+                exe = walk.filter(p -> p.getFileName().toString().matches("Main(\\.exe)?"))
                         .findFirst()
                         .orElse(null);
             }
-            assertNotNull(exe, "Geen .exe geproduceerd: " + out);
-            assertTrue(Files.exists(exe), ".exe niet aangemaakt: " + exe);
+            assertNotNull(exe, "Geen executable geproduceerd: " + out);
+            assertTrue(Files.isExecutable(exe), "Niet uitvoerbaar: " + exe);
         } finally {
             daemon.stop();
             daemonThread.interrupt();
+            System.clearProperty("nabu.daemon.tokenDir");
         }
     }
 

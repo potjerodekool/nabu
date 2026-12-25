@@ -46,7 +46,7 @@ public class Linker {
      * As above, with {@code debugInfo}: the C runtime is compiled with full DWARF ({@code -g}) when it is on. The line
      * tables of the compiled program itself are emitted by the backend ({@link DebugLines}) and do not depend on it.
      */
-    public static void link(List<Path> objectFiles,
+    public static List<String> link(List<Path> objectFiles,
                              Path       executable,
                              String     targetTriple,
                              CompileOptions.GcStrategy gcStrategy,
@@ -71,6 +71,7 @@ public class Linker {
             Thread.currentThread().interrupt();
             throw new CompileException("Linker onderbroken", e);
         }
+        return cmd;
     }
 
     /**

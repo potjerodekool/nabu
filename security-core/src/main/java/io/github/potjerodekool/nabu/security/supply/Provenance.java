@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.security.supply;
 
+import io.github.potjerodekool.nabu.security.osv.JsonReader;
 import io.github.potjerodekool.nabu.security.report.Json;
 import io.github.potjerodekool.nabu.security.sbom.LockReader;
 import io.github.potjerodekool.nabu.security.sbom.SbomException;
@@ -129,6 +130,7 @@ public final class Provenance {
                 throw new SupplyException("cannot read " + executable + ": " + e.getMessage());
             }
             nativeExecutable.put("reproducible", Reproducibility.ofNative(project, module.name(), executable).message());
+            nativeExecutable.put("build", nativeBuild(executable, module.name(), (String) nativeExecutable.get("sha256")));
             root.put("nativeExecutable", nativeExecutable);
         }
 
@@ -139,6 +141,26 @@ public final class Provenance {
             return target;
         } catch (final IOException e) {
             throw new SupplyException("cannot write the provenance: " + e.getMessage());
+        }
+    }
+
+    /**
+     * What the native backend recorded it built this executable with ({@code <module>.build.json}), or why that is unknown: there is no record, or it is of another
+     * file. The record says what that build said of itself; it is not checked here.
+     */
+    private static Object nativeBuild(final Path executable, final String module, final String sha256) {
+        final var file = executable.resolveSibling(module + ".build.json");
+        if (!Files.isRegularFile(file)) {
+            return "unknown: there is no " + file.getFileName() + " (build the executable with nabu native)";
+        }
+        try {
+            final var record = new LinkedHashMap<>(JsonReader.object(JsonReader.parse(Files.readString(file, StandardCharsets.UTF_8))));
+            if (!"nabu-native-build/1".equals(record.remove("format")) || !sha256.equals(record.remove("executableSha256"))) {
+                return "unknown: " + file.getFileName() + " is not about this executable";
+            }
+            return record;
+        } catch (final IOException | RuntimeException e) {
+            return "unknown: " + file.getFileName() + " cannot be read (" + e.getMessage() + ")";
         }
     }
 

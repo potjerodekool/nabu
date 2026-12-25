@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The same program gives the same executable (#289): built twice, each time by a JVM of its own and into another directory, the two files are equal byte for byte, without and
@@ -76,6 +77,12 @@ class ReproducibleNativeImageIT {
         final Path run = dir.resolve(output.getFileName() + ".out");
         run(List.of(executable.toString()), run);
         assertEquals("[20]\n4950\n3.14", Files.readString(run, StandardCharsets.UTF_8).replace("\r\n", "\n").strip());
+        // the record of what it was built with, which the provenance takes over: on every system the tools say their version
+        final String record = Files.readString(output.resolve("program.build.json"), StandardCharsets.UTF_8);
+        System.out.println(record.strip());
+        for (final String tool : List.of("llvm", "compiler", "libgc")) {
+            assertTrue(record.contains("\"" + tool + "\": \"") && !record.contains("\"" + tool + "\": \"unknown\""), record);
+        }
         return Files.readAllBytes(executable);
     }
 

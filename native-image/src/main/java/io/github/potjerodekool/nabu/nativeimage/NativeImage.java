@@ -333,6 +333,8 @@ public final class NativeImage {
                     err.println("nabu-native-image: strip failed: " + e.getMessage());
                 }
             }
+            // after strip: the record names the hash of the file that is kept
+            io.github.potjerodekool.nabu.compiler.backend.native_llvm.BuildRecord.carry(built.toAbsolutePath(), exe);
             final Path lib = built.toAbsolutePath().getParent().resolve("lib");
             if (Files.isDirectory(lib)) {
                 copyTree(lib, outputDir.resolve("lib"));

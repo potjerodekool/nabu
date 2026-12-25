@@ -372,6 +372,9 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   transport (https) is not trusted for it. Not built: a list that is signed by more than one key, or that has an expiry of its own.
   A server whose certificate comes from a certificate authority of the organization needs that authority in the trust store
   of the JDK, for example with `-Djavax.net.ssl.trustStore` in `NABU_JAVA_OPTS`; the message of a failed fetch says so.
+  keyserver.ubuntu.com answers for some revoked keys with the revocation signature alone. `refresh` and `fetch` add such a
+  revocation to the key in the store if the key itself made it; a revocation that the store has is never undone by a later
+  answer. Without the key in the store nothing can be checked: nothing is kept and the message says not to trust the key.
 - **Pins in the policy (#289).** `[[security.dependencies.signature-keys]]` with `group` (one group id, matched exactly), `fingerprint` (the full 40 hexadecimal characters of the primary key, never a key id) and an
   optional `reason` says once, for every build that the policy covers, which key may sign what a group publishes: the same statement as a `pin` line of `nabu.lock`. The organization and the project may
   have them; the developer preferences may not (what to trust is decided where it is reviewed). A signature counts if a key of the policy or of the lock verifies it; the key data still comes from the key

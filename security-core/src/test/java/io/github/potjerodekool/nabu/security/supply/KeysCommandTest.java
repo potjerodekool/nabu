@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.security.supply;
 
+import io.github.potjerodekool.nabu.security.pgp.PgpKeys;
 import io.github.potjerodekool.nabu.security.sbom.LockReader;
 import io.github.potjerodekool.nabu.security.sbom.LockedPin;
 import org.junit.jupiter.api.Test;
@@ -199,6 +200,46 @@ class KeysCommandTest {
         assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(stored(JSPECIFY))));
 
         assertTrue(run("refresh", "--project", project().toString().replace("project", "none")).out().contains("Nothing to refresh"));
+    }
+
+    @Test
+    void aRevocationWithoutTheKeyRevokesTheStoredKeyAndIsNeverUndone() throws Exception {
+        final var signer = TestPgp.generate();
+        final var fingerprint = signer.fingerprint();
+        server.put(fingerprint, signer.publicKey());
+        assertEquals(0, run("fetch", fingerprint).code());
+
+        // a revocation that another key made changes nothing
+        server.put(fingerprint, TestPgp.generate().revocation());
+        final var foreign = run("refresh", fingerprint);
+        assertEquals(1, foreign.code(), foreign.out());
+        assertFalse(new KeyStore(dir.resolve("home")).read(fingerprint) == null);
+        assertFalse(PgpKeys.describe(Files.readAllBytes(stored(fingerprint)), fingerprint).revoked());
+
+        // keyserver.ubuntu.com answers like this for some revoked keys
+        server.put(fingerprint, signer.revocation());
+        final var revoked = run("refresh", fingerprint);
+        assertEquals(0, revoked.code(), revoked.err());
+        assertTrue(revoked.out().contains("now REVOKED"), revoked.out());
+        assertTrue(PgpKeys.describe(Files.readAllBytes(stored(fingerprint)), fingerprint).revoked());
+
+        final var again = run("refresh", fingerprint);
+        assertEquals(0, again.code(), again.err());
+        assertTrue(again.out().contains("unchanged"), again.out());
+
+        // without the key there is nothing to check the revocation with: it is said, and nothing is kept
+        final var other = TestPgp.generate();
+        server.put(other.fingerprint(), other.revocation());
+        final var unknown = run("fetch", other.fingerprint());
+        assertEquals(1, unknown.code());
+        assertTrue(unknown.err().contains("do not trust the key"), unknown.err());
+
+        // a server that leaves the revocation out again does not undo it
+        server.put(fingerprint, signer.publicKey());
+        final var back = run("refresh", fingerprint);
+        assertEquals(0, back.code(), back.err());
+        assertTrue(back.out().contains("lacks the revocation"), back.out());
+        assertTrue(PgpKeys.describe(Files.readAllBytes(stored(fingerprint)), fingerprint).revoked());
     }
 
     @Test

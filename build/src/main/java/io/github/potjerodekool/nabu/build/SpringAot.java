@@ -61,8 +61,9 @@ final class SpringAot {
             final List<String> command = new ArrayList<>();
             command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
             // What Spring generates follows the order of sets of objects, which follows their hash codes. These are random by default, so two builds of the
-            // same source gave other code. With mode 3 HotSpot numbers them one after the other. A JVM that does not know the option ignores it.
-            command.addAll(List.of("-XX:+IgnoreUnrecognizedVMOptions", "-XX:+UnlockExperimentalVMOptions", "-XX:hashCode=3"));
+            // same source gave other code. With mode 2 every identity hash code is
+            // the same. Mode 3, a counter, was not enough: its numbers follow the order in which threads ask. A JVM that does not know the option ignores it.
+            command.addAll(List.of("-XX:+IgnoreUnrecognizedVMOptions", "-XX:+UnlockExperimentalVMOptions", "-XX:hashCode=2"));
             command.add("@" + arguments);
             command.add(PROCESSOR);
             command.add(module.mainClass());

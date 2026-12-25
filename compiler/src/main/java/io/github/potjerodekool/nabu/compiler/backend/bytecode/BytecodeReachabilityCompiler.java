@@ -1691,7 +1691,8 @@ public final class BytecodeReachabilityCompiler {
     private boolean queueReflectiveInstantiations() {
         boolean queued = false;
         context = "reflective instantiation";
-        for (final var entry : REFLECTIVE_INSTANTIATIONS.entrySet()) {
+        // sorted: Map.of iterates in an order that differs from run to run, and the order of queueing is the order of the functions in the executable
+        for (final var entry : new java.util.TreeMap<>(REFLECTIVE_INSTANTIATIONS).entrySet()) {
             if (!shapedClasses.contains(entry.getKey())) {
                 continue;
             }

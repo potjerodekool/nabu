@@ -173,8 +173,9 @@ public class NativeLLVMBackend implements Backend {
 
         Path exe = replaceExtension(outFile,
                 triple.contains("windows") ? ".exe" : "");
-        Linker.link(objectFiles, exe, triple, opts.gcStrategy(), opts.debugInfo());
+        final var linkCommand = Linker.link(objectFiles, exe, triple, opts.gcStrategy(), opts.debugInfo());
         copyRuntimeData(exe);
+        BuildRecord.write(exe, triple, opts, linkCommand);
     }
 
     /**

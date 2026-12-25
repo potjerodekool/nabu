@@ -334,8 +334,10 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   On macOS a build with `-g` only says in the executable where the debug information is (the object files, with their path and time): the linker leaves the output
   directory out of those paths and writes no times, so a debugger must be started from the output directory.
   The result of `--native` is kept in `target/nabu/security/<module>.native-reproducibility.json` with the SHA-256 of the executable; the provenance of a module
-  that has an executable says its path, its hash and what that result says about it (another executable than the checked one is "not checked"). It does not record
-  the version of gcc, lld or libgc. The release gate keeps to the jar.
+  that has an executable says its path, its hash and what that result says about it (another executable than the checked one is "not checked"). The native backend writes what it built an
+  executable with to `<module>.build.json` next to it: target, optimization level, debug information, collector, `SOURCE_DATE_EPOCH`, the `nabu.*` properties that
+  change the result (of a path only the file name) and the versions of LLVM, the compiler, the linker and the headers of libgc. The provenance takes it over as
+  `nativeExecutable.build` when the hash in it is that of the executable, else it says "unknown". It is what the build said of itself: nothing checks it. The release gate keeps to the jar.
 - **Release gate** (`nabu security gate release`): with `gates.release.require-sbom` the SBOM is written, and with `gates.release.
   require-provenance` the provenance (a signed file is never rewritten by the gate: it would not be the one that was signed). With
   `gates.release.require-signature` the jar, the SBOM and the provenance each need a VALID signature of a trusted key; anything else

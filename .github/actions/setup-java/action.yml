@@ -19,7 +19,7 @@ runs:
       continue-on-error: true
       uses: actions/setup-java@v5
       with:
-        distribution: 'temurin'
+        distribution: 'temurin-unreachable'
         java-version: '25'
         check-latest: true
     - name: Set up the Java 25 that is here

@@ -69,6 +69,36 @@ class FrontendGaps2RunTest {
         }
     }
 
+    /** The same source must give the same bytes: the values of an annotation are written in the order of the source, not of a hash map. */
+    @Test
+    void annotationValuesKeepTheOrderOfTheSource() throws Exception {
+        final var names = java.util.List.of("h", "c", "a", "j", "f", "b", "i", "e", "d", "g", "l", "k");
+        final var elements = names.stream().sorted().map(n -> "String " + n + "();").collect(java.util.stream.Collectors.joining(" "));
+        final var use = names.stream().map(n -> n + " = \"" + n + "\"").collect(java.util.stream.Collectors.joining(", "));
+
+        run("return \"\";", "@java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) public @interface Tag { " + elements + " }\n"
+                + "@Tag(" + use + ") public static void tagged() { }");
+
+        final var written = new java.util.ArrayList<String>();
+        new org.objectweb.asm.ClassReader(Files.readAllBytes(tempDir.resolve("out/mini/Gap.class"))).accept(new org.objectweb.asm.ClassVisitor(org.objectweb.asm.Opcodes.ASM9) {
+            @Override
+            public org.objectweb.asm.MethodVisitor visitMethod(final int access, final String name, final String descriptor, final String signature, final String[] exceptions) {
+                return new org.objectweb.asm.MethodVisitor(org.objectweb.asm.Opcodes.ASM9) {
+                    @Override
+                    public org.objectweb.asm.AnnotationVisitor visitAnnotation(final String annotation, final boolean visible) {
+                        return new org.objectweb.asm.AnnotationVisitor(org.objectweb.asm.Opcodes.ASM9) {
+                            @Override
+                            public void visit(final String element, final Object value) {
+                                written.add(element);
+                            }
+                        };
+                    }
+                };
+            }
+        }, 0);
+        assertEquals(names, written);
+    }
+
     @Test
     void switchExpressionWithYield() throws Exception {
         assertEquals("big small", run("""

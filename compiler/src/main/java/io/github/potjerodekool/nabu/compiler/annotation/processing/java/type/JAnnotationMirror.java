@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.annotation.processing.java.type;
 
+import java.util.LinkedHashMap;
 import io.github.potjerodekool.nabu.compiler.annotation.processing.java.element.ElementWrapperFactory;
 
 import javax.lang.model.element.AnnotationMirror;
@@ -31,8 +32,11 @@ public class JAnnotationMirror implements AnnotationMirror {
             this.elementValues = original.getElementValues().entrySet().stream()
                     .collect(Collectors.toMap(
                             it -> (ExecutableElement) ElementWrapperFactory.wrap(it.getKey()),
-                            it -> ElementWrapperFactory.wrap(it.getValue())
-                    ));
+                            it -> ElementWrapperFactory.wrap(it.getValue()),
+                        (first, second) -> {
+                            throw new IllegalStateException("an annotation element is given twice");
+                        },
+                        LinkedHashMap::new));
         }
         return elementValues;
     }

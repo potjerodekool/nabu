@@ -60,6 +60,9 @@ final class SpringAot {
             Files.writeString(arguments, "-cp\n\"" + path.toString().replace("\\", "\\\\") + "\"\n", StandardCharsets.UTF_8);
             final List<String> command = new ArrayList<>();
             command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+            // What Spring generates follows the order of sets of objects, which follows their hash codes. These are random by default, so two builds of the
+            // same source gave other code. With mode 3 HotSpot numbers them one after the other. A JVM that does not know the option ignores it.
+            command.addAll(List.of("-XX:+IgnoreUnrecognizedVMOptions", "-XX:+UnlockExperimentalVMOptions", "-XX:hashCode=3"));
             command.add("@" + arguments);
             command.add(PROCESSOR);
             command.add(module.mainClass());

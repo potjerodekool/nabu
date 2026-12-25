@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.resolve.impl;
 
+import java.util.LinkedHashMap;
 import io.github.potjerodekool.nabu.compiler.ast.symbol.impl.VariableSymbol;
 import io.github.potjerodekool.nabu.lang.model.element.*;
 import io.github.potjerodekool.nabu.lang.model.element.builder.AnnotationBuilder;
@@ -1403,8 +1404,11 @@ public class ResolverPhase extends AbstractTreeVisitor<Object, Scope> {
                 .filter(it -> it.first() != null && it.second() != null)
                 .collect(Collectors.toMap(
                         Pair::first,
-                        Pair::second
-                ));
+                        Pair::second,
+                        (first, second) -> {
+                            throw new IllegalStateException("an annotation element is given twice");
+                        },
+                        LinkedHashMap::new));
 
         return AnnotationBuilder.createAnnotation(
                 annotationType,

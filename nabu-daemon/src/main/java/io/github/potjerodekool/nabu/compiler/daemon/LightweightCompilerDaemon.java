@@ -20,6 +20,7 @@ public class LightweightCompilerDaemon {
 
     private final ExecutorService executorService;
     private final ServerSocket serverSocket;
+    private final DaemonToken token;
     private volatile boolean running = true;
     private volatile long lastActivity = System.currentTimeMillis();
 
@@ -31,6 +32,8 @@ public class LightweightCompilerDaemon {
         this.executorService = Executors.newFixedThreadPool(MAX_CONNECTIONS);
         // Only the local machine may compile with this daemon: it reads and writes the files of the paths it is given.
         this.serverSocket = new ServerSocket(port, 50, InetAddress.getByAddress(new byte[]{127, 0, 0, 1}));
+        // After the port is taken: a second daemon on the same port fails before it can replace the token of the first.
+        this.token = DaemonToken.create(Protocol.tokenFile(getPort()));
     }
 
     /**
@@ -74,7 +77,6 @@ public class LightweightCompilerDaemon {
         while (running) {
             try {
                 Socket clientSocket = serverSocket.accept();
-                lastActivity = System.currentTimeMillis();
                 LOGGER.info("New connection of: " + clientSocket.getInetAddress());
                 executorService.execute(new ClientHandler(this, clientSocket));
             } catch (SocketException e) {
@@ -103,6 +105,15 @@ public class LightweightCompilerDaemon {
         }, "nabu-daemon-idle-watcher");
         watcher.setDaemon(true);
         watcher.start();
+    }
+
+    DaemonToken token() {
+        return token;
+    }
+
+    /** A client that knows the token gave work: the daemon stays. */
+    void used() {
+        lastActivity = System.currentTimeMillis();
     }
 
     public void stop() {

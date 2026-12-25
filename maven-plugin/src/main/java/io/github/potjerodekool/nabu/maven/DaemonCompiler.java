@@ -4,6 +4,7 @@ import io.github.potjerodekool.nabu.compiler.client.ByteCodeEvent;
 import io.github.potjerodekool.nabu.compiler.client.DaemonEvent;
 import io.github.potjerodekool.nabu.compiler.client.DiagnosticEvent;
 import io.github.potjerodekool.nabu.compiler.client.LightweightClient;
+import io.github.potjerodekool.nabu.compiler.client.Protocol;
 import io.github.potjerodekool.nabu.compiler.client.Status;
 import io.github.potjerodekool.nabu.compiler.client.StatusEvent;
 import io.github.potjerodekool.nabu.tools.CompilerOptions;
@@ -120,6 +121,8 @@ final class DaemonCompiler {
         command.addAll(jvmArgs);
         command.add("-Dnabu.daemon.port=" + port);
         command.add("-Dnabu.daemon.id=" + daemonId);
+        // Where this process looks for the token; the daemon may see another user.home.
+        command.add("-Dnabu.daemon.tokenDir=" + Protocol.tokenFile(port).toAbsolutePath().getParent());
         command.add("-jar");
         command.add(daemonJar.toAbsolutePath().toString());
         return command;

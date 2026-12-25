@@ -22,6 +22,19 @@ public final class Protocol {
     public static final byte STATUS_COMPILE_STARTED = 0x32;
     public static final byte STATUS_END = 0x33;
 
+    /** The number of bytes of the token that a client sends before its command. */
+    public static final int TOKEN_SIZE = 32;
+
+    /**
+     * Where the daemon of a port keeps its token: a file of the user who started it ({@code ~/.nabu}, or the directory of {@code -Dnabu.daemon.tokenDir}).
+     * Whoever can read it may use the daemon, which compiles with the rights of that user.
+     */
+    public static java.nio.file.Path tokenFile(final int port) {
+        final var directory = System.getProperty("nabu.daemon.tokenDir");
+        return (directory != null ? java.nio.file.Path.of(directory) : java.nio.file.Path.of(System.getProperty("user.home"), ".nabu"))
+                .resolve("daemon-" + port + ".token");
+    }
+
     private Protocol() {
     }
 }

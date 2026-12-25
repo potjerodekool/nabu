@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.client;
 
+import java.nio.file.Files;
 import java.io.*;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -59,6 +60,8 @@ public class LightweightClient {
         try (final Socket socket = connect(readTimeoutMs)) {
             final var out = new DataOutputStream(socket.getOutputStream());
             final var in = new DataInputStream(socket.getInputStream());
+            // The token of the daemon of this port; without the file there is no daemon of this user to talk to.
+            out.write(Files.readAllBytes(Protocol.tokenFile(port)));
             return consumer.apply(in, out);
         }
     }

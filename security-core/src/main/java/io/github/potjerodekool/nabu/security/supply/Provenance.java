@@ -119,6 +119,18 @@ public final class Provenance {
         }
         root.put("materials", materials);
         root.put("reproducible", Reproducibility.of(project, module.name(), jar).message());
+        final var executable = executable(module.directory(), module.name());
+        if (executable != null) {
+            final var nativeExecutable = new LinkedHashMap<String, Object>();
+            nativeExecutable.put("path", project.relativize(executable.toAbsolutePath().normalize()).toString().replace('\\', '/'));
+            try {
+                nativeExecutable.put("sha256", Signatures.sha256(executable));
+            } catch (final IOException e) {
+                throw new SupplyException("cannot read " + executable + ": " + e.getMessage());
+            }
+            nativeExecutable.put("reproducible", Reproducibility.ofNative(project, module.name(), executable).message());
+            root.put("nativeExecutable", nativeExecutable);
+        }
 
         try {
             final var target = file(project, module.name());
@@ -128,6 +140,14 @@ public final class Provenance {
         } catch (final IOException e) {
             throw new SupplyException("cannot write the provenance: " + e.getMessage());
         }
+    }
+
+    /** The native executable of the module, if {@code nabu native} has made one. */
+    private static Path executable(final Path moduleDirectory, final String module) {
+        final var directory = moduleDirectory.resolve("target/nabu/native");
+        final var windows = directory.resolve(module + ".exe");
+        final var other = directory.resolve(module);
+        return Files.isRegularFile(windows) ? windows : Files.isRegularFile(other) ? other : null;
     }
 
     /** The output of {@code git <args>} in the directory, or null if git is not there or the directory is not a repository. */

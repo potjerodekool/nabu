@@ -412,9 +412,7 @@ public final class BuildCommand {
         try {
             clean(parsed);
             final WorkspaceBuilder.Outcome second = builder().build(projectFile, parsed.names(), options);
-            final String environment = "java " + System.getProperty("java.version") + " (" + System.getProperty("java.vendor") + "), "
-                    + System.getProperty("os.name") + " " + System.getProperty("os.arch") + ", SOURCE_DATE_EPOCH "
-                    + (System.getenv("SOURCE_DATE_EPOCH") == null ? "not set" : System.getenv("SOURCE_DATE_EPOCH"));
+            final String environment = environment();
             out.println("environment: " + environment);
             int different = 0;
             for (final WorkspaceBuilder.ModuleOutcome m : second.modules()) {
@@ -444,6 +442,12 @@ public final class BuildCommand {
         }
     }
 
+    /** What is recorded of the machine of a check. */
+    private static String environment() {
+        return "java " + System.getProperty("java.version") + " (" + System.getProperty("java.vendor") + "), " + System.getProperty("os.name") + " "
+                + System.getProperty("os.arch") + ", SOURCE_DATE_EPOCH " + (System.getenv("SOURCE_DATE_EPOCH") == null ? "not set" : System.getenv("SOURCE_DATE_EPOCH"));
+    }
+
     /**
      * {@code reproduce --native}: makes the native executable of the module twice, each time in an empty output directory, and compares the two; if they differ it says in which sections.
      * It compares on this machine, with this toolchain: that two machines give the same bytes is not shown by it.
@@ -465,6 +469,7 @@ public final class BuildCommand {
         final Module module = mainModule(parsed, projectFile(parsed));
         final Path directory = module.directory().resolve("target").resolve("nabu").resolve("native");
         final byte[][] built = new byte[2][];
+        Path executable = null;
         for (int i = 0; i < built.length; i++) {
             delete(directory);
             final int code = nativeImage(parsed);
@@ -472,7 +477,7 @@ public final class BuildCommand {
                 out.println(module.name() + " (native): not checked, the native build failed with exit code " + code);
                 return 1;
             }
-            final Path executable = Files.isRegularFile(directory.resolve(module.name() + ".exe")) ? directory.resolve(module.name() + ".exe") : directory.resolve(module.name());
+            executable = Files.isRegularFile(directory.resolve(module.name() + ".exe")) ? directory.resolve(module.name() + ".exe") : directory.resolve(module.name());
             try {
                 built[i] = Files.readAllBytes(executable);
             } catch (final IOException e) {
@@ -480,6 +485,8 @@ public final class BuildCommand {
             }
         }
         final List<String> differences = ExecutableDiff.compare(built[0], built[1]);
+        io.github.potjerodekool.nabu.security.supply.Reproducibility.writeNative(projectFile(parsed).toAbsolutePath().normalize().getParent(), module.name(), executable,
+                differences.isEmpty(), differences, environment(), java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
         if (differences.isEmpty()) {
             out.println(module.name() + " (native): reproducible (two builds gave the same " + built[0].length + " bytes)");
             return 0;

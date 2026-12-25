@@ -25,6 +25,8 @@ public final class Nabu {
     }
 
     public static void main(final String[] args) {
+        // before anything reads the JDK: a native executable has no java.home of its own
+        JavaHome.ensure(System.getProperties(), System.getenv());
         System.exit(new Nabu(Settings.fromSystem(), System.out, System.err).run(List.of(args)));
     }
 
@@ -39,7 +41,7 @@ public final class Nabu {
             case "doctor" -> doctor();
             case "self-update" -> selfUpdate(rest);
             case "native-image" -> nativeImage(rest);
-            case "build", "test", "run", "native", "clean", "deps", "check", "reproduce" -> invokeBuild(args);
+            case "build", "test", "run", "native", "clean", "deps", "check", "reproduce" -> System.getProperty("java.home") == null ? noJdk() : invokeBuild(args);
             case "security" -> invokeSecurity(rest);
             default -> {
                 err.println("nabu: unknown command: " + args.get(0));
@@ -47,6 +49,11 @@ public final class Nabu {
                 yield 2;
             }
         };
+    }
+
+    private int noJdk() {
+        err.println("nabu: no JDK found; set JAVA_HOME (or NABU_JAVA_HOME) to the directory of a JDK");
+        return 1;
     }
 
     static String usage() {

@@ -170,9 +170,9 @@ public final class KeysCommand {
         final var fingerprint = fingerprint(options.positional(0, "<fingerprint>"));
         options.noMorePositionals(1);
         final var data = obtain(fingerprint, options.value("--keyserver"), options.value("--from"), keyServer, out);
-        final var cut = accept(data, fingerprint);
         final var store = new KeyStore(nabuHome);
         final var before = store.read(fingerprint);
+        final var cut = keep(data, before, fingerprint, out);
         store.write(fingerprint, cut);
         out.println(before == null ? "Fetched the key and kept it in the key store." : "Fetched the key again; the key store is updated.");
         show(out, PgpKeys.describe(cut, fingerprint));
@@ -197,10 +197,34 @@ public final class KeysCommand {
         return keyServer.get(uri);
     }
 
+    /**
+     * What to keep of an answer when {@code old} is what the store has (or null). <b>A revocation is never undone:</b> a revocation without the key is added to the stored key,
+     * and an answer without the revocation that the store has does not replace it.
+     */
+    private static byte[] keep(final byte[] data, final byte[] old, final String fingerprint, final PrintStream out) {
+        if (old != null && !PgpKeys.holds(data, fingerprint)) {
+            if (PgpKeys.describe(old, fingerprint).revoked() && PgpKeys.claimsRevocation(data, fingerprint)) {
+                return old;
+            }
+            final var revoked = PgpKeys.withRevocation(old, data, fingerprint);
+            if (revoked != null) {
+                out.println(fingerprint + ": the answer holds only a revocation, signed by this key; it is added to the key that you have");
+                return revoked;
+            }
+        }
+        final var cut = accept(data, fingerprint);
+        if (old != null && PgpKeys.describe(old, fingerprint).revoked() && !PgpKeys.describe(cut, fingerprint).revoked()) {
+            out.println(fingerprint + ": the answer lacks the revocation that you have; what you have is kept");
+            return old;
+        }
+        return cut;
+    }
+
     /** The data of just this key, if it holds it and the key is usable; never what the other side said it was. */
     private static byte[] accept(final byte[] data, final String fingerprint) {
         if (!PgpKeys.holds(data, fingerprint)) {
-            throw new PgpKeyException("the answer holds no key with the fingerprint " + fingerprint + "; nothing was kept");
+            throw new PgpKeyException("the answer holds no key with the fingerprint " + fingerprint + "; nothing was kept"
+                    + (PgpKeys.claimsRevocation(data, fingerprint) ? " (it is a revocation of that key without the key, so it cannot be checked: do not trust the key)" : ""));
         }
         final var cut = PgpKeys.extract(data, fingerprint);
         if (!PgpKeys.describe(cut, fingerprint).certified()) {
@@ -313,8 +337,8 @@ public final class KeysCommand {
         for (final var fingerprint : fingerprints) {
             try {
                 final var data = obtain(fingerprint, options.value("--keyserver"), null, keyServer, out);
-                final var cut = accept(data, fingerprint);
                 final var old = store.read(fingerprint);
+                final var cut = keep(data, old, fingerprint, out);
                 final var info = PgpKeys.describe(cut, fingerprint);
                 final var oldInfo = old == null ? null : PgpKeys.describe(old, fingerprint);
                 store.write(fingerprint, cut);

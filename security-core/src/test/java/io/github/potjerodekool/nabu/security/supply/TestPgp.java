@@ -27,6 +27,22 @@ public final class TestPgp {
     /** A key that signs, with the data of its public key (armored) and its full fingerprint. */
     public record Signer(String fingerprint, byte[] publicKey, PGPSecretKeyRing secret) {
 
+        /** The revocation of this key by itself, as a keyserver can answer it: the signature alone, without the key. */
+        public byte[] revocation() {
+            try {
+                final var master = secret.getSecretKey().getPublicKey();
+                final var generator = new PGPSignatureGenerator(new JcaPGPContentSignerBuilder(PGPPublicKey.RSA_GENERAL, HashAlgorithmTags.SHA256), master);
+                generator.init(PGPSignature.KEY_REVOCATION, secret.getSecretKey().extractPrivateKey(null));
+                final var out = new ByteArrayOutputStream();
+                try (var armor = new ArmoredOutputStream(out)) {
+                    generator.generateCertification(master).encode(armor);
+                }
+                return out.toByteArray();
+            } catch (final Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
         /** A detached, armored signature of {@code content}, made at {@code at}. */
         public byte[] sign(final byte[] content, final Instant at) {
             try {

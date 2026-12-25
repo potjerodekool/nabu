@@ -94,6 +94,62 @@ public final class PgpKeys {
     }
 
     /**
+     * The stored key with the revocation of an answer that holds no key: keyserver.ubuntu.com answers for some revoked keys with the revocation signature alone. Only a revocation
+     * that the key itself made, and that verifies against the stored key, counts; null when the answer has no such thing or the stored key is already revoked.
+     */
+    public static byte[] withRevocation(final byte[] stored, final byte[] answer, final String fingerprint) {
+        final var ring = ring(stored, fingerprint);
+        final PGPPublicKey master = ring.getPublicKey();
+        try (InputStream in = PGPUtil.getDecoderStream(new ByteArrayInputStream(answer))) {
+            if (KeyFacts.of(master, master).revoked()) {
+                return null;
+            }
+            final var factory = new org.bouncycastle.openpgp.jcajce.JcaPGPObjectFactory(in);
+            for (var object = factory.nextObject(); object != null; object = factory.nextObject()) {
+                if (!(object instanceof org.bouncycastle.openpgp.PGPSignatureList list)) {
+                    continue;
+                }
+                for (final var signature : list) {
+                    if (signature.getSignatureType() != org.bouncycastle.openpgp.PGPSignature.KEY_REVOCATION || signature.getKeyID() != master.getKeyID()) {
+                        continue;
+                    }
+                    final var revoked = PGPPublicKey.addCertification(master, signature);
+                    if (KeyFacts.of(revoked, revoked).revoked()) {
+                        return extract(encoded(PGPPublicKeyRing.insertPublicKey(ring, revoked)), fingerprint);
+                    }
+                }
+            }
+        } catch (final IOException | PGPException | RuntimeException e) {
+            return null;
+        }
+        return null;
+    }
+
+    /**
+     * Whether the data says it revokes the key with this fingerprint, going by the key id. Only a claim: without the key nothing can be checked, so this is for a message.
+     */
+    public static boolean claimsRevocation(final byte[] data, final String fingerprint) {
+        try (InputStream in = PGPUtil.getDecoderStream(new ByteArrayInputStream(data))) {
+            final var object = new org.bouncycastle.openpgp.jcajce.JcaPGPObjectFactory(in).nextObject();
+            if (object instanceof org.bouncycastle.openpgp.PGPSignatureList list) {
+                for (final var signature : list) {
+                    if (signature.getSignatureType() == org.bouncycastle.openpgp.PGPSignature.KEY_REVOCATION
+                            && fingerprint.toLowerCase(java.util.Locale.ROOT).endsWith(String.format("%016x", signature.getKeyID()))) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        } catch (final IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static byte[] encoded(final PGPPublicKeyRing ring) throws IOException {
+        return ring.getEncoded();
+    }
+
+    /**
      * Who a detached signature says it was made by.
      *
      * @param keyId       the 16 hexadecimal characters of the key id of the signing key (a subkey or the primary key)

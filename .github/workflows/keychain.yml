@@ -26,6 +26,7 @@ jobs:
 
     - name: Setup Java
       uses: ./.github/actions/setup-java
+      with:
         cache: maven
 
     - name: Install a Secret Service

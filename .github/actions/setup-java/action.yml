@@ -2,6 +2,10 @@ name: Java 25
 description: >
   The newest Temurin 25, and when it cannot be asked for (Adoptium was down for hours on 2026-12-25) the one of the runner image or of the cache.
   Not for a release: a release must rather fail than be built with an older JDK.
+inputs:
+  cache:
+    description: The cache option of actions/setup-java (maven), empty for none.
+    default: ''
 runs:
   using: composite
   steps:
@@ -21,6 +25,7 @@ runs:
       with:
         distribution: 'temurin'
         java-version: '25'
+        cache: ${{ inputs.cache }}
         check-latest: true
     - name: Set up the Java 25 that is here
       id: here
@@ -29,6 +34,7 @@ runs:
       with:
         distribution: 'temurin'
         java-version: '25'
+        cache: ${{ inputs.cache }}
     - name: Say that the newest version could not be asked for
       if: steps.latest.outcome == 'failure'
       shell: bash

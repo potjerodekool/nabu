@@ -234,6 +234,16 @@ public class CompilerContextImpl implements CompilerContext {
         return this.pluginRegistry.getLanguageParserManager()
                 .getLanguageParser(kind);
     }
+
+    private final java.util.concurrent.atomic.AtomicInteger boundReceivers = new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * The number in the name of the next captured receiver of a bound method reference. Counted per compilation: the names are
+     * unique in a method even across resolver instances, and a second compilation in the same JVM gives the same classes.
+     */
+    public int nextBoundReceiver() {
+        return boundReceivers.getAndIncrement();
+    }
 }
 
 class ModulesImpl implements Modules {

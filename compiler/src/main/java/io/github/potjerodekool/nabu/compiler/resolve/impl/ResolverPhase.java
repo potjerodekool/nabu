@@ -2128,10 +2128,6 @@ public class ResolverPhase extends AbstractTreeVisitor<Object, Scope> {
     /** Name of the captured receiver of a bound method reference (+ a number). */
     private static final String REF_RECEIVER = "ref__receiver";
 
-    /** Global, so names are unique in a method even across resolver instances. */
-    private static final java.util.concurrent.atomic.AtomicInteger BOUND_RECEIVER_COUNT =
-            new java.util.concurrent.atomic.AtomicInteger();
-
     private static boolean isThisOrSuper(final ExpressionTree tree) {
         return tree instanceof IdentifierTree identifier
                 && (Constants.THIS.equals(identifier.getName()) || Constants.SUPER.equals(identifier.getName()));
@@ -2226,7 +2222,7 @@ public class ResolverPhase extends AbstractTreeVisitor<Object, Scope> {
                 // `expr::m` (JLS 15.13.3): expr is evaluated once, when the
                 // reference is created, and captured; the body calls m on
                 // the captured value.
-                boundReceiverName = REF_RECEIVER + BOUND_RECEIVER_COUNT.getAndIncrement();
+                boundReceiverName = REF_RECEIVER + compilerContext.nextBoundReceiver();
                 selector = TreeMaker.fieldAccessExpressionTree(
                         TreeMaker.identifier(boundReceiverName, line, column),
                         TreeMaker.identifier(name, line, column), line, column);

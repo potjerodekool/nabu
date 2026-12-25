@@ -291,3 +291,23 @@ Follow-up asked by the user ("1,2,3": tests, annotation processors, parallel dow
 - Measured: `PetstoreResolutionTest` with an empty cache (91 jars, Spring Boot 4.1.0 BOM), Maven Central, this machine: before 47.4 s and 44.9 s; after 21.4, 21.6, 20.0 s
   and with the final code 22.0, 23.5 s. The result is the same 91 jars in the same order (the test checks that). Not tried: more than 8 at a time, prefetching parent poms.
 - Not done: building independent modules in parallel.
+
+## nabu as a native executable (2026-12-25)
+
+`nabu` itself can be made a native executable with GraalVM; it then starts without a JVM, and still needs a JDK to build
+with (`NABU_JAVA_HOME`, `JAVA_HOME` or `javac` on the `PATH`):
+
+```
+mvn package -pl cli -am -DskipTests
+unzip cli/target/nabu-*.zip -d dist
+native-image -cp "dist/lib/*.jar, one by one, joined with the path separator" -o nabu io.github.potjerodekool.nabu.cli.Nabu
+```
+
+The configuration is in `cli/src/main/resources/META-INF/native-image` (made with the tracing agent; `-H:+AllowJRTFileSystem`
+and the message bundles of `javac`). The workflow `native-nabu.yml` builds it and lets it build, run and test a project.
+It is not part of the releases.
+
+What it cannot do, because an executable cannot load classes from a jar: annotation processors (`[annotation-processors]`,
+refused with a message) and plugins in `~/.nabu/plugins`. It has no native backend (`nabu native`). The Java version
+that `reproduce` and the provenance name is that of the GraalVM that made the executable, not of the JDK it builds with.
+A path through the code that no run of the agent took may fail for a class or resource that is not in the image.

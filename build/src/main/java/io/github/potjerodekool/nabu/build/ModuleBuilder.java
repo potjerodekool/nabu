@@ -72,6 +72,7 @@ public final class ModuleBuilder {
 
         final int release = options.release() != null ? options.release()
                 : module.jdk() != null ? module.jdk().minimalVersion() : Runtime.version().feature();
+        checkProcessors(module.name(), options.processorPath());
         final List<String> messages = new ArrayList<>();
         final String language;
         if (nabu.isEmpty()) {
@@ -92,6 +93,14 @@ public final class ModuleBuilder {
         final Path jar = classes.getParent().resolve(module.name() + "-" + module.version() + ".jar");
         JarWriter.write(classes, jar, module.mainClass(), module.name(), module.version());
         return new Result(classes, jar, language, java.size() + nabu.size(), List.copyOf(messages));
+    }
+
+    /** An annotation processor is a class in a jar, and a native executable cannot load one: say that, not what javac says when it fails to. */
+    static void checkProcessors(final String module, final List<Path> processorPath) {
+        if (!processorPath.isEmpty() && System.getProperty("org.graalvm.nativeimage.imagecode") != null) {
+            throw new BuildException(module + ": annotation processors cannot run in a nabu that is a native executable; "
+                    + "build this module with the nabu that runs on a JDK");
+        }
     }
 
     private record Sources(List<Path> java, List<Path> nabu) {
@@ -136,6 +145,7 @@ public final class ModuleBuilder {
         clean(module, classes);
         final int release = options.release() != null ? options.release()
                 : module.jdk() != null ? module.jdk().minimalVersion() : Runtime.version().feature();
+        checkProcessors(module.name(), options.processorPath());
         final List<String> messages = new ArrayList<>();
         final String language;
         if (found.nabu().isEmpty()) {

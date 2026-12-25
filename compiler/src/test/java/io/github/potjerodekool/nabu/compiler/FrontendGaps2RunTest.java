@@ -272,6 +272,20 @@ class FrontendGaps2RunTest {
     }
 
     @Test
+    void aGenericMethodWithPrimitiveArgumentsInfersTheBoxedType() throws Exception {
+        assertEquals("size 2", run("""
+                return "size " + java.util.List.of(1, 2).size();"""));
+        assertEquals("2 3 1", run("""
+                var numbers = java.util.List.of(1, 2);
+                int sum = java.util.List.of(1, 2).get(0) + numbers.get(1);
+                long single = java.util.Objects.requireNonNull(1L);
+                return numbers.size() + " " + sum + " " + single;"""));
+        assertEquals("x 7", run("""
+                return pick('x') + " " + pick(7).intValue();""",
+                "static <T> T pick(T value) {\n    return value;\n}\n"));
+    }
+
+    @Test
     void enhancedForOverArray() throws Exception {
         assertEquals("a b", run("""
                 StringBuilder sb = new StringBuilder();

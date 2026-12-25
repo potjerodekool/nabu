@@ -27,6 +27,8 @@ public final class Nabu {
     public static void main(final String[] args) {
         // before anything reads the JDK: a native executable has no java.home of its own
         JavaHome.ensure(System.getProperties(), System.getenv());
+        // before the first HTTP client: the JDK does not read HTTPS_PROXY
+        ProxySettings.apply(System.getProperties(), System.getenv(), System.err);
         System.exit(new Nabu(Settings.fromSystem(), System.out, System.err).run(List.of(args)));
     }
 

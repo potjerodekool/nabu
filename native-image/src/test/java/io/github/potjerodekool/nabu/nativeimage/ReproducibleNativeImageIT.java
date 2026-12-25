@@ -4,7 +4,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import javax.tools.ToolProvider;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,7 +18,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * The same program gives the same executable (#289): built twice, each time by a JVM of its own and into another directory, the two files are equal byte for byte, without and
+ * The same program gives the same executable (#289): built twice, by two JVMs or twice by one, into other directories, the two files are equal byte for byte, without and
  * with debug information. What two machines or two toolchain versions give is not shown here.
  */
 class ReproducibleNativeImageIT {
@@ -52,18 +54,42 @@ class ReproducibleNativeImageIT {
         compare("debug", "-g");
     }
 
-    private void compare(final String name, final String... options) throws Exception {
+    /** As a daemon or a build tool does: nothing that the first build leaves behind may change the second. */
+    @Test
+    void twoBuildsInOneJvmGiveTheSameBytes() throws Exception {
+        final Path classes = compile();
+        final byte[] first = buildHere(classes, dir.resolve("here-a"));
+        final byte[] second = buildHere(classes, dir.resolve("here-b"));
+        final int at = Arrays.mismatch(first, second);
+        assertEquals(-1, at, "the executables differ from offset " + at + " (" + first.length + " and " + second.length + " bytes)");
+    }
+
+    private byte[] buildHere(final Path classes, final Path output) throws IOException {
+        final var log = new ByteArrayOutputStream();
+        final var stream = new PrintStream(log, true, StandardCharsets.UTF_8);
+        final int result = NativeImage.run(List.of("--class-path", classes.toString(), "-o", "program", "-d", output.toString(), "Main"), stream, stream);
+        assertEquals(0, result, () -> log.toString(StandardCharsets.UTF_8));
+        final Path windows = output.resolve("program.exe");
+        return Files.readAllBytes(Files.isRegularFile(windows) ? windows : output.resolve("program"));
+    }
+
+    private Path compile() throws IOException {
         final Path classes = Files.createDirectories(dir.resolve("classes"));
         final Path source = dir.resolve("Main.java");
         Files.writeString(source, PROGRAM);
         assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", classes.toString(), source.toString()));
+        return classes;
+    }
+
+    private void compare(final String name, final String... options) throws Exception {
+        final Path classes = compile();
         final byte[] first = build(classes, dir.resolve(name + "-a"), options);
         final byte[] second = build(classes, dir.resolve(name + "-with-a-longer-directory-name"), options);
         final int at = Arrays.mismatch(first, second);
         assertEquals(-1, at, "the executables differ from offset " + at + " (" + first.length + " and " + second.length + " bytes)");
     }
 
-    /** Builds in a new JVM (a JVM that has built once gives other bytes the next time) and returns the executable, which must run. */
+    /** Builds in a new JVM, as the command does, and returns the executable, which must run. */
     private byte[] build(final Path classes, final Path output, final String... options) throws IOException, InterruptedException {
         final List<String> command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "--enable-native-access=ALL-UNNAMED",
                 "-cp", System.getProperty("java.class.path"), NativeImage.class.getName(), "--class-path", classes.toString(), "-o", "program", "-d", output.toString()));

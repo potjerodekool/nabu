@@ -110,12 +110,16 @@ public final class BytecodeMethodLowering {
      */
     private final List<IRModule> extraModules = new ArrayList<>();
 
+    private final LambdaClassNumbers lambdaNumbers;
+
     public BytecodeMethodLowering(final IRBuilder builder,
                                   final String ownerQualifiedName,
                                   final ClassNode classNode,
                                   final MethodNode methodNode,
                                   final Set<String> referencedBinaryNames,
-                                  final Set<MethodRef> referencedMethods) {
+                                  final Set<MethodRef> referencedMethods,
+                                  final LambdaClassNumbers lambdaNumbers) {
+        this.lambdaNumbers = lambdaNumbers;
         this.builder = builder;
         this.ownerQualifiedName = ownerQualifiedName;
         this.classNode = classNode;
@@ -1539,7 +1543,7 @@ public final class BytecodeMethodLowering {
         }
 
         final var result = LambdaClassSynthesizer.synthesize(
-                ownerQualifiedName, insn.name, insn.desc, insn.bsmArgs, this::noteReference,
+                lambdaNumbers, ownerQualifiedName, insn.name, insn.desc, insn.bsmArgs, this::noteReference,
                 referencedMethods::add);
         extraModules.add(result.module());
 

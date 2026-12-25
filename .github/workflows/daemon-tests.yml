@@ -1,0 +1,54 @@
+name: Compiler Daemon Tests
+
+# No other module depends on the daemon, so no other workflow runs its tests. LlvmClientDaemonIT builds an executable through
+# a running daemon.
+on:
+  pull_request:
+    paths:
+      - 'nabu-daemon/**'
+      - 'nabu-client/**'
+      - 'compiler/**'
+      - 'compiler-api/**'
+      - 'native-backend/**'
+      - 'runtime/**'
+      - '.github/workflows/daemon-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v5
+
+    - name: Setup Java
+      uses: ./.github/actions/setup-java
+
+    - name: Maven cache
+      id: mavencache
+      uses: ./.github/actions/maven-cache
+
+    - name: Install native toolchain
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y gcc libgc-dev unzip
+
+    - name: Build the daemon and what it is made of
+      run: mvn -B install -pl nabu-daemon -am -DskipTests -DskipITs -Dmaven.javadoc.skip=true
+
+    - name: Run the tests of the daemon
+      timeout-minutes: 30
+      run: >
+        mvn -B test -pl nabu-daemon
+        "-Dtest=io.github.potjerodekool.nabu.compiler.daemon.*Test,io.github.potjerodekool.nabu.compiler.daemon.*IT"
+
+    - name: Save the Maven cache
+      if: always()
+      uses: ./.github/actions/maven-cache-save
+      with:
+        key: ${{ steps.mavencache.outputs.key }}
+        hit: ${{ steps.mavencache.outputs.hit }}

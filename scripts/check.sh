@@ -18,4 +18,8 @@ echo "== native backend and native-image (unit tests)"
   "-Dtest=io.github.potjerodekool.nabu.compiler.backend.native_llvm.**.*Test,io.github.potjerodekool.nabu.backend.nativeimage.*Test,io.github.potjerodekool.nabu.nativeimage.*Test" \
   -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false "$@"
 
+echo "== compiler daemon (unit tests; nothing else depends on it)"
+"$mvn" -B test -pl nabu-daemon -am -Dmaven.javadoc.skip=true "-Dtest=io.github.potjerodekool.nabu.compiler.daemon.*Test" \
+  -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false "$@"
+
 echo "== all checks passed"

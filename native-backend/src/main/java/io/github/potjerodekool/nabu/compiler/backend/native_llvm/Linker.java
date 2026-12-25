@@ -125,7 +125,7 @@ public class Linker {
                     cmd.add("-fuse-ld=lld");
                 }
                 cmd.add("-o"); cmd.add(exe.toString());
-                objects.forEach(o -> cmd.add(o.toString()));
+                objects.forEach(o -> cmd.add(argument(o)));
                 addRuntime(cmd, gcStrategy, runtimeObjects);
                 addGcLibraries(cmd, gcStrategy);
                 // Winsock: java.net and the NIO channels of the runtime (jcl_lite.c).
@@ -152,11 +152,13 @@ public class Linker {
                 // The debug information stays in the object files; the executable only says where they are. Without this, the path of the output
                 // directory is in it: two builds of the same program in two directories differed. A debugger finds them from the output directory.
                 if (!objects.isEmpty()) {
-                    cmd.add("-Wl,-oso_prefix," + objects.get(0).toAbsolutePath().getParent() + "/");
+                    // Two -Xlinker, not -Wl,: a comma in the path would otherwise start another option of the linker.
+                    cmd.add("-Xlinker"); cmd.add("-oso_prefix");
+                    cmd.add("-Xlinker"); cmd.add(objects.get(0).toAbsolutePath().getParent() + "/");
                 }
             }
             cmd.add("-o"); cmd.add(exe.toString());
-            objects.forEach(o -> cmd.add(o.toString()));
+            objects.forEach(o -> cmd.add(argument(o)));
             addRuntime(cmd, gcStrategy, runtimeObjects);
             addGcLibraries(cmd, gcStrategy);
             cmd.add("-lm");
@@ -175,7 +177,7 @@ public class Linker {
                 cmd.add("-static-libgcc");
             }
             cmd.add("-o"); cmd.add(exe.toString());
-            objects.forEach(o -> cmd.add(o.toString()));
+            objects.forEach(o -> cmd.add(argument(o)));
             addRuntime(cmd, gcStrategy, runtimeObjects);
             addGcLibraries(cmd, gcStrategy);
             cmd.add("-lm");
@@ -218,13 +220,22 @@ public class Linker {
     }
 
     /** The runtime as compiled objects when we have them, else as the sources the compiler gets in the command. */
+    /**
+     * An input file on the command line. The paths come from whoever asked for the compilation (also a client of the compiler daemon): one that starts with
+     * {@code -} would be read as an option, and {@code @} as a file of options, so such a path is made absolute.
+     */
+    static String argument(final Path input) {
+        final String text = input.toString();
+        return text.startsWith("-") || text.startsWith("@") ? input.toAbsolutePath().toString() : text;
+    }
+
     private static void addRuntime(List<String> cmd,
                                    CompileOptions.GcStrategy gcStrategy,
                                    List<Path> runtimeObjects) {
         if (runtimeObjects == null) {
             addRuntimeSources(cmd, gcStrategy);
         } else {
-            runtimeObjects.forEach(o -> cmd.add(o.toString()));
+            runtimeObjects.forEach(o -> cmd.add(argument(o)));
         }
     }
 

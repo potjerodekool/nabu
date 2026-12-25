@@ -18,7 +18,22 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      # a difference on one system says nothing about the others
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            javacpp: linux-x86_64
+          - os: ubuntu-24.04-arm
+            javacpp: linux-arm64
+          - os: macos-latest
+            javacpp: macosx-arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      # where Homebrew puts the collector on macOS; nothing is there on Linux
+      C_INCLUDE_PATH: /opt/homebrew/include
+      LIBRARY_PATH: /opt/homebrew/lib
 
     steps:
     - name: Checkout code
@@ -34,7 +49,12 @@ jobs:
       id: mavencache
       uses: ./.github/actions/maven-cache
 
-    - name: Install native toolchain
+    - name: Install native toolchain (macOS)
+      if: runner.os == 'macOS'
+      run: brew install bdw-gc
+
+    - name: Install native toolchain (Linux)
+      if: runner.os == 'Linux'
       run: |
         sudo apt-get update
         sudo apt-get install -y gcc libgc-dev unzip
@@ -45,12 +65,13 @@ jobs:
         mvn -B verify -pl native-image -am
         -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
         -Dit.test=ReproducibleNativeImageIT -Dfailsafe.failIfNoSpecifiedTests=false -Dmaven.javadoc.skip=true
+        -Djavacpp.platform=${{ matrix.javacpp }}
 
     - name: Keep the reports
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: failsafe-reports
+        name: failsafe-reports-${{ matrix.os }}
         path: native-image/target/failsafe-reports/*
         if-no-files-found: ignore
 

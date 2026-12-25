@@ -54,9 +54,11 @@ public class Linker {
         List<String> cmd = buildCommand(objectFiles, executable, targetTriple, gcStrategy,
                 cachedRuntime(targetTriple, gcStrategy, debugInfo), debugInfo);
         try {
-            Process process = new ProcessBuilder(cmd)
-                    .redirectErrorStream(true)
-                    .start();
+            final ProcessBuilder linker = new ProcessBuilder(cmd).redirectErrorStream(true);
+            // Apple's linker writes the modification time of every object file into the debug map of the executable: zero instead, so that the same
+            // input gives the same bytes. Other linkers do not read the variable.
+            linker.environment().put("ZERO_AR_DATE", "1");
+            Process process = linker.start();
             String output = new String(process.getInputStream().readAllBytes());
             int    exit   = process.waitFor();
             if (exit != 0)
@@ -123,7 +125,7 @@ public class Linker {
                     cmd.add("-fuse-ld=lld");
                 }
                 cmd.add("-o"); cmd.add(exe.toString());
-                objects.forEach(o -> cmd.add(o.toString()));
+                objects.forEach(o -> cmd.add(argument(o)));
                 addRuntime(cmd, gcStrategy, runtimeObjects);
                 addGcLibraries(cmd, gcStrategy);
                 // Winsock: java.net and the NIO channels of the runtime (jcl_lite.c).
@@ -145,9 +147,18 @@ public class Linker {
             }
         } else if (triple != null && triple.contains("apple")) {
             cmd.add("clang");
-            if (debugInfo) { cmd.add("-g"); }
+            if (debugInfo) {
+                cmd.add("-g");
+                // The debug information stays in the object files; the executable only says where they are. Without this, the path of the output
+                // directory is in it: two builds of the same program in two directories differed. A debugger finds them from the output directory.
+                if (!objects.isEmpty()) {
+                    // Two -Xlinker, not -Wl,: a comma in the path would otherwise start another option of the linker.
+                    cmd.add("-Xlinker"); cmd.add("-oso_prefix");
+                    cmd.add("-Xlinker"); cmd.add(objects.get(0).toAbsolutePath().getParent() + "/");
+                }
+            }
             cmd.add("-o"); cmd.add(exe.toString());
-            objects.forEach(o -> cmd.add(o.toString()));
+            objects.forEach(o -> cmd.add(argument(o)));
             addRuntime(cmd, gcStrategy, runtimeObjects);
             addGcLibraries(cmd, gcStrategy);
             cmd.add("-lm");
@@ -166,7 +177,7 @@ public class Linker {
                 cmd.add("-static-libgcc");
             }
             cmd.add("-o"); cmd.add(exe.toString());
-            objects.forEach(o -> cmd.add(o.toString()));
+            objects.forEach(o -> cmd.add(argument(o)));
             addRuntime(cmd, gcStrategy, runtimeObjects);
             addGcLibraries(cmd, gcStrategy);
             cmd.add("-lm");
@@ -209,13 +220,22 @@ public class Linker {
     }
 
     /** The runtime as compiled objects when we have them, else as the sources the compiler gets in the command. */
+    /**
+     * An input file on the command line. The paths come from whoever asked for the compilation (also a client of the compiler daemon): one that starts with
+     * {@code -} would be read as an option, and {@code @} as a file of options, so such a path is made absolute.
+     */
+    static String argument(final Path input) {
+        final String text = input.toString();
+        return text.startsWith("-") || text.startsWith("@") ? input.toAbsolutePath().toString() : text;
+    }
+
     private static void addRuntime(List<String> cmd,
                                    CompileOptions.GcStrategy gcStrategy,
                                    List<Path> runtimeObjects) {
         if (runtimeObjects == null) {
             addRuntimeSources(cmd, gcStrategy);
         } else {
-            runtimeObjects.forEach(o -> cmd.add(o.toString()));
+            runtimeObjects.forEach(o -> cmd.add(argument(o)));
         }
     }
 

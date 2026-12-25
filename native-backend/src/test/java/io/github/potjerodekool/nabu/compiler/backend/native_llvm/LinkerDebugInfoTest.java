@@ -37,4 +37,26 @@ class LinkerDebugInfoTest {
         assertTrue(command("x86_64-w64-windows-gnu", true).contains("-g"));
         assertTrue(command("x86_64-w64-windows-gnu", true).contains("-gdwarf-4"));
     }
+
+    /** macOS: the paths of the object files in the executable are relative to the output directory, only with debug information. */
+    @Test
+    void theAppleLinkerLeavesTheOutputDirectoryOut() throws Exception {
+        final var directory = Path.of("a.o").toAbsolutePath().getParent() + "/";
+        final var debug = command("arm64-apple-macosx", true);
+        final int at = debug.indexOf("-oso_prefix");
+        assertTrue(at > 0 && directory.equals(debug.get(at + 2)), debug.toString());
+        assertFalse(command("arm64-apple-macosx", false).contains("-oso_prefix"));
+        assertFalse(command("x86_64-pc-linux-gnu", true).contains("-oso_prefix"));
+    }
+
+    @Test
+    void aPathThatLooksLikeAnOptionIsNotReadAsOne() throws Exception {
+        for (final String name : List.of("-fuse-ld=x.o", "@options.o")) {
+            for (final String triple : List.of("x86_64-pc-linux-gnu", "x86_64-w64-windows-gnu", "arm64-apple-macosx")) {
+                final var command = Linker.buildCommand(List.of(Path.of(name)), Path.of("a"), triple, CompileOptions.GcStrategy.BOEHM, List.of(Path.of(name)), false);
+                assertFalse(command.contains(name), command.toString());
+                assertTrue(command.contains(Path.of(name).toAbsolutePath().toString()), command.toString());
+            }
+        }
+    }
 }

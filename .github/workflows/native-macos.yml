@@ -117,7 +117,7 @@ jobs:
 
       - name: Upload crash reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: macos-crash-reports
           path: ${{ runner.temp }}/crash
@@ -174,7 +174,7 @@ jobs:
 
       - name: Keep the reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: failsafe-reports
           path: native-backend/target/failsafe-reports/*
@@ -182,7 +182,7 @@ jobs:
 
       - name: Keep the reports of the unit tests
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: surefire-reports
           path: |

@@ -98,7 +98,7 @@ public interface Keychain {
         @Override
         public void write(final String name, final String secret) {
             // "security -i" reads the command from its input: the secret is not an argument of a process. The name and a base64 secret hold nothing that needs quoting.
-            final var result = outcome(runner, new Command(List.of(SECURITY, "-i"), "add-generic-password -s nabu -a " + name + " -w " + secret + "\n", Map.of()));
+            final var result = outcome(runner, new Command(List.of(SECURITY, "-i"), "add-generic-password -U -s nabu -a " + name + " -w " + secret + "\n", Map.of()));
             if (result.exit() != 0 || !secret.equals(read(name))) {
                 throw failed("write", name, result);
             }

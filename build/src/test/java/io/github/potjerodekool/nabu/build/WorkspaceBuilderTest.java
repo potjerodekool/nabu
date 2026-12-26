@@ -488,6 +488,14 @@ class WorkspaceBuilderTest {
     }
 
     @Test
+    void withoutASecurityPolicyAToolLockThatCannotBeReadIsAWarningNotAFailure() throws Exception {
+        Files.writeString(workspace.resolve("nabu.tools.lock"), "nonsense\n");
+        final var outcome = buildWithSecurity(dir.resolve("secdata"), WorkspaceBuilder.Options.defaults());
+        assertEquals(all(Status.BUILT, Status.BUILT, Status.BUILT), statuses(outcome));
+        assertTrue(outcome.warnings().stream().anyMatch(w -> w.startsWith("security: nabu.tools.lock")), outcome.warnings().toString());
+    }
+
+    @Test
     void aKnownVulnerabilityFailsTheBuildGateBeforeAnythingIsBuilt() throws Exception {
         policy("[security]\nprofile = \"standard\"\n");
         final var e = assertThrows(BuildException.class, () -> buildWithSecurity(securityData(Instant.now()), WorkspaceBuilder.Options.defaults()));

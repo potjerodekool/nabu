@@ -88,6 +88,62 @@ public final class KeyFiles {
         }
     }
 
+    /**
+     * The secret behind a reference of the policy: {@code env:NAME} or {@code keychain:NAME}, for a tool that needs a key. A signing key of Nabu is never
+     * given out this way.
+     */
+    public static String readSecret(final String reference, final Map<String, String> environment) {
+        return readSecret(reference, environment, Keychain.system());
+    }
+
+    static String readSecret(final String reference, final Map<String, String> environment, final Keychain keychain) {
+        final String secret;
+        if (reference.startsWith("env:")) {
+            secret = environment.get(reference.substring("env:".length()));
+        } else if (reference.startsWith("keychain:")) {
+            final var name = reference.substring("keychain:".length());
+            checkName(name);
+            secret = keychain.read(name);
+        } else {
+            throw new SupplyException("a secret is referred to as env:NAME or keychain:NAME");
+        }
+        if (secret == null || secret.isBlank()) {
+            throw new SupplyException("there is no secret at " + reference
+                    + (reference.startsWith("keychain:") ? "; put it there with: nabu security credential set " + reference : ""));
+        }
+        if (isSigningKey(secret)) {
+            throw new SupplyException(reference + " is a signing key of nabu; it is not given to a tool");
+        }
+        return secret;
+    }
+
+    /**
+     * Keeps a secret that a tool needs (an API key) under {@code name}, replacing an earlier one. A signing key that is there is not replaced.
+     */
+    static void storeSecret(final String name, final String secret, final Keychain keychain) {
+        checkName(name);
+        // the keychain program of macOS reads the secret as part of a command line: nothing that it would interpret
+        if (!secret.matches("[A-Za-z0-9+/=._:~@%^-]{1,1000}")) {
+            throw new SupplyException("a secret has 1 to 1000 characters: letters, digits and + / = . _ : ~ @ % ^ - only");
+        }
+        final var present = keychain.read(name);
+        if (present != null && isSigningKey(present)) {
+            throw new SupplyException("not overwriting keychain:" + name + ": it holds a signing key");
+        }
+        keychain.write(name, secret);
+    }
+
+    private static boolean isSigningKey(final String secret) {
+        if (secret.startsWith(HEADER)) {
+            return true;
+        }
+        try {
+            return new String(Base64.getDecoder().decode(secret.strip()), StandardCharsets.UTF_8).startsWith(HEADER);
+        } catch (final IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     private static void checkName(final String name) {
         if (!name.matches("[A-Za-z0-9_./-]+") || name.startsWith("-")) {
             throw new SupplyException("the name of a keychain entry has letters, digits, '_', '.', '/' and '-' only, and does not start with '-'");

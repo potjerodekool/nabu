@@ -5,6 +5,7 @@ import io.github.potjerodekool.nabu.security.GatePhase;
 import io.github.potjerodekool.nabu.security.osv.Fetcher;
 import io.github.potjerodekool.nabu.security.osv.Version;
 import io.github.potjerodekool.nabu.security.policy.PolicyException;
+import io.github.potjerodekool.nabu.security.policy.LayerKind;
 import io.github.potjerodekool.nabu.security.policy.PolicyFiles;
 import io.github.potjerodekool.nabu.security.supply.KeyFiles;
 import io.github.potjerodekool.nabu.security.supply.SupplyException;
@@ -153,7 +154,7 @@ public final class ToolsCommand {
                 return runTool(positional.get(0), project, store, runtime, out, err, environment);
             }
             if (sub.equals("update-data")) {
-                return updateData(positional.get(0), store, runtime, environment, now, out, err);
+                return updateData(positional.get(0), project, nabuHome, store, runtime, environment, now, out, err);
             }
             if (keys.isEmpty() && policy != null) {
                 keys.addAll(policy.trustedKeys());
@@ -188,7 +189,7 @@ public final class ToolsCommand {
      * <b>names</b>, put in the argument {@code {key}} and removed from everything that is shown. A tool that is not verified gets no key and no network: only official and verified tools are
      * updated, and only after the bytes have been compared with what was installed.
      */
-    private static int updateData(final String id, final ToolStore store, final ToolRuntime runtime, final Map<String, String> environment, final Instant now,
+    private static int updateData(final String id, final Path project, final Path nabuHome, final ToolStore store, final ToolRuntime runtime, final Map<String, String> environment, final Instant now,
                                   final PrintStream out, final PrintStream err) {
         final var tool = store.find(id);
         if (tool == null) {
@@ -215,9 +216,12 @@ public final class ToolsCommand {
         }
         String key = null;
         if (tool.data().keyEnv() != null) {
-            key = environment.get(tool.data().keyEnv());
+            final var name = tool.data().keyEnv();
+            final var reference = credential(name, project, nabuHome, environment, err);
+            key = reference == null ? environment.get(name) : KeyFiles.readSecret(reference, environment);
             if (key == null || key.isBlank()) {
-                err.println("nabu security: " + id + " needs a key for its update, in the environment variable " + tool.data().keyEnv() + " (not set)");
+                err.println("nabu security: " + id + " needs a key for its update, in the environment variable " + name + " (not set), or as credentials."
+                        + name + " = \"keychain:NAME\" in ~/.nabu/security.toml or the policy of the organization");
                 return 1;
             }
         }
@@ -248,6 +252,27 @@ public final class ToolsCommand {
         store.markDataUpdated(id, now);
         out.println("nabu security: " + id + ": data updated in " + data + " (at most " + tool.data().maxAgeDays() + " days old for a run)");
         return 0;
+    }
+
+    /**
+     * The reference {@code credentials.<name>} that says where the key is: that of the developer, else that of the organization. <b>Not that of the
+     * project</b>: a repository that is checked out must not choose which secret of this machine is sent to a service.
+     */
+    private static String credential(final String name, final Path project, final Path nabuHome, final Map<String, String> environment,
+                                     final PrintStream err) {
+        String reference = null;
+        for (final var layer : PolicyFiles.layers(project, nabuHome, environment)) {
+            final var value = layer.values().get("credentials." + name);
+            if (value == null) {
+                continue;
+            }
+            if (layer.kind() == LayerKind.PROJECT) {
+                err.println("nabu security: note: credentials." + name + " of project.toml is not used: a project may not say which secret of this machine a tool gets");
+            } else {
+                reference = (String) value;
+            }
+        }
+        return reference;
     }
 
     private static String hide(final String text, final String secret) {

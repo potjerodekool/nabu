@@ -42,6 +42,31 @@ class KeychainTest {
     }
 
     @Test
+    void aSecretForAToolIsKeptAndReadButASigningKeyIsNeitherGivenOutNorReplaced() {
+        final var keychain = new Memory();
+        final var out = new java.io.ByteArrayOutputStream();
+        final var err = new java.io.ByteArrayOutputStream();
+        final var printOut = new java.io.PrintStream(out, true, StandardCharsets.UTF_8);
+        final var printErr = new java.io.PrintStream(err, true, StandardCharsets.UTF_8);
+
+        assertEquals(0, SupplyCommand.credential(List.of("set", "keychain:nvd"), printOut, printErr, keychain, () -> "1234-abcd\n"), err.toString(StandardCharsets.UTF_8));
+        assertEquals("1234-abcd", KeyFiles.readSecret("keychain:nvd", Map.of(), keychain));
+        assertFalse((out.toString(StandardCharsets.UTF_8) + err.toString(StandardCharsets.UTF_8)).contains("1234-abcd"), "the secret is not shown");
+        assertEquals("x", KeyFiles.readSecret("env:NVD", Map.of("NVD", "x"), keychain));
+        assertTrue(assertThrows(SupplyException.class, () -> KeyFiles.readSecret("keychain:absent", Map.of(), keychain)).getMessage().contains("credential set keychain:absent"));
+        assertThrows(SupplyException.class, () -> SupplyCommand.credential(List.of("set", "keychain:nvd"), printOut, printErr, keychain, () -> "two words"));
+        assertEquals(2, SupplyCommand.credential(List.of("set", "keychain:nvd", "value-as-argument"), printOut, printErr, keychain, () -> "y"));
+        assertEquals(1, SupplyCommand.credential(List.of("set", "keychain:nvd"), printOut, printErr, keychain, () -> ""));
+
+        KeyFiles.generateInKeychain("release", dir.resolve("key.pub"), keychain);
+        final var signingKey = keychain.entries.get("release");
+        assertTrue(assertThrows(SupplyException.class, () -> KeyFiles.readSecret("keychain:release", Map.of(), keychain)).getMessage().contains("signing key"));
+        assertThrows(SupplyException.class, () -> KeyFiles.readSecret("env:K", Map.of("K", signingKey), keychain));
+        assertThrows(SupplyException.class, () -> SupplyCommand.credential(List.of("set", "keychain:release"), printOut, printErr, keychain, () -> "z"));
+        assertEquals(signingKey, keychain.entries.get("release"));
+    }
+
+    @Test
     void aKeyInTheKeychainSignsAndIsNeverReplaced() throws Exception {
         final var keychain = new Memory();
         final var publicFile = dir.resolve("key.pub");
@@ -110,6 +135,20 @@ class KeychainTest {
             remove(name);
         }
         assertNull(keychain.read(name), "removed again");
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "NABU_TEST_REAL_KEYCHAIN", matches = "true")
+    void theKeychainOfThisSystemKeepsAndReplacesASecretForATool() throws Exception {
+        final var name = "nabu-test-" + System.nanoTime();
+        final var keychain = Keychain.system();
+        try {
+            KeyFiles.storeSecret(name, "first-0123", keychain);
+            KeyFiles.storeSecret(name, "Ab9+/=._:~@%^-", keychain);
+            assertEquals("Ab9+/=._:~@%^-", KeyFiles.readSecret("keychain:" + name, Map.of(), keychain));
+        } finally {
+            remove(name);
+        }
     }
 
     /** Nabu does not remove keys; the test does it with the program of the system. */

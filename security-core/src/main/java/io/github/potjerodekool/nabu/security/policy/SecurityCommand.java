@@ -44,7 +44,7 @@ public final class SecurityCommand {
                 return 1;
             }
         }
-        if (!args.isEmpty() && List.of("keygen", "sign", "verify", "provenance", "signatures").contains(args.get(0))) {
+        if (!args.isEmpty() && List.of("keygen", "credential", "sign", "verify", "provenance", "signatures").contains(args.get(0))) {
             return io.github.potjerodekool.nabu.security.supply.SupplyCommand.run(args.get(0), args.subList(1, args.size()), out, err, nabuHome,
                     environment, java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS), nabuVersion());
         }
@@ -174,6 +174,8 @@ public final class SecurityCommand {
                                                        runs a gate on its own; exit code 1 if it blocks (nabu build does this itself)
                   keygen --private <file | keychain:NAME> --public <file>
                                        a new Ed25519 key pair (the private key outside the project, or in the keychain of the system)
+                  credential set keychain:NAME
+                                       keeps a secret that a tool needs (asked for or piped in, never an argument) in the keychain of the system
                   sign <file> --key <env:NAME | keychain:NAME | key file>
                                        writes <file>.nabu-sig
                   verify <file> [--sig <file>] [--key <ed25519:... | file>]...

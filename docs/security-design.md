@@ -149,6 +149,10 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
   them. The ones that are not applied (expired, too long, not approved, or matching no finding) are returned as problems, so that the
   gate (#225) can fail on them; the last day still counts.
 - **Credentials** are references (`env:NAME`, `keychain:NAME`); a literal secret is refused and its value is not repeated in the message.
+  They are used for one thing: the key that `tools update-data` needs (`credentials.NVD_API_KEY` for Dependency-Check), before the environment variable
+  of that name. Only the reference of the developer (`~/.nabu/security.toml`), else of the organization, counts: one in `project.toml` is not used, as a
+  checked-out repository must not choose which secret of the machine is sent to a service. `nabu security credential set keychain:NAME` keeps such a secret
+  (asked for or piped in, never an argument); a signing key of Nabu is not given to a tool and not replaced by it.
 
 ## Gates (issue #225)
 
@@ -497,6 +501,8 @@ asked for with a system property of its own) and a job in `security-tools.yml`.
   leaves pinned tools alone (install the new version, then `pin`). The gates do not run a tool whose installed version or hash differs from
   its pin, or that is pinned only for other platforms: **INCOMPLETE**, with the command that installs the right one. A file that cannot be read
   is INCOMPLETE too. `tools.require-pinned` (default false; a lower layer may only turn it on) makes a named tool without a pin INCOMPLETE.
+  A build without a policy runs no tool, and warns when an installed tool is not the one that `nabu.tools.lock` pins (nothing about a tool that is not
+  installed, and never a failure).
 - **Gitleaks (the first real tool).** `security-catalog/catalog.toml` is the source of the official catalog (a release signs it with the release key; the
   file in the repository is not signed, so a tool in it counts as unverified until it is). The entry for Gitleaks 8.30.1 has the artifacts for
   `windows-x86_64` (zip), `linux-x86_64`, `linux-aarch64` and `macos-aarch64` (`tar.gz`, a kind the installer now unpacks with the same rules as a

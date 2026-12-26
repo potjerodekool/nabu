@@ -18,6 +18,10 @@ on:
       runenv:
         description: 'Environment of the measured run, e.g. GC_INITIAL_HEAP_SIZE=512M GC_FREE_SPACE_DIVISOR=2'
         default: ''
+      reproduce:
+        description: 'Build the petstore twice, into two directories, and fail if the two executables differ (switch plain off to do only this)'
+        type: boolean
+        default: false
       plain:
         description: 'Build and measure the plain variant (switch off to only iterate on the PGO cycle)'
         type: boolean
@@ -72,6 +76,31 @@ jobs:
       run: |
         mvn -B -ntp -q -DskipTests -Dmaven.javadoc.skip=true install -pl maven-plugin -am
         mvn -B -ntp -q -DskipTests -Dmaven.javadoc.skip=true package -pl native-image -am
+
+    # A large program for the reproducibility check (docs/security-design.md). Both builds use the same classes and AOT output: what is compared is the native image.
+    - name: Build the petstore twice and compare
+      if: inputs.reproduce
+      working-directory: petstore-demo
+      env:
+        NABU_OPT: ${{ inputs.opt }}
+        SOURCE_DATE_EPOCH: '1700000000'
+      run: |
+        bash ci/build.sh first ${{ inputs.jvmargs }}
+        bash ci/build.sh second-directory ${{ inputs.jvmargs }}
+        a=target/nabu-native/first/petstore; b=target/nabu-native/second-directory/petstore
+        sha256sum $a $b; ls -l $a $b
+        if cmp $a $b; then
+          echo "### The two petstore executables are equal ($(stat -c %s $a) bytes)" >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "bytes that differ: $(cmp -l $a $b | wc -l)"
+          for s in $(readelf -SW $a | sed -n 's/^ *\[ *[0-9]*\] \(\.[^ ]*\).*/\1/p'); do
+            objcopy --dump-section $s=/tmp/a.bin $a /dev/null 2>/dev/null || continue
+            objcopy --dump-section $s=/tmp/b.bin $b /dev/null 2>/dev/null || { echo "$s only in the first"; continue; }
+            cmp -s /tmp/a.bin /tmp/b.bin || echo "differs: $s ($(stat -c %s /tmp/a.bin) and $(stat -c %s /tmp/b.bin) bytes)"
+          done
+          echo "### The two petstore executables differ" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+        fi
 
     - name: Build the petstore
       if: inputs.plain
@@ -140,6 +169,7 @@ jobs:
         { echo '### Petstore on Linux (--pgo-train)'; echo '```'; cat target/measure-train.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
     - name: Install perf
+      if: inputs.plain || inputs.pgo
       continue-on-error: true
       run: |
         sudo apt-get install -y linux-tools-common linux-tools-$(uname -r) || sudo apt-get install -y linux-tools-generic
@@ -147,6 +177,7 @@ jobs:
         perf --version
 
     - name: Profile
+      if: inputs.plain || inputs.pgo
       continue-on-error: true
       working-directory: petstore-demo
       run: |

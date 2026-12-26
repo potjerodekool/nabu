@@ -962,7 +962,7 @@ trust = "official"
 network = false
 offline = true
 output = "file"
-command = ["--noupdate", "--data", "{data}", "--format", "SARIF", "--out", "{output}", "--disableAssembly", "--disableCentral", "--disableOssIndex", "--disableHostedSuppressions", "--disableRetireJs", "--disableNodeJS", "--disableNodeAudit", "--disableVersionCheck", "{artifacts:--scan}"]
+command = ["--noupdate", "--data", "{data}", "--format", "SARIF", "--out", "{output}", "--disableAssembly", "--disableCentral", "--disableOssIndex", "--disableHostedSuppressions", "--disableRetireJs", "--disableNodeJS", "--disableNodeAudit", "--disableVersionCheck", "--scan", "{artifacts-dir}"]
 ok-exit-codes = [0]
 # The Java of the machine: the script of Dependency-Check starts java from JAVA_HOME or the PATH. OS is the variable of Windows that its .bat file tests ("Windows_NT") to find its own
 # directory; without it the file takes the branch for Windows 98 and looks for its jars in the work directory (found by running the real tool).

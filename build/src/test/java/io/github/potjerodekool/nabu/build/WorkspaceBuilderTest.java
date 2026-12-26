@@ -470,6 +470,24 @@ class WorkspaceBuilderTest {
     }
 
     @Test
+    void withoutASecurityPolicyASignatureThatContradictsAPinOfTheLockStillFailsTheBuild() throws Exception {
+        // the key and the signature of jspecify: over the bytes of lib.jar that signature does not hold
+        final Path keys = Path.of("../security-core/src/test/resources/keys");
+        final String fingerprint = "41cd49b4ef5876f9e9f691dabac30622339994c4";
+        Files.copy(keys.resolve("jspecify-1.0.0.jar.asc"), repo.resolve("lib/lib/1/lib-1.jar.asc"));
+        final Path home = dir.resolve("home");
+        new io.github.potjerodekool.nabu.security.supply.KeyStore(home).write(fingerprint, Files.readAllBytes(keys.resolve("jspecify.key.asc")));
+        final var builder = new WorkspaceBuilder(home.resolve("repository"), new Transport.Default()).withSecurity(home, Map.of(), dir.resolve("secdata"));
+        builder.build(projectFile, List.of(), WorkspaceBuilder.Options.defaults());   // nothing is pinned yet
+        final Path lockFile = workspace.resolve("nabu.lock");
+        LockFile.read(lockFile).withPins(List.of(new LockFile.Pin("lib", fingerprint))).write(lockFile);
+
+        final var e = assertThrows(BuildException.class, () -> builder.build(projectFile, List.of(), WorkspaceBuilder.Options.defaults()));
+        assertTrue(e.getMessage().contains("does not match the key that nabu.lock pins"), e.getMessage());
+        assertTrue(e.getMessage().contains("pkg:maven/lib/lib@1 does not hold: BAD_SIGNATURE"), e.getMessage());
+    }
+
+    @Test
     void aKnownVulnerabilityFailsTheBuildGateBeforeAnythingIsBuilt() throws Exception {
         policy("[security]\nprofile = \"standard\"\n");
         final var e = assertThrows(BuildException.class, () -> buildWithSecurity(securityData(Instant.now()), WorkspaceBuilder.Options.defaults()));

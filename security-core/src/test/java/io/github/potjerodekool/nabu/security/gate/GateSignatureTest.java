@@ -88,6 +88,55 @@ class GateSignatureTest {
         assertFalse(result.out().contains("signature"), result.out());
     }
 
+    /** The bytes of jspecify change, and the lock is brought along: only the signature can tell. */
+    private void changeJspecify() throws Exception {
+        final var jar = home.resolve("repository/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar");
+        final var before = Signatures.sha256(jar);
+        Files.write(jar, new byte[]{1}, java.nio.file.StandardOpenOption.APPEND);
+        Files.writeString(project.resolve("nabu.lock"), Files.readString(project.resolve("nabu.lock")).replace(before, Signatures.sha256(jar)));
+    }
+
+    @Test
+    void offStillFailsOnASignatureThatContradictsAPinnedKey() throws Exception {
+        project("", false);
+        changeJspecify();
+        final var changed = gate("build");
+        assertEquals(1, changed.code(), changed.out());
+        assertTrue(changed.out().contains("signature of pkg:maven/org.jspecify/jspecify@1.0.0 does not hold: BAD_SIGNATURE"), changed.out());
+        assertEquals(1, SignatureGate.brokenPinnedSignatures(project, home, NOW).size());
+        // signed by a key that is not the pinned one
+        Files.write(home.resolve("repository/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar.asc"), resource("hamcrest-3.0.jar.asc"));
+        assertTrue(gate("build").out().contains("does not hold: NOT_PINNED"));
+    }
+
+    @Test
+    void offSaysNothingAboutWhatIsMissingOrCannotBeJudged() throws Exception {
+        project("", true);   // hamcrest: the key data says that the key had expired
+        assertEquals(List.of(), SignatureGate.brokenPinnedSignatures(project, home, NOW));
+        // another key than the one here, while a second key that may sign is not here
+        Files.write(home.resolve("repository/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar.asc"), resource("hamcrest-3.0.jar.asc"));
+        Files.writeString(project.resolve("nabu.lock"), Files.readString(project.resolve("nabu.lock"))
+                .replace("pin org.jspecify " + JSPECIFY + "\n", "pin org.jspecify " + JSPECIFY + "\npin org.jspecify " + "b".repeat(40) + "\n"));
+        assertEquals(List.of(), SignatureGate.brokenPinnedSignatures(project, home, NOW));
+        assertEquals(0, gate("build").code());
+    }
+
+    @Test
+    void offLeavesAGroupWithoutAPinAlone() throws Exception {
+        project("", false);
+        changeJspecify();
+        Files.writeString(project.resolve("nabu.lock"), Files.readString(project.resolve("nabu.lock")).replace("pin org.jspecify " + JSPECIFY + "\n", ""));
+        assertEquals(0, gate("build").code());
+    }
+
+    @Test
+    void offKeepsToASignatureException() throws Exception {
+        project("[[security.dependencies.signature-exceptions]]\nartifact = \"org.jspecify\"\nreason = \"checked by hand\"\nowner = \"dev\"\nexpires = 2027-01-15\n", false);
+        changeJspecify();
+        final var result = gate("build");
+        assertEquals(0, result.code(), result.out());
+    }
+
     @Test
     void whenAllIsVerifiedItPassesInEveryMode() throws Exception {
         for (final var mode : List.of("warn", "fail")) {

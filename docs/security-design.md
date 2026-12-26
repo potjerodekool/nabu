@@ -333,6 +333,7 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   from run to run; what Spring AOT generates followed the random hash codes of the JVM (the AOT step runs with `-XX:hashCode=2`); and CGLIB numbered the methods of a
   proxied `@Configuration` in the order in which the JVM lists them (for the AOT step Nabu puts a copy of Spring's `FastClassEmitter` that sorts them before the jar; a version of that class that Nabu does not recognize gives a warning).
   Its jar is reproducible, and two native builds gave the same 176 MB.
+  On Linux x86-64 two native builds of it from the same classes and AOT output, into two directories, gave the same 202 MB (2026-12-26). Its `petstore-linux` workflow checks that on request (`reproduce`).
   On macOS a build with `-g` only says in the executable where the debug information is (the object files, with their path and time): the linker leaves the output
   directory out of those paths and writes no times, so a debugger must be started from the output directory.
   The result of `--native` is kept in `target/nabu/security/<module>.native-reproducibility.json` with the SHA-256 of the executable; the provenance of a module

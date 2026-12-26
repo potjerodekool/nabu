@@ -44,7 +44,7 @@ jobs:
 
     - name: Keep the reports
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: surefire-reports
         path: native-backend/target/surefire-reports/*

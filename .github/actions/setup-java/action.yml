@@ -11,7 +11,7 @@ runs:
   steps:
     - name: Restore the JDK cache
       id: cache
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v5
       with:
         path: ${{ runner.tool_cache }}/Java_Temurin-Hotspot_jdk/25*
         # no cache has exactly this key: the newest one with the prefix is restored
@@ -43,7 +43,7 @@ runs:
       if: steps.latest.outcome == 'success' && steps.cache.outputs.cache-matched-key != format('jdk25-{0}-{1}-{2}', runner.os, runner.arch, steps.latest.outputs.version)
       # another job may have saved the same version in the meantime: that is not a failure
       continue-on-error: true
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v5
       with:
         path: ${{ runner.tool_cache }}/Java_Temurin-Hotspot_jdk/25*
         key: jdk25-${{ runner.os }}-${{ runner.arch }}-${{ steps.latest.outputs.version }}

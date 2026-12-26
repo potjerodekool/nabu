@@ -14,7 +14,7 @@ runs:
   steps:
     - name: Save the Maven cache
       if: inputs.hit != 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v5
       with:
         path: ~/.m2/repository
         key: ${{ inputs.key }}

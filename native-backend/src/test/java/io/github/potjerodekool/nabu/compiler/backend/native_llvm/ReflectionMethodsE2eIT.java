@@ -147,6 +147,15 @@ class ReflectionMethodsE2eIT {
                         java.lang.reflect.TypeVariable<?> item = (java.lang.reflect.TypeVariable<?>) Box.class.getField("item").getGenericType();
                         System.out.println(item + " " + item.getBounds()[0] + " " + Box.class.getTypeParameters()[0].getName()
                                 + " " + Box.class.getConstructor(List.class).getGenericParameterTypes()[0]);
+                        // who declares a type variable: Hibernate asks this for the variables of generic supertypes
+                        java.lang.reflect.ParameterizedType items = (java.lang.reflect.ParameterizedType) Box.class.getConstructor(List.class).getGenericParameterTypes()[0];
+                        System.out.println((item.getGenericDeclaration() == Box.class)
+                                + " " + (Box.class.getTypeParameters()[0].getGenericDeclaration() == Box.class)
+                                + " " + (((java.lang.reflect.TypeVariable<?>) items.getActualTypeArguments()[0]).getGenericDeclaration() == Box.class));
+                        java.lang.reflect.ParameterizedType result = (java.lang.reflect.ParameterizedType) sorted.getGenericReturnType();
+                        Method declaring = (Method) ((java.lang.reflect.TypeVariable<?>) result.getActualTypeArguments()[0]).getGenericDeclaration();
+                        Method own = (Method) sorted.getTypeParameters()[0].getGenericDeclaration();
+                        System.out.println(declaring.getName() + " " + declaring.getDeclaringClass().getSimpleName() + " " + own.getName());
                         try {
                             Shape.class.getDeclaredConstructor().newInstance();
                             System.out.println("abstract made");
@@ -223,6 +232,8 @@ class ReflectionMethodsE2eIT {
                 java.io.IOException | public void app.Main$Child.fail() throws java.io.IOException
                 abab 2 public app.Main$Child(java.lang.String,int) c
                 T class java.lang.Number T java.util.List<T>
+                true true true
+                sorted Child sorted
                 abstract app.Main$Shape
                 """, output, "exit=" + exit);
         assertEquals(0, exit, output);

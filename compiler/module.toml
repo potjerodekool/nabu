@@ -7,7 +7,7 @@ version = "0.1.0-SNAPSHOT"
 min = 21
 
 [dependencies]
-"org.antlr:antlr4" = { version = "4.13.2" }
+"org.antlr:antlr4-runtime" = { version = "4.13.2" }
 "org.ow2.asm:asm-util" = { version = "9.11.1" }
 "org.ow2.asm:asm-tree" = { version = "9.11.1" }
 "org.ow2.asm:asm-analysis" = { version = "9.11.1" }

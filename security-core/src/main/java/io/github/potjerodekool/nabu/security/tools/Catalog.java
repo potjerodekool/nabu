@@ -51,7 +51,7 @@ public final class Catalog {
 
     /**
      * A tool, a version or the bytes of an artifact that must not be used any more. {@code version} and {@code sha256} are null for "every version" and "whatever the bytes".
-     * A revocation counts only if the catalog is signed (see {@link ToolStore#recordRevocations}).
+     * A revocation counts only if the catalog is signed (see {@link Revocations#record}).
      */
     public record Revocation(String id, String version, String sha256, String reason, java.time.LocalDate date) {
     }

@@ -7,12 +7,13 @@ import io.github.potjerodekool.nabu.tree.expression.IdentifierTree;
 import java.util.List;
 
 /**
- * Represents an opens is a module:
+ * Represents an opens in a module.
  * For example:
- * <p> </p>
+ * <pre>{@code
  * module MyModule {
  *    opens myPackage;
  * }
+ * }</pre>
  */
 public sealed interface OpensTree extends DirectiveTree permits COpensTree {
 

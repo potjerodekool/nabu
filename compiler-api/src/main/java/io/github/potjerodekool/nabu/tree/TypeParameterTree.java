@@ -8,17 +8,18 @@ import java.util.List;
 
 /**
  * Represents a type parameter.
- * <p> </p>
- * class Animal&lt;T extends Animal&gt; {
- * <p> </p>
+ * <pre>{@code
+ * class Animal<T extends Animal> {
+ *
  * }
- * <p> </p>
+ *
  * class Calculator {
- *     &lt;T&gt; T add(T first, T second) {
+ *     <T> T add(T first, T second) {
  *     ...
- *     <p> </p>
+ *
  *     }
  * }
+ * }</pre>
  */
 public interface TypeParameterTree extends Tree {
 

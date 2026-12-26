@@ -9,10 +9,11 @@ import java.util.List;
 /**
  * Represents an exports in a module.
  * For example:
- * <p> </p>
+ * <pre>{@code
  * module MyModule {
  *   exports myPackage;
  * }
+ * }</pre>
  */
 public sealed interface ExportsTree extends DirectiveTree permits CExportsTree {
 

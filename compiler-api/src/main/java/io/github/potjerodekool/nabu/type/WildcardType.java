@@ -2,10 +2,11 @@ package io.github.potjerodekool.nabu.type;
 
 /**
  * A wildcard type.
- * <p> </p>
- * Unbound wildcard: ?
- * Wildcard with extends bound: ? extends List
- * Wildcard with super bound: ? super ArrayList
+ * <ul>
+ * <li>Unbound wildcard: {@code ?}</li>
+ * <li>Wildcard with extends bound: {@code ? extends List}</li>
+ * <li>Wildcard with super bound: {@code ? super ArrayList}</li>
+ * </ul>
  */
 public interface WildcardType extends TypeMirror {
 

@@ -216,7 +216,7 @@ public final class Catalog {
                 filesPlaceholders++;
                 continue;
             }
-            if (ArtifactFiles.flagOf(argument) != null) {
+            if (ArtifactFiles.flagOf(argument) != null || argument.equals(ArtifactFiles.DIRECTORY)) {
                 artifactPlaceholders++;
                 continue;
             }
@@ -226,7 +226,7 @@ public final class Catalog {
             }
             final var stripped = argument.replace("{input}", "").replace("{output}", "").replace("{config}", "");
             if (stripped.contains("{") || stripped.contains("}") || argument.indexOf('\0') >= 0) {
-                throw new ToolException(file.getFileName() + ": " + where + ".command has " + argument + ": {input}, {output}, {config}, {files}, {artifacts} (or {artifacts:--flag}) and {data} (the last three as a whole argument) are the only placeholders");
+                throw new ToolException(file.getFileName() + ": " + where + ".command has " + argument + ": {input}, {output}, {config}, {files}, {artifacts} (or {artifacts:--flag}, or {artifacts-dir}) and {data} (the last three as a whole argument) are the only placeholders");
             }
         }
         final var fileTypes = strings(file, where + ".file-types", c.get("file-types"));

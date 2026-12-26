@@ -26,6 +26,12 @@ public final class ArtifactFiles {
 
     public static final int MAX_FILES = 5000;
 
+    /**
+     * The other placeholder: one argument, a directory that holds (copies of) the files. A tool whose command line would be too long with one argument per
+     * file takes this one: a Windows batch file is limited to 8191 characters, which is some tens of jars.
+     */
+    public static final String DIRECTORY = "{artifacts-dir}";
+
     private static final java.util.regex.Pattern PLACEHOLDER = java.util.regex.Pattern.compile("\\{artifacts(?::(-[A-Za-z0-9-]{1,40}))?}");
 
     private ArtifactFiles() {
@@ -38,6 +44,19 @@ public final class ArtifactFiles {
     public static String flagOf(final String argument) {
         final var m = PLACEHOLDER.matcher(argument);
         return m.matches() ? (m.group(1) == null ? "" : m.group(1)) : null;
+    }
+
+    /**
+     * Copies the files into {@code directory}, each at its path relative to the repository, so that a finding names it as it would in the repository. Copies,
+     * not links: a tool must not be able to change the repository through them.
+     */
+    public static void stage(final List<Path> files, final Path repository, final Path directory) throws IOException {
+        final var repo = repository.toAbsolutePath().normalize();
+        for (final var file : files) {
+            final var target = directory.resolve(repo.relativize(file).toString());
+            Files.createDirectories(target.getParent());
+            Files.copy(file, target);
+        }
     }
 
     /** The local repository of the user: {@code ~/.nabu/repository}. */

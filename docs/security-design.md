@@ -460,7 +460,9 @@ asked for with a system property of its own) and a job in `security-tools.yml`.
   files that `nabu.lock` names, found in the local repository (`~/.nabu/repository`, the layout of Maven), as absolute paths in sorted order, each file once, every module and every scope
   (a test dependency is looked at too). It is strict: **a file of the lock that is not in the repository, or whose SHA-256 is not the one of the lock, makes the run INCOMPLETE** and the tool
   is not started (a tool that looks at fewer or other files than the lock has is not a pass), a link is not followed, and more than 5000 files is an error. No `nabu.lock`, or a lock
-  without artifacts: complete with no findings and the tool is not started. **`platform = "any"` for a main artifact** (an archive, `zip` or `tar.gz`, of something that runs on every platform,
+  without artifacts: complete with no findings and the tool is not started. **`{artifacts-dir}`** is one argument instead: a directory outside the output directory with copies of those files at
+  their paths relative to the repository, removed after the run, for a tool that can take a directory and whose command line would become too long (a Windows batch file: 8191 characters).
+  The same rules hold, and a finding names the same relative path. **`platform = "any"` for a main artifact** (an archive, `zip` or `tar.gz`, of something that runs on every platform,
   such as a Java program): the tool is installed under the platform of the machine like any other, the hash is the same for every platform; one file (`kind = "file"`) is made for a platform
   and cannot be `any`, and a version has either a main artifact for `any` or per-platform ones, not both.
   **Data that a tool keeps (`data-dir = true`, `{data}`):** a tool such as Dependency-Check has a database that it learns (the NVD) and that is too big and too changeable to be in the
@@ -692,8 +694,8 @@ asked for with a system property of its own) and a job in `security-tools.yml`.
   with the index digest of `alpine` Docker Desktop used a local arm64 variant that cannot run here ("exec format error"); the digest of the linux/amd64 manifest (`docker buildx imagetools inspect <image>`)
   is unambiguous. Not tested: rootless Docker on Linux, Podman on macOS or Windows, and a tool for another platform than the machine (a Windows tool does not start in a Linux container).
 - **OWASP Dependency-Check as the sixth real tool.** Dependency-Check 13.1.0 (Apache-2.0; one zip of 30 MB for every platform, given in the catalog once per platform because the script differs: `.bat` on
-  Windows, `.sh` elsewhere) matches the jars of `nabu.lock` against the NVD. Its entry uses `{artifacts:--scan}` (a flag before every file: `--scan` takes one file per option; found with the real
-  tool, where `--scan a b c` silently looked at the first file only), `{data}` with `data-update = ["--updateonly", "--data", "{data}", "--nvdApiKey", "{key}", ...]` and the key from
+  Windows, `.sh` elsewhere) matches the jars of `nabu.lock` against the NVD. Its entry uses `--scan {artifacts-dir}` (one directory: with a `--scan` per file, which it used first, the
+  `.bat` of Windows failed with "The command line is too long" on the 130 jars of the petstore; `--scan a b c` silently looks at the first file only), `{data}` with `data-update = ["--updateonly", "--data", "{data}", "--nvdApiKey", "{key}", ...]` and the key from
   `NVD_API_KEY`, `--format SARIF --out {output}` (read by the existing `sarif` adapter: the severity comes from `security-severity`, the CVSS score), no network for a run (the analyzers that ask a
   service are switched off: Maven Central, OSS Index, hosted suppressions, RetireJS, npm audit), `env = ["JAVA_HOME", "OS"]` (a Java must be on the machine; `OS` is what its `.bat` tests to find its own
   directory) and a 3600 seconds limit (the update needs most of it). Two things were found only with the real tool: the health check of an installation and of `tools check` did not pass the variables

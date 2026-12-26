@@ -392,7 +392,7 @@ class ToolsTest {
         return new ToolAnalysis("fake", store(), runtime);
     }
 
-    private static final class Recording implements ToolRuntime {
+    private static class Recording implements ToolRuntime {
         final java.util.List<java.util.List<String>> runs = new java.util.ArrayList<>();
 
         @Override
@@ -585,6 +585,41 @@ class ToolsTest {
             final var file = writeCatalog(text);
             assertThrows(ToolException.class, () -> Catalog.load(file, Set.of()), bad);
         }
+    }
+
+    @Test
+    void theArtifactsDirectoryPlaceholderIsOneArgumentWithCopiesThatAreRemovedAfterTheRun() throws Exception {
+        final var repository = dir.resolve("repo");
+        final var seen = new java.util.ArrayList<String>();
+        final var directories = new java.util.ArrayList<Path>();
+        final ToolRuntime runtime = new Recording() {
+            @Override
+            public RunResult run(final RunRequest request) {
+                final var directory = Path.of(request.arguments().get(2));
+                directories.add(directory);
+                assertFalse(directory.startsWith(request.writableDirectory()), "the tool may write to its output, not to the jars it reads");
+                try (var files = Files.walk(directory)) {
+                    files.filter(Files::isRegularFile).map(f -> directory.relativize(f).toString().replace('\\', '/')).sorted().forEach(seen::add);
+                } catch (final IOException e) {
+                    throw new IllegalStateException(e);
+                }
+                return super.run(request);
+            }
+        };
+        final var artifact = fakeTool(SARIF, 0, "");
+        served.put("https://tools.example.org/fake-1.0.zip", artifact);
+        final var catalog = writeCatalog(catalogText("official", "fake", "1.0", artifact, "").replace("[\"scan\", \"{input}\"]", "[\"scan\", \"--scan\", \"{artifacts-dir}\"]"));
+        assertEquals(0, command("install", "fake", "--catalog", catalog.toString(), "--key", signCatalog(catalog)).code());
+        jar(repository, "com.a", "a", "1.0", "aaa");
+        jar(repository, "org.b", "b", "2.0", "bbb");
+        jar(repository, "org.c", "not-in-the-lock", "1.0", "ccc");
+        lock("com.a:a:1.0 compile " + sha("aaa".getBytes(StandardCharsets.UTF_8)), "org.b:b:2.0 compile " + sha("bbb".getBytes(StandardCharsets.UTF_8)));
+
+        final var result = new ToolAnalysis("fake", store(), runtime, null, repository).analyze(context());
+
+        assertTrue(result.isComplete(), result.incomplete().toString());
+        assertEquals(List.of("com/a/a/1.0/a-1.0.jar", "org/b/b/2.0/b-2.0.jar"), seen, "the files of the lock and no others, as in the repository");
+        assertFalse(Files.exists(directories.get(0)), "removed after the run");
     }
 
     @Test

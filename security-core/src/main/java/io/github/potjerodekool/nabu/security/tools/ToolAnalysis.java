@@ -114,6 +114,7 @@ public final class ToolAnalysis implements AnalysisProvider {
         }
         final var category = category(tool.category());
         final var outDir = outputDirectory();
+        java.nio.file.Path staged = null;
         try {
             final var outFile = outDir.resolve("result." + OutputFormats.extension(tool.outputFormat()));
             final var arguments = new ArrayList<String>();
@@ -130,13 +131,23 @@ public final class ToolAnalysis implements AnalysisProvider {
                     return AnalysisResult.incomplete(id + ": " + problem + "; it was not run");
                 }
             }
-            final boolean wantsArtifacts = tool.command().stream().anyMatch(a -> ArtifactFiles.flagOf(a) != null);
+            final boolean wantsDirectory = tool.command().contains(ArtifactFiles.DIRECTORY);
+            final boolean wantsArtifacts = wantsDirectory || tool.command().stream().anyMatch(a -> ArtifactFiles.flagOf(a) != null);
             final var artifacts = wantsArtifacts ? ArtifactFiles.find(context.projectRoot(), repository, id) : List.<java.nio.file.Path>of();
             if (wantsArtifacts && artifacts.isEmpty()) {
                 // no nabu.lock, or none of the files it names: nothing to look at, and the tool is not started
                 return AnalysisResult.complete(List.of());
             }
+            if (wantsDirectory) {
+                // not the output directory, which the tool may write to
+                staged = Files.createTempDirectory("nabu-tool-artifacts").toRealPath();
+                ArtifactFiles.stage(artifacts, repository, staged);
+            }
             for (final var a : tool.command()) {
+                if (a.equals(ArtifactFiles.DIRECTORY)) {
+                    arguments.add(staged.toString());
+                    continue;
+                }
                 if (a.equals("{files}")) {
                     files.forEach(f -> arguments.add(f.toString()));
                     continue;
@@ -192,13 +203,16 @@ public final class ToolAnalysis implements AnalysisProvider {
                 text = result.stdout();
             }
             return AnalysisResult.complete(OutputFormats.parse(tool.outputFormat(), text, id, category, context.projectRoot(),
-                    tool.command().stream().anyMatch(a -> ArtifactFiles.flagOf(a) != null) ? List.of(repository.toAbsolutePath().normalize()) : List.of()));
+                    !wantsArtifacts ? List.of() : List.of(wantsDirectory ? staged : repository.toAbsolutePath().normalize())));
         } catch (final ToolException e) {
             return AnalysisResult.incomplete(e.getMessage());
         } catch (final IOException | RuntimeException e) {
             return AnalysisResult.incomplete(id + ": " + e.getMessage());
         } finally {
             ToolStore.deleteTree(outDir);
+            if (staged != null) {
+                ToolStore.deleteTree(staged);
+            }
         }
     }
 

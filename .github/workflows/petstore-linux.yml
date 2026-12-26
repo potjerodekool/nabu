@@ -198,42 +198,6 @@ jobs:
         perf report -i target/perf.data --stdio --no-children --sort dso -g none 2>/dev/null | head -30 > target/perf-dso.txt
         { echo '### Profile (self time)'; echo '```'; head -60 target/perf-flat.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-    # temporary, reverted after the measurement: the demo of main against the one of the input, on this one machine
-    - name: Checkout the demo of main
-      uses: actions/checkout@v5
-      with:
-        repository: potjerodekool/petstore-demo
-        ref: main
-        path: petstore-demo-base
-
-    - name: Compare on one machine
-      run: |
-        lscpu | grep -E "Model name|^CPU\(s\)"
-        (cd petstore-demo-base && bash ci/build.sh plain ${{ inputs.jvmargs }})
-        python3 - <<'PY'
-        for d in ('petstore-demo', 'petstore-demo-base'):
-            f = d + '/ci/load.py'
-            s = open(f).read()
-            mark = '    # also after a failed request'
-            assert mark in s
-            s = s.replace(mark, "    st = open(f'/proc/{p.pid}/stat').read().rsplit(')', 1)[1].split()\n    print(f'cpu {(int(st[11]) + int(st[12])) / os.sysconf(\"SC_CLK_TCK\"):.2f} s, of it in the kernel {int(st[12]) / os.sysconf(\"SC_CLK_TCK\"):.2f} s')\n" + mark)
-            open(f, 'w').write(s)
-        PY
-        for i in 1 2 3 4 5; do
-          for d in petstore-demo-base petstore-demo; do
-            echo "AB round $i $d"
-            (cd $d && python3 ci/load.py $PWD/target/nabu-native/plain/petstore target/nabu-native/plain 8000)
-          done
-        done
-        PERF=$(ls /usr/lib/linux-tools/*/perf | head -1); mkdir -p $HOME/bin && ln -sf "$PERF" $HOME/bin/perf && export PATH=$HOME/bin:$PATH
-        for d in petstore-demo-base petstore-demo; do
-          (cd $d && python3 ci/load.py $PWD/target/nabu-native/plain/petstore target/nabu-native/plain 8000 --perf $PWD/target/ab.data)
-          echo "AB profile $d"
-          perf report -i $d/target/ab.data --stdio --no-children --sort dso -g none 2>/dev/null | grep % | head -5
-          perf report -i $d/target/ab.data --stdio --no-children --sort symbol -g none 2>/dev/null | grep % | head -30 | cut -c1-150
-          perf report -i $d/target/ab.data --stdio --no-children --sort symbol -g none 2>/dev/null | grep -E "Samples:|Event count"
-        done
-
     - name: Keep the logs
       if: always()
       uses: actions/upload-artifact@v6

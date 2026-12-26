@@ -113,9 +113,17 @@ class OsvScannerTest {
         final var resolved = new ToolAnalysis("osv-scanner", store, new LocalProcessRuntime()).analyze(context);
         assertTrue(!resolved.isComplete(), "the module is nowhere to be found");
 
+        // with a finding in what the pom names, OSV-Scanner exits with 1; the run is still not complete
+        final var pom = project.resolve("pom.xml");
+        Files.writeString(pom, Files.readString(pom).replace("</dependencies>", "<dependency><groupId>org.apache.logging.log4j</groupId>"
+                + "<artifactId>log4j-core</artifactId><version>2.14.1</version></dependency></dependencies>"));
+        final var partial = new ToolAnalysis("osv-scanner", store, new LocalProcessRuntime()).analyze(context);
+        assertTrue(!partial.findings().isEmpty(), "what was found stays");
+        assertTrue(!partial.isComplete() && partial.incomplete().get(0).contains("did not look at everything"), partial.incomplete().toString());
+
         final var direct = new ToolAnalysis("osv-scanner", store, new LocalProcessRuntime()).withoutTransitiveResolution().analyze(context);
         assertTrue(direct.isComplete(), direct.incomplete().toString());
-        assertEquals(0, direct.findings().size(), direct.findings().toString());
+        assertTrue(!direct.findings().isEmpty(), direct.findings().toString());
     }
 
     @Test

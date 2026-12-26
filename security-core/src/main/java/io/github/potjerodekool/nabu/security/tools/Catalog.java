@@ -39,7 +39,7 @@ public final class Catalog {
     private static final Set<String> TOP = Set.of("format", "tool", "issued", "revoked");
     private static final Set<String> REVOKED = Set.of("id", "version", "sha256", "reason", "date");
     private static final Set<String> TOOL = Set.of("id", "name", "description", "trust", "license", "network", "offline", "category", "languages",
-            "file-types", "phases", "output-format", "output", "command", "config-args", "no-resolve-args", "ok-exit-codes", "health-check", "timeout-seconds", "env", "version", "data-dir", "data-update", "data-update-key-env", "data-max-age-days");
+            "file-types", "phases", "output-format", "output", "command", "config-args", "no-resolve-args", "incomplete-output", "ok-exit-codes", "health-check", "timeout-seconds", "env", "version", "data-dir", "data-update", "data-update-key-env", "data-max-age-days");
     private static final Set<String> VERSION_KEYS = Set.of("version", "artifact");
     private static final Set<String> ARTIFACT = Set.of("platform", "url", "sha256", "size", "kind", "executable", "into", "skip-links", "site-packages");
 
@@ -265,6 +265,10 @@ public final class Catalog {
         if (noResolveArgs != null && noResolveArgs.stream().anyMatch(a -> a.contains("{") || a.contains("}") || a.indexOf('\0') >= 0)) {
             throw new ToolException(file.getFileName() + ": " + where + ".no-resolve-args has a placeholder: it takes none");
         }
+        final var incompleteOutput = strings(file, where + ".incomplete-output", c.get("incomplete-output"));
+        if (incompleteOutput != null && incompleteOutput.stream().anyMatch(String::isBlank)) {
+            throw new ToolException(file.getFileName() + ": " + where + ".incomplete-output has a blank text, which every output contains");
+        }
         final var output = string(file, where + ".output", c.getOrElse("output", "stdout"), true);
         if (!output.equals("stdout") && !output.equals("file")) {
             throw new ToolException(file.getFileName() + ": " + where + ".output must be stdout or file");
@@ -307,7 +311,7 @@ public final class Catalog {
                 string(file, where + ".license", c.getOrElse("license", "unknown"), true), bool(file, where + ".network", c.getOrElse("network", false)),
                 bool(file, where + ".offline", c.getOrElse("offline", true)), string(file, where + ".category", c.getOrElse("category", "code"), true),
                 strings(file, where + ".languages", c.get("languages")), fileTypes,
-                strings(file, where + ".phases", c.get("phases")), format, output.equals("file"), command, configArgs, noResolveArgs,
+                strings(file, where + ".phases", c.get("phases")), format, output.equals("file"), command, configArgs, noResolveArgs, incompleteOutput,
                 healthCheck == null ? List.of("--version") : healthCheck, List.copyOf(okCodes), t.intValue(),
                 strings(file, where + ".env", c.get("env")), List.copyOf(versions), data);
     }

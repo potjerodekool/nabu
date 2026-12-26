@@ -18,6 +18,11 @@ on:
       runenv:
         description: 'Environment of the measured run, e.g. GC_INITIAL_HEAP_SIZE=512M GC_FREE_SPACE_DIVISOR=2'
         default: ''
+      runner:
+        description: 'Machine: x86-64 or arm64'
+        type: choice
+        options: [ ubuntu-latest, ubuntu-24.04-arm ]
+        default: ubuntu-latest
       reproduce:
         description: 'Build the petstore twice, into two directories, and fail if the two executables differ (switch plain off to do only this)'
         type: boolean
@@ -40,7 +45,7 @@ permissions:
 
 jobs:
   petstore:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 240
 
     steps:

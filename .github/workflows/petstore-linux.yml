@@ -6,6 +6,9 @@ name: Petstore (Linux)
 on:
   workflow_dispatch:
     inputs:
+      demo:
+        description: 'Branch, tag or commit of potjerodekool/petstore-demo (empty: its default branch)'
+        default: ''
       opt:
         description: 'Optimization level (NONE, DEFAULT, AGGRESSIVE)'
         default: 'DEFAULT'
@@ -57,6 +60,7 @@ jobs:
       uses: actions/checkout@v5
       with:
         repository: potjerodekool/petstore-demo
+        ref: ${{ inputs.demo }}
         path: petstore-demo
 
     - name: Setup Java

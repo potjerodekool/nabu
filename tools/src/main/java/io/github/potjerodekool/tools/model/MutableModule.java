@@ -21,6 +21,56 @@ public class MutableModule implements Module {
     private List<? extends Dependency> dependencies;
     private List<Repository> repositories;
     private DependencyManagement dependencyManagement;
+    private List<String> providedModuleDependencies = List.of();
+    private List<String> testModuleDependencies = List.of();
+    private Antlr antlr;
+    private List<CopySet> copies = List.of();
+
+    @Override
+    public List<CopySet> copies() {
+        return copies;
+    }
+
+    public void copies(final List<CopySet> copies) {
+        this.copies = copies;
+    }
+    private List<String> testJvmOptions = List.of();
+
+    @Override
+    public List<String> providedModuleDependencies() {
+        return providedModuleDependencies;
+    }
+
+    public void providedModuleDependencies(final List<String> providedModuleDependencies) {
+        this.providedModuleDependencies = providedModuleDependencies;
+    }
+
+    @Override
+    public List<String> testModuleDependencies() {
+        return testModuleDependencies;
+    }
+
+    public void testModuleDependencies(final List<String> testModuleDependencies) {
+        this.testModuleDependencies = testModuleDependencies;
+    }
+
+    @Override
+    public Antlr antlr() {
+        return antlr;
+    }
+
+    public void antlr(final Antlr antlr) {
+        this.antlr = antlr;
+    }
+
+    @Override
+    public List<String> testJvmOptions() {
+        return testJvmOptions;
+    }
+
+    public void testJvmOptions(final List<String> testJvmOptions) {
+        this.testJvmOptions = testJvmOptions;
+    }
 
     @Override
     public String name() {

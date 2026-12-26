@@ -35,9 +35,13 @@ import java.util.concurrent.Semaphore;
 public final class DependencyResolver {
 
     /** A dependency of the module. */
-    public record Root(String groupId, String artifactId, String version, String scope, List<Exclusion> exclusions) {
+    public record Root(String groupId, String artifactId, String version, String scope, List<Exclusion> exclusions, String classifier) {
         public Root(final String groupId, final String artifactId, final String version, final String scope) {
-            this(groupId, artifactId, version, scope, List.of());
+            this(groupId, artifactId, version, scope, List.of(), null);
+        }
+
+        public Root(final String groupId, final String artifactId, final String version, final String scope, final List<Exclusion> exclusions) {
+            this(groupId, artifactId, version, scope, exclusions, null);
         }
     }
 
@@ -208,7 +212,7 @@ public final class DependencyResolver {
                 }
                 version = m.version();
             }
-            final Node node = new Node(coordinatesOf(root.groupId(), root.artifactId(), version, "jar", "", "the module"),
+            final Node node = new Node(coordinatesOf(root.groupId(), root.artifactId(), version, "jar", root.classifier() == null ? "" : root.classifier(), "the module"),
                     scope, null, List.copyOf(rootExclusions));
             top.add(node);
             queue.add(node);

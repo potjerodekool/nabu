@@ -22,7 +22,9 @@ public final class Checks {
             }
         }
         for (final Module module : project.modules()) {
-            for (final String dependency : module.moduleDependencies()) {
+            final var all = new ArrayList<>(module.moduleDependencies());
+            all.addAll(module.testModuleDependencies());
+            for (final String dependency : all) {
                 if (dependency.equals(module.name())) {
                     problems.add("module " + module.name() + " depends on itself");
                 } else if (!names.contains(dependency)) {

@@ -44,6 +44,31 @@ public interface Module {
     /** The names of the modules of the workspace that this module depends on (key {@code "module:<name>"}). */
     List<String> moduleDependencies();
 
+    /** Of {@link #moduleDependencies()}, those of scope provided: on the class path of this module and not passed on. */
+    default List<String> providedModuleDependencies() {
+        return List.of();
+    }
+
+    /** The modules that only the tests of this module depend on. They are not in {@link #moduleDependencies()}. */
+    default List<String> testModuleDependencies() {
+        return List.of();
+    }
+
+    /** The ANTLR grammars to generate sources from ({@code [antlr]}), or null. */
+    default Antlr antlr() {
+        return null;
+    }
+
+    /** Options of the JVM that runs the tests ({@code [test] jvm-options}). */
+    default List<String> testJvmOptions() {
+        return List.of();
+    }
+
+    /** What is copied into the jar besides the resources ({@code [[copy]]}). */
+    default List<CopySet> copies() {
+        return List.of();
+    }
+
     DependencyManagement dependencyManagement();
 
     List<Repository> repositories();

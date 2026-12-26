@@ -67,6 +67,7 @@ public final class SbomGenerator {
         final var seen = new java.util.HashSet<String>();
         final var processors = locks.stream().filter(l -> l.name().equals(module.name() + ":processors")).findFirst().orElse(null);
         final var testRunner = locks.stream().filter(l -> l.name().equals(module.name() + ":junit-console")).findFirst().orElse(null);
+        final var antlr = locks.stream().filter(l -> l.name().equals(module.name() + ":antlr")).findFirst().orElse(null);
         for (final var artifact : own.artifacts()) {
             add(components, seen, artifact, null);
         }
@@ -78,6 +79,11 @@ public final class SbomGenerator {
         if (testRunner != null) {
             for (final var artifact : testRunner.artifacts()) {
                 add(components, seen, artifact, "test-runner");
+            }
+        }
+        if (antlr != null) {
+            for (final var artifact : antlr.artifacts()) {
+                add(components, seen, artifact, "code-generator");
             }
         }
         for (final var dependency : module.moduleDependencies()) {

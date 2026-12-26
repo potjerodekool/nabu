@@ -6,7 +6,7 @@ title: Building without Maven or Gradle
 `nabu build` builds a project from two kinds of small files, without Maven or Gradle: it fetches the dependencies from a Maven repository, compiles every module, and packs one jar per module. It does what the JDK does with `javac` and `jar`, plus the parts a build tool is for: the dependencies, the order of the modules, and not building again what did not change.
 
 <div class="callout callout-info" markdown="1">
-**Early.** What is described here works and is tested, but it is the first version: there is no `module-info.java`. See [what is not there yet](#what-is-not-there-yet).
+**Early.** What is described here works and is tested, but it is the first version: publishing is missing. See [what is not there yet](#what-is-not-there-yet).
 </div>
 
 ## A first project
@@ -69,6 +69,9 @@ A second `nabu build` says `up to date` and does nothing.
 | `[sources] resources` | resource directories, default `["src/main/resources"]`; their files go into the jar as they are |
 | `[sources] test`, `test-resources` | test source and resource directories, default `["src/test/java", "src/test/nabu"]` and `["src/test/resources"]` |
 | `[dependencies]` | see below |
+| `[antlr]` | `version`, `sources` (directories with `.g4` files, default `["src/main/antlr4"]`), `visitor`: the parsers are generated before compiling; the package is what the `@header` of the grammar says |
+| `[test] jvm-options` | options of the JVM that runs the tests; `${group:artifact}` is the jar of that artifact on the test class path |
+| `[[copy]]` | `from`, `into`, `include` (glob patterns): files that go into the jar under the directory `into` |
 | `[annotation-processors]` | annotation processors, see below |
 | `[dependency-management]` | versions and BOMs for this module, see below |
 | `[repositories]` | repositories for this module, tried before those of the project |
@@ -87,7 +90,8 @@ A key that Nabu does not know, or a value of the wrong type, is an error that na
 
 - `"group:artifact"` with a `version` and an optional `scope` (`compile` is the default; `runtime`, `provided` and `test`). Without a `version` the [dependency management](#dependency-management) gives one.
 - The version is one version, or a range: `">=2.15.0, <3.0.0"` (all constraints must hold; `>=`, `>`, `<=`, `<`, `=`), or the notation of Maven (`[1.0,2.0)`, `(,1.0],[1.2,)`). A range takes the highest release that fits. Alpha, beta, milestone, rc and snapshot versions are chosen only when a bound of the range is one itself.
-- `"module:<name>"` is another module of the workspace. It is built first, its jar is on the class path, and so is what it needs in `compile` scope.
+- `"module:<name>"` is another module of the workspace. It is built first, its jar is on the class path, and so is what it needs in `compile` scope. With `scope = "provided"` it is not passed on to the modules that depend on this one; with `scope = "test"` only the tests see it.
+- `"group:artifact:classifier"` names a classified jar. `${platform}` in the classifier is the machine that builds (`windows-x86_64`, `linux-arm64`, `macosx-arm64`, ...); `nabu.lock` holds what was resolved on the machine that wrote it.
 - Dependencies of scope `test` are resolved too, and taking part in choosing versions and order as in Maven, but they are not on the class path of the module (and they are in `nabu.lock`).
 
 ### Annotation processors
@@ -239,7 +243,7 @@ Not part of the Nabu build (use the `pom.xml` for these): generating the API fro
 ## What is not there yet
 
 - A module with only Java sources is compiled by `javac`. A module with Nabu sources, or with both, is compiled by the Nabu compiler, which then compiles the Java sources too (as the petstore demo does), so Java and Nabu can use each other. The Nabu compiler checks Java less than `javac` does: a type error in Java may show up as `Invalid bytecode generated` instead of a message with a line.
-- `module-info.java` is refused.
+- `module-info.java` is supported in a module with only Java sources: what it requires goes on the module path.
 - Publishing is not there.
 - Profiles in poms are not used (a warning says so), and snapshots and relocations are not supported.
 - Modules that do not depend on each other are built one after the other.

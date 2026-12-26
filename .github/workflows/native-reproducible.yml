@@ -143,6 +143,15 @@ jobs:
           else
             echo "::error::$name differs between two machines ($(cmp -l "a/$name" "b/$name" | wc -l) bytes)"
             cmp "a/$name" "b/$name" || true
+            # what differs: the sections, and the texts that only one of the two has
+            if command -v readelf >/dev/null && readelf -h "a/$name" >/dev/null 2>&1; then
+              for section in $(readelf -SW "a/$name" | sed -n 's/^ *\[ *[0-9]*\] \(\.[^ ]*\) .*/\1/p'); do
+                x=$(objcopy -O binary --only-section="$section" --set-section-flags "$section=alloc" "a/$name" /dev/stdout 2>/dev/null | sha256sum)
+                y=$(objcopy -O binary --only-section="$section" --set-section-flags "$section=alloc" "b/$name" /dev/stdout 2>/dev/null | sha256sum)
+                [ "$x" = "$y" ] || echo "section $section differs"
+              done
+            fi
+            diff <(strings -n 4 "a/$name") <(strings -n 4 "b/$name") | head -40 || true
             failed=1
           fi
         done

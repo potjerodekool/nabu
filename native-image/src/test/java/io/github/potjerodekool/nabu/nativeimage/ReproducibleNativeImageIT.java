@@ -10,6 +10,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -22,7 +23,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * The same program gives the same executable (#289): built twice, by two JVMs or twice by one, into other directories, the two files are equal byte for byte, without and
- * with debug information, and with one profile (PGO). What two machines or two toolchain versions give is not shown here.
+ * with debug information, and with one profile (PGO). Two machines are compared by CI
+ * ({@code native-reproducible.yml}); what two toolchain versions give is not shown.
  */
 class ReproducibleNativeImageIT {
 
@@ -49,12 +51,12 @@ class ReproducibleNativeImageIT {
 
     @Test
     void twoBuildsGiveTheSameBytes() throws Exception {
-        compare("plain");
+        keep("plain", compare("plain"));
     }
 
     @Test
     void twoBuildsWithDebugInformationGiveTheSameBytes() throws Exception {
-        compare("debug", "-g");
+        keep("debug", compare("debug", "-g"));
     }
 
     /** One profile of one training run: two runs need not count the same, so what a new training gives is not compared. */
@@ -98,12 +100,21 @@ class ReproducibleNativeImageIT {
         return classes;
     }
 
-    private void compare(final String name, final String... options) throws Exception {
+    /** Leaves the executable and what it was built with in {@code target/reproducible}, where CI takes them to compare the builds of two machines. */
+    private void keep(final String name, final Path output) throws IOException {
+        final Path kept = Files.createDirectories(Path.of("target", "reproducible"));
+        final Path windows = output.resolve("program.exe");
+        Files.copy(Files.isRegularFile(windows) ? windows : output.resolve("program"), kept.resolve(name), StandardCopyOption.REPLACE_EXISTING);
+        Files.copy(output.resolve("program.build.json"), kept.resolve(name + ".build.json"), StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    private Path compare(final String name, final String... options) throws Exception {
         final Path classes = compile();
         final byte[] first = build(classes, dir.resolve(name + "-a"), options);
         final byte[] second = build(classes, dir.resolve(name + "-with-a-longer-directory-name"), options);
         final int at = Arrays.mismatch(first, second);
         assertEquals(-1, at, "the executables differ from offset " + at + " (" + first.length + " and " + second.length + " bytes)");
+        return dir.resolve(name + "-a");
     }
 
     /** Builds in a new JVM, as the command does, and returns the executable, which must run. */

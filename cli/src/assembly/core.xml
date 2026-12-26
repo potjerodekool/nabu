@@ -30,9 +30,6 @@
                 <include>README.md</include>
                 <include>ANTLR-*.txt</include>
                 <include>ASM-*.txt</include>
-                <include>abego-*.txt</include>
-                <include>ICU4J-*.txt</include>
-                <include>StringTemplate-*.txt</include>
             </includes>
         </fileSet>
     </fileSets>

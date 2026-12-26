@@ -854,7 +854,7 @@ offline = true
 # the findings are in the JSON. Nothing of what a secret matched is kept by Nabu (see TrivyJsonAdapter).
 output = "file"
 output-format = "trivy-json"
-command = ["fs", "--scanners", "secret,misconfig", "--format", "json", "--output", "{output}", "--skip-check-update", "--skip-version-check", "--disable-telemetry", "--quiet", "--no-progress", "{input}"]
+command = ["fs", "--scanners", "secret,misconfig", "--format", "json", "--output", "{output}", "--offline-scan", "--skip-check-update", "--skip-version-check", "--disable-telemetry", "--quiet", "--no-progress", "{input}"]
 ok-exit-codes = [0]
 health-check = ["--version"]
 timeout-seconds = 900

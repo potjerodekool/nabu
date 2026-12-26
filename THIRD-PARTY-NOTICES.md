@@ -13,15 +13,10 @@ The Maven plugin, the daemon and the other modules were not reviewed separately.
 
 | Component | Version | License |
 |---|---|---|
-| ANTLR 4 (tool and runtime) | 4.13.2 | BSD-3-Clause |
-| ANTLR 3 runtime | 3.5.3 | BSD |
-| StringTemplate 4 | 4.3.4 | BSD |
+| ANTLR 4 runtime | 4.13.2 | BSD-3-Clause |
 | ASM (core, tree, analysis, util) | 9.8 | BSD-3-Clause |
-| ICU4J | 72.1 | Unicode/ICU License |
-| abego TreeLayout | 1.0.3 | BSD-3-Clause |
 
-ICU4J, StringTemplate, the ANTLR 3 runtime and TreeLayout come with the ANTLR tool. The licenses are those that the
-POM of each artifact declares.
+The licenses are those that the POM of each artifact declares.
 
 ## Inside `native-backend-*.jar` (shaded, platform specific)
 

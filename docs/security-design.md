@@ -667,7 +667,7 @@ asked for with a system property of its own) and a job in `security-tools.yml`.
   file that is not listed and a checksums file that cannot be read are errors. This finds a catalog that pins other bytes than the release has, not a release that was compromised by its
   publisher (the checksums file is next to the files): signatures or attestations of the publisher are a next step. Wheels are not checked (their hashes come from PyPI). The script is tested with
   checksums files that the test writes (`test_check_provenance.py`); the job `catalog-scripts` runs its tests on a pull request, and the script itself on a run by hand and every Monday.
-- **Trivy as the fourth real tool.** `trivy` 0.77.0 is in the catalog for the four platforms (secrets and misconfigurations: `trivy fs --scanners secret,misconfig`, with `--skip-check-update` so that
+- **Trivy as the fourth real tool.** `trivy` 0.77.0 is in the catalog for the four platforms (secrets and misconfigurations: `trivy fs --scanners secret,misconfig`, with `--offline-scan`, without which it asks remote Maven repositories about a `pom.xml`, and `--skip-check-update` so that
   it fetches nothing; its vulnerability scan needs a database from the network and is left to OSV-Scanner). `TrivyTest` (with `-Dnabu.trivy.real=true`) installs it from the catalog and runs it on
   Windows: a Dockerfile as root gives DS-0002, a key in a properties file gives two SECRET findings, none of what was matched is kept, a clean project gives nothing, and the installation is as it was
   after the run. So `TrivyJsonAdapter` has now read the output of a real Trivy. A job `trivy` of `security-tools.yml` runs it on all four platforms by hand and every Monday.

@@ -48,7 +48,11 @@ jobs:
 
     - name: Install native toolchain (macOS)
       if: runner.os == 'macOS'
-      run: brew install bdw-gc
+      # llvm@22 for llvm-profdata of the LLVM major version of the backend, for the build with a profile
+      run: |
+        brew install bdw-gc llvm@22
+        echo "NABU_LLVM_PROFDATA=$(brew --prefix llvm@22)/bin/llvm-profdata" >> "$GITHUB_ENV"
+        "$(brew --prefix llvm@22)/bin/llvm-profdata" --version
 
     - name: Install native toolchain (Linux)
       if: runner.os == 'Linux'

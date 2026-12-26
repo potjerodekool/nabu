@@ -36,16 +36,27 @@ public final class ToolStore {
     public record Installed(String id, String version, String platform, String sha256, Trust trust, Instant installedAt, String executable,
                             boolean healthChecked, String name, String category, boolean outputFile, boolean network, boolean offline,
                             List<String> command, List<String> configArgs, List<Integer> okExitCodes, int timeoutSeconds, List<String> env,
-                            String executableSha256, List<String> healthCheck, String outputFormat, String catalogKey, String treeSha256, List<String> fileTypes, ToolData data) {
+                            String executableSha256, List<String> healthCheck, String outputFormat, String catalogKey, String treeSha256, List<String> fileTypes, ToolData data, List<String> noResolveArgs) {
 
         public Installed {
             command = List.copyOf(command);
             configArgs = List.copyOf(configArgs);
+            noResolveArgs = noResolveArgs == null ? List.of() : List.copyOf(noResolveArgs);
             okExitCodes = List.copyOf(okExitCodes);
             env = List.copyOf(env);
             healthCheck = List.copyOf(healthCheck);
             fileTypes = fileTypes == null ? List.of() : List.copyOf(fileTypes);
             outputFormat = outputFormat == null ? "sarif" : outputFormat;
+        }
+
+        public Installed(final String id, final String version, final String platform, final String sha256, final Trust trust, final Instant installedAt,
+                         final String executable, final boolean healthChecked, final String name, final String category, final boolean outputFile,
+                         final boolean network, final boolean offline, final List<String> command, final List<String> configArgs,
+                         final List<Integer> okExitCodes, final int timeoutSeconds, final List<String> env, final String executableSha256,
+                         final List<String> healthCheck, final String outputFormat, final String catalogKey, final String treeSha256, final List<String> fileTypes,
+                         final ToolData data) {
+            this(id, version, platform, sha256, trust, installedAt, executable, healthChecked, name, category, outputFile, network, offline, command,
+                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, outputFormat, catalogKey, treeSha256, fileTypes, data, List.of());
         }
 
         public Installed(final String id, final String version, final String platform, final String sha256, final Trust trust, final Instant installedAt,
@@ -94,7 +105,7 @@ public final class ToolStore {
 
         public Installed withHealthChecked(final boolean checked) {
             return new Installed(id, version, platform, sha256, trust, installedAt, executable, checked, name, category, outputFile, network, offline, command,
-                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, outputFormat, catalogKey, treeSha256, fileTypes, data);
+                    configArgs, okExitCodes, timeoutSeconds, env, executableSha256, healthCheck, outputFormat, catalogKey, treeSha256, fileTypes, data, noResolveArgs);
         }
     }
 
@@ -135,7 +146,8 @@ public final class ToolStore {
                         (Boolean) m.get("network"), (Boolean) m.get("offline"), strings(m.get("command")), m.get("configArgs") == null ? List.<String>of() : strings(m.get("configArgs")), codes, ((Long) m.get("timeoutSeconds")).intValue(),
                         strings(m.get("env")), (String) m.get("executableSha256"), m.get("healthCheck") == null ? List.<String>of() : strings(m.get("healthCheck")),
                         (String) m.get("outputFormat"), (String) m.get("catalogKey"), (String) m.get("treeSha256"),
-                        m.get("fileTypes") == null ? List.<String>of() : strings(m.get("fileTypes")), data(m.get("data"))));
+                        m.get("fileTypes") == null ? List.<String>of() : strings(m.get("fileTypes")), data(m.get("data")),
+                        m.get("noResolveArgs") == null ? List.<String>of() : strings(m.get("noResolveArgs"))));
             }
             return result;
         } catch (final IOException | RuntimeException e) {
@@ -313,6 +325,9 @@ public final class ToolStore {
             }
             m.put("healthCheck", t.healthCheck());
             m.put("fileTypes", t.fileTypes());
+            if (!t.noResolveArgs().isEmpty()) {
+                m.put("noResolveArgs", t.noResolveArgs());
+            }
             if (t.data() != null) {
                 final Map<String, Object> d = new LinkedHashMap<>();
                 d.put("update", t.data().update());

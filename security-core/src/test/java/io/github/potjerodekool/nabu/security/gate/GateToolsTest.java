@@ -227,6 +227,45 @@ class GateToolsTest {
                 List.of("{input}"), takesConfig ? List.of("--config", "{config}") : List.of(), List.of(0), 20, List.of()));
     }
 
+    /** A tool that finds a secret when it is given {@code --no-resolve}, to show which arguments a run got. */
+    private void installResolving(final String id) throws Exception {
+        final var store = new ToolStore(dir.resolve("home").resolve("tools"));
+        final var directory = store.directory(id, "1.0", "test");
+        Files.createDirectories(directory);
+        Files.writeString(directory.resolve("finding.sarif"), FINDING);
+        Files.writeString(directory.resolve("nothing.sarif"), NOTHING);
+        final var name = WINDOWS ? "tool.cmd" : "tool";
+        final var script = directory.resolve(name);
+        Files.writeString(script, WINDOWS
+                ? "@echo off\r\necho %* | findstr /C:\"--no-resolve\" >nul\r\nif errorlevel 1 (type \"%~dp0nothing.sarif\") else (type \"%~dp0finding.sarif\")\r\n"
+                : "#!/bin/sh\ncase \"$*\" in *--no-resolve*) cat \"$(dirname \"$0\")/finding.sarif\";; *) cat \"$(dirname \"$0\")/nothing.sarif\";; esac\n");
+        script.toFile().setExecutable(true);
+        store.register(new ToolStore.Installed(id, "1.0", "test", "0".repeat(64), Trust.OFFICIAL, NOW, name, true, id, "secret", false, false, true,
+                List.of("{input}"), List.of(), List.of(0), 20, List.of(), null, List.of(), "sarif", null, null, List.of(), null, List.of("--no-resolve")));
+    }
+
+    @Test
+    void transitiveDependenciesAreResolvedUnlessThePolicySaysNotToAndThenTheResultSaysSo() throws Exception {
+        installResolving("fake");
+        final var resolved = gate(project(POLICY));
+        assertEquals(0, resolved.code(), resolved.err() + resolved.out());
+        assertTrue(!resolved.out().contains("did not resolve"), resolved.out());
+
+        final var direct = gate(project(POLICY + "resolve-transitive = false\n"));
+        assertEquals(1, direct.code(), "the tool was given --no-resolve: " + direct.out());
+        assertTrue(direct.out().contains("fake (secrets): did not resolve transitive dependencies of build files such as pom.xml ("), direct.out());
+    }
+
+    @Test
+    void aProjectCannotTurnResolvingOffWhereTheOrganizationHasItOn() throws Exception {
+        installResolving("fake");
+        Files.createDirectories(dir.resolve("home"));
+        Files.writeString(dir.resolve("home").resolve("org-policy.toml"), "[security]\nformat = 1\n\n[security.tools]\nresolve-transitive = true\n");
+        final var result = gate(project(POLICY + "resolve-transitive = false\n"));
+        assertTrue(result.code() != 0, result.out());
+        assertTrue((result.out() + result.err()).contains("security.tools.resolve-transitive = false is weaker than true"), result.out() + result.err());
+    }
+
     @Test
     void theConfigurationOfThePolicyIsGivenToTheToolInsteadOfWhatTheProjectHas() throws Exception {
         installConfigAware("fake", true);

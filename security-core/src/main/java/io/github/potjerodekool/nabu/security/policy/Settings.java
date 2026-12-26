@@ -52,6 +52,7 @@ final class Settings {
         add("tools.dependency-scan", Kind.TOOLS, Set.of());
         add("tools.license-scan", Kind.TOOLS, Set.of());
         add("tools.offline", Kind.BOOLEAN, true);
+        add("tools.resolve-transitive", Kind.BOOLEAN, true);
         add("tools.require-pinned", Kind.BOOLEAN, false);
         add("tools.require-signed-config", Kind.BOOLEAN, false);
         add("tools.publisher-keys", Kind.NAMES, Set.of());

@@ -55,7 +55,7 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
     Other settings: <code>analysis.license-scan</code> and <code>analysis.sbom</code>, <code>gates.&lt;phase&gt;.mandatory</code>, <code>gates.release.require-sbom</code> and
     <code>require-signature</code>, <code>vulnerability-data.max-age-days</code>, <code>exception-policy.{max-days,approver-roles}</code>, and for the tools <code>tools.offline</code>,
     <code>tools.dependency-scan</code>, <code>tools.sast</code>, <code>tools.secrets</code>, <code>tools.license-scan</code>, <code>tools.config.&lt;id&gt;</code>, <code>tools.require-pinned</code>,
-    <code>tools.require-signed-config</code>, <code>tools.publisher-keys</code> and <code>tools.revocation-max-age-days</code>.
+    <code>tools.require-signed-config</code>, <code>tools.resolve-transitive</code>, <code>tools.publisher-keys</code> and <code>tools.revocation-max-age-days</code>.
     An unknown key is an error with its line number.
 </p>
 <p>
@@ -80,7 +80,7 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
 <table>
     <tr><th>Tool</th><th>Finds</th><th>Notes</th></tr>
     <tr><td>Gitleaks</td><td>secrets in files</td><td>the result is redacted; SARIF</td></tr>
-    <tr><td>OSV-Scanner</td><td>known vulnerabilities in lock files</td><td>needs the network (api.osv.dev), so a gate runs it only when <code>tools.offline = false</code></td></tr>
+    <tr><td>OSV-Scanner</td><td>known vulnerabilities in lock files</td><td>needs the network (api.osv.dev), so a gate runs it only when <code>tools.offline = false</code>; with <code>tools.resolve-transitive = false</code> it checks only what a <code>pom.xml</code> names, which multi-module projects with unpublished modules need</td></tr>
     <tr><td>Semgrep</td><td>code problems by rules</td><td>needs a rules file from the policy (<code>tools.config.semgrep</code>); a Python bundle of 83 wheels</td></tr>
     <tr><td>Trivy</td><td>secrets and misconfigurations</td><td>no vulnerability scan (that needs a database from the network)</td></tr>
     <tr><td>Hadolint</td><td>Dockerfile problems</td><td>reads the Dockerfiles of the project (<code>Dockerfile</code>, <code>Dockerfile.*</code>, <code>*.dockerfile</code>, <code>Containerfile</code>)</td></tr>

@@ -230,12 +230,19 @@ public final class BuildGate {
                     notes.add(id + " (" + analysis + "): not run, see above");
                     continue;
                 }
-                final var result = new ToolAnalysis(id, store, runtime, config == null ? null : Path.of(config)).analyze(context);
+                final var analyzer = new ToolAnalysis(id, store, runtime, config == null ? null : Path.of(config));
+                final var directOnly = !policy.toolsResolveTransitive() && installedTool != null && !installedTool.noResolveArgs().isEmpty();
+                final var result = (directOnly ? analyzer.withoutTransitiveResolution() : analyzer).analyze(context);
                 incomplete.addAll(result.incomplete());
                 all.addAll(result.findings());
                 if (config != null) {
                     notes.add(id + " (" + analysis + "): used the configuration of the policy, " + config + configHash(config) + " ("
                             + policy.origin("tools.config." + id) + "), not the one of the project");
+                }
+                if (directOnly) {
+                    // what was not looked at is said with the result, so that a pass is not read as more than it is
+                    notes.add(id + " (" + analysis + "): did not resolve transitive dependencies of build files such as pom.xml ("
+                            + policy.origin("tools.resolve-transitive") + ")");
                 }
                 notes.add(id + " (" + analysis + "): " + result.findings().size() + " finding" + (result.findings().size() == 1 ? "" : "s")
                         + (result.isComplete() ? "" : ", incomplete"));

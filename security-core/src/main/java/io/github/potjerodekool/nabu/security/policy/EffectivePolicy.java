@@ -140,6 +140,14 @@ public final class EffectivePolicy {
         return (Boolean) get("tools.require-pinned");
     }
 
+    /**
+     * False if a tool that reads build files (OSV-Scanner and {@code pom.xml}) looks at what is written in them only, and does not ask a
+     * repository what those dependencies depend on. A lower layer may only turn it on where a higher one has set it.
+     */
+    public boolean toolsResolveTransitive() {
+        return (Boolean) get("tools.resolve-transitive");
+    }
+
     /** How old (in days) the list of revoked tools of a community catalog may be for a tool of it to run in a gate; a lower layer may only make it smaller. */
     public int toolsRevocationMaxAgeDays() {
         return (Integer) get("tools.revocation-max-age-days");

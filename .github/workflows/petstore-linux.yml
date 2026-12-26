@@ -9,9 +9,6 @@ on:
       demo:
         description: 'Branch, tag or commit of potjerodekool/petstore-demo (empty: its default branch)'
         default: ''
-      callers:
-        description: 'Symbols of the profile to print the call chains of, e.g. _Unwind_Find_FDE pthread_mutex_unlock'
-        default: ''
       opt:
         description: 'Optimization level (NONE, DEFAULT, AGGRESSIVE)'
         default: 'DEFAULT'
@@ -192,21 +189,13 @@ jobs:
       if: inputs.plain || inputs.pgo
       continue-on-error: true
       working-directory: petstore-demo
-      env:
-        CALLERS: ${{ inputs.callers }}
       run: |
         V=plain; [ "${{ inputs.pgo }}" = true ] && V=pgo
-        # call chains need the unwind tables: the executable has no frame pointers
-        if [ -n "$CALLERS" ]; then sed -i "s/'-g', /'--call-graph=dwarf', /" ci/load.py; fi
         PERF=$(ls /usr/lib/linux-tools/*/perf 2>/dev/null | head -1); PERF=${PERF:-perf}
         mkdir -p $HOME/bin && ln -sf "$PERF" $HOME/bin/perf && export PATH=$HOME/bin:$PATH
         env ${{ inputs.runenv }} python3 ci/load.py $PWD/target/nabu-native/$V/petstore target/nabu-native/$V 6000 --perf $PWD/target/perf.data
         perf report -i target/perf.data --stdio --no-children --sort symbol -g none 2>/dev/null | head -150 > target/perf-flat.txt
         perf report -i target/perf.data --stdio --no-children --sort dso -g none 2>/dev/null | head -30 > target/perf-dso.txt
-        for s in $CALLERS; do
-          echo "=== callers of $s"
-          perf report -i target/perf.data --stdio --no-children --symbols "$s" -g folded,0.5,callee 2>/dev/null | grep -v '^#' | grep . | head -25 | cut -c1-1500
-        done | tee target/perf-callers.txt
         { echo '### Profile (self time)'; echo '```'; head -60 target/perf-flat.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
     - name: Keep the logs

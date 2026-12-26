@@ -117,9 +117,14 @@ class ReproducibleNativeImageIT {
         return dir.resolve(name + "-a");
     }
 
-    /** Builds in a new JVM, as the command does, and returns the executable, which must run. */
+    /**
+     * Builds in a new JVM, as the command does, and returns the executable, which must run. Every build has a temporary directory, a cache and a working directory of
+     * its own, as on another machine: what one build compiled of the C runtime would otherwise hide what a path does to the next.
+     */
     private byte[] build(final Path classes, final Path output, final String... options) throws IOException, InterruptedException {
         final List<String> command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "--enable-native-access=ALL-UNNAMED",
+                "-Djava.io.tmpdir=" + Files.createDirectories(dir.resolve(output.getFileName() + ".tmp")),
+                "-Dnabu.cache.dir=" + dir.resolve(output.getFileName() + ".cache"),
                 "-cp", System.getProperty("java.class.path"), NativeImage.class.getName(), "--class-path", classes.toString(), "-o", "program", "-d", output.toString()));
         command.addAll(List.of(options));
         command.add("Main");

@@ -271,7 +271,8 @@ public class Linker {
         final GarbageCollector gc = GarbageCollectors.of(gcStrategy);
         flags.addAll(gc.compileFlags());
         flags.addAll(vendoredCollectorIncludes(gc));
-        return RuntimeObjects.get(runtimeSources(gc), compiler, flags, triple);
+        final List<Path> sources = runtimeSources(gc);
+        return RuntimeObjects.get(sources, compiler, flags, triple, unpackedRuntime(sources));
     }
 
     /**
@@ -303,7 +304,12 @@ public class Linker {
         cmd.addAll(runtimeOptimizationFlags());
         cmd.addAll(gc.compileFlags());
         cmd.addAll(vendoredCollectorIncludes(gc));
-        runtimeSources(gc).forEach(src -> cmd.add(src.toString()));
+        final List<Path> sources = runtimeSources(gc);
+        final Path unpacked = unpackedRuntime(sources);
+        if (unpacked != null) {
+            cmd.add(RuntimeObjects.pathMapping(unpacked));
+        }
+        sources.forEach(src -> cmd.add(src.toString()));
     }
 
     /**
@@ -401,6 +407,12 @@ public class Linker {
     }
 
     private static Path bundledRuntimeCache;
+
+    /** The directory that the bundled runtime was unpacked into, when these sources are in it; null for sources of the user's own. */
+    private static Path unpackedRuntime(final List<Path> sources) {
+        final Path dir = bundledRuntimeCache;
+        return dir != null && !sources.isEmpty() && dir.equals(sources.get(0).getParent()) ? dir : null;
+    }
 
     private static Path bundledRuntime(String fileName) {
         try {

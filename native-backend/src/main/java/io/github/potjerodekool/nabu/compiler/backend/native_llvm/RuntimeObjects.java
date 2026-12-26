@@ -30,20 +30,27 @@ final class RuntimeObjects {
     private RuntimeObjects() {
     }
 
+    /** As {@link #get(List, String, List, String, Path)}, for sources that stay where they are. */
+    static List<Path> get(final List<Path> sources, final String compiler, final List<String> flags, final String target) {
+        return get(sources, compiler, flags, target, null);
+    }
+
     /**
      * The compiled runtime for these sources, or null when it cannot be had (the caller then compiles the sources
      * in the link command, as before).
      *
+     * @param unpacked the temporary directory the sources were unpacked into, or null. Its name is random, so it may not end up in the debug information
      * @param compiler the C compiler
      * @param flags    the flags of the compilation, without {@code -c} and the file names
      */
     static List<Path> get(final List<Path> sources, final String compiler, final List<String> flags,
-                          final String target) {
+                          final String target, final Path unpacked) {
         if ("false".equalsIgnoreCase(System.getProperty("nabu.runtime.cache")) || sources.isEmpty()) {
             return null;
         }
         try {
-            final String key = key(sources, compiler, flags, target);
+            // the objects of an unpacked runtime say other paths than those that were compiled before they did: another key
+            final String key = key(sources, compiler, flags, unpacked == null ? target : target + " paths mapped");
             final List<Path> known = KNOWN.get(key);
             if (known != null && known.stream().allMatch(Files::isRegularFile)) {
                 return known;
@@ -65,11 +72,19 @@ final class RuntimeObjects {
                     final List<String> cmd = new ArrayList<>();
                     cmd.add(compiler);
                     cmd.addAll(flags);
+                    if (unpacked != null) {
+                        cmd.add(pathMapping(unpacked));
+                    }
                     cmd.add("-c");
                     cmd.add(source.toString());
                     cmd.add("-o");
-                    cmd.add(temp.toString());
-                    running.add(new ProcessBuilder(cmd).redirectErrorStream(true).start());
+                    cmd.add(temp.toAbsolutePath().toString());
+                    final ProcessBuilder builder = new ProcessBuilder(cmd).redirectErrorStream(true);
+                    if (unpacked != null) {
+                        // the debug information also says where the compiler ran: in the unpacked directory, which is mapped too
+                        builder.directory(unpacked.toFile());
+                    }
+                    running.add(builder.start());
                 }
             }
             boolean ok = true;
@@ -101,6 +116,11 @@ final class RuntimeObjects {
             Thread.currentThread().interrupt();
             return null;
         }
+    }
+
+    /** Writes {@code nabu-runtime} where the compiler would write the name of the unpacked directory (debug information, {@code __FILE__}). */
+    static String pathMapping(final Path unpacked) {
+        return "-ffile-prefix-map=" + unpacked + "=nabu-runtime";
     }
 
     static Path cacheDirectory() {

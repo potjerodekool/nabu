@@ -6,10 +6,12 @@ import io.github.potjerodekool.nabu.tree.expression.impl.CFieldAccessExpressionT
 /**
  * Field access expression.
  * For example:
+ * <pre>{@code
  * this.firstName
- * <p> </p>
- * Or as selector in method invocation:
+ *
+ * // or as selector in a method invocation:
  * this.firstName.length()
+ * }</pre>
  */
 public interface FieldAccessExpressionTree extends ExpressionTree {
 

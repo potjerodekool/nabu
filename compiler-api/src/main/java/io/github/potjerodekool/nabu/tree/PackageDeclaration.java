@@ -9,8 +9,9 @@ import java.util.List;
 
 /**
  * A package declaration.
- * <p> </p>
+ * <pre>{@code
  * package foo.bar;
+ * }</pre>
  */
 public interface PackageDeclaration extends Tree, QualifiedNameable {
 

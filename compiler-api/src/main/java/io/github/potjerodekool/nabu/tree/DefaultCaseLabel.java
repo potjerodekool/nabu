@@ -4,12 +4,13 @@ import io.github.potjerodekool.nabu.tree.impl.CDefaultCaseLabel;
 
 /**
  * A default case label.
- * <p> </p>
+ * <pre>{@code
  * switch (value) {
  *     default -> {
- * <p> </p>
+ *
  *     }
  * }
+ * }</pre>
  */
 public sealed interface DefaultCaseLabel extends CaseLabel permits CDefaultCaseLabel {
 

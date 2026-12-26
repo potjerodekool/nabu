@@ -121,10 +121,12 @@ public interface TypeMirror {
     /**
      * @return Returns a type element of this type.
      * A convenience method which allows you to write:
+     * <pre>{@code
      * final var typeElement = type.asTypeElement();
-     * <p> </p>
-     * instead of:
+     *
+     * // instead of:
      * final var typeElement = (TypeElement) type.asElement();
+     * }</pre>
      */
     default TypeElement asTypeElement() {
         final var element = asElement();

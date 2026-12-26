@@ -93,7 +93,7 @@ public final class CollectionUtils {
     /**
      * @param first  A List
      * @param second Another List
-     *               <p> </p>
+     *               <p>
      *               Will throw an IllegalArgumentException if the size of the lists don't match.
      * @return Returns a Stream of pairs where
      * every pair contains a value from the first list and a value from the second list.
@@ -128,19 +128,20 @@ public final class CollectionUtils {
      * @param <T>         Input type.
      * @param <R>         Result type.
      * @return Returns a function to be used in a stream to map only values of a given type.
-     * <p> </p>
+     * <pre>{@code
      * final var numbers = List.of(Integer.valueOf(1), Double.valueOf(1.5), Integer.valueOf(2));
-     * <p> </p>
+     *
      * // Will contain only Integer Objects.
      * final var integers = numbers.stream()
-     * .flatMap(CollectionUtils.mapOnly(Integer.class))
-     * .toList();
-     * <p> </p>
-     * //Without this function you would write
-     * final var integer = numbers.stream()
-     * .filter(number -> number instance Integer)
-     * .map(number -> (Integer) number)
-     * .toList();
+     *     .flatMap(CollectionUtils.mapOnly(Integer.class))
+     *     .toList();
+     *
+     * // Without this function you would write
+     * final var integers = numbers.stream()
+     *     .filter(number -> number instanceof Integer)
+     *     .map(number -> (Integer) number)
+     *     .toList();
+     * }</pre>
      */
     public static <T, R> Function<T, Stream<R>> mapOnly(final Class<R> resultClass) {
         return t -> t != null && resultClass.isAssignableFrom(t.getClass()) ? Stream.of(resultClass.cast(t))

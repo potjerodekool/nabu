@@ -4,12 +4,13 @@ import io.github.potjerodekool.nabu.tree.element.impl.CUsesTree;
 import io.github.potjerodekool.nabu.tree.expression.ExpressionTree;
 
 /**
- * Represents an 'uses' in a module.
+ * Represents a 'uses' in a module.
  * For example:
- * <p> </p>
+ * <pre>{@code
  * module MyModule {
  *  uses foo.Bar;
  * }
+ * }</pre>
  */
 public sealed interface UsesTree extends DirectiveTree permits CUsesTree {
 

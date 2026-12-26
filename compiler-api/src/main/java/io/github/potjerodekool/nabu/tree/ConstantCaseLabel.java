@@ -5,12 +5,13 @@ import io.github.potjerodekool.nabu.tree.impl.CConstantCaseLabel;
 
 /**
  * A constant case label.
- * <p> </p>
+ * <pre>{@code
  * switch (value) {
  *     case 10 -> {
- *  <p> </p>
+ *
  *     }
  * }
+ * }</pre>
  */
 public sealed interface ConstantCaseLabel extends CaseLabel permits CConstantCaseLabel {
     ExpressionTree getExpression();

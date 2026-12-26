@@ -7,10 +7,10 @@ import java.util.List;
 /**
  * Annotated type.
  * For example:
- * <p> </p>
- * {@code @}Column(name = "firstName")
+ * <pre>{@code
+ * @Column(name = "firstName")
  * private String firstName;
- *
+ * }</pre>
  */
 public interface AnnotatedTypeTree extends ExpressionTree {
 

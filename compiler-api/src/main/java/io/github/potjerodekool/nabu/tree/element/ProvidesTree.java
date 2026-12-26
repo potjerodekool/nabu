@@ -7,11 +7,12 @@ import java.util.List;
 
 /**
  * Represents a provides in a module.
- * For exmaple:
- * <p> </p>
+ * For example:
+ * <pre>{@code
  * module MyModule {
  *  provides FileReader with MyCustomFileReader;
  * }
+ * }</pre>
  */
 public sealed interface ProvidesTree extends DirectiveTree permits CProvidesTree {
 

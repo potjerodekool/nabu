@@ -6,8 +6,9 @@ import java.util.List;
 
 /**
  * Type apply.
- * <p> </p>
- * List&lt;String&gt;
+ * <pre>{@code
+ * List<String>
+ * }</pre>
  */
 public interface TypeApplyTree extends ExpressionTree {
 

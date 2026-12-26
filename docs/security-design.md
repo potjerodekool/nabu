@@ -407,6 +407,10 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   **The gate (#289, part 2d-3):** with `dependencies.require-signature = "warn"` every state but `VERIFIED` and `EXCEPTED` is a warning; with `"fail"` a `BAD` signature fails the gate and
   `UNSIGNED`, `NOT_PINNED`, `KEY_MISSING` and `UNKNOWN` make it INCOMPLETE (never a pass, each with the command that fixes it). The file must be the one of `nabu.lock` (same SHA-256). An exception
   that has ended, or that ends later than `exception-policy.max-days` from today, does not count (the second one is a warning). The gate reads only what is on disk: it never fetches a key or a signature.
+  **With `"off"`, or without a policy (#228):** a pinned key (of `nabu.lock` or of the policy) is still an explicit statement about who may sign, so `nabu build` fails on what
+  contradicts it: a signature over other bytes (`BAD_SIGNATURE`), one by another key (`NOT_PINNED`), a revoked key, or a file that is not the one of `nabu.lock`. Only groups with a pin are
+  judged, and a signature exception of the policy still counts. Nothing else is said: not a missing signature or key, not "another key" while one of the pinned keys is not there, and not
+  `KEY_NOT_VALID_AT_SIGNING` or `MALFORMED`, which old key data or an unknown algorithm can cause.
   **The test launcher:** `nabu test` fetches the JUnit console launcher (lock group `<module>:junit-console`) before the gate looks, so that it is checked like the rest; the files that only
   that group names and that a build without tests did not fetch are `NOT_USED` (a note, not a problem), because nothing of them ran.
   **The report and the SBOM (#289, part 2d-4):** with the setting on, `last-gate.json` and `nabu security status` have `dependency-signatures: 120 VERIFIED, 3 UNSIGNED (of 123)`, and the SBOM

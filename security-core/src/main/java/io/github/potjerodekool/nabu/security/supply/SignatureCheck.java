@@ -216,6 +216,11 @@ public final class SignatureCheck {
         }
     }
 
+    /** Whether the data of this key is in the key store or the keyring, so that a signature can be checked against it. */
+    public static boolean hasKey(final String fingerprint, final KeyStore store, final byte[] keyring) {
+        return keyData(fingerprint, store, keyring) != null;
+    }
+
     /** The data of the key from the key store, else from the keyring; null if neither has it. */
     private static byte[] keyData(final String fingerprint, final KeyStore store, final byte[] keyring) {
         try {

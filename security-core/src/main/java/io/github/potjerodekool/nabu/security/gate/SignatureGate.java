@@ -3,6 +3,8 @@ package io.github.potjerodekool.nabu.security.gate;
 import io.github.potjerodekool.nabu.security.policy.EffectivePolicy;
 import io.github.potjerodekool.nabu.security.policy.SignatureExemption;
 import io.github.potjerodekool.nabu.security.policy.SignatureMode;
+import io.github.potjerodekool.nabu.security.sbom.LockReader;
+import io.github.potjerodekool.nabu.security.sbom.LockedPin;
 import io.github.potjerodekool.nabu.security.supply.KeyStore;
 import io.github.potjerodekool.nabu.security.supply.SignatureCheck;
 
@@ -104,6 +106,7 @@ public final class SignatureGate {
                     final Map<String, String> data) {
         final var mode = policy.requireDependencySignature();
         if (mode == SignatureMode.OFF) {
+            listBroken(broken(projectDirectory, repository, nabuHome, policy, now), failures);
             return;
         }
         final var today = now.atZone(ZoneOffset.UTC).toLocalDate();
@@ -172,15 +175,79 @@ public final class SignatureGate {
             if (mode == SignatureMode.WARN) {
                 warnings.add(describe(state.getKey(), items));
             } else if (state.getKey() == SignatureCheck.State.BAD) {
-                // a signature that does not hold is a failure of its own, so each is named (up to a number); the rest is in the command
-                items.subList(0, Math.min(LISTED, items.size())).forEach(i -> failures.add("signature of " + i.purl() + " does not hold: " + i.detail()));
-                if (items.size() > LISTED) {
-                    failures.add((items.size() - LISTED) + " more signatures do not hold (" + ALL + ")");
-                }
+                listBroken(items, failures);
             } else {
                 incomplete.add("signatures cannot be checked, " + describe(state.getKey(), items));
             }
         }
+    }
+
+    /** A signature that does not hold is a failure of its own, so each is named (up to a number); the rest is in the command. */
+    private static void listBroken(final List<SignatureCheck.Entry> items, final List<String> failures) {
+        items.subList(0, Math.min(LISTED, items.size())).forEach(i -> failures.add("signature of " + i.purl() + " does not hold: " + i.detail()));
+        if (items.size() > LISTED) {
+            failures.add((items.size() - LISTED) + " more signatures do not hold (" + ALL + ")");
+        }
+    }
+
+    /**
+     * For a project without a security policy: what contradicts a key that {@code nabu.lock} pins, one line each; empty if nothing does. A pin is an explicit statement
+     * about who may sign, so it counts although nobody asked for signatures.
+     */
+    public static List<String> brokenPinnedSignatures(final Path projectDirectory, final Path nabuHome, final Instant now) {
+        final var lines = new ArrayList<String>();
+        listBroken(broken(projectDirectory, nabuHome.resolve("repository"), nabuHome, null, now), lines);
+        return lines;
+    }
+
+    /**
+     * What is checked when signatures are not asked for ({@code dependencies.require-signature = "off"}, or no policy): only the groups that have a pinned key, and only
+     * what contradicts that pin, that is a signature of other bytes or by another key, or a revoked key. What is missing (a signature, a key) says nothing here, and
+     * neither does a signature that cannot be judged, for instance because the key data is old.
+     */
+    private static List<SignatureCheck.Entry> broken(final Path projectDirectory, final Path repository, final Path nabuHome, final EffectivePolicy policy, final Instant now) {
+        final var lock = projectDirectory.resolve("nabu.lock");
+        final var policyPins = policy == null ? List.<LockedPin>of() : pinsOf(policy);
+        final var pins = new ArrayList<>(policyPins);
+        final List<SignatureCheck.Entry> entries;
+        final var store = new KeyStore(nabuHome);
+        byte[] keyring = null;
+        try {
+            if (java.nio.file.Files.isRegularFile(lock)) {
+                pins.addAll(LockReader.readPins(lock));
+            }
+            if (pins.isEmpty()) {
+                return List.of();
+            }
+            final var today = now.atZone(ZoneOffset.UTC).toLocalDate();
+            var revoked = java.util.Set.<String>of();
+            List<SignatureExemption> exemptions = List.of();
+            if (policy != null) {
+                exemptions = policy.signatureExemptions().stream().map(s -> s.exemption())
+                        .filter(e -> !e.expires().isAfter(today.plusDays(policy.maxExceptionDays()))).toList();
+                revoked = policy.revokedDependencyKeys();
+                try {
+                    revoked = io.github.potjerodekool.nabu.security.supply.RevokedList.all(policy, nabuHome, now);
+                } catch (final RuntimeException e) {
+                    // a list that was not fetched: the keys that the policy names itself still count
+                }
+                if (policy.dependencyKeyring() != null && Files.isRegularFile(Path.of(policy.dependencyKeyring()))) {
+                    keyring = Files.readAllBytes(Path.of(policy.dependencyKeyring()));
+                }
+            }
+            entries = SignatureCheck.check(projectDirectory, repository, store, keyring, exemptions, today, null, policyPins, revoked);
+        } catch (final IOException | RuntimeException e) {
+            return List.of();   // a lock or a keyring that cannot be read is for the checks that were asked for
+        }
+        final var keys = keyring;
+        return entries.stream()
+                .filter(e -> e.state() == SignatureCheck.State.BAD)
+                .filter(e -> pins.stream().anyMatch(p -> p.group().equals(e.group())))
+                .filter(e -> !e.detail().startsWith("MALFORMED:") && !e.detail().startsWith("KEY_NOT_VALID_AT_SIGNING:"))
+                // "another key" proves nothing while one of the keys that may sign is not here
+                .filter(e -> !e.detail().startsWith("NOT_PINNED:")
+                        || pins.stream().filter(p -> p.group().equals(e.group())).allMatch(p -> SignatureCheck.hasKey(p.fingerprint(), store, keys)))
+                .toList();
     }
 
     /** The keys that the policy pins, as pins of {@code nabu.lock} are. */

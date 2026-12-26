@@ -323,6 +323,13 @@ public final class WorkspaceBuilder {
             throw new BuildException("security: " + e.getMessage(), e);
         }
         if (!result.active()) {
+            // without a policy there is no gate, but a key that nabu.lock pins still says who may sign
+            final var broken = io.github.potjerodekool.nabu.security.gate.SignatureGate.brokenPinnedSignatures(projectFile.toAbsolutePath().getParent(), securityHome,
+                    java.time.Instant.now());
+            if (!broken.isEmpty()) {
+                throw new BuildException("a dependency does not match the key that nabu.lock pins for it:\n  " + String.join("\n  ", broken)
+                        + "\nDo not use the file until you know why; see nabu security signatures --verify.");
+            }
             return;
         }
         final var gate = result.judgement().gate();

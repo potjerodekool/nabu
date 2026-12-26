@@ -47,4 +47,50 @@ class ParserTest {
                 repositories
         );
     }
+
+    @Test
+    void classifiersModuleScopesAntlrTestOptionsAndCopies(@org.junit.jupiter.api.io.TempDir final java.nio.file.Path dir) throws java.io.IOException {
+        final var file = dir.resolve("module.toml");
+        java.nio.file.Files.writeString(file, """
+                [module]
+                name = "a"
+                version = "1"
+
+                [dependencies]
+                "org.bytedeco:llvm:${platform}" = { version = "1" }
+                "module:compile" = {}
+                "module:provided" = { scope = "provided" }
+                "module:test" = { scope = "test" }
+
+                [antlr]
+                version = "4.13.2"
+                visitor = true
+
+                [test]
+                jvm-options = ["-Xss1g"]
+
+                [[copy]]
+                from = "../runtime"
+                into = "nabu/runtime"
+                """);
+
+        final var module = Parser.parseModule(file);
+
+        assertEquals("${platform}", module.dependencies().get(0).classifier());
+        assertEquals(List.of("compile", "provided"), module.moduleDependencies());
+        assertEquals(List.of("provided"), module.providedModuleDependencies());
+        assertEquals(List.of("test"), module.testModuleDependencies());
+        assertEquals(List.of("src/main/antlr4"), module.antlr().sources());
+        assertTrue(module.antlr().visitor());
+        assertEquals(List.of("-Xss1g"), module.testJvmOptions());
+        assertEquals(List.of("**"), module.copies().get(0).include());
+    }
+
+    @Test
+    void aModuleDependencyOfScopeRuntimeIsRefused(@org.junit.jupiter.api.io.TempDir final java.nio.file.Path dir) throws java.io.IOException {
+        final var file = dir.resolve("module.toml");
+        java.nio.file.Files.writeString(file, "[module]\nname = \"a\"\nversion = \"1\"\n[dependencies]\n\"module:b\" = { scope = \"runtime\" }\n");
+
+        assertThrows(ProjectException.class, () -> Parser.parseModule(file));
+    }
 }

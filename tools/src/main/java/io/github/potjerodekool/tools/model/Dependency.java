@@ -6,4 +6,9 @@ public interface Dependency {
     String artifactId();
     String version();
     String scope();
+
+    /** The classifier of the artifact, or null. {@code ${platform}} stands for the platform of the machine that builds. */
+    default String classifier() {
+        return null;
+    }
 }

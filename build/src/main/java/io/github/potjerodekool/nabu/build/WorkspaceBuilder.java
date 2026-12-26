@@ -218,9 +218,7 @@ public final class WorkspaceBuilder {
                     throw new BuildException(module.name() + ": " + (options.update() ? "--update" : LockFile.NAME + " has no entry for this module")
                             + " would resolve and write the lock, which --locked does not allow");
                 }
-                final List<DependencyResolver.Root> roots = module.dependencies().stream()
-                        .map(d -> new DependencyResolver.Root(d.groupId(), d.artifactId(), d.version(), d.scope()))
-                        .toList();
+                final List<DependencyResolver.Root> roots = roots(module);
                 final DependencyResolver.Resolution resolution;
                 try {
                     resolution = new DependencyResolver(fetcher, repositories).resolve(roots, management(module, project));
@@ -259,7 +257,22 @@ public final class WorkspaceBuilder {
                 lockWritten = box.written;
             }
 
-            // 1c. the test launcher, when tests are run: it executes code, so it must be fetched (and its signatures kept) before the security gate looks at the lock,
+            // 1c. the ANTLR generator: code that the build runs, so it is in the lock and seen by the security gate too
+            final List<Path> antlrTool = new ArrayList<>();
+            if (module.antlr() != null) {
+                final LockBox box = new LockBox(lock, lockWritten, lockPath);
+                final String version = module.antlr().version();
+                final String text = "antlr " + version + "\n" + declared;
+                for (final LockFile.Artifact a : lockedGroup(module, module.name() + ":antlr", sha256(text.getBytes(StandardCharsets.UTF_8)),
+                        List.of(new DependencyResolver.Root("org.antlr", "antlr4", version, "compile")), DependencyResolver.Management.NONE,
+                        "the ANTLR generator", options, fetcher, repositories, box, files)) {
+                    antlrTool.add(files.get(a.coordinates().toString()));
+                }
+                lock = box.lock;
+                lockWritten = box.written;
+            }
+
+            // 1d. the test launcher, when tests are run: it executes code, so it must be fetched (and its signatures kept) before the security gate looks at the lock,
             // not after it. If it cannot be had now, the test step reports that, as it always did.
             if (options.test() && (only.isEmpty() || only.contains(module.name()))) {
                 final String platform = platformVersion(artifacts);
@@ -275,7 +288,7 @@ public final class WorkspaceBuilder {
                 }
             }
 
-            resolvedOf.put(module.name(), new Resolved(artifacts, files, processors));
+            resolvedOf.put(module.name(), new Resolved(artifacts, files, processors, antlrTool));
         }
 
         // the security gate: the lock is complete and checked here, and nothing is compiled or packed before the gate has judged. Every
@@ -302,8 +315,17 @@ public final class WorkspaceBuilder {
                 final Resolved resolved = resolvedOf.get(module.name());
                 final Compiled compiled = compiledOf.get(module.name());
                 final LockBox box = new LockBox(lock, lockWritten, lockPath);
+                // what only the tests need of the workspace: those modules, with what they need to run
+                final Map<String, Path> testModules = new LinkedHashMap<>();
+                for (final String dependency : module.testModuleDependencies()) {
+                    runtimeOf.get(dependency).forEach(testModules::putIfAbsent);
+                    built.get(dependency).exports().forEach(e -> testModules.putIfAbsent(e.key(), e.file()));
+                }
+                for (final String dependency : module.moduleDependencies()) {
+                    runtimeOf.get(dependency).forEach(testModules::putIfAbsent);
+                }
                 tests.add(runTests(module, project, options, fetcher, repositories(module, project), box, resolved.artifacts(), resolved.files(),
-                        compiled.outcome().jar(), compiled.classpath(), resolved.processors(), warnings));
+                        compiled.outcome().jar(), compiled.classpath(), testModules, resolved.processors(), warnings));
                 lock = box.lock;
                 lockWritten = box.written;
             }
@@ -347,7 +369,7 @@ public final class WorkspaceBuilder {
     }
 
     /** What pass 1 found for a module: its locked artifacts, their files and its annotation processors. */
-    private record Resolved(List<LockFile.Artifact> artifacts, Map<String, Path> files, List<ClasspathEntry> processors) {
+    private record Resolved(List<LockFile.Artifact> artifacts, Map<String, Path> files, List<ClasspathEntry> processors, List<Path> antlrTool) {
     }
 
     /** What compiling a module gave: the outcome and the class path it was compiled with. */
@@ -449,7 +471,9 @@ public final class WorkspaceBuilder {
                 }
             }
             for (final String dependency : module.moduleDependencies()) {
-                offered.addAll(built.get(dependency).exports());
+                if (!module.providedModuleDependencies().contains(dependency)) {
+                    offered.addAll(built.get(dependency).exports());
+                }
             }
 
             // 3. build, or find that nothing changed
@@ -465,9 +489,10 @@ public final class WorkspaceBuilder {
                 outcome = new ModuleOutcome(module.name(), Status.UP_TO_DATE, jar, List.of());
             } else {
                 deleteQuietly(state);
+                final List<Path> generated = module.antlr() == null ? List.of() : List.of(AntlrGenerator.generate(module, resolved.antlrTool()));
                 final ModuleBuilder.Result result = new ModuleBuilder().build(module,
                         classpath.values().stream().map(ClasspathEntry::file).toList(),
-                        new ModuleBuilder.Options(release, processors.stream().map(ClasspathEntry::file).toList()));
+                        new ModuleBuilder.Options(release, processors.stream().map(ClasspathEntry::file).toList(), generated));
                 writeState(state, fingerprint);
                 outcome = new ModuleOutcome(module.name(), Status.BUILT, result.jar(), result.messages());
             }
@@ -489,6 +514,9 @@ public final class WorkspaceBuilder {
                 }
             }
             for (final String dependency : module.moduleDependencies()) {
+                if (module.providedModuleDependencies().contains(dependency)) {
+                    continue;
+                }
                 for (final Map.Entry<String, Path> e : runtimeOf.get(dependency).entrySet()) {
                     run.putIfAbsent(e.getKey(), e.getValue());
                 }
@@ -518,6 +546,7 @@ public final class WorkspaceBuilder {
     private TestOutcome runTests(final Module module, final Project project, final Options options, final ArtifactFetcher fetcher,
                                  final List<Repository> repositories, final LockBox box, final List<LockFile.Artifact> artifacts,
                                  final Map<String, Path> files, final Path jar, final Iterable<ClasspathEntry> mainClasspath,
+                                 final Map<String, Path> testModules,
                                  final List<ClasspathEntry> processors, final Set<String> warnings) {
         final Map<String, Path> testPath = new LinkedHashMap<>();
         testPath.put("module:" + module.name(), jar);
@@ -527,6 +556,7 @@ public final class WorkspaceBuilder {
         for (final ClasspathEntry e : mainClasspath) {
             testPath.putIfAbsent(e.key(), e.file());
         }
+        testModules.forEach(testPath::putIfAbsent);
         final int release = options.release() != null ? options.release()
                 : module.jdk() != null ? module.jdk().minimalVersion() : Runtime.version().feature();
         final ModuleBuilder.Result compiled = new ModuleBuilder().buildTests(module, List.copyOf(testPath.values()), new ModuleBuilder.Options(release, processors.stream().map(ClasspathEntry::file).toList()));
@@ -645,9 +675,7 @@ public final class WorkspaceBuilder {
         final ArtifactFetcher fetcher = new ArtifactFetcher(cacheRoot, transport, new ArtifactFetcher.Options(options.offline(), false));
         final List<ModuleDependencies> result = new ArrayList<>();
         for (final Module module : modules) {
-            final List<DependencyResolver.Root> roots = module.dependencies().stream()
-                    .map(d -> new DependencyResolver.Root(d.groupId(), d.artifactId(), d.version(), d.scope()))
-                    .toList();
+            final List<DependencyResolver.Root> roots = roots(module);
             try {
                 final DependencyResolver.Resolution resolution = new DependencyResolver(fetcher, repositories(module, project)).resolve(roots, management(module, project));
                 result.add(new ModuleDependencies(module.name(), module.moduleDependencies(), resolution.artifacts(), resolution.warnings()));
@@ -687,7 +715,25 @@ public final class WorkspaceBuilder {
     private static void addWithDependencies(final Module module, final Map<String, Module> byName, final Set<String> wanted) {
         if (wanted.add(module.name())) {
             module.moduleDependencies().forEach(d -> addWithDependencies(byName.get(d), byName, wanted));
+            module.testModuleDependencies().forEach(d -> addWithDependencies(byName.get(d), byName, wanted));
         }
+    }
+
+    private static List<DependencyResolver.Root> roots(final Module module) {
+        return module.dependencies().stream()
+                .map(d -> new DependencyResolver.Root(d.groupId(), d.artifactId(), d.version(), d.scope(), List.of(), classifier(d.classifier())))
+                .toList();
+    }
+
+    /** {@code ${platform}} in a classifier is the platform of this machine, as the native libraries of JavaCPP are named. */
+    static String classifier(final String classifier) {
+        if (classifier == null || !classifier.contains("${platform}")) {
+            return classifier;
+        }
+        final String os = System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT);
+        final String arch = System.getProperty("os.arch").toLowerCase(java.util.Locale.ROOT);
+        return classifier.replace("${platform}", (os.startsWith("windows") ? "windows" : os.startsWith("mac") ? "macosx" : "linux")
+                + "-" + (arch.equals("aarch64") || arch.equals("arm64") ? "arm64" : "x86_64"));
     }
 
     /** The dependency management of the module, then that of the project (an entry or a BOM that both have is the module's). */
@@ -725,7 +771,7 @@ public final class WorkspaceBuilder {
                         .append(e.getValue().scope()).append('\n'));
         module.dependencies()
                 .forEach(d -> sb.append("dependency ").append(d.groupId()).append(':').append(d.artifactId()).append(':').append(d.version())
-                        .append(':').append(d.scope()).append('\n'));
+                        .append(':').append(d.scope()).append(d.classifier() == null ? "" : ":" + classifier(d.classifier())).append('\n'));
         repositories.forEach(r -> sb.append("repository ").append(r.name()).append(' ').append(r.url()).append('\n'));
         return sha256(sb.toString().getBytes(StandardCharsets.UTF_8));
     }
@@ -738,7 +784,8 @@ public final class WorkspaceBuilder {
         add(digest, "java " + Runtime.version().feature() + " release " + release);
         try {
             add(digest, "module.toml " + sha256(module.directory().resolve("module.toml")));
-            for (final List<String> directories : List.of(module.sources(), module.resources())) {
+            final List<String> grammars = module.antlr() == null ? List.of() : module.antlr().sources();
+            for (final List<String> directories : List.of(module.sources(), module.resources(), grammars)) {
                 add(digest, "--");
                 for (final String directory : directories) {
                     final Path root = module.directory().resolve(directory).toAbsolutePath().normalize();
@@ -749,6 +796,12 @@ public final class WorkspaceBuilder {
                             }
                         }
                     }
+                }
+            }
+            for (final var set : module.copies()) {
+                final Path from = module.directory().resolve(set.from()).toAbsolutePath().normalize();
+                for (final Path file : ModuleBuilder.copied(module, set)) {
+                    add(digest, set.into() + "/" + from.relativize(file).toString().replace('\\', '/') + " " + sha256(file));
                 }
             }
         } catch (final IOException e) {

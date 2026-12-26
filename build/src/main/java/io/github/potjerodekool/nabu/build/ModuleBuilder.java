@@ -4,6 +4,7 @@ import io.github.potjerodekool.nabu.compiler.NabuCompiler;
 import io.github.potjerodekool.nabu.tools.CompilerOption;
 import io.github.potjerodekool.nabu.tools.CompilerOptions;
 import io.github.potjerodekool.nabu.tools.diagnostic.Diagnostic;
+import io.github.potjerodekool.tools.model.CopySet;
 import io.github.potjerodekool.tools.model.Module;
 
 import javax.tools.DiagnosticCollector;
@@ -40,13 +41,17 @@ public final class ModuleBuilder {
      * @param release the Java release the module is compiled for ({@code --release}); null: the minimum of the {@code [java]} table
      *                of the module, or the JDK that runs the build when there is none
      */
-    public record Options(Integer release, List<Path> processorPath) {
+    public record Options(Integer release, List<Path> processorPath, List<Path> generatedSources) {
         public Options(final Integer release) {
             this(release, List.of());
         }
 
+        public Options(final Integer release, final List<Path> processorPath) {
+            this(release, processorPath, List.of());
+        }
+
         public static Options defaults() {
-            return new Options(null, List.of());
+            return new Options(null, List.of(), List.of());
         }
     }
 
@@ -58,10 +63,14 @@ public final class ModuleBuilder {
 
     public Result build(final Module module, final List<Path> classpath, final Options options) {
         final Path moduleDirectory = module.directory();
-        final List<Path> sourceRoots = existing(moduleDirectory, module.sources());
+        final List<Path> sourceRoots = new ArrayList<>(existing(moduleDirectory, module.sources()));
+        sourceRoots.addAll(options.generatedSources());
         final Sources found = scan(module, sourceRoots);
         final List<Path> java = found.java();
         final List<Path> nabu = found.nabu();
+        if (!nabu.isEmpty() && java.stream().anyMatch(ModuleBuilder::isModuleDescriptor)) {
+            throw new BuildException(module.name() + ": module-info.java is supported in a module with only Java sources");
+        }
         if (java.isEmpty() && nabu.isEmpty()) {
             throw new BuildException(module.name() + " has no .java or .nabu sources (looked in " + module.sources() + " below "
                     + moduleDirectory + ")");
@@ -85,6 +94,7 @@ public final class ModuleBuilder {
         }
 
         copyResources(module, existing(moduleDirectory, module.resources()), classes);
+        copySets(module, classes);
 
         if (module.mainClass() != null && !Files.isRegularFile(classes.resolve(module.mainClass().replace('.', '/') + ".class"))) {
             throw new BuildException(module.name() + ": the main class " + module.mainClass() + " was not built (no "
@@ -113,9 +123,6 @@ public final class ModuleBuilder {
             try (Stream<Path> walk = Files.walk(root)) {
                 walk.filter(Files::isRegularFile).sorted().forEach(file -> {
                     final String name = file.getFileName().toString();
-                    if (name.equals("module-info.java")) {
-                        throw new BuildException(module.name() + ": " + file + ": module-info.java is not supported yet");
-                    }
                     if (name.endsWith(".java")) {
                         java.add(file);
                     } else if (name.endsWith(".nabu")) {
@@ -157,6 +164,10 @@ public final class ModuleBuilder {
         }
         copyResources(module, existing(module.directory(), module.testResources()), classes);
         return new Result(classes, null, language, found.java().size() + found.nabu().size(), List.copyOf(messages));
+    }
+
+    private static boolean isModuleDescriptor(final Path source) {
+        return source.getFileName().toString().equals("module-info.java");
     }
 
     private static List<Path> existing(final Path base, final List<String> directories) {
@@ -226,7 +237,11 @@ public final class ModuleBuilder {
         try (StandardJavaFileManager files = compiler.getStandardFileManager(diagnostics, Locale.ROOT, StandardCharsets.UTF_8)) {
             final javax.tools.JavaFileManager manager = new ProcessorLoaderFileManager(files, processorPath);
             files.setLocation(StandardLocation.CLASS_OUTPUT, List.of(classes.toFile()));
-            files.setLocation(StandardLocation.CLASS_PATH, classpath.stream().map(Path::toFile).toList());
+            final var split = ModulePath.split(sources.stream().filter(ModuleBuilder::isModuleDescriptor).findFirst().orElse(null), classpath);
+            files.setLocation(StandardLocation.CLASS_PATH, split.classpath().stream().map(Path::toFile).toList());
+            if (!split.modulePath().isEmpty()) {
+                files.setLocation(StandardLocation.MODULE_PATH, split.modulePath().stream().map(Path::toFile).toList());
+            }
             // annotation processors run only when the module names them ([annotation-processors]): they are not looked for on the class path,
             // and what a JDK does without -proc depends on its version
             final List<String> arguments = new ArrayList<>(List.of("-encoding", "UTF-8", "--release", String.valueOf(release), "-Xlint:-options"));
@@ -315,6 +330,46 @@ public final class ModuleBuilder {
         if (code != 0 || !errors.isEmpty()) {
             throw new BuildException(module.name() + ": " + (errors.isEmpty() ? "the Nabu compiler failed (exit code " + code + ")"
                     : errors.size() + " error" + (errors.size() == 1 ? "" : "s") + " in the Nabu sources:\n  " + String.join("\n  ", errors)));
+        }
+    }
+
+    /** The files of the {@code [[copy]]} entries; an entry whose directory or files are missing is a mistake and stops the build. */
+    static void copySets(final Module module, final Path classes) {
+        for (final CopySet set : module.copies()) {
+            final List<Path> files = copied(module, set);
+            final Path from = module.directory().resolve(set.from()).toAbsolutePath().normalize();
+            for (final Path file : files) {
+                final Path target = classes.resolve(set.into()).resolve(from.relativize(file).toString()).normalize();
+                if (!target.startsWith(classes)) {
+                    throw new BuildException(module.name() + ": the file " + file + " would end up outside the classes");
+                }
+                try {
+                    Files.createDirectories(target.getParent());
+                    Files.copy(file, target, StandardCopyOption.REPLACE_EXISTING);
+                } catch (final IOException e) {
+                    throw new BuildException(module.name() + ": cannot copy " + file + ": " + e.getMessage(), e);
+                }
+            }
+        }
+    }
+
+    /** The files that a {@code [[copy]]} entry names, in a fixed order. */
+    static List<Path> copied(final Module module, final CopySet set) {
+        final Path from = module.directory().resolve(set.from()).toAbsolutePath().normalize();
+        if (!Files.isDirectory(from)) {
+            throw new BuildException(module.name() + ": copy.from " + set.from() + " is not a directory");
+        }
+        final var matchers = set.include().stream().map(p -> from.getFileSystem().getPathMatcher("glob:" + p)).toList();
+        try (Stream<Path> walk = Files.walk(from)) {
+            final List<Path> files = walk.filter(Files::isRegularFile)
+                    .filter(f -> set.include().contains("**") || matchers.stream().anyMatch(m -> m.matches(from.relativize(f))))
+                    .sorted().toList();
+            if (files.isEmpty()) {
+                throw new BuildException(module.name() + ": copy.include " + set.include() + " matches nothing in " + set.from());
+            }
+            return files;
+        } catch (final IOException e) {
+            throw new BuildException(module.name() + ": cannot read " + set.from() + ": " + e.getMessage(), e);
         }
     }
 

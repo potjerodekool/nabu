@@ -122,6 +122,9 @@ final class PomModels {
             properties.put("parent.version", parent.version());
         }
 
+        // a pom may write its own version with a property (the presets of bytedeco: 22.1.8-${project.parent.version})
+        final String resolvedVersion = fill(version, properties);
+
         final List<String> warnings = new ArrayList<>();
         final Map<String, Dep> management = new LinkedHashMap<>();
         final Map<String, Dep> declared = new LinkedHashMap<>();
@@ -169,7 +172,7 @@ final class PomModels {
                     d.type(), d.classifier(), d.optional(), List.copyOf(exclusions)));
         }
 
-        return new Effective(new MavenCoordinates(groupId, pom.artifactId(), version, null, "pom"), packaging,
+        return new Effective(new MavenCoordinates(groupId, pom.artifactId(), resolvedVersion, null, "pom"), packaging,
                 Map.copyOf(properties), management, List.copyOf(dependencies), List.copyOf(warnings));
     }
 

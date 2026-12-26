@@ -1,5 +1,6 @@
 package io.github.potjerodekool.tools;
 
+import java.util.Arrays;
 import com.electronwill.nightconfig.core.Config;
 import com.electronwill.nightconfig.core.io.ParsingMode;
 import com.electronwill.nightconfig.toml.TomlFormat;
@@ -86,7 +87,7 @@ public final class Parser {
     public static Module parseModule(final Path path) {
         try {
             final var config = read(path);
-            checkKeys(path, "", config, Set.of("module", "java", "sources", "dependencies", "annotation-processors", "native", "dependency-management", "repositories"));
+            checkKeys(path, "", config, Set.of("module", "java", "sources", "dependencies", "annotation-processors", "native", "dependency-management", "repositories", "antlr", "test", "copy"));
 
             final var module = new MutableModule();
             module.directory(path.toAbsolutePath().getParent());
@@ -117,10 +118,46 @@ public final class Parser {
             if (config.contains("repositories")) {
                 module.repositories(parseRepositories(table(path, "repositories", config.get("repositories")), path));
             }
+            if (config.contains("copy")) {
+                module.copies(parseCopies(config.get("copy"), path));
+            }
+            if (config.contains("antlr")) {
+                module.antlr(parseAntlr(table(path, "antlr", config.get("antlr")), path));
+            }
+            if (config.contains("test")) {
+                final Config test = table(path, "test", config.get("test"));
+                checkKeys(path, "test", test, Set.of("jvm-options"));
+                final var options = strings(path, "test.jvm-options", test.get("jvm-options"));
+                module.testJvmOptions(options != null ? options : List.of());
+            }
             return module;
         } catch (final com.electronwill.nightconfig.core.io.ParsingException e) {
             throw new ProjectException(path, "not valid TOML: " + e.getMessage());
         }
+    }
+
+    private static List<CopySet> parseCopies(final Object value, final Path path) {
+        if (!(value instanceof List<?> list)) {
+            throw new ProjectException(path, "copy must be written as [[copy]]");
+        }
+        return list.stream().map(entry -> {
+            final Config copy = table(path, "copy", entry);
+            checkKeys(path, "copy", copy, Set.of("from", "into", "include"));
+            final var include = strings(path, "copy.include", copy.get("include"));
+            return new CopySet(requiredString(path, "copy.from", copy.get("from")), requiredString(path, "copy.into", copy.get("into")),
+                    include != null ? include : List.of("**"));
+        }).toList();
+    }
+
+    private static Antlr parseAntlr(final Config config, final Path path) {
+        checkKeys(path, "antlr", config, Set.of("version", "sources", "visitor"));
+        final var sources = strings(path, "antlr.sources", config.get("sources"));
+        final Object visitor = config.get("visitor");
+        if (visitor != null && !(visitor instanceof Boolean)) {
+            throw new ProjectException(path, "antlr.visitor must be true or false, not " + describe(visitor));
+        }
+        return new Antlr(requiredString(path, "antlr.version", config.get("version")),
+                sources != null ? sources : List.of("src/main/antlr4"), Boolean.TRUE.equals(visitor));
     }
 
     private static NativeSettings parseNative(final Config config, final Path path) {
@@ -182,6 +219,8 @@ public final class Parser {
     private static void parseDependencies(final Config config, final MutableModule module, final Path path) {
         final var artifacts = new ArrayList<Dependency>();
         final var modules = new ArrayList<String>();
+        final var provided = new ArrayList<String>();
+        final var test = new ArrayList<String>();
 
         for (final var entry : config.entrySet()) {
             final String key = entry.getKey();
@@ -189,18 +228,29 @@ public final class Parser {
             final var dependencyConfig = table(path, where, entry.getValue());
 
             if (key.startsWith(MODULE_PREFIX)) {
-                checkKeys(path, where, dependencyConfig, Set.of());
+                checkKeys(path, where, dependencyConfig, Set.of("scope"));
                 final String name = key.substring(MODULE_PREFIX.length());
                 if (name.isBlank()) {
                     throw new ProjectException(path, where + ": the name of the module is missing");
                 }
-                modules.add(name);
+                final String scope = optionalString(path, where + ".scope", dependencyConfig.get("scope"));
+                if (scope == null || scope.equals(DEFAULT_SCOPE)) {
+                    modules.add(name);
+                } else if (scope.equals("provided")) {
+                    modules.add(name);
+                    provided.add(name);
+                } else if (scope.equals("test")) {
+                    test.add(name);
+                } else {
+                    throw new ProjectException(path, where + ".scope: a module is compile, provided or test, not \"" + scope + "\"");
+                }
                 continue;
             }
 
             final var groupAndArtifact = key.split(":");
-            if (groupAndArtifact.length != 2 || groupAndArtifact[0].isBlank() || groupAndArtifact[1].isBlank()) {
-                throw new ProjectException(path, where + ": expected \"groupId:artifactId\" or \"" + MODULE_PREFIX + "name\"");
+            if (groupAndArtifact.length < 2 || groupAndArtifact.length > 3 || Arrays.stream(groupAndArtifact).anyMatch(String::isBlank)) {
+                throw new ProjectException(path, where + ": expected \"groupId:artifactId\", \"groupId:artifactId:classifier\" or \""
+                        + MODULE_PREFIX + "name\"");
             }
             checkKeys(path, where, dependencyConfig, Set.of("version", "scope"));
             // no version: the dependency management of the module (or the project) has to give one; the build says so when it does not
@@ -213,11 +263,14 @@ public final class Parser {
                     groupAndArtifact[0],
                     groupAndArtifact[1],
                     version,
-                    scope != null ? scope : DEFAULT_SCOPE
+                    scope != null ? scope : DEFAULT_SCOPE,
+                    groupAndArtifact.length == 3 ? groupAndArtifact[2] : null
             ));
         }
         module.dependencies(artifacts);
         module.moduleDependencies(modules);
+        module.providedModuleDependencies(List.copyOf(provided));
+        module.testModuleDependencies(List.copyOf(test));
     }
 
     private static DependencyManagement parseManagement(final Config config, final Path path) {

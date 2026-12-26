@@ -215,10 +215,34 @@ class ModuleBuilderTest {
     }
 
     @Test
-    void moduleInfoIsRefused() throws Exception {
-        final Module m = module("jpms", "", "src/main/java/module-info.java", "module jpms { }\n", "src/main/java/a/Hello.java", hello("a", "x"));
+    void aModuleWithAModuleInfoIsCompiledAsAModule() throws Exception {
+        final Module m = module("jpms", "", "src/main/java/module-info.java", "module jpms { requires java.logging; exports a; }\n",
+                "src/main/java/a/Hello.java", hello("a", "x"));
+
+        final var result = new ModuleBuilder().build(m, List.of(), ModuleBuilder.Options.defaults());
+
+        assertTrue(Files.isRegularFile(result.classes().resolve("module-info.class")));
+    }
+
+    @Test
+    void aModuleInfoNextToNabuSourcesIsRefused() throws Exception {
+        final Module m = module("jpms", "", "src/main/java/module-info.java", "module jpms { }\n", "src/main/nabu/a/Hello.nabu", "package a;\n");
+
         final var e = assertThrows(BuildException.class, () -> new ModuleBuilder().build(m, List.of(), ModuleBuilder.Options.defaults()));
-        assertTrue(e.getMessage().contains("module-info.java is not supported"), e.getMessage());
+
+        assertTrue(e.getMessage().contains("only Java sources"), e.getMessage());
+    }
+
+    @Test
+    void aCopyEntryPutsTheNamedFilesInTheirOwnDirectory() throws Exception {
+        final Module m = module("copy", "[[copy]]\nfrom = \"c\"\ninto = \"nabu/runtime\"\ninclude = [\"a.c\", \"gc/**\"]\n",
+                "src/main/java/a/Hello.java", hello("a", "x"), "c/a.c", "a", "c/gc/b.c", "b", "c/other.c", "o");
+
+        final var classes = new ModuleBuilder().build(m, List.of(), ModuleBuilder.Options.defaults()).classes();
+
+        assertTrue(Files.isRegularFile(classes.resolve("nabu/runtime/a.c")));
+        assertTrue(Files.isRegularFile(classes.resolve("nabu/runtime/gc/b.c")));
+        assertFalse(Files.exists(classes.resolve("nabu/runtime/other.c")));
     }
 
     @Test

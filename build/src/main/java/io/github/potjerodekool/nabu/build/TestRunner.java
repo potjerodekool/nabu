@@ -23,6 +23,22 @@ final class TestRunner {
     private TestRunner() {
     }
 
+    private static final java.util.regex.Pattern ARTIFACT = java.util.regex.Pattern.compile("\\$\\{([^:}]+):([^:}]+)}");
+
+    /** The JVM options of the module; {@code ${groupId:artifactId}} stands for the jar of that artifact on the test class path. */
+    private static List<String> jvmOptions(final Module module, final List<Path> classpath) {
+        return module.testJvmOptions().stream().map(option -> ARTIFACT.matcher(option).replaceAll(match -> {
+            final String prefix = match.group(2) + "-";
+            final Path jar = classpath.stream()
+                    .filter(p -> p.getFileName().toString().startsWith(prefix) && p.getParent() != null && p.getParent().getParent() != null
+                            && p.getParent().getParent().getFileName().toString().equals(match.group(2)))
+                    .findFirst()
+                    .orElseThrow(() -> new BuildException(module.name() + ": test.jvm-options names " + match.group(1) + ":" + match.group(2)
+                            + ", which is not on the test class path"));
+            return java.util.regex.Matcher.quoteReplacement(jar.toAbsolutePath().toString());
+        })).toList();
+    }
+
     /**
      * @param classpath   the test class path, then the jars of the console launcher
      * @param testClasses the directory with the compiled tests
@@ -47,6 +63,7 @@ final class TestRunner {
 
             final List<String> command = new ArrayList<>();
             command.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+            command.addAll(jvmOptions(module, classpath));
             command.add("@" + arguments);
             command.add(MAIN_CLASS);
             command.add("execute");

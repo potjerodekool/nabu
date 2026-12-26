@@ -327,6 +327,23 @@ public final class BuildGate {
     }
 
     /** What is wrong with the configuration that the policy gives a tool (pin, signature), or null. A configuration that does not exist is said by the analysis itself. */
+    /**
+     * What a build without a policy says about {@code nabu.tools.lock}: an installed tool that is not the one that the project pins. Nothing about a
+     * tool that is not installed, as not everyone who builds runs the tools.
+     */
+    public static List<String> pinWarnings(final Path projectDirectory, final Path nabuHome) {
+        try {
+            final var pins = ToolPins.read(projectDirectory);
+            final var store = new ToolStore(nabuHome.resolve("tools"));
+            return pins.pins().stream().map(ToolPins.Pin::id).distinct().sorted()
+                    .map(id -> pins.problem(store.find(id), id, Installer.currentPlatform(), false))
+                    .filter(java.util.Objects::nonNull)
+                    .toList();
+        } catch (final ToolException e) {
+            return List.of(e.getMessage());
+        }
+    }
+
     private static String configProblem(final String id, final String config, final ToolPins pins, final EffectivePolicy policy) {
         String hash = null;
         if (config != null && Files.isRegularFile(Path.of(config))) {

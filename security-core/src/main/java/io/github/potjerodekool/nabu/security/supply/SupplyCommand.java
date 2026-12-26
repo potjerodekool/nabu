@@ -35,6 +35,7 @@ public final class SupplyCommand {
         try {
             return switch (command) {
                 case "keygen" -> keygen(args, out, err);
+                case "credential" -> credential(args, out, err, Keychain.system(), SupplyCommand::readHidden);
                 case "sign" -> sign(args, out, err, environment, now);
                 case "verify" -> verify(args, out, err, nabuHome, environment);
                 case "signatures" -> signatures(args, out, err, nabuHome, environment, now);
@@ -43,6 +44,37 @@ public final class SupplyCommand {
         } catch (final SupplyException | PolicyException e) {
             err.println("nabu security: " + e.getMessage());
             return 1;
+        }
+    }
+
+    /** {@code credential set keychain:NAME}: the secret is typed or piped, never an argument (another process can see those). */
+    static int credential(final List<String> args, final PrintStream out, final PrintStream err, final Keychain keychain,
+                          final java.util.function.Supplier<String> input) {
+        if (args.size() != 2 || !args.get(0).equals("set") || !args.get(1).startsWith("keychain:")) {
+            err.println("nabu security credential: set keychain:NAME is the only form; the secret is asked for, or read from the input");
+            return 2;
+        }
+        final var secret = input.get();
+        if (secret == null || secret.isBlank()) {
+            err.println("nabu security credential: no secret was given");
+            return 1;
+        }
+        KeyFiles.storeSecret(args.get(1).substring("keychain:".length()), secret.strip(), keychain);
+        out.println("nabu security: kept the secret as " + args.get(1)
+                + " (name it in the policy of the organization or in ~/.nabu/security.toml: credentials.<NAME> = \"" + args.get(1) + "\")");
+        return 0;
+    }
+
+    private static String readHidden() {
+        final var console = System.console();
+        if (console != null) {
+            final var typed = console.readPassword("secret: ");
+            return typed == null ? null : new String(typed);
+        }
+        try {
+            return new java.io.BufferedReader(new java.io.InputStreamReader(System.in, java.nio.charset.StandardCharsets.UTF_8)).readLine();
+        } catch (final java.io.IOException e) {
+            throw new SupplyException("cannot read the secret: " + e.getMessage());
         }
     }
 

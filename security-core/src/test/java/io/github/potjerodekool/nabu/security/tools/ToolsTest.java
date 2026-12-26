@@ -731,6 +731,43 @@ class ToolsTest {
     }
 
     @Test
+    void theKeyOfAnUpdateCanBeNamedByTheDeveloperOrTheOrganizationAndNeverByTheProject() throws Exception {
+        installWithData("official");
+        final var runtime = new Scripted();
+        final var environment = Map.of("FAKE_KEY", "from-the-variable", "OF_THE_PROJECT", "other-secret", "OF_THE_DEVELOPER", "named-by-the-developer");
+        final var project = Files.createDirectories(dir.resolve("project"));
+        Files.writeString(project.resolve("project.toml"), "[security]\ncredentials.FAKE_KEY = \"env:OF_THE_PROJECT\"\n");
+
+        final var ignored = commandWith(runtime, environment, "update-data", "fake", "--project", project.toString());
+        assertEquals(0, ignored.code(), ignored.err());
+        assertTrue(ignored.err().contains("of project.toml is not used"), ignored.err());
+        assertEquals("from-the-variable", runtime.requests.get(0).arguments().get(2));
+
+        Files.writeString(dir.resolve("home").resolve("security.toml"), "[security]\nformat = 1\ncredentials.FAKE_KEY = \"env:OF_THE_DEVELOPER\"\n");
+        final var named = commandWith(runtime, environment, "update-data", "fake", "--project", project.toString());
+        assertEquals(0, named.code(), named.err());
+        assertEquals("named-by-the-developer", runtime.requests.get(1).arguments().get(2));
+        assertFalse((named.out() + named.err()).contains("named-by-the-developer"));
+
+        final var unset = commandWith(runtime, Map.of("FAKE_KEY", "from-the-variable"), "update-data", "fake", "--project", project.toString());
+        assertEquals(1, unset.code(), "a reference that names nothing is not replaced by the variable");
+        assertEquals(2, runtime.requests.size());
+    }
+
+    @Test
+    void aBuildWithoutAPolicyIsToldAboutAnInstalledToolThatIsNotThePinnedOne() throws Exception {
+        installWithData("official");
+        final var project = Files.createDirectories(dir.resolve("project"));
+        final var platform = Installer.currentPlatform();
+        assertEquals(List.of(), io.github.potjerodekool.nabu.security.gate.BuildGate.pinWarnings(project, dir.resolve("home")));
+
+        ToolPins.empty().with(new ToolPins.Pin("fake", "9.9", platform, "0".repeat(64))).with(new ToolPins.Pin("absent", "1.0", platform, "0".repeat(64))).write(project);
+        final var warnings = io.github.potjerodekool.nabu.security.gate.BuildGate.pinWarnings(project, dir.resolve("home"));
+        assertEquals(1, warnings.size(), "nothing about a tool that is not installed: " + warnings);
+        assertTrue(warnings.get(0).contains("fake 1.0 is installed, but nabu.tools.lock pins 9.9"), warnings.get(0));
+    }
+
+    @Test
     void aToolThatIsNotVerifiedGetsNoUpdateAndNoKeyAndOneWithoutDataIsRefused() throws Exception {
         installWithData("unverified");
         final var runtime = new Scripted();

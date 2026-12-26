@@ -330,6 +330,9 @@ public final class WorkspaceBuilder {
                 throw new BuildException("a dependency does not match the key that nabu.lock pins for it:\n  " + String.join("\n  ", broken)
                         + "\nDo not use the file until you know why; see nabu security signatures --verify.");
             }
+            for (final String pin : io.github.potjerodekool.nabu.security.gate.BuildGate.pinWarnings(projectFile.toAbsolutePath().getParent(), securityHome)) {
+                warnings.add("security: " + pin);
+            }
             return;
         }
         final var gate = result.judgement().gate();

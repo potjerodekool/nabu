@@ -30,6 +30,7 @@ public final class ToolAnalysis implements AnalysisProvider {
     private final ToolRuntime runtime;
     private final java.nio.file.Path configFile;
     private final java.nio.file.Path repository;
+    private boolean resolveTransitive = true;
 
     public ToolAnalysis(final String id, final ToolStore store, final ToolRuntime runtime) {
         this(id, store, runtime, null);
@@ -47,6 +48,12 @@ public final class ToolAnalysis implements AnalysisProvider {
         this.store = store;
         this.runtime = runtime;
         this.configFile = configFile;
+    }
+
+    /** Runs a tool that has {@code no-resolve-args} with them ({@code tools.resolve-transitive = false}); another tool runs as always. */
+    public ToolAnalysis withoutTransitiveResolution() {
+        resolveTransitive = false;
+        return this;
     }
 
     /** Why the data of the tool cannot be used (none, or older than the tool allows), or null: a run on missing or old data is INCOMPLETE and never a pass. */
@@ -168,6 +175,9 @@ public final class ToolAnalysis implements AnalysisProvider {
                 }
                 arguments.add(a.replace("{input}", context.projectRoot().toAbsolutePath().toString()).replace("{output}", outFile.toString())
                         .replace("{config}", configFile == null ? "" : configFile.toAbsolutePath().toString()));
+            }
+            if (!resolveTransitive) {
+                arguments.addAll(tool.noResolveArgs());
             }
             if (configFile != null && !needsConfig) {
                 for (final var a : tool.configArgs()) {

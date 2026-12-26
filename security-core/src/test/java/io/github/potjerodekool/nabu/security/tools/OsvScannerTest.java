@@ -102,6 +102,23 @@ class OsvScannerTest {
     }
 
     @Test
+    void aPomWithAnUnpublishedModuleIsReadWithoutTransitiveResolution() throws Exception {
+        final var store = install(binary());
+        final var project = Files.createDirectories(dir.resolve("snapshots"));
+        Files.writeString(project.resolve("pom.xml"), "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><modelVersion>4.0.0</modelVersion>"
+                + "<groupId>com.example</groupId><artifactId>app</artifactId><version>1.0-SNAPSHOT</version><dependencies><dependency>"
+                + "<groupId>com.example</groupId><artifactId>nabu-no-such-module</artifactId><version>1.0-SNAPSHOT</version></dependency></dependencies></project>");
+        final var context = new AnalysisContext(project, GatePhase.BUILD, false);
+
+        final var resolved = new ToolAnalysis("osv-scanner", store, new LocalProcessRuntime()).analyze(context);
+        assertTrue(!resolved.isComplete(), "the module is nowhere to be found");
+
+        final var direct = new ToolAnalysis("osv-scanner", store, new LocalProcessRuntime()).withoutTransitiveResolution().analyze(context);
+        assertTrue(direct.isComplete(), direct.incomplete().toString());
+        assertEquals(0, direct.findings().size(), direct.findings().toString());
+    }
+
+    @Test
     void theConfigurationOfTheOrganizationDecidesWhichAdvisoriesAreIgnoredNotTheProject() throws Exception {
         final var store = install(binary());
         final var project = vulnerableProject("ignoring");

@@ -79,6 +79,8 @@ ok-exit-codes = [0, 1]
 # When the policy gives it a configuration (tools.config.osv-scanner), that one is used instead of the osv-scanner.toml of the project,
 # in which a project can ignore any advisory.
 config-args = ["--config", "{config}"]
+# for tools.resolve-transitive = false: what a pom.xml names, without asking a repository what that depends on
+no-resolve-args = ["--no-resolve"]
 health-check = ["--version"]
 timeout-seconds = 900
 

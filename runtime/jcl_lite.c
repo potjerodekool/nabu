@@ -4434,16 +4434,17 @@ static char *jcl_exec_annotation_owner(const s_method *m) {
 enum { G_PARAM = 1, G_VAR, G_WILDCARD, G_ARRAY };
 typedef struct {
     int kind; int g; char *text;
-    void *raw;                  /* G_PARAM: the Class */
+    void *raw;                  /* G_VAR: what declares it (a Class or Method); G_PARAM: the Class */
     void **args; int32_t argc;  /* G_PARAM: type arguments */
     void *bound;                /* G_VAR: its bound; G_WILDCARD: upper bound; G_ARRAY: component */
     void *lower;                /* G_WILDCARD: lower bound, or NULL */
     void *name_str;             /* G_VAR: the String of getName, made on first use */
 } s_gtype;
 
-/* Type variable names and their bounds, from formal type parameters (the
- * class's, then the method's: a later entry shadows an earlier one). */
-typedef struct { const char *name[32]; void *bound[32]; int count; } jcl_type_scope;
+/* Type variable names, their bounds and what declares them (a Class or a Method), from formal type parameters
+ * (the class's, then the method's: a later entry shadows an earlier one). `declaring` is what the signature that
+ * is being read belongs to: a variable it does not have itself (one of an enclosing class) is given that. */
+typedef struct { const char *name[32]; void *bound[32]; void *decl[32]; void *declaring; int count; } jcl_type_scope;
 
 typedef struct { void *type; int generic; char *text; char *erased; } jcl_parsed;
 
@@ -4491,8 +4492,11 @@ static jcl_parsed jcl_parse_type(const char **p, jcl_type_scope *scope) {
         g->g = G_VAR;
         g->text = name;
         g->bound = jcl_class("java/lang/Object");
+        g->raw = scope != NULL ? scope->declaring : NULL;
         for (int i = 0; scope != NULL && i < scope->count; i++) {
-            if (strcmp(scope->name[i], name) == 0 && scope->bound[i] != NULL) g->bound = scope->bound[i];
+            if (strcmp(scope->name[i], name) != 0) continue;
+            if (scope->bound[i] != NULL) g->bound = scope->bound[i];
+            g->raw = scope->decl[i];
         }
         r.type = jcl_gtype_new(g, "java/lang/reflect/TypeVariable");
         r.generic = 1;
@@ -4584,8 +4588,9 @@ static jcl_parsed jcl_parse_type(const char **p, jcl_type_scope *scope) {
     return r;
 }
 
-/* Skips (and records) the formal type parameters "<T:bound;U::bound;>". */
-static const char *jcl_parse_formals(const char *p, jcl_type_scope *scope, void **variables, int32_t *count) {
+/* Skips (and records) the formal type parameters "<T:bound;U::bound;>" of `declaring`. */
+static const char *jcl_parse_formals(const char *p, void *declaring, jcl_type_scope *scope, void **variables, int32_t *count) {
+    scope->declaring = declaring;
     *count = 0;
     if (*p != '<') return p;
     p++;
@@ -4606,6 +4611,7 @@ static const char *jcl_parse_formals(const char *p, jcl_type_scope *scope, void 
         if (scope->count < 32) {
             scope->name[scope->count] = name;
             scope->bound[scope->count] = bound != NULL ? bound : jcl_class("java/lang/Object");
+            scope->decl[scope->count] = declaring;
             scope->count++;
         }
         if (variables != NULL && *count < 16) {
@@ -4613,6 +4619,7 @@ static const char *jcl_parse_formals(const char *p, jcl_type_scope *scope, void 
             g->g = G_VAR;
             g->text = name;
             g->bound = bound != NULL ? bound : jcl_class("java/lang/Object");
+            g->raw = declaring;
             variables[(*count)++] = jcl_gtype_new(g, "java/lang/reflect/TypeVariable");
         }
     }
@@ -4627,22 +4634,23 @@ static void jcl_class_scope(const char *cls, jcl_type_scope *scope, void **varia
     if (count == NULL) count = &ignored;
     *count = 0;
     if (ri != NULL && ri->signature != NULL && ri->signature[0] == '<') {
-        jcl_parse_formals(ri->signature, scope, variables, count);
+        jcl_parse_formals(ri->signature, jcl_class(cls), scope, variables, count);
     } else if (strcmp(cls, "java/lang/Class") == 0 || strcmp(cls, "java/lang/reflect/Constructor") == 0) {
         /* The generic classes the runtime provides itself have no reflection data: Class<T> and Constructor<T>.
          * Without their type variable java.beans' TypeResolver finds Class<X> malformed (0 formal arguments). */
-        jcl_parse_formals("<T:Ljava/lang/Object;>Ljava/lang/Object;", scope, variables, count);
+        jcl_parse_formals("<T:Ljava/lang/Object;>Ljava/lang/Object;", jcl_class(cls), scope, variables, count);
     }
 }
 
 /* The generic parameter types (want_return 0) or return type (1) of a method. */
-static void *jcl_exec_generic(s_method *m, int want_return) {
-    jcl_type_scope scope = {{0}, {0}, 0};
+/* `self`: the Method or Constructor object, which declares the type variables of the method. */
+static void *jcl_exec_generic(void *self, s_method *m, int want_return) {
+    jcl_type_scope scope = {0};
     void *variables[16];
     int32_t nvars;
     /* The class's type variables first: a method's own ones shadow them. */
     jcl_class_scope(m->cls, &scope, variables, &nvars);
-    const char *p = jcl_parse_formals(m->signature, &scope, variables, &nvars);
+    const char *p = jcl_parse_formals(m->signature, self, &scope, variables, &nvars);
     if (*p == '(') p++;
     void *params[64];
     int32_t count = 0;
@@ -4662,7 +4670,7 @@ void *jcl_field_generic_type(void *self) {
     s_field *f = jcl_field_of(self);
     if (f == NULL) return jcl_class("");
     if (f->f->signature == NULL) return jcl_class(jcl_desc_name(f->f->type_desc));
-    jcl_type_scope scope = {{0}, {0}, 0};
+    jcl_type_scope scope = {0};
     jcl_class_scope(f->cls, &scope, NULL, NULL);
     const char *p = f->f->signature;
     return jcl_parse_type(&p, &scope).type;
@@ -4674,7 +4682,7 @@ BIND(void *, jcl_java_lang_Class_getTypeParameters, "java.lang.Class_getTypePara
     s_class *cs = jcl_class_state(self);
     if (cs != NULL && __atomic_load_n(&cs->params_known, __ATOMIC_ACQUIRE))
         return jcl_arr_copy_of(cs->type_params, cs->type_param_count, "[Ljava/lang/reflect/TypeVariable;");
-    jcl_type_scope scope = {{0}, {0}, 0};
+    jcl_type_scope scope = {0};
     void *variables[16];
     int32_t count = 0;
     jcl_class_scope(jcl_str(self), &scope, variables, &count);
@@ -4695,12 +4703,12 @@ static const char *jcl_class_signature_rest(const char *cls, jcl_type_scope *sco
     if (ri == NULL || ri->signature == NULL) return NULL;
     void *ignored[16];
     int32_t count;
-    return jcl_parse_formals(ri->signature, scope, ignored, &count);
+    return jcl_parse_formals(ri->signature, jcl_class(cls), scope, ignored, &count);
 }
 /* The generic superclass and interfaces of a class with a signature, parsed into its state once; 0 when it has none. */
 static int jcl_class_generics(void *self, s_class *cs) {
     if (cs != NULL && __atomic_load_n(&cs->generic_known, __ATOMIC_ACQUIRE)) return cs->generic_known == 2;
-    jcl_type_scope scope = {{0}, {0}, 0};
+    jcl_type_scope scope = {0};
     const char *p = jcl_class_signature_rest(jcl_str(self), &scope);
     if (p == NULL) {
         if (cs != NULL) __atomic_store_n(&cs->generic_known, 1, __ATOMIC_RELEASE);
@@ -4726,7 +4734,7 @@ BIND(void *, jcl_java_lang_Class_getGenericSuperclass, "java.lang.Class_getGener
         if (!jcl_class_generics(self, cs) || cs->generic_super == NULL) return jcl_java_lang_Class_getSuperclass(self);
         return cs->generic_super;
     }
-    jcl_type_scope scope = {{0}, {0}, 0};
+    jcl_type_scope scope = {0};
     const char *p = jcl_class_signature_rest(jcl_str(self), &scope);
     if (p == NULL || *p != 'L') return jcl_java_lang_Class_getSuperclass(self);
     return jcl_parse_type(&p, &scope).type;
@@ -4737,7 +4745,7 @@ BIND(void *, jcl_java_lang_Class_getGenericInterfaces, "java.lang.Class_getGener
         if (!jcl_class_generics(self, cs)) return jcl_java_lang_Class_getInterfaces(self);
         return jcl_arr_copy_of(cs->generic_ifaces, cs->generic_iface_count, "[Ljava/lang/reflect/Type;");
     }
-    jcl_type_scope scope = {{0}, {0}, 0};
+    jcl_type_scope scope = {0};
     const char *p = jcl_class_signature_rest(jcl_str(self), &scope);
     if (p == NULL) return jcl_java_lang_Class_getInterfaces(self);
     if (*p == 'L') jcl_parse_type(&p, &scope);   /* the superclass */
@@ -4794,7 +4802,10 @@ BIND(void *, jcl_java_lang_reflect_TypeVariable_getBounds, "java.lang.reflect.Ty
     s_gtype *g = jcl_gtype_of(self, G_VAR);
     return g != NULL ? jcl_type_array(&g->bound, 1) : jcl_arr_typed(0, "[Ljava/lang/reflect/Type;");
 }
-BIND(void *, jcl_java_lang_reflect_TypeVariable_getGenericDeclaration, "java.lang.reflect.TypeVariable_getGenericDeclaration", (void *self)) { (void)self; return NULL; }
+BIND(void *, jcl_java_lang_reflect_TypeVariable_getGenericDeclaration, "java.lang.reflect.TypeVariable_getGenericDeclaration", (void *self)) {
+    s_gtype *g = jcl_gtype_of(self, G_VAR);
+    return g != NULL ? g->raw : NULL;
+}
 /* Type.getTypeName is the interface's default (toString), which reaches
  * jcl_library_tostring for these objects; binding it here would replace the
  * default for every compiled class too. */
@@ -4838,7 +4849,7 @@ BIND(void *, jcl_java_lang_reflect_Method_getReturnType, "java.lang.reflect.Meth
 }
 BIND(void *, jcl_java_lang_reflect_Method_getGenericReturnType, "java.lang.reflect.Method_getGenericReturnType", (void *self)) {
     s_method *m = jcl_method_of(self);
-    if (m != NULL && m->signature != NULL) return jcl_exec_generic(m, 1);
+    if (m != NULL && m->signature != NULL) return jcl_exec_generic(self, m, 1);
     return jcl_java_lang_reflect_Method_getReturnType(self);
 }
 BIND(void *, jcl_java_lang_reflect_Method_getParameterTypes, "java.lang.reflect.Method_getParameterTypes", (void *self)) {
@@ -4871,7 +4882,7 @@ BIND(int32_t, jcl_java_lang_reflect_Method_getParameterCount, "java.lang.reflect
 }
 BIND(void *, jcl_java_lang_reflect_Method_getGenericParameterTypes, "java.lang.reflect.Method_getGenericParameterTypes", (void *self)) {
     s_method *m = jcl_method_of(self);
-    if (m != NULL && m->signature != NULL) return jcl_exec_generic(m, 0);
+    if (m != NULL && m->signature != NULL) return jcl_exec_generic(self, m, 0);
     return jcl_java_lang_reflect_Method_getParameterTypes(self);
 }
 BIND(void *, jcl_java_lang_reflect_Method_getTypeParameters, "java.lang.reflect.Method_getTypeParameters", (void *self)) {
@@ -4879,11 +4890,11 @@ BIND(void *, jcl_java_lang_reflect_Method_getTypeParameters, "java.lang.reflect.
     void *variables[16];
     int32_t count = 0;
     if (m != NULL && m->signature != NULL) {
-        jcl_type_scope scope = {{0}, {0}, 0};
+        jcl_type_scope scope = {0};
         void *classVariables[16];
         int32_t classCount;
         jcl_class_scope(m->cls, &scope, classVariables, &classCount);
-        jcl_parse_formals(m->signature, &scope, variables, &count);
+        jcl_parse_formals(m->signature, self, &scope, variables, &count);
     }
     void *arr = jcl_arr_ref(count);
     jcl_arr_set_type(arr, "[Ljava/lang/reflect/TypeVariable;");

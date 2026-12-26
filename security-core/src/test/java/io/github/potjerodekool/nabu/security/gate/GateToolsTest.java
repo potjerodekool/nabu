@@ -241,7 +241,29 @@ class GateToolsTest {
                 : "#!/bin/sh\ncase \"$*\" in *--no-resolve*) cat \"$(dirname \"$0\")/finding.sarif\";; *) cat \"$(dirname \"$0\")/nothing.sarif\";; esac\n");
         script.toFile().setExecutable(true);
         store.register(new ToolStore.Installed(id, "1.0", "test", "0".repeat(64), Trust.OFFICIAL, NOW, name, true, id, "secret", false, false, true,
-                List.of("{input}"), List.of(), List.of(0), 20, List.of(), null, List.of(), "sarif", null, null, List.of(), null, List.of("--no-resolve")));
+                List.of("{input}"), List.of(), List.of(0), 20, List.of(), null, List.of(), "sarif", null, null, List.of(), null, List.of("--no-resolve"), List.of()));
+    }
+
+    @Test
+    void aToolThatSaysItDidNotLookAtEverythingIsIncompleteAndKeepsWhatItFound() throws Exception {
+        final var store = new ToolStore(dir.resolve("home").resolve("tools"));
+        final var directory = store.directory("fake", "1.0", "test");
+        Files.createDirectories(directory);
+        Files.writeString(directory.resolve("finding.sarif"), FINDING);
+        final var name = WINDOWS ? "tool.cmd" : "tool";
+        final var script = directory.resolve(name);
+        Files.writeString(script, WINDOWS
+                ? "@echo off\r\necho Error running transitivedependency/pomxml enricher: failed 1>&2\r\ntype \"%~dp0finding.sarif\"\r\n"
+                : "#!/bin/sh\necho 'Error running transitivedependency/pomxml enricher: failed' >&2\ncat \"$(dirname \"$0\")/finding.sarif\"\n");
+        script.toFile().setExecutable(true);
+        store.register(new ToolStore.Installed("fake", "1.0", "test", "0".repeat(64), Trust.OFFICIAL, NOW, name, true, "fake", "secret", false, false, true,
+                List.of("{input}"), List.of(), List.of(0), 20, List.of(), null, List.of(), "sarif", null, null, List.of(), null, List.of(),
+                List.of("Error running transitivedependency/")));
+
+        final var result = gate(project(POLICY));
+        assertEquals(1, result.code(), result.err() + result.out());
+        assertTrue(result.out().contains("fake did not look at everything: Error running transitivedependency/pomxml enricher"), result.out());
+        assertTrue(result.out().contains("fake (secrets): 1 finding, incomplete"), "the finding is kept: " + result.out());
     }
 
     @Test

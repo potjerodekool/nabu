@@ -81,6 +81,8 @@ ok-exit-codes = [0, 1]
 config-args = ["--config", "{config}"]
 # for tools.resolve-transitive = false: what a pom.xml names, without asking a repository what that depends on
 no-resolve-args = ["--no-resolve"]
+# when it cannot resolve the dependencies of a build file it still exits with 1 if it found something in what the file names
+incomplete-output = ["Error running transitivedependency/"]
 health-check = ["--version"]
 timeout-seconds = 900
 

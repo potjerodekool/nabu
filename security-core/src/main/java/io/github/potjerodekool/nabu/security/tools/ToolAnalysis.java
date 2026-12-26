@@ -212,8 +212,12 @@ public final class ToolAnalysis implements AnalysisProvider {
                 }
                 text = result.stdout();
             }
-            return AnalysisResult.complete(OutputFormats.parse(tool.outputFormat(), text, id, category, context.projectRoot(),
-                    !wantsArtifacts ? List.of() : List.of(wantsDirectory ? staged : repository.toAbsolutePath().normalize())));
+            final var findings = OutputFormats.parse(tool.outputFormat(), text, id, category, context.projectRoot(),
+                    !wantsArtifacts ? List.of() : List.of(wantsDirectory ? staged : repository.toAbsolutePath().normalize()));
+            // an ok exit code is not enough for a tool that says itself that it did not look at everything: what it found stands, but the run is not complete
+            final var gap = result.stderr().lines().filter(line -> tool.incompleteOutput().stream().anyMatch(line::contains)).findFirst();
+            return gap.map(line -> new AnalysisResult(findings, List.of(id + " did not look at everything: " + SarifAdapter.clean(line.trim(), 300))))
+                    .orElseGet(() -> AnalysisResult.complete(findings));
         } catch (final ToolException e) {
             return AnalysisResult.incomplete(e.getMessage());
         } catch (final IOException | RuntimeException e) {

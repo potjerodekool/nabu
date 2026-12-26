@@ -326,7 +326,7 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   two builds give the same bytes, in different directories too, with and without `-g`. **Not shown:** that two machines, or two versions of gcc, lld, libgc or the JDK,
   give the same bytes; macOS; a PGO build of a large program. On Linux x86-64 two builds give the same bytes too, without and with `-g`: `ReproducibleNativeImageIT` checks that in CI
   (`native-reproducible.yml`, for changes of the compiler, the backend or the runtime). Two builds in one JVM give the same bytes as well: the lambda classes are numbered per compilation (they were numbered per JVM).
-  With PGO, two builds with the same `.profdata` file give the same bytes: the same test checks that on Windows where `llvm-profdata` 22 is installed, and in CI on Linux.
+  With PGO, two builds with the same `.profdata` file give the same bytes: the same test checks that on Windows where `llvm-profdata` 22 is installed, and in CI on Linux and macOS.
   Two training runs need not count the same, so `--pgo-train`, which trains anew, is not shown to be reproducible.
   **A large program (a Spring and JPA application, Windows x86-64).** Five things made its builds differ, and all are fixed: the compiler wrote the values of an annotation
   in the order of a hash map; the native backend kept the annotation values it read from class files, and a list of classes of the JDK, in maps whose order differs

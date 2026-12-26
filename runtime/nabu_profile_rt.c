@@ -8,7 +8,8 @@
  * The instrumented code (pgo-instr-gen) puts its records in sections: on ELF __llvm_prf_data/_cnts/_names, found
  * through the __start_/__stop_ symbols the linker makes; on Windows (COFF) .lprfd$M, .lprfc$M, .lprfn$M and .lprfv$M,
  * found through markers of our own in the $A and $Z parts of the same sections (the linker sorts the parts of a
- * grouped section by the text after the $), as compiler-rt does.
+ * grouped section by the text after the $), as compiler-rt does. On Mach-O (macOS) the sections are in the __DATA
+ * segment and their bounds are the section$start$ / section$end$ symbols that the linker makes.
  *
  * Usage: build with -Dnabu.pgo=instrument (the Linker then links this file), run the program (LLVM_PROFILE_FILE sets
  * the output, default default.profraw; NABU_PROFILE_VERBOSE=1 reports each write), merge with the llvm-profdata of
@@ -62,6 +63,19 @@ static prf_range prf_section(const char *name) {
 #define CNTS_END     (prf_section(".lprfc").end)
 #define NAMES_BEGIN  (prf_section(".lprfn").begin)
 #define NAMES_END    (prf_section(".lprfn").end)
+#elif defined(__APPLE__)
+extern char nabu_prf_data_begin  __asm("section$start$__DATA$__llvm_prf_data");
+extern char nabu_prf_data_end    __asm("section$end$__DATA$__llvm_prf_data");
+extern char nabu_prf_cnts_begin  __asm("section$start$__DATA$__llvm_prf_cnts");
+extern char nabu_prf_cnts_end    __asm("section$end$__DATA$__llvm_prf_cnts");
+extern char nabu_prf_names_begin __asm("section$start$__DATA$__llvm_prf_names");
+extern char nabu_prf_names_end   __asm("section$end$__DATA$__llvm_prf_names");
+#define DATA_BEGIN   (&nabu_prf_data_begin)
+#define DATA_END     (&nabu_prf_data_end)
+#define CNTS_BEGIN   (&nabu_prf_cnts_begin)
+#define CNTS_END     (&nabu_prf_cnts_end)
+#define NAMES_BEGIN  (&nabu_prf_names_begin)
+#define NAMES_END    (&nabu_prf_names_end)
 #else
 extern char __start___llvm_prf_data  __attribute__((weak));
 extern char __stop___llvm_prf_data   __attribute__((weak));
@@ -257,7 +271,7 @@ static void write_value_data(FILE *f, LLVMProfData *d) {
 }
 
 void __llvm_profile_write_file(void) {
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
     if (!&__start___llvm_prf_data || !&__start___llvm_prf_cnts) return;   /* not an instrumented build */
 #endif
     const char *data_beg  = DATA_BEGIN;

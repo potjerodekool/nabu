@@ -12,7 +12,7 @@ of weight is a smaller download for Windows.
 Look at it again when the native backend requires JDK 22 or newer anyway, or when the bytedeco presets hold Nabu back on
 an LLVM version.
 
-Apart from that: switch JavaCPP's memory check off in the backend (see "Cost on a whole build").
+Apart from that, JavaCPP's memory check is now switched off in the backend (see "Cost on a whole build").
 
 ## Today
 
@@ -76,10 +76,14 @@ when it allocates memory with a deallocator, to enforce its `maxPhysicalBytes`. 
 
 | | `emitAll` |
 |---|---|
-| check on (today) | 10.8-11.0 s |
+| check on | 10.8-11.0 s |
 | check off | 9.5-9.6 s |
 
-The executables were identical. This gain needs no FFM. Peak memory with the check off was not measured.
+The executables were identical. This gain needs no FFM.
+
+The backend now sets `maxPhysicalBytes=0` itself, unless it is given with `-D`. With only that property set, three builds
+took 9.5-9.6 s in `emitAll`, gave the same executable, and the peak resident size was 2.7-2.9 GB (2.8 GB with the check
+on, one build).
 
 What FFM would save on top of that is estimated from the profile at under a second of this build.
 

@@ -12,7 +12,7 @@ of weight is a smaller download for Windows.
 Look at it again when the native backend requires JDK 22 or newer anyway, or when the bytedeco presets hold Nabu back on
 an LLVM version.
 
-Apart from that: switch JavaCPP's memory check off in the backend (see "Cost on a whole build").
+Apart from that, JavaCPP's memory check is now switched off in the backend (see "Cost on a whole build").
 
 ## Today
 
@@ -76,10 +76,14 @@ when it allocates memory with a deallocator, to enforce its `maxPhysicalBytes`. 
 
 | | `emitAll` |
 |---|---|
-| check on (today) | 10.8-11.0 s |
+| check on | 10.8-11.0 s |
 | check off | 9.5-9.6 s |
 
-The executables were identical. This gain needs no FFM. Peak memory with the check off was not measured.
+The executables were identical. This gain needs no FFM.
+
+The backend now sets `maxPhysicalBytes=0` itself, unless it is given with `-D`. With only that property set, three builds
+took 9.5-9.6 s in `emitAll`, gave the same executable, and the peak resident size was 2.7-2.9 GB (2.8 GB with the check
+on, one build).
 
 What FFM would save on top of that is estimated from the profile at under a second of this build.
 
@@ -109,6 +113,26 @@ calls, while JavaCPP needs JNI.
 | smaller distribution | real on Windows (about 45 MB of 73 MB); elsewhere not measured, expected little |
 | faster builds | hardly |
 | free choice of LLVM version | partly: no waiting for a preset, but Nabu has to find a library for every platform itself |
+
+## A choice of binding
+
+Could Nabu offer FFM as an option on JDK 22 or newer, and keep JavaCPP otherwise? It can be done, for example with
+`-Dnabu.llvm.binding=ffm`. **Decided (2026-12-27): not for now, the backend stays with JavaCPP.**
+
+What it would take:
+
+- **A layer in between**, the bulk of the work: the backend uses the JavaCPP types directly, in 18 files. It would have to
+  use an interface of its own with two implementations.
+- **Compiling apart:** the FFM classes for JDK 22 or newer, the rest for 21 (a module of its own or a multi-release jar).
+  Building Nabu would then need JDK 22 or newer.
+- **An LLVM library on Windows.** For an option it need not be shipped: the user could give the path of `LLVM-C.dll`.
+
+What it would give is less than a full move: JavaCPP stays for JDK 21, so the download does not get smaller. What is left
+is the small gain in build time (estimated, see above) and the freedom to use another LLVM version, at the price of two
+bindings to keep and test.
+
+It becomes worth another look when Nabu wants a newer LLVM than the JavaCPP presets offer, or as a first step of a full
+move once JDK 21 can be dropped.
 
 ## Not done
 

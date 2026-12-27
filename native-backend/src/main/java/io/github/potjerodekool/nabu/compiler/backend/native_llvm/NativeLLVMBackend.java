@@ -56,11 +56,25 @@ public class NativeLLVMBackend implements Backend {
         // the optimizer cannot see them through its own class loader.
         io.github.potjerodekool.nabu.backend.ir.optimize.RuntimeSymbols.registerLoader(
                 NativeLLVMBackend.class.getClassLoader());
+        switchOffPhysicalMemoryCheck();
         LLVMInitializeAllTargetInfos();
         LLVMInitializeAllTargets();
         LLVMInitializeAllTargetMCs();
         LLVMInitializeAllAsmParsers();
         LLVMInitializeAllAsmPrinters();
+    }
+
+    /**
+     * JavaCPP asks the size of the process when it allocates memory that it will free, to refuse the allocation above
+     * {@code maxPhysicalBytes}. A compilation makes very many of those: without the check, building the LLVM IR of a large
+     * program is some 12% faster (docs/llvm-ffm-design.md). It has to be set before the first JavaCPP class is loaded; a
+     * value given with {@code -D} stays.
+     */
+    private static void switchOffPhysicalMemoryCheck() {
+        final String property = "org.bytedeco.javacpp.maxPhysicalBytes";
+        if (System.getProperty(property) == null) {
+            System.setProperty(property, "0");
+        }
     }
 
     /**

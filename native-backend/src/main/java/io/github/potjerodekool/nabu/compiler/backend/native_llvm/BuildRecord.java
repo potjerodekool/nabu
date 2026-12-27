@@ -102,8 +102,14 @@ public final class BuildRecord {
         return result;
     }
 
+    /** The JDK that compiled: its classes are part of the executable, so another update of it can give other bytes. */
+    static String jdk() {
+        return System.getProperty("java.version", "unknown") + " (" + System.getProperty("java.vendor", "unknown") + ")";
+    }
+
     private static Map<String, Object> tools(final CompileOptions.GcStrategy gc, final List<String> linkCommand) {
         final var tools = new LinkedHashMap<String, Object>();
+        tools.put("jdk", jdk());
         try (var major = new IntPointer(1); var minor = new IntPointer(1); var patch = new IntPointer(1)) {
             LLVMGetVersion(major, minor, patch);
             tools.put("llvm", major.get() + "." + minor.get() + "." + patch.get());

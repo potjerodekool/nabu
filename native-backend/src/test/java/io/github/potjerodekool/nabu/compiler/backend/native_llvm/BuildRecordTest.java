@@ -37,6 +37,11 @@ class BuildRecordTest {
     }
 
     @Test
+    void theJdkIsNamedByVersionAndVendor() {
+        assertEquals(System.getProperty("java.version") + " (" + System.getProperty("java.vendor") + ")", BuildRecord.jdk());
+    }
+
+    @Test
     void onlyKnownPropertiesAreRecordedAndNoPaths(@TempDir final Path directory) throws Exception {
         final var profile = Files.writeString(directory.resolve("app.profdata"), "x");
         System.setProperty("nabu.pgo", profile.toString());

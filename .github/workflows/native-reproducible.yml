@@ -1,6 +1,7 @@
 name: Native Reproducibility
 
-# Two builds of the same program must give the same executable, byte for byte (docs/security-design.md). Runs for changes that can touch what goes into an executable.
+# Two builds of the same program must give the same executable, byte for byte (docs/security-design.md), on one machine and on two. Runs for changes that can touch what goes
+# into an executable.
 on:
   pull_request:
     paths:
@@ -22,6 +23,9 @@ jobs:
       # a difference on one system says nothing about the others
       fail-fast: false
       matrix:
+        os: [ ubuntu-latest, ubuntu-24.04-arm, macos-latest ]
+        # two machines of the same kind, whose executables the job `machines` compares; on Linux the second one gets two processors only
+        copy: [ a, b ]
         include:
           - os: ubuntu-latest
             javacpp: linux-x86_64
@@ -34,6 +38,8 @@ jobs:
       # where Homebrew puts the collector on macOS; nothing is there on Linux
       C_INCLUDE_PATH: /opt/homebrew/include
       LIBRARY_PATH: /opt/homebrew/lib
+      # what a build that must be the same elsewhere sets: without it the number of partitions of the code generation follows the number of processors
+      SOURCE_DATE_EPOCH: '1700000000'
 
     steps:
     - name: Checkout code
@@ -73,16 +79,25 @@ jobs:
     - name: Build twice and compare
       timeout-minutes: 40
       run: >
+        ${{ matrix.copy == 'b' && runner.os == 'Linux' && 'taskset -c 0,1' || '' }}
         mvn -B verify -pl native-image -am
         -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
         -Dit.test=ReproducibleNativeImageIT -Dfailsafe.failIfNoSpecifiedTests=false -Dmaven.javadoc.skip=true
         -Djavacpp.platform=${{ matrix.javacpp }}
 
+    - name: Keep the executables
+      uses: actions/upload-artifact@v6
+      with:
+        name: executables-${{ matrix.os }}-${{ matrix.copy }}
+        path: native-image/target/reproducible/*
+        if-no-files-found: error
+        retention-days: 3
+
     - name: Keep the reports
       if: always()
       uses: actions/upload-artifact@v6
       with:
-        name: failsafe-reports-${{ matrix.os }}
+        name: failsafe-reports-${{ matrix.os }}-${{ matrix.copy }}
         path: native-image/target/failsafe-reports/*
         if-no-files-found: ignore
 
@@ -92,3 +107,52 @@ jobs:
       with:
         key: ${{ steps.mavencache.outputs.key }}
         hit: ${{ steps.mavencache.outputs.hit }}
+
+  machines:
+    needs: test
+    # also when a build failed on another system
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, ubuntu-24.04-arm, macos-latest ]
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/download-artifact@v7
+      with:
+        name: executables-${{ matrix.os }}-a
+        path: a
+    - uses: actions/download-artifact@v7
+      with:
+        name: executables-${{ matrix.os }}-b
+        path: b
+
+    - name: Compare the executables of two machines
+      env:
+        SYSTEM: ${{ matrix.os }}
+      run: |
+        failed=0
+        for name in plain debug; do
+          diff "a/$name.build.json" "b/$name.build.json" || true
+          sha256sum "a/$name" "b/$name"
+          if cmp -s "a/$name" "b/$name"; then
+            echo "$name: the same on two machines"
+          elif [ "$name" = debug ] && [ "$SYSTEM" = macos-latest ]; then
+            # a macOS executable with -g says where its object files are, with their path and time
+            echo "$name: differs, as expected on macOS ($(cmp -l "a/$name" "b/$name" | wc -l) bytes)"
+          else
+            echo "::error::$name differs between two machines ($(cmp -l "a/$name" "b/$name" | wc -l) bytes)"
+            cmp "a/$name" "b/$name" || true
+            # what differs: the sections, and the texts that only one of the two has
+            if command -v readelf >/dev/null && readelf -h "a/$name" >/dev/null 2>&1; then
+              for section in $(readelf -SW "a/$name" | sed -n 's/^ *\[ *[0-9]*\] \(\.[^ ]*\) .*/\1/p'); do
+                x=$(objcopy -O binary --only-section="$section" --set-section-flags "$section=alloc" "a/$name" /dev/stdout 2>/dev/null | sha256sum)
+                y=$(objcopy -O binary --only-section="$section" --set-section-flags "$section=alloc" "b/$name" /dev/stdout 2>/dev/null | sha256sum)
+                [ "$x" = "$y" ] || echo "section $section differs"
+              done
+            fi
+            diff <(strings -n 4 "a/$name") <(strings -n 4 "b/$name") | head -40 || true
+            failed=1
+          fi
+        done
+        exit $failed

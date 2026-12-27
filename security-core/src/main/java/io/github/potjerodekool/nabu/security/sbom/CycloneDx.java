@@ -70,7 +70,7 @@ public final class CycloneDx {
         for (final var c : bom.components()) {
             final var d = new LinkedHashMap<String, Object>();
             d.put("ref", c.bomRef());
-            d.put("dependsOn", List.of());
+            d.put("dependsOn", bom.graph().getOrDefault(c.bomRef(), List.of()));
             dependencies.add(d);
         }
         root.put("dependencies", dependencies);

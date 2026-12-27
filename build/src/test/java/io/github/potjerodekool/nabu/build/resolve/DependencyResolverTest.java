@@ -75,6 +75,22 @@ class DependencyResolverTest {
     }
 
     @Test
+    void everyArtifactSaysWhoAsksForIt() {
+        repo.pom("a:a:1").dep("c:c:1").dep("d:d:1").publish();
+        repo.pom("b:b:1").dep("c:c:2").publish();
+        repo.pom("c:c:1").dep("a:a:1").publish();
+        repo.pom("d:d:1").publish();
+        repo.leaf("c:c:2");
+        final var by = resolve("a:a:1", "b:b:1", "d:d:1").artifacts().stream()
+                .collect(java.util.stream.Collectors.toMap(r -> r.coordinates().toString(), DependencyResolver.Resolved::by));
+        // a is declared and is also needed by c (a cycle); b asks for c, though the version it names lost
+        assertEquals(List.of("c:c:1", "module"), by.get("a:a:1"));
+        assertEquals(List.of("a:a:1", "b:b:1"), by.get("c:c:1"));
+        assertEquals(List.of("module"), by.get("b:b:1"));
+        assertEquals(List.of("a:a:1", "module"), by.get("d:d:1"));
+    }
+
+    @Test
     void aCycleEndsWhereItCameBack() {
         repo.pom("a:a:1").dep("b:b:1").publish();
         repo.pom("b:b:1").dep("a:a:1").publish();

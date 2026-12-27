@@ -486,7 +486,7 @@ public final class BuildGate {
 
     private static Bom withoutNative(final Bom bom) {
         return new Bom(bom.subject(), bom.components().stream().filter(c -> !c.properties().containsKey("nabu:linked-into")).toList(),
-                bom.dependsOn(), bom.toolName(), bom.toolVersion(), bom.timestamp(), bom.properties());
+                bom.dependsOn(), bom.toolName(), bom.toolVersion(), bom.timestamp(), bom.properties(), bom.graph());
     }
 
     private static SecurityFinding prefixed(final SecurityFinding f, final String module, final boolean several) {

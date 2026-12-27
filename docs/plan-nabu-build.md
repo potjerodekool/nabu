@@ -211,7 +211,8 @@ publishing to a repository, a daemon to keep the compiler warm between builds.
 - **Class path of a module**: its own dependencies of scope compile and provided; for every module it depends on that module's jar, then what that
   module offers (its own compile dependencies and what its modules offer): as in Maven, a compile dependency of `core` is on the class path of the
   module that depends on `core`. The first entry for an artifact wins. Dependencies of scope `test` are resolved as Maven does (decision of the user, 2026-12-03) and are in the lock; only compile, runtime and provided jars go on the class path.
-- **`nabu.lock`**: plain lines (`format 1`, `module`, `declared <hash>`, `artifact g:a:v[:classifier][@ext] scope sha256`), in class path order,
+- **`nabu.lock`**: plain lines (`format 3`, `module`, `declared <hash>`, `artifact g:a:v[:classifier][@ext] scope sha256`, and under an artifact
+  `by module` or `by g:a:v` for who asks for it), in class path order,
   next to project.toml. Without an entry for a module the module is resolved and the lock written (also when its compile fails afterwards);
   with one, no pom is read: the locked jars are fetched (cache or repository) and each hash is checked. `declared` is a hash of the module's
   dependencies and repositories: when module.toml changes them the build stops with "out of date ... run with --update". `--update` (Options.update)

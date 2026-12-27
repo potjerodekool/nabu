@@ -22,8 +22,12 @@ import java.util.regex.Pattern;
  * module com.example.core
  * declared 5c1e...
  * artifact com.google.guava:guava:32.1.3-jre compile 6d4e...
+ * by module
  * artifact org.example:lib:1.0:sources@jar runtime 91af...
  * </pre>
+ *
+ * The {@code by} lines under an artifact say who asks for it: {@code module} (the module declares it) or the coordinates of an artifact of the same entry
+ * that does. A lock with them says {@code format 3}; a lock of an earlier format has none until it is resolved again ({@code --update}).
  *
  * {@code declared} is the hash of what the module asks for (its dependencies and repositories): when module.toml changes it, the lock is
  * out of date.
@@ -37,12 +41,18 @@ import java.util.regex.Pattern;
  */
 final class LockFile {
 
-    record Artifact(MavenCoordinates coordinates, String scope, String sha256) {
+    record Artifact(MavenCoordinates coordinates, String scope, String sha256, List<String> by) {
+
+        /** An artifact of which it is not recorded who asks for it (a lock of before format 3). */
+        Artifact(final MavenCoordinates coordinates, final String scope, final String sha256) {
+            this(coordinates, scope, sha256, List.of());
+        }
 
         String format() {
             final var c = coordinates;
             return "artifact " + c.groupId() + ":" + c.artifactId() + ":" + c.version() + (c.classifier() != null ? ":" + c.classifier() : "")
-                    + (c.extension().equals("jar") ? "" : "@" + c.extension()) + " " + scope + " " + sha256;
+                    + (c.extension().equals("jar") ? "" : "@" + c.extension()) + " " + scope + " " + sha256
+                    + by.stream().map(asked -> "\nby " + asked).collect(java.util.stream.Collectors.joining());
         }
     }
 
@@ -134,8 +144,15 @@ final class LockFile {
         return new LockFile(result, pins);
     }
 
+    private String formatVersion() {
+        if (modules.stream().flatMap(m -> m.artifacts().stream()).anyMatch(a -> !a.by().isEmpty())) {
+            return "3";
+        }
+        return pins.isEmpty() ? "1" : "2";
+    }
+
     String format() {
-        final StringBuilder sb = new StringBuilder("# nabu.lock: written by nabu build. Commit it.\nformat ").append(pins.isEmpty() ? "1" : "2").append('\n');
+        final StringBuilder sb = new StringBuilder("# nabu.lock: written by nabu build. Commit it.\nformat ").append(formatVersion()).append('\n');
         pins.forEach(p -> sb.append(p.format()).append('\n'));
         for (final ModuleLock m : modules) {
             sb.append("\nmodule ").append(m.name()).append("\ndeclared ").append(m.declared()).append('\n');
@@ -169,15 +186,15 @@ final class LockFile {
             final String[] p = line.split("\\s+");
             switch (p[0]) {
                 case "format" -> {
-                    if (p.length != 2 || !(p[1].equals("1") || p[1].equals("2"))) {
-                        throw new BuildException(where + "unknown format (this nabu reads format 1 and 2): " + line);
+                    if (p.length != 2 || !(p[1].equals("1") || p[1].equals("2") || p[1].equals("3"))) {
+                        throw new BuildException(where + "unknown format (this nabu reads format 1, 2 and 3): " + line);
                     }
                     format = true;
                     formatVersion = Integer.parseInt(p[1]);
                 }
                 case "pin" -> {
-                    if (formatVersion != 2 || name != null) {
-                        throw new BuildException(where + "a pin needs \"format 2\" and goes before the first module: " + line);
+                    if (formatVersion < 2 || name != null) {
+                        throw new BuildException(where + "a pin needs \"format 2\" or later and goes before the first module: " + line);
                     }
                     if (p.length != 3 || !GROUP.matcher(p[1]).matches() || !FINGERPRINT.matcher(p[2]).matches()) {
                         throw new BuildException(where + "expected: pin <groupId> <fingerprint: 40 lower case hexadecimal characters>");
@@ -206,6 +223,15 @@ final class LockFile {
                         throw new BuildException(where + "expected: artifact <group:artifact:version[:classifier][@extension]> <scope> <sha256>");
                     }
                     artifacts.add(new Artifact(parseCoordinates(p[1], where), p[2], p[3]));
+                }
+                case "by" -> {
+                    if (formatVersion != 3 || artifacts == null || artifacts.isEmpty() || p.length != 2) {
+                        throw new BuildException(where + "expected: by <module|group:artifact:version> after an artifact line of format 3");
+                    }
+                    final Artifact last = artifacts.removeLast();
+                    final List<String> by = new ArrayList<>(last.by());
+                    by.add(p[1].equals("module") ? p[1] : parseCoordinates(p[1], where).toString());
+                    artifacts.add(new Artifact(last.coordinates(), last.scope(), last.sha256(), List.copyOf(by)));
                 }
                 default -> throw new BuildException(where + "not understood: " + line);
             }

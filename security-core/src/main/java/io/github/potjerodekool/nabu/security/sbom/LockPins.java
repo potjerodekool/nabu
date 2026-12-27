@@ -13,7 +13,7 @@ import java.util.TreeSet;
 /**
  * Sets the {@code pin} lines of a {@code nabu.lock} and touches nothing else of it. The file is checked with {@link LockReader} first and after, so that a
  * lock that cannot be read is never changed and one that was changed can still be read. The result is what {@code LockFile} of the build writes for the same
- * pins (a test in the build module compares them): {@code format 2} with the sorted pins after it when there are pins, {@code format 1} without.
+ * pins (a test in the build module compares them): {@code format 2} with the sorted pins after it when there are pins, {@code format 1} without; a lock that records the graph stays {@code format 3}.
  */
 public final class LockPins {
 
@@ -25,13 +25,16 @@ public final class LockPins {
         LockReader.read(lock);   // refuses a lock that is not one
         final var sorted = new TreeSet<>(pins);
         final var out = new ArrayList<String>();
-        for (final String raw : Files.readAllLines(lock, StandardCharsets.UTF_8)) {
+        final var lines = Files.readAllLines(lock, StandardCharsets.UTF_8);
+        // a lock that records the graph stays format 3, with or without pins
+        final var graph = lines.stream().anyMatch(l -> l.strip().startsWith("by "));
+        for (final String raw : lines) {
             final var line = raw.strip();
             if (line.startsWith("pin ") || line.equals("pin")) {
                 continue;
             }
             if (line.startsWith("format ")) {
-                out.add("format " + (sorted.isEmpty() ? "1" : "2"));
+                out.add("format " + (graph ? "3" : sorted.isEmpty() ? "1" : "2"));
                 sorted.forEach(p -> out.add("pin " + p.group() + " " + p.fingerprint()));
                 continue;
             }

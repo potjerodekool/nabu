@@ -218,8 +218,11 @@ may be left out when the project has one). Checked on the lock of the petstore d
   `provided` is `optional`, `test` is `excluded`; the original scope is in `nabu:scope`). What the lock keeps under
   `<module>:processors` and `<module>:junit-console` is in the SBOM as `excluded`, with `nabu:purpose`. The modules of the workspace
   that the module depends on are components marked `nabu:origin = workspace`.
-- **A flat graph.** The lock is a list in class path order, so the module depends on every component and nothing is said about what
-  depends on what (`nabu:graph = flat` in the metadata).
+- **The graph.** Since format 3 the lock says who asks for each artifact (`by module` or `by <coordinates>` lines), and `dependencies` of the SBOM
+  follows it (`nabu:graph = resolved`): the module depends on what it declares, on the modules of the workspace and on the native parts, an artifact on
+  what its POM asks for, also when the version it names lost. Of the processors and tools only what is declared and not already used by the module is
+  directly under it. A lock of an earlier format has no graph: the SBOM stays flat (`nabu:graph = flat`) until `nabu build --update`, because reading a
+  locked build does not read POMs.
 - **Incomplete is said.** With `--native` (or a `[native]` table in `module.toml`) the SBOM also lists what is in a native executable and
   not in the lock: the C runtime of Nabu (version of Nabu), the JDK classes that are compiled in, `libgc`, `libgcc` and, on Windows,
   `libwinpthread` (from the toolchain of the build machine). The last four have **no version**: it is not recorded anywhere. They

@@ -79,7 +79,7 @@ class LockReaderTest {
     @Test
     void aBrokenLockIsAnErrorWithTheLine() throws Exception {
         assertTrue(assertThrows(SbomException.class, () -> LockReader.read(lock("module a\n"))).getMessage().contains("format 1"));
-        assertTrue(assertThrows(SbomException.class, () -> LockReader.read(lock("format 3\n"))).getMessage().contains("unknown format"));
+        assertTrue(assertThrows(SbomException.class, () -> LockReader.read(lock("format 4\n"))).getMessage().contains("unknown format"));
         final var bad = assertThrows(SbomException.class, () -> LockReader.read(lock("format 1\nmodule a\nartifact g:a:1 compile abc\n")));
         assertTrue(bad.getMessage().contains("nabu.lock:3"), bad.getMessage());
         assertTrue(assertThrows(SbomException.class, () -> LockReader.read(lock("format 1\nmodule a\nartifact g:a compile " + SbomFixture.H1 + "\n")))

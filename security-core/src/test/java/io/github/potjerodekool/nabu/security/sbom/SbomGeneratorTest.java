@@ -49,6 +49,39 @@ class SbomGeneratorTest {
     }
 
     @Test
+    void withTheGraphInTheLockTheSbomTellsDirectFromTransitive() {
+        final var lock = "format 3\n\nmodule com.example.core\ndeclared " + "a".repeat(64) + "\n"
+                + "artifact org.example:a:1 compile " + SbomFixture.H1 + "\nby module\n"
+                + "artifact org.example:b:1 compile " + SbomFixture.H2 + "\nby org.example:a:1\n"
+                + "artifact org.example:t:1 test " + SbomFixture.H3 + "\nby module\n\n"
+                + "module com.example.core:processors\ndeclared " + "b".repeat(64) + "\n"
+                + "artifact org.example:p:1 compile " + SbomFixture.H4 + "\nby module\n"
+                + "artifact org.example:b:1 compile " + SbomFixture.H2 + "\nby org.example:p:1\nby module\n\n"
+                + "module com.example.app\ndeclared " + "c".repeat(64) + "\n"
+                + "artifact org.example:a:1 compile " + SbomFixture.H1 + "\n"
+                + "artifact org.example:b:1 compile " + SbomFixture.H2 + "\nby org.example:a:1\n";
+        SbomFixture.project(dir, lock, "");
+        final var bom = SbomGenerator.generate(dir, "com.example.core", options(false, "Linux"));
+        final String a = "pkg:maven/org.example/a@1";
+        final String b = "pkg:maven/org.example/b@1";
+        final String p = "pkg:maven/org.example/p@1";
+        assertEquals("resolved", bom.properties().get("nabu:graph"));
+        // b is what a and the processor need, not what the module declares
+        assertEquals(List.of(a, "pkg:maven/org.example/t@1", p), bom.dependsOn());
+        assertEquals(List.of(b), bom.graph().get(a));
+        assertEquals(List.of(b), bom.graph().get(p));
+        assertTrue(CycloneDx.write(bom).contains(a));
+    }
+
+    @Test
+    void aLockWithoutTheGraphForAnyArtifactGivesAFlatSbom() {
+        SbomFixture.project(dir);
+        final var bom = SbomGenerator.generate(dir, "com.example.core", options(false, "Linux"));
+        assertEquals("flat", bom.properties().get("nabu:graph"));
+        assertTrue(bom.graph().isEmpty());
+    }
+
+    @Test
     void theScopeOfTheLockBecomesTheScopeOfTheSbom() {
         SbomFixture.project(dir);
         final var bom = SbomGenerator.generate(dir, "com.example.core", options(false, "Linux"));

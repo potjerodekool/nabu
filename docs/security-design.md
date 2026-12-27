@@ -727,8 +727,11 @@ asked for with a system property of its own) and a job in `security-tools.yml`.
   were not run, and Hadolint is not in the CI workflow.
 - **Syft, Cosign and Checkov.** Syft 1.58.0 and Cosign 3.1.7 report no findings: their entries have `output-format = "none"` and an empty command, so they are
   installed, checked and pinned, and a gate that names one is INCOMPLETE. Checkov 3.4.18 is a Python package like Semgrep (`python_bundle.py`; its releases
-  on GitHub have no binaries any more) and writes SARIF. The hashes are those GitHub and PyPI show. **None of the three has been installed or run yet**; the
-  command of Checkov in particular is not confirmed.
+  on GitHub have no binaries any more) and writes SARIF, to a file only when two outputs are asked for. It is started from a line of Python: it names files
+  relative to the current directory, so that is made the project (`-P` keeps Python from loading code from it), and it is kept from reading the
+  `.checkov.yaml` of the project, which can skip any check and, with `external-checks-dir`, have Python of the project run. A configuration of the policy
+  (`tools.config`) is used instead; `checkov:skip` comments in the files still count. `CatalogToolsRealTest` installs the three from the catalog; it has run on
+  Windows.
 - **Not done:** the review of a first publisher for the keyring (a publisher is not made up); the scripts of provenance in CI; other output formats than
   SARIF, Nabu's own, Semgrep, Trivy and Hadolint.
 

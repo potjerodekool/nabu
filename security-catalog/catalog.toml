@@ -1119,11 +1119,15 @@ license = "Apache-2.0"
 trust = "official"
 network = false
 offline = true
-output = "stdout"
+# Checkov writes SARIF to a file only when two outputs are asked for, with a list of places (else the value is a directory); its report for people goes to the console.
+output = "file"
 output-format = "sarif"
-command = ["-s", "-m", "checkov.main", "--directory", "{input}", "--output", "sarif", "--output-file-path", "console", "--skip-download", "--quiet", "--soft-fail"]
+# Checkov is started from a line of Python, for two reasons. It names files relative to the current directory, so that is made the project (-P keeps Python from loading code
+# from it). And it is kept from reading the .checkov.yaml of the project: such a file can skip any check and, with external-checks-dir, have Python of the project run.
+command = ["-s", "-P", "-c", "import os, sys; import checkov.main as m; os.chdir(sys.argv[1]); m.get_default_config_paths = lambda argv: []; sys.exit(m.Checkov(sys.argv[2:]).run())", "{input}", "--directory", "{input}", "--output", "sarif", "--output", "cli", "--output-file-path", "{output},console", "--skip-download", "--quiet", "--soft-fail"]
 ok-exit-codes = [0]
-health-check = ["-s", "-m", "checkov.main", "--version"]
+config-args = ["--config-file", "{config}"]
+health-check = ["-s", "-P", "-m", "checkov.main", "--version"]
 timeout-seconds = 1800
 
 # checkov 3.4.18 for Python 3.13.18 (python-build-standalone 20261215). Made by security-catalog/tools/python_bundle.py: check this diff, every URL and hash is in it.

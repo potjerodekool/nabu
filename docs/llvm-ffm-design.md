@@ -114,6 +114,26 @@ calls, while JavaCPP needs JNI.
 | faster builds | hardly |
 | free choice of LLVM version | partly: no waiting for a preset, but Nabu has to find a library for every platform itself |
 
+## A choice of binding
+
+Could Nabu offer FFM as an option on JDK 22 or newer, and keep JavaCPP otherwise? It can be done, for example with
+`-Dnabu.llvm.binding=ffm`. **Decided (2026-12-27): not for now, the backend stays with JavaCPP.**
+
+What it would take:
+
+- **A layer in between**, the bulk of the work: the backend uses the JavaCPP types directly, in 18 files. It would have to
+  use an interface of its own with two implementations.
+- **Compiling apart:** the FFM classes for JDK 22 or newer, the rest for 21 (a module of its own or a multi-release jar).
+  Building Nabu would then need JDK 22 or newer.
+- **An LLVM library on Windows.** For an option it need not be shipped: the user could give the path of `LLVM-C.dll`.
+
+What it would give is less than a full move: JavaCPP stays for JDK 21, so the download does not get smaller. What is left
+is the small gain in build time (estimated, see above) and the freedom to use another LLVM version, at the price of two
+bindings to keep and test.
+
+It becomes worth another look when Nabu wants a newer LLVM than the JavaCPP presets offer, or as a first step of a full
+move once JDK 21 can be dropped.
+
 ## Not done
 
 No part of the backend was ported. Not looked at: macOS, Linux arm64, `jextract`, Windows memory use, and a comparison of

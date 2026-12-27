@@ -18,6 +18,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       SOURCE_DATE_EPOCH: '1700000000'
+      # the libgc of 22.04 (8.0.6) lacks functions that the runtime uses: both take the collector that comes with Nabu
+      JAVA_TOOL_OPTIONS: -Dnabu.gc.vendored=true
     steps:
     - uses: actions/checkout@v5
     - uses: ./.github/actions/setup-java

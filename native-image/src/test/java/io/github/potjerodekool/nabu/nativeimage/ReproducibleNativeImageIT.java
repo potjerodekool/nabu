@@ -140,7 +140,7 @@ class ReproducibleNativeImageIT {
         // the record of what it was built with, which the provenance takes over: on every system the tools say their version
         final String record = Files.readString(output.resolve("program.build.json"), StandardCharsets.UTF_8);
         System.out.println(record.strip());
-        for (final String tool : List.of("llvm", "compiler", "libgc")) {
+        for (final String tool : List.of("jdk", "llvm", "compiler", "libgc")) {
             assertTrue(record.contains("\"" + tool + "\": \"") && !record.contains("\"" + tool + "\": \"unknown\""), record);
         }
         return Files.readAllBytes(executable);

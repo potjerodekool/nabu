@@ -337,7 +337,7 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   `-XX:hashCode=2` to the AOT step, as `nabu build` does (see below): 12 AOT runs on two runners then gave the same sources and classes, and two builds of the petstore on two runners the same
   203,911,744 bytes. **Another JDK** (2026-12-27, Windows x86-64, a small program, its classes compiled once): with each of eight builds of JDK 25 (Temurin 25.0.1 to 25.0.4.1, GraalVM CE 25.0.2
   and 25.4.4.1.1) two builds gave the same bytes, without and with `-g`. Between them the bytes depend on the update of the JDK: 25.0.1, 25.0.2 and 25.0.3 or later each gave another executable,
-  while the vendor made no difference at the same version. So a build is replayed with the same version of the JDK; the provenance of a module names it, `<module>.build.json` does not. **Not
+  while the vendor made no difference at the same version. So a build is replayed with the same version of the JDK; `<module>.build.json` and the provenance of a module name it. **Not
   shown:** another major version of the JDK; another JDK with a large program; a PGO build of a large program. On Linux x86-64 two builds give the same bytes too, without and with `-g`: `ReproducibleNativeImageIT` checks that in CI
   (`native-reproducible.yml`, for changes of the compiler, the backend or the runtime). Two builds in one JVM give the same bytes as well: the lambda classes are numbered per compilation (they were numbered per JVM).
   With PGO, two builds with the same `.profdata` file give the same bytes: the same test checks that on Windows where `llvm-profdata` 22 is installed, and in CI on Linux and macOS.
@@ -353,7 +353,7 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   The result of `--native` is kept in `target/nabu/security/<module>.native-reproducibility.json` with the SHA-256 of the executable; the provenance of a module
   that has an executable says its path, its hash and what that result says about it (another executable than the checked one is "not checked"). The native backend writes what it built an
   executable with to `<module>.build.json` next to it: target, optimization level, debug information, collector, `SOURCE_DATE_EPOCH`, the `nabu.*` properties that
-  change the result (of a path only the file name) and the versions of LLVM, the compiler, the linker and the headers of libgc. The provenance takes it over as
+  change the result (of a path only the file name) and the versions of the JDK (with its vendor), LLVM, the compiler, the linker and the headers of libgc. The provenance takes it over as
   `nativeExecutable.build` when the hash in it is that of the executable, else it says "unknown". It is what the build said of itself: nothing checks it. The release gate keeps to the jar.
 - **Release gate** (`nabu security gate release`): with `gates.release.require-sbom` the SBOM is written, and with `gates.release.
   require-provenance` the provenance (a signed file is never rewritten by the gate: it would not be the one that was signed). With

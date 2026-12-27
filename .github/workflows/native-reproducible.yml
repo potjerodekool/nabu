@@ -23,7 +23,7 @@ jobs:
       # a difference on one system says nothing about the others
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, ubuntu-24.04-arm, macos-latest ]
+        os: [ ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest ]
         # two machines of the same kind, whose executables the job `machines` compares; on Linux the second one gets two processors only
         copy: [ a, b ]
         include:
@@ -33,6 +33,8 @@ jobs:
             javacpp: linux-arm64
           - os: macos-latest
             javacpp: macosx-arm64
+          - os: windows-latest
+            javacpp: windows-x86_64
     runs-on: ${{ matrix.os }}
     env:
       # where Homebrew puts the collector on macOS; nothing is there on Linux
@@ -76,8 +78,23 @@ jobs:
         sudo apt-get install -y llvm-22
         llvm-profdata-22 --version
 
+    - name: Install native toolchain (Windows)
+      if: runner.os == 'Windows'
+      id: msys2
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: UCRT64
+        update: false
+        install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gc
+
+    - name: Put the MinGW tools on the PATH (Windows)
+      if: runner.os == 'Windows'
+      shell: bash
+      run: echo "${{ steps.msys2.outputs.msys2-location }}/ucrt64/bin" >> "$GITHUB_PATH"
+
     - name: Build twice and compare
       timeout-minutes: 40
+      shell: bash
       run: >
         ${{ matrix.copy == 'b' && runner.os == 'Linux' && 'taskset -c 0,1' || '' }}
         mvn -B verify -pl native-image -am
@@ -115,7 +132,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, ubuntu-24.04-arm, macos-latest ]
+        os: [ ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest ]
     runs-on: ubuntu-latest
     steps:
     - uses: actions/download-artifact@v7

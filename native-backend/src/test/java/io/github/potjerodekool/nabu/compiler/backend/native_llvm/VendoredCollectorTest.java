@@ -26,6 +26,7 @@ class VendoredCollectorTest {
     @Test
     void theFlagSwitchesTheCompileAndLinkFlags() {
         final var collector = new BoehmGarbageCollector();
+        System.setProperty("nabu.gc.vendored", "false");
         assertFalse(collector.compileFlags().contains("-DNABU_VENDORED_GC"));
         assertTrue(collector.linkFlags().contains("-lgc"));
         System.setProperty("nabu.gc.vendored", "true");

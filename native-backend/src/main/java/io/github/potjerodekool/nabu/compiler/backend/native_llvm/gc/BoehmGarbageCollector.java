@@ -62,10 +62,55 @@ public final class BoehmGarbageCollector implements GarbageCollector {
 
     /**
      * -Dnabu.gc.vendored=true: the collector is built from the sources in runtime/bdwgc/ (runtime/gc_bdwgc.c) and linked in
-     * as part of the runtime, instead of linking the libgc of the machine. Off by default.
+     * as part of the runtime, instead of linking the libgc of the machine. Without the property that happens only on Linux
+     * when the libgc of the machine is older than 8.2 (Ubuntu 22.04 has 8.0.6), which lacks what the runtime needs.
      */
     public static boolean vendored() {
-        return Boolean.getBoolean("nabu.gc.vendored");
+        final String set = System.getProperty("nabu.gc.vendored");
+        return set != null ? Boolean.parseBoolean(set) : SystemCollector.TOO_OLD;
+    }
+
+    /** Looked at once, and only when the property does not decide. */
+    private static final class SystemCollector {
+        static final boolean TOO_OLD = System.getProperty("os.name", "").toLowerCase().contains("linux") && tooOld("gcc", "-lgc");
+
+        static {
+            if (TOO_OLD) {
+                System.err.println("[NativeLLVMBackend] the libgc of this machine is older than 8.2: using the collector that comes with Nabu");
+            }
+        }
+    }
+
+    /**
+     * Whether a program links with {@code library} (the flags that name it) but not once it calls GC_set_stackbottom. False when there is no such
+     * library or compiler: the link of the program then says what is missing.
+     */
+    static boolean tooOld(final String compiler, final String... library) {
+        return links(compiler, library, "GC_init") && !links(compiler, library, "GC_set_stackbottom");
+    }
+
+    private static boolean links(final String compiler, final String[] library, final String function) {
+        try {
+            final var out = java.nio.file.Files.createTempFile("nabu-gc-probe", ".out");
+            try {
+                final var command = new ArrayList<>(List.of(compiler, "-x", "c", "-", "-o", out.toString(), "-x", "none"));
+                command.addAll(List.of(library));
+                final var process = new ProcessBuilder(command).redirectErrorStream(true).start();
+                try (var in = process.getOutputStream()) {
+                    in.write(("void " + function + "(void); int main(void) { " + function + "(); return 0; }\n")
+                            .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                }
+                process.getInputStream().readAllBytes();
+                return process.waitFor() == 0;
+            } finally {
+                java.nio.file.Files.deleteIfExists(out);
+            }
+        } catch (final java.io.IOException e) {
+            return false;
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     @Override

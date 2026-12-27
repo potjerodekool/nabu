@@ -483,7 +483,7 @@ Nothing of this is built yet: this commit only records the decision and the find
 
 ## Step 1 of the plan: bdwgc 8.2.12 built into the runtime (2026-12-04)
 
-`-Dnabu.gc.vendored=true` (off by default) compiles the collector from `runtime/bdwgc/` (the 8.2.12 sources, unchanged, 1 MB; the
+`-Dnabu.gc.vendored=true` (off by default, except on Linux where the libgc of the machine is older than 8.2) compiles the collector from `runtime/bdwgc/` (the 8.2.12 sources, unchanged, 1 MB; the
 list of files is `runtime/bdwgc/FILES`, which the plugin jar extracts) through `runtime/gc_bdwgc.c`, which sets the configuration and
 includes `extra/gc.c` (one object file). `gc_boehm.c` is the same file for both; `-lgc` is not linked. The settings are those of the
 bdwgc CMake build: threads, parallel marking, **thread-local allocation** (without `THREAD_LOCAL_ALLOC` the 4-thread test was 5.5 times

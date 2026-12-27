@@ -95,7 +95,8 @@ public final class NativeImage {
                                              compiler version and to the program it was made from
                   --pgo-train <command>      the whole cycle in one build: build with counters, run <command> (it runs
                                              the program in $NABU_PGO_EXE under a workload and stops it; the counters
-                                             go to $LLVM_PROFILE_FILE), merge, build with the profile. About three
+                                             go to $LLVM_PROFILE_FILE), merge, build with the profile, which stays
+                                             next to the executable as <name>.profdata. About three
                                              times the build time; needs llvm-profdata 22 (PATH or
                                              NABU_LLVM_PROFDATA). Typically 15-25 percent faster
                   --keep-work                keep the directory with the intermediate files
@@ -139,7 +140,8 @@ public final class NativeImage {
     /**
      * The whole cycle: a build that counts, the training command (it runs the program, which writes the counts),
      * llvm-profdata merge, and the final build with the profile. The profile belongs to the IR of this compiler, so all
-     * builds are done here, in one run.
+     * builds are done here, in one run. The profile stays next to the executable: two training runs need not count the
+     * same, so a build is only repeated with the profile it was made with ({@code --pgo}).
      */
     private static int buildWithTraining(final NativeImageArguments arguments, final PrintStream out,
                                          final PrintStream err) {
@@ -147,7 +149,7 @@ public final class NativeImage {
         final Path pgoDir = outputDir.resolve(".nabu-pgo-" + arguments.imageName());
         final Path instrumentedDir = pgoDir.resolve("instrumented");
         final Path raw = pgoDir.resolve("training.profraw");
-        final Path profile = pgoDir.resolve("training.profdata");
+        final Path profile = outputDir.resolve(arguments.imageName() + ".profdata");
         try {
             deleteTree(pgoDir);
             Files.createDirectories(instrumentedDir);
@@ -193,6 +195,9 @@ public final class NativeImage {
             result = buildOnce(arguments, profile.toString(), out, err);
             if (result == 0 && !arguments.keepWork()) {
                 deleteTree(pgoDir);
+            }
+            if (result == 0) {
+                out.println("The profile is kept: " + profile + " (--pgo with it repeats this build)");
             }
             return result;
         } catch (final IOException e) {

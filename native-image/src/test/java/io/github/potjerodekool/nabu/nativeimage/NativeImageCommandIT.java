@@ -78,6 +78,7 @@ class NativeImageCommandIT {
         assertEquals("pgo 2997 1\n", run(exe, "x"));
         assertTrue(out.toString(StandardCharsets.UTF_8).contains("PGO 4/4"), out.toString(StandardCharsets.UTF_8));
         assertTrue(!Files.exists(temp.resolve("bin/.nabu-pgo-hello")), "the profile directory is removed");
+        assertTrue(Files.isRegularFile(temp.resolve("bin/hello.profdata")), "the profile is kept");
     }
 
     @Test

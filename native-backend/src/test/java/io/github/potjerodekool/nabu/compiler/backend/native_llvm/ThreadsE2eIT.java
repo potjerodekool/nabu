@@ -5,6 +5,8 @@ import io.github.potjerodekool.nabu.tools.CompilerOption;
 import io.github.potjerodekool.nabu.tools.CompilerOptions;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledForJreRange;
+import org.junit.jupiter.api.condition.JRE;
 
 import java.io.File;
 import java.io.IOException;
@@ -171,31 +173,37 @@ class ThreadsE2eIT {
     }
 
     @Test
+    @EnabledForJreRange(min = JRE.JAVA_25) // StructuredTaskScope and ScopedValue are not final before
     void structuredTaskScope() throws Exception {
         assertEquals(expected("structuredTaskScope"), output("structuredTaskScope"));
     }
 
     @Test
+    @EnabledForJreRange(min = JRE.JAVA_25) // StructuredTaskScope and ScopedValue are not final before
     void structuredTaskScopeFailureAndScopedValue() throws Exception {
         assertEquals(expected("structuredTaskScopeFailureAndScopedValue"), output("structuredTaskScopeFailureAndScopedValue"));
     }
 
     @Test
+    @EnabledForJreRange(min = JRE.JAVA_25) // StructuredTaskScope and ScopedValue are not final before
     void structuredTaskScopeAnySuccessful() throws Exception {
         assertEquals(expected("structuredTaskScopeAnySuccessful"), output("structuredTaskScopeAnySuccessful"));
     }
 
     @Test
+    @EnabledForJreRange(min = JRE.JAVA_25) // StructuredTaskScope and ScopedValue are not final before
     void structuredTaskScopeAllSuccessful() throws Exception {
         assertEquals(expected("structuredTaskScopeAllSuccessful"), output("structuredTaskScopeAllSuccessful"));
     }
 
     @Test
+    @EnabledForJreRange(min = JRE.JAVA_25) // StructuredTaskScope and ScopedValue are not final before
     void structuredTaskScopeAwaitAllAndShutdown() throws Exception {
         assertEquals(expected("structuredTaskScopeAwaitAllAndShutdown"), output("structuredTaskScopeAwaitAllAndShutdown"));
     }
 
     @Test
+    @EnabledForJreRange(min = JRE.JAVA_25) // StructuredTaskScope and ScopedValue are not final before
     void structuredTaskScopeTimeout() throws Exception {
         assertEquals(expected("structuredTaskScopeTimeout"), output("structuredTaskScopeTimeout"));
     }
@@ -269,6 +277,7 @@ class ThreadsE2eIT {
     }
 
     @Test
+    @EnabledForJreRange(min = JRE.JAVA_25) // StructuredTaskScope and ScopedValue are not final before
     void scopedValues() throws Exception {
         assertEquals(expected("scopedValues"), output("scopedValues"));
     }
@@ -325,12 +334,14 @@ class ThreadsE2eIT {
 
     /** Same program as {@code structuredTaskScope}, with virtual threads on continuations. */
     @Test
+    @EnabledForJreRange(min = JRE.JAVA_25) // StructuredTaskScope and ScopedValue are not final before
     void structuredTaskScopeOnContinuations() throws Exception {
         assertEquals(expected("structuredTaskScope"), output("structuredTaskScope", CONTINUATIONS));
     }
 
     /** Same program as {@code scopedValues}, with virtual threads on continuations. */
     @Test
+    @EnabledForJreRange(min = JRE.JAVA_25) // StructuredTaskScope and ScopedValue are not final before
     void scopedValuesOnContinuations() throws Exception {
         assertEquals(expected("scopedValues"), output("scopedValues", CONTINUATIONS));
     }
@@ -339,6 +350,11 @@ class ThreadsE2eIT {
     @Test
     void continuationBlocking() throws Exception {
         assertEquals(expected("continuationBlocking"), output("continuationBlocking", CONTINUATIONS));
+    }
+
+    @Test
+    void daemonInherited() throws Exception {
+        assertEquals(expected("daemonInherited"), output("daemonInherited", CONTINUATIONS));
     }
 
     /** A ReentrantLock that 100 virtual threads fight for, without yielding. */
@@ -381,6 +397,7 @@ class ThreadsE2eIT {
 
     /** Subtasks of a StructuredTaskScope inherit the scoped values of the thread that opened it. */
     @Test
+    @EnabledForJreRange(min = JRE.JAVA_25) // StructuredTaskScope and ScopedValue are not final before
     void structuredTaskScopeFailureAndScopedValueOnContinuations() throws Exception {
         assertEquals(expected("structuredTaskScopeFailureAndScopedValue"),
                 output("structuredTaskScopeFailureAndScopedValue", CONTINUATIONS));
@@ -484,7 +501,10 @@ class ThreadsE2eIT {
         final List<String> names = new ArrayList<>();
         for (final Method method : ThreadsE2eIT.class.getDeclaredMethods()) {
             // a test that runs another program in another way has no program of its own
+            // a program that needs a newer JDK is left out: it would not compile
+            final EnabledForJreRange jre = method.getAnnotation(EnabledForJreRange.class);
             if (method.isAnnotationPresent(Test.class)
+                    && (jre == null || Runtime.version().feature() >= jre.min().version())
                     && ThreadsE2eIT.class.getResource("/threads/" + method.getName() + ".java") != null) {
                 names.add(method.getName());
             }

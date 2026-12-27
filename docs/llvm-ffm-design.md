@@ -47,7 +47,7 @@ would make the Windows download (73 MB) roughly 45 MB smaller. That is an estima
 ## Java baseline
 
 The API is final from JDK 22; the root `pom.xml` sets 21, and the install scripts ask for JDK 21 or later. The native
-backend would need 22 or newer (in practice 25, the version CI uses), or all of Nabu would. That is a decision for the
+backend would need 22 or newer (in practice 25; CI tests 21 and 25), or all of Nabu would. That is a decision for the
 users of JDK 21, not a technical one.
 
 ## Performance

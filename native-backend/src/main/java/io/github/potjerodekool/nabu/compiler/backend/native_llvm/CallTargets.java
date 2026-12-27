@@ -29,10 +29,13 @@ final class CallTargets {
     private static final String THREAD_INIT = "java.lang.Thread_init";
     private static final String THREAD_INIT_SOURCE = "java_lang_Thread_init";
     private static final String VIRTUAL_THREAD_INIT = "vt";
+    private static final String BUILDER_THREAD_INIT = "builder";
 
     /**
      * The suffix of the runtime binding of a Thread constructor: the number of arguments, or {@code vt} for the
-     * package-private {@code Thread(String, int, boolean)} of virtual threads, which has three arguments too.
+     * package-private {@code Thread(String, int, boolean)} of virtual threads, which has three arguments too, or
+     * {@code builder} for {@code Thread(ThreadGroup, String, int, Runnable, long)} of the thread builders (with an
+     * {@code AccessControlContext} before JDK 25), which has as many arguments as a public one.
      */
     static String threadInitSuffix(final java.util.List<IRType> params) {
         final int n = params.size();
@@ -40,6 +43,13 @@ final class CallTargets {
                 && params.get(n - 2) instanceof IRType.Int i && i.bits() == 32
                 && (params.get(n - 1) instanceof IRType.Bool || params.get(n - 1) instanceof IRType.Int)) {
             return VIRTUAL_THREAD_INIT;
+        }
+        for (int i = 1; i + 2 < n; i++) {
+            if (params.get(i) instanceof IRType.Int characteristics && characteristics.bits() == 32
+                    && params.get(i + 1) instanceof IRType.Ptr
+                    && params.get(i + 2) instanceof IRType.Int stack && stack.bits() == 64) {
+                return BUILDER_THREAD_INIT;
+            }
         }
         return String.valueOf(n);
     }
@@ -54,7 +64,8 @@ final class CallTargets {
             return false;
         }
         final String suffix = function.substring(dollar + "_init$".length());
-        return VIRTUAL_THREAD_INIT.equals(suffix) || suffix.chars().allMatch(Character::isDigit);
+        return VIRTUAL_THREAD_INIT.equals(suffix) || BUILDER_THREAD_INIT.equals(suffix)
+                || suffix.chars().allMatch(Character::isDigit);
     }
 
     private CallTargets() {

@@ -1,0 +1,63 @@
+name: Native Backend (JDK 21)
+
+# Native executables built and run with JDK 21, the oldest JDK the native backend supports. The JDK classes that are
+# compiled into an executable differ from those of JDK 25, so a change to the lowering or the runtime can break one and not
+# the other. A selection of the integration tests; all of them: "Native Backend Tests" with java = 21.
+on:
+  pull_request:
+    paths:
+      - 'native-backend/**'
+      - 'runtime/**'
+      - 'compiler/**'
+      - 'compiler-api/**'
+      - '.github/workflows/native-jdk21.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v5
+
+    - name: Setup Java
+      uses: actions/setup-java@v5
+      with:
+        distribution: 'temurin'
+        java-version: '21'
+
+    - name: Maven cache
+      id: mavencache
+      uses: ./.github/actions/maven-cache
+
+    - name: Install native toolchain
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y gcc libgc-dev unzip
+
+    - name: Run the native tests
+      run: >
+        mvn -B verify -pl native-backend -am
+        -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
+        -Dfailsafe.failIfNoSpecifiedTests=false -Dmaven.javadoc.skip=true -Dit.forks=2
+        -Dit.test=ThreadsE2eIT,JdkRuntimeE2eIT,H2ForeignKeyE2eIT,Ipv6SocketE2eIT,SocketChannelE2eIT,JulLoggerE2eIT,RuntimeMxBeanE2eIT,ThreadLocalPersistsE2eIT,FieldAndMethodSameNameE2eIT
+
+    - name: Keep the reports
+      if: always()
+      uses: actions/upload-artifact@v6
+      with:
+        name: failsafe-reports-jdk21
+        path: native-backend/target/failsafe-reports/*
+        if-no-files-found: ignore
+
+    - name: Save the Maven cache
+      if: always()
+      uses: ./.github/actions/maven-cache-save
+      with:
+        key: ${{ steps.mavencache.outputs.key }}
+        hit: ${{ steps.mavencache.outputs.hit }}

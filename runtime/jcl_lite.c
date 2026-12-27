@@ -5871,9 +5871,15 @@ static s_thread *jcl_thread_new_state(void) {
     st->kind = K_THREAD;
     st->priority = 5;
     st->id = next_id++;
+    st->daemon = jcl_thread_state(jcl_current_thread())->daemon; /* a thread is a daemon when its maker is one */
     JCL_STORE_REF(st->group, jcl_thread_state(jcl_current_thread())->group);
     JCL_STORE_REF(st->inherit_from, jcl_thread_state(jcl_current_thread())->inheritableThreadLocals);
     return st;
+}
+
+static void jcl_next_thread_name(char *name, size_t size) {
+    static int generated_count = 0;
+    snprintf(name, size, "Thread-%d", __atomic_fetch_add(&generated_count, 1, __ATOMIC_SEQ_CST));
 }
 
 static void jcl_thread_name(s_thread *st, const char *name) {
@@ -5881,10 +5887,16 @@ static void jcl_thread_name(s_thread *st, const char *name) {
         st->name = jcl_dup(name);
     } else {
         char generated[32];
-        static int generated_count = 0;
-        snprintf(generated, sizeof generated, "Thread-%d", __atomic_fetch_add(&generated_count, 1, __ATOMIC_SEQ_CST));
+        jcl_next_thread_name(generated, sizeof generated);
         st->name = jcl_dup(generated);
     }
+}
+
+/* Thread.genThreadName(): the builders of JDK 21 ask for the name before they make the thread. */
+BIND(void *, jcl_Thread_genThreadName, "java.lang.Thread_genThreadName", (void)) {
+    char generated[32];
+    jcl_next_thread_name(generated, sizeof generated);
+    return nabu_jstring_new(generated);
 }
 
 static void jcl_thread_construct(void *self, int n, void **args) {
@@ -5906,9 +5918,10 @@ BIND(void, jcl_thread_init_2, "java.lang.Thread_init$2", (void *self, void *a, v
 BIND(void, jcl_thread_init_3, "java.lang.Thread_init$3", (void *self, void *a, void *b, void *c)) { void *args[3] = {a, b, c}; jcl_thread_construct(self, 3, args); }
 BIND(void, jcl_thread_init_4, "java.lang.Thread_init$4", (void *self, void *a, void *b, void *c, int64_t d)) { void *args[3] = {a, b, c}; (void)d; jcl_thread_construct(self, 4, args); }
 BIND(void, jcl_thread_init_5, "java.lang.Thread_init$5", (void *self, void *a, void *b, void *c, int64_t d, int e)) { void *args[3] = {a, b, c}; (void)d; (void)e; jcl_thread_construct(self, 5, args); }
-/* Thread(ThreadGroup, String, int characteristics, Runnable, long stackSize, AccessControlContext) of the builders */
-BIND(void, jcl_thread_init_6, "java.lang.Thread_init$6", (void *self, void *group, void *name, int characteristics, void *task, int64_t stack, void *acc)) {
-    (void)characteristics; (void)stack; (void)acc;
+/* Thread(ThreadGroup, String, int characteristics, Runnable, long stackSize) of the builders; before JDK 25 an
+ * AccessControlContext follows, which is not read. */
+BIND(void, jcl_thread_init_builder, "java.lang.Thread_init$builder", (void *self, void *group, void *name, int characteristics, void *task, int64_t stack)) {
+    (void)characteristics; (void)stack;
     void *args[3] = {group, name, task};
     jcl_thread_construct(self, 3, args);
 }
@@ -6425,8 +6438,18 @@ BIND(void *, jcl_Thread_getThreadGroup, "java.lang.Thread_getThreadGroup", (void
 BIND(void, jcl_Thread_blockedOn, "java.lang.Thread_blockedOn", (void *self, void *interruptible)) {
     JCL_STORE_REF(jcl_thread_of(self)->nio_blocker, interruptible);
 }
+/* AccessController's natives, used up to JDK 23: there is no SecurityManager, so no context to hand on. */
+BIND(void *, jcl_AccessController_getStackContext, "java.security.AccessController_getStackAccessControlContext", (void)) { return NULL; }
+BIND(void *, jcl_AccessController_getInheritedContext, "java.security.AccessController_getInheritedAccessControlContext", (void)) { return NULL; }
+BIND(void *, jcl_AccessController_getProtectionDomain, "java.security.AccessController_getProtectionDomain", (void *cls)) { (void)cls; return NULL; }
+/* AtomicLong.VMSupportsCS8 is native up to JDK 21 at least; every target has a 64 bit compare and swap. */
+BIND(int32_t, jcl_AtomicLong_VMSupportsCS8, "java.util.concurrent.atomic.AtomicLong_VMSupportsCS8", (void)) { return 1; }
 /* StringUTF16.isBigEndian is native up to JDK 24; the targets are little endian. */
 BIND(int32_t, jcl_StringUTF16_isBigEndian, "java.lang.StringUTF16_isBigEndian", (void)) { return 0; }
+BIND(void, jcl_Thread_checkAccess, "java.lang.Thread_checkAccess", (void *self)) { (void)self; }
+/* Thread.daemon(boolean) and priority(int): the builders of JDK 21 set them this way. */
+BIND(void, jcl_Thread_daemon, "java.lang.Thread_daemon", (void *self, int on)) { jcl_thread_of(self)->daemon = JBOOL(on); }
+BIND(void, jcl_Thread_priority, "java.lang.Thread_priority", (void *self, int p)) { jcl_thread_of(self)->priority = p; }
 BIND(void, jcl_Thread_setDaemon, "java.lang.Thread_setDaemon", (void *self, int on)) { jcl_thread_of(self)->daemon = JBOOL(on); }
 BIND(int, jcl_Thread_isDaemon, "java.lang.Thread_isDaemon", (void *self)) { return jcl_thread_of(self)->daemon; }
 BIND(int, jcl_Thread_getPriority, "java.lang.Thread_getPriority", (void *self)) { return jcl_thread_of(self)->priority; }
@@ -6967,6 +6990,10 @@ BIND(void *, jcl_ThreadSupport_parkedFrames0, "io.github.potjerodekool.nabu.comp
 /* java.lang.VirtualThread: the JVMTI notifications are not there; the thread that unblocks virtual threads waiting
  * for a monitor has nothing to wait for (virtual threads that wait for a monitor stay on their carrier). */
 BIND(void, jcl_VirtualThread_registerNatives, "java.lang.VirtualThread_registerNatives", (void)) { }
+/* Up to JDK 23 VirtualThread also tells a JVMTI agent to hide frames, and System asks whether a SecurityManager may be set. */
+BIND(void, jcl_VirtualThread_notifyJvmtiHideFrames, "java.lang.VirtualThread_notifyJvmtiHideFrames", (void *self, uint8_t hide)) { (void)self; (void)hide; }
+BIND(int32_t, jcl_System_allowSecurityManager, "java.lang.System_allowSecurityManager", (void)) { return 0; }
+BIND(void, jcl_AccessController_ensureMaterialized, "java.security.AccessController_ensureMaterializedForStackWalk", (void *o)) { (void)o; }
 BIND(void, jcl_VirtualThread_notifyJvmtiStart, "java.lang.VirtualThread_notifyJvmtiStart", (void *self)) { (void)self; }
 BIND(void, jcl_VirtualThread_notifyJvmtiEnd, "java.lang.VirtualThread_notifyJvmtiEnd", (void *self)) { (void)self; }
 BIND(void, jcl_VirtualThread_notifyJvmtiMount, "java.lang.VirtualThread_notifyJvmtiMount", (void *self, uint8_t hide)) { (void)self; (void)hide; }

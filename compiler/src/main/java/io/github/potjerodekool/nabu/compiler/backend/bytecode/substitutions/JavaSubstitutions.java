@@ -47,6 +47,7 @@ public final class JavaSubstitutions {
             Map.entry("jdk/internal/loader/BootLoader", BootLoaderSubstitution.class),
             Map.entry("java/nio/file/Files", FilesSubstitution.class),
             Map.entry("java/security/Security$SecPropLoader", SecurityPropertiesSubstitution.class),
+            Map.entry("java/security/Security", SecurityPropertiesSubstitution.class),
             Map.entry("jdk/internal/event/EventHelper", EventHelperSubstitution.class),
             Map.entry("sun/security/provider/SeedGenerator", SeedGeneratorSubstitution.class),
             Map.entry("java/nio/channels/FileChannel", FileChannelSubstitution.class),
@@ -80,6 +81,10 @@ public final class JavaSubstitutions {
     public static void apply(final ClassNode target) {
         if ("jdk/internal/misc/UnsafeConstants".equals(target.name)) {
             setUnsafeConstants(target);
+            return;
+        }
+        if ("java/util/concurrent/atomic/Striped64".equals(target.name)) {
+            useThreadLocalRandomProbe(target);
             return;
         }
         final Class<?> substitution = SUBSTITUTIONS.get(target.name);
@@ -152,6 +157,53 @@ public final class JavaSubstitutions {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Before JDK 25 {@code Striped64} (LongAdder, ConcurrentSkipListMap) reaches the probe of the thread with a
+     * VarHandle from {@code MethodHandles.privateLookupIn}, which a native executable does not have. It uses the probe of
+     * {@code ThreadLocalRandom} instead, and its class initializer stops before that VarHandle is made.
+     */
+    private static void useThreadLocalRandomProbe(final ClassNode target) {
+        if (target.fields.stream().noneMatch(field -> "THREAD_PROBE".equals(field.name))) {
+            return;
+        }
+        final String random = "java/util/concurrent/ThreadLocalRandom";
+        for (final MethodNode method : target.methods) {
+            final InsnList insns = new InsnList();
+            if ("<clinit>".equals(method.name)) {
+                // the other VarHandles come first: keep them, drop what follows the last one
+                AbstractInsnNode last = null;
+                for (final AbstractInsnNode insn : method.instructions) {
+                    if (insn instanceof FieldInsnNode field && field.getOpcode() == Opcodes.PUTSTATIC
+                            && "CELLSBUSY".equals(field.name)) {
+                        last = insn;
+                    }
+                }
+                if (last == null) {
+                    throw new IllegalStateException("Striped64 of this JDK is not as expected: no CELLSBUSY");
+                }
+                while (last.getNext() != null) {
+                    method.instructions.remove(last.getNext());
+                }
+                method.instructions.add(new InsnNode(Opcodes.RETURN));
+                method.tryCatchBlocks = new ArrayList<>();
+                method.localVariables = null;
+                continue;
+            }
+            if ("getProbe".equals(method.name)) {
+                insns.add(new MethodInsnNode(Opcodes.INVOKESTATIC, random, "getProbe", "()I", false));
+            } else if ("advanceProbe".equals(method.name)) {
+                insns.add(new org.objectweb.asm.tree.VarInsnNode(Opcodes.ILOAD, 0));
+                insns.add(new MethodInsnNode(Opcodes.INVOKESTATIC, random, "advanceProbe", "(I)I", false));
+            } else {
+                continue;
+            }
+            insns.add(new InsnNode(Opcodes.IRETURN));
+            method.instructions = insns;
+            method.tryCatchBlocks = new ArrayList<>();
+            method.localVariables = null;
         }
     }
 

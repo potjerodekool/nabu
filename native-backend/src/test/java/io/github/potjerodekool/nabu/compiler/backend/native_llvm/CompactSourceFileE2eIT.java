@@ -4,6 +4,8 @@ import io.github.potjerodekool.nabu.compiler.NabuCompiler;
 import io.github.potjerodekool.nabu.tools.CompilerOption;
 import io.github.potjerodekool.nabu.tools.CompilerOptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledForJreRange;
+import org.junit.jupiter.api.condition.JRE;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
@@ -21,6 +23,7 @@ class CompactSourceFileE2eIT {
     Path tempDir;
 
     @Test
+    @EnabledForJreRange(min = JRE.JAVA_25) // compact source files and java.lang.IO
     void compactSourceFileRunsNatively() throws Exception {
         NativeToolchain.assumeGcc();
         var root = new File(".").getAbsoluteFile();

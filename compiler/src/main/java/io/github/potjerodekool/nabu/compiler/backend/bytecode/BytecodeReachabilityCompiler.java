@@ -204,11 +204,11 @@ public final class BytecodeReachabilityCompiler {
     /**
      * {@code static void init()}:
      * <pre>
-     *   SharedSecrets.setJavaLangAccess(new System$1());
+     *   SharedSecrets.setJavaLangAccess(new System$1());   // System$2 with JDK 21
      *   System.out = new PrintStream(new FileOutputStream(FileDescriptor.out), true);
      *   System.err = new PrintStream(new FileOutputStream(FileDescriptor.err), true);
      * </pre>
-     * {@code System$1} is de eigen JavaLangAccess-implementatie van de JDK
+     * De anonieme klasse is de eigen JavaLangAccess-implementatie van de JDK
      * (die {@code System.setJavaLangAccess} installeert); o.a. de
      * UTF-8-encoder van System.out gebruikt hem.
      */
@@ -1099,6 +1099,27 @@ public final class BytecodeReachabilityCompiler {
         method.maxStack = Math.max(method.maxStack, 3);
     }
 
+    /**
+     * The anonymous class of {@code java.lang.System} that implements {@code JavaLangAccess} in the running JDK: which
+     * one that is differs (JDK 21: {@code System$2}, {@code System$1} being a {@code PrivilegedAction}; JDK 25:
+     * {@code System$1}).
+     */
+    static Class<?> javaLangAccessClass() {
+        for (int i = 1; i < 10; i++) {
+            try {
+                final Class<?> c = Class.forName("java.lang.System$" + i, false, Object.class.getClassLoader());
+                for (final Class<?> implemented : c.getInterfaces()) {
+                    if ("jdk.internal.access.JavaLangAccess".equals(implemented.getName())) {
+                        return c;
+                    }
+                }
+            } catch (ClassNotFoundException e) {
+                break;
+            }
+        }
+        throw new IllegalStateException("java.lang.System of this JDK has no JavaLangAccess implementation");
+    }
+
     private static ClassNode bootstrapClass() {
         final ClassNode node = new ClassNode();
         node.version = org.objectweb.asm.Opcodes.V17;
@@ -1110,27 +1131,20 @@ public final class BytecodeReachabilityCompiler {
         final MethodNode init = new MethodNode(org.objectweb.asm.Opcodes.ACC_PUBLIC
                 | org.objectweb.asm.Opcodes.ACC_STATIC, "init", "()V", null, null);
         final var code = init.instructions;
-        code.add(new org.objectweb.asm.tree.TypeInsnNode(org.objectweb.asm.Opcodes.NEW, "java/lang/System$1"));
+        final Class<?> access = javaLangAccessClass();
+        final String accessName = access.getName().replace('.', '/');
+        code.add(new org.objectweb.asm.tree.TypeInsnNode(org.objectweb.asm.Opcodes.NEW, accessName));
         code.add(new org.objectweb.asm.tree.InsnNode(org.objectweb.asm.Opcodes.DUP));
-        // JDK 21: System$1(SecurityManager); JDK 25+: System$1(). Kies op basis van de
-        // draaiende JDK, zodat de bootstrap op beide werkt.
-        String systemOneCtorDesc = "()V";
+        // Its constructor takes nothing, or a (null) SecurityManager in older JDKs.
+        String accessCtorDesc = "()V";
         try {
-            final Class<?> c = Class.forName("java.lang.System$1", false, Object.class.getClassLoader());
-            try {
-                c.getDeclaredConstructor();
-                systemOneCtorDesc = "()V";
-            } catch (NoSuchMethodException e) {
-                systemOneCtorDesc = "(Ljava/lang/SecurityManager;)V";
-            }
-        } catch (ClassNotFoundException e) {
-            systemOneCtorDesc = "()V";
-        }
-        if ("(Ljava/lang/SecurityManager;)V".equals(systemOneCtorDesc)) {
+            access.getDeclaredConstructor();
+        } catch (NoSuchMethodException e) {
+            accessCtorDesc = "(Ljava/lang/SecurityManager;)V";
             code.add(new org.objectweb.asm.tree.InsnNode(org.objectweb.asm.Opcodes.ACONST_NULL));
         }
         code.add(new org.objectweb.asm.tree.MethodInsnNode(org.objectweb.asm.Opcodes.INVOKESPECIAL,
-                "java/lang/System$1", "<init>", systemOneCtorDesc, false));
+                accessName, "<init>", accessCtorDesc, false));
         code.add(new org.objectweb.asm.tree.MethodInsnNode(org.objectweb.asm.Opcodes.INVOKESTATIC,
                 "jdk/internal/access/SharedSecrets", "setJavaLangAccess",
                 "(Ljdk/internal/access/JavaLangAccess;)V", false));
@@ -2368,6 +2382,16 @@ public final class BytecodeReachabilityCompiler {
                                                 : withAnnotationAccessors(loadSubstituted(name)));
     }
 
+    private static boolean containerCounts() {
+        try {
+            Class.forName("jdk.internal.vm.ThreadContainer", false, Object.class.getClassLoader())
+                    .getDeclaredMethod("add", Thread.class);
+            return true;
+        } catch (ClassNotFoundException | NoSuchMethodException e) {
+            return false;
+        }
+    }
+
     /**
      * The classes of the runtime package are not substituted; {@code ThreadSupport} calls
      * {@code jdk.internal.vm.ThreadContainer}, which its source cannot name, so those calls are put in here.
@@ -2379,8 +2403,9 @@ public final class BytecodeReachabilityCompiler {
         final String container = "jdk/internal/vm/ThreadContainer";
         for (final MethodNode m : classNode.methods) {
             final String call = switch (m.name) {
-                case "containerAdd0" -> "add";
-                case "containerRemove0" -> "remove";
+                // Thread.start(ThreadContainer) of the running JDK: add and remove, before JDK 25 onStart and onExit
+                case "containerAdd0" -> containerCounts() ? "add" : "onStart";
+                case "containerRemove0" -> containerCounts() ? "remove" : "onExit";
                 default -> null;
             };
             if (call != null) {

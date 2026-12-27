@@ -1,0 +1,63 @@
+name: Toolchains (once)
+
+# Temporary: what differs between the executables of two versions of the toolchain. Removed before the pull request is merged.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/toolchains-once.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-22.04, ubuntu-24.04 ]
+    runs-on: ${{ matrix.os }}
+    env:
+      SOURCE_DATE_EPOCH: '1700000000'
+    steps:
+    - uses: actions/checkout@v5
+    - uses: ./.github/actions/setup-java
+    - uses: ./.github/actions/maven-cache
+    - run: |
+        sudo apt-get update
+        sudo apt-get install -y gcc libgc-dev unzip
+        gcc --version; ldd --version; dpkg -s libgc-dev | grep Version
+    - run: >
+        mvn -B verify -pl native-image -am
+        -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
+        -Dit.test=ReproducibleNativeImageIT#twoBuildsGiveTheSameBytes -Dfailsafe.failIfNoSpecifiedTests=false -Dmaven.javadoc.skip=true
+        -Djavacpp.platform=linux-x86_64
+    - uses: actions/upload-artifact@v6
+      with:
+        name: toolchain-${{ matrix.os }}
+        path: native-image/target/reproducible/*
+        retention-days: 3
+
+  compare:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/download-artifact@v7
+      with:
+        name: toolchain-ubuntu-22.04
+        path: a
+    - uses: actions/download-artifact@v7
+      with:
+        name: toolchain-ubuntu-24.04
+        path: b
+    - run: |
+        cat a/plain.build.json b/plain.build.json
+        sha256sum a/plain b/plain; stat -c '%n %s' a/plain b/plain
+        for f in a b; do nm -S --defined-only $f/plain | awk 'NF==4 && ($3=="t"||$3=="T") {print $4, $2}' | sort > $f.sym; wc -l < $f.sym; done
+        echo "functions of the same name and size: $(comm -12 a.sym b.sym | wc -l)"
+        join a.sym b.sym | awk '$2!=$3 {print $1}' > changed
+        echo "of the same name, another size: $(wc -l < changed)"
+        echo "only in one: $(join -v1 a.sym b.sym | wc -l) and $(join -v2 a.sym b.sym | wc -l)"
+        echo "--- changed, by the start of the name"; sed 's/[_$.].*//' changed | sort | uniq -c | sort -rn | head -20
+        echo "--- examples"; head -40 changed
+        echo "--- only in 22.04"; join -v1 a.sym b.sym | head -15
+        echo "--- only in 24.04"; join -v2 a.sym b.sym | head -15

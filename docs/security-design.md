@@ -333,8 +333,9 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   `GC_get_my_stackbottom` and `GC_set_stackbottom`: there `-Dnabu.gc.vendored=true` is needed. **The petstore of two machines differed because its input did** (2026-12-27): two Linux x86-64
   runners gave 203,911,744 and 203,907,648 bytes. Spring AOT does not generate the same code in every run: it processes the Spring Data repositories in another order, also within one job on one
   runner, which changes the numbers in the names it generates (`jpa.named-queries#4`, `JpaRepositoryFactoryBean__Autowiring4`) and the order in which the beans are registered. Where two runs had
-  the same classes and AOT output and the same jars, the executables were the same, on an AMD EPYC 7763 and a 9V45 too. The build script of the demo runs the AOT step without `-XX:hashCode=2`,
-  which `nabu build` passes (see below); whether that flag is enough there was not tried. **Not shown:** another JDK; a PGO build of a large program. On Linux x86-64 two builds give the same bytes too, without and with `-g`: `ReproducibleNativeImageIT` checks that in CI
+  the same classes and AOT output and the same jars, the executables were the same, on an AMD EPYC 7763 and a 9V45 too. The build script of the demo now passes `-XX:hashCode=2` to the AOT step,
+  as `nabu build` does (see below): 12 AOT runs on two runners then gave the same sources and classes, and two builds of the petstore on two runners the same 203,911,744 bytes. **Not shown:**
+  another JDK; a PGO build of a large program. On Linux x86-64 two builds give the same bytes too, without and with `-g`: `ReproducibleNativeImageIT` checks that in CI
   (`native-reproducible.yml`, for changes of the compiler, the backend or the runtime). Two builds in one JVM give the same bytes as well: the lambda classes are numbered per compilation (they were numbered per JVM).
   With PGO, two builds with the same `.profdata` file give the same bytes: the same test checks that on Windows where `llvm-profdata` 22 is installed, and in CI on Linux and macOS.
   Two training runs need not count the same, so `--pgo-train`, which trains anew, is not shown to be reproducible.

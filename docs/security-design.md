@@ -335,7 +335,10 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   order, also within one job on one runner, which changes the numbers in the names it generates (`jpa.named-queries#4`, `JpaRepositoryFactoryBean__Autowiring4`) and the order in which the beans
   are registered. Where two runs had the same classes and AOT output and the same jars, the executables were the same, on an AMD EPYC 7763 and a 9V45 too. The build script of the demo now passes
   `-XX:hashCode=2` to the AOT step, as `nabu build` does (see below): 12 AOT runs on two runners then gave the same sources and classes, and two builds of the petstore on two runners the same
-  203,911,744 bytes. **Not shown:** another JDK; a PGO build of a large program. On Linux x86-64 two builds give the same bytes too, without and with `-g`: `ReproducibleNativeImageIT` checks that in CI
+  203,911,744 bytes. **Another JDK** (2026-12-27, Windows x86-64, a small program, its classes compiled once): with each of eight builds of JDK 25 (Temurin 25.0.1 to 25.0.4.1, GraalVM CE 25.0.2
+  and 25.4.4.1.1) two builds gave the same bytes, without and with `-g`. Between them the bytes depend on the update of the JDK: 25.0.1, 25.0.2 and 25.0.3 or later each gave another executable,
+  while the vendor made no difference at the same version. So a build is replayed with the same version of the JDK; the provenance of a module names it, `<module>.build.json` does not. **Not
+  shown:** another major version of the JDK; another JDK with a large program; a PGO build of a large program. On Linux x86-64 two builds give the same bytes too, without and with `-g`: `ReproducibleNativeImageIT` checks that in CI
   (`native-reproducible.yml`, for changes of the compiler, the backend or the runtime). Two builds in one JVM give the same bytes as well: the lambda classes are numbered per compilation (they were numbered per JVM).
   With PGO, two builds with the same `.profdata` file give the same bytes: the same test checks that on Windows where `llvm-profdata` 22 is installed, and in CI on Linux and macOS.
   Two training runs need not count the same, so `--pgo-train`, which trains anew, is not shown to be reproducible.

@@ -343,8 +343,7 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   With PGO, two builds with the same `.profdata` file give the same bytes: the same test checks that on Windows where `llvm-profdata` 22 is installed, and in CI on Linux and macOS.
   Two training runs need not count the same, so `--pgo-train`, which trains anew, is **not** reproducible: four trainings of a small program (2026-12-27, Windows x86-64) gave four executables,
   from one and the same instrumented build; 2 to 11 of 11,852 functions had other counts, among them iterators of hash maps and sets. A build with the profile of the first of them gave its bytes again, so
-  `--pgo-train` keeps the profile next to the executable (`<name>.profdata`) and the build is repeated with `--pgo`. **Another major version of the JDK** could not be compared: with JDK 21.0.7 two builds gave
-  the same bytes, but the executable stops when it starts (`System.getProperty` without an implementation, also for a hello world). The native backend is tested with JDK 25 only.
+  `--pgo-train` keeps the profile next to the executable (`<name>.profdata`) and the build is repeated with `--pgo`. **Another major version of the JDK** (JDK 21.0.7, the same program): two builds give the same bytes, without and with `-g`. Such an executable stopped at startup until #374; the native backend is still tested with JDK 25 only.
   **A large program (a Spring and JPA application, Windows x86-64).** Five things made its builds differ, and all are fixed: the compiler wrote the values of an annotation
   in the order of a hash map; the native backend kept the annotation values it read from class files, and a list of classes of the JDK, in maps whose order differs
   from run to run; what Spring AOT generates followed the random hash codes of the JVM (the AOT step runs with `-XX:hashCode=2`); and CGLIB numbered the methods of a

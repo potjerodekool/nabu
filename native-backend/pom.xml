@@ -201,6 +201,37 @@
                                         <exclude>org/bytedeco/javacpp/*/vcruntime140*.dll</exclude>
                                     </excludes>
                                 </filter>
+                                <!-- The LLVM jar of a platform is an LLVM installation: tools, static libraries, headers and
+                                     clang. The backend loads the LLVM library (with LTO and Remarks, which it needs) and takes
+                                     the linker from the machine, so the rest is left out (some 500 MB on Windows). ntdll.dll and
+                                     Ws2_32.dll are Windows itself. -->
+                                <filter>
+                                    <artifact>org.bytedeco:llvm</artifact>
+                                    <excludes>
+                                        <exclude>org/bytedeco/llvm/*/include/**</exclude>
+                                        <exclude>org/bytedeco/llvm/*/lib/**</exclude>
+                                        <exclude>org/bytedeco/llvm/*/libexec/**</exclude>
+                                        <exclude>org/bytedeco/llvm/*/share/**</exclude>
+                                        <exclude>org/bytedeco/llvm/*/*.exe</exclude>
+                                        <exclude>org/bytedeco/llvm/*/clang</exclude>
+                                        <exclude>org/bytedeco/llvm/*/diagtool</exclude>
+                                        <exclude>org/bytedeco/llvm/*/dsymutil</exclude>
+                                        <exclude>org/bytedeco/llvm/*/hmaptool</exclude>
+                                        <exclude>org/bytedeco/llvm/*/lld</exclude>
+                                        <exclude>org/bytedeco/llvm/*/llc</exclude>
+                                        <exclude>org/bytedeco/llvm/*/lli</exclude>
+                                        <exclude>org/bytedeco/llvm/*/sancov</exclude>
+                                        <exclude>org/bytedeco/llvm/*/sanstats</exclude>
+                                        <exclude>org/bytedeco/llvm/*/scan-build</exclude>
+                                        <exclude>org/bytedeco/llvm/*/scan-view</exclude>
+                                        <exclude>org/bytedeco/llvm/*/verify-uselistorder</exclude>
+                                        <exclude>org/bytedeco/llvm/*/libclang*</exclude>
+                                        <exclude>org/bytedeco/llvm/*/jniclang*</exclude>
+                                        <exclude>org/bytedeco/llvm/*/libjniclang*</exclude>
+                                        <exclude>org/bytedeco/llvm/*/ntdll.dll</exclude>
+                                        <exclude>org/bytedeco/llvm/*/Ws2_32.dll</exclude>
+                                    </excludes>
+                                </filter>
                                 <!-- Remove jar-signatures -->
                                 <filter>
                                     <artifact>*:*</artifact>

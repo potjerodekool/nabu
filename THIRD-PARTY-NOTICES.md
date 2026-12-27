@@ -26,7 +26,7 @@ The jar contains the LLVM libraries of its platform; the jar of this build is fo
 |---|---|---|
 | JavaCPP (`org.bytedeco:javacpp`) | 1.5.14 | Apache-2.0, or GPL-2.0, or GPL-2.0 with the Classpath Exception (the user chooses; Nabu uses it under Apache-2.0) |
 | JavaCPP Presets for LLVM (`org.bytedeco:llvm`) | 22.1.8-1.5.14 | the same three, for the Java bindings |
-| LLVM and Clang (libraries, headers) | 22.1.8 | Apache-2.0 with LLVM Exceptions (<https://llvm.org/LICENSE.txt>) |
+| LLVM (libraries) | 22.1.8 | Apache-2.0 with LLVM Exceptions (<https://llvm.org/LICENSE.txt>) |
 | ASM | 9.8 | BSD-3-Clause |
 
 The JavaCPP artifact for Windows also carries the Microsoft Visual C++ runtime (`msvcp140.dll`, `vcruntime140.dll`,
@@ -34,6 +34,9 @@ The JavaCPP artifact for Windows also carries the Microsoft Visual C++ runtime (
 filters in `native-backend/pom.xml`), because Microsoft's terms for redistributable code are not those of the other
 components. On Windows the user installs the Microsoft Visual C++ Redistributable (x64 or arm64); `nabu doctor`
 checks that and says where to get it.
+
+Of the LLVM jar of the platform only the libraries that the backend loads are kept: its tools, static libraries, headers
+and Clang are left out (the same filters), and so are its copies of `ntdll.dll` and `Ws2_32.dll`.
 
 The LLVM libraries bring along the third-party code that LLVM itself contains; <https://llvm.org/LICENSE.txt> and the
 LLVM documentation list it.

@@ -6425,6 +6425,8 @@ BIND(void *, jcl_Thread_getThreadGroup, "java.lang.Thread_getThreadGroup", (void
 BIND(void, jcl_Thread_blockedOn, "java.lang.Thread_blockedOn", (void *self, void *interruptible)) {
     JCL_STORE_REF(jcl_thread_of(self)->nio_blocker, interruptible);
 }
+/* StringUTF16.isBigEndian is native up to JDK 24; the targets are little endian. */
+BIND(int32_t, jcl_StringUTF16_isBigEndian, "java.lang.StringUTF16_isBigEndian", (void)) { return 0; }
 BIND(void, jcl_Thread_setDaemon, "java.lang.Thread_setDaemon", (void *self, int on)) { jcl_thread_of(self)->daemon = JBOOL(on); }
 BIND(int, jcl_Thread_isDaemon, "java.lang.Thread_isDaemon", (void *self)) { return jcl_thread_of(self)->daemon; }
 BIND(int, jcl_Thread_getPriority, "java.lang.Thread_getPriority", (void *self)) { return jcl_thread_of(self)->priority; }

@@ -51,7 +51,8 @@ public final class DependencyResolver {
      * @param file        the jar in the cache, null for an artifact of type pom
      * @param requestedBy how it was reached: {@code guava <- module}
      */
-    public record Resolved(MavenCoordinates coordinates, String scope, Path file, String sha256, String repository, String requestedBy) {
+    public record Resolved(MavenCoordinates coordinates, String scope, Path file, String sha256, String repository, String requestedBy,
+                           List<String> by) {
     }
 
     public record Resolution(List<Resolved> artifacts, List<String> warnings) {
@@ -269,9 +270,13 @@ public final class DependencyResolver {
         // the winners, depth first in the order of declaration
         final Map<String, String> scopes = finalScopes(edges);
         final List<Resolved> result = new ArrayList<>();
+        final Map<String, Set<String>> parents = new HashMap<>();
+        for (final Edge e : edges) {
+            parents.computeIfAbsent(e.child(), k -> new LinkedHashSet<>()).add(e.parent() == null ? "" : e.parent());
+        }
         for (final Node node : top) {
             if (winners.get(node.key()) == node) {
-                collect(node, scopes, result);
+                collect(node, scopes, parents, winners, result);
             }
         }
         return new Resolution(List.copyOf(result), List.copyOf(warnings));
@@ -292,16 +297,45 @@ public final class DependencyResolver {
         return result;
     }
 
-    private void collect(final Node node, final Map<String, String> scopes, final List<Resolved> out) {
+    /** The name in {@link Resolved#by} for the module itself. */
+    public static final String THE_MODULE = "module";
+
+    /**
+     * Who asks for an artifact: {@link #THE_MODULE} and the coordinates of the artifacts that declare it, sorted. A pom without a file is not
+     * part of the result, so what it asks for is asked by whoever asks for the pom.
+     */
+    private static List<String> askedBy(final String key, final Map<String, Set<String>> parents, final Map<String, Node> winners) {
+        final Set<String> by = new java.util.TreeSet<>();
+        final Set<String> seen = new java.util.HashSet<>();
+        final Deque<String> pending = new ArrayDeque<>(parents.getOrDefault(key, Set.of()));
+        while (!pending.isEmpty()) {
+            final String parent = pending.poll();
+            if (parent.isEmpty()) {
+                by.add(THE_MODULE);
+            } else if (seen.add(parent)) {
+                final Node node = winners.get(parent);
+                if ("pom".equals(node.coordinates.extension())) {
+                    pending.addAll(parents.getOrDefault(parent, Set.of()));
+                } else if (!parent.equals(key)) {
+                    by.add(node.coordinates.toString());
+                }
+            }
+        }
+        return List.copyOf(by);
+    }
+
+    private void collect(final Node node, final Map<String, String> scopes, final Map<String, Set<String>> parents,
+                         final Map<String, Node> winners, final List<Resolved> out) {
         final String scope = scopes.get(node.key());
         if ("pom".equals(node.coordinates.extension())) {
-            out.add(new Resolved(node.coordinates, scope, null, null, null, node.path()));
+            out.add(new Resolved(node.coordinates, scope, null, null, null, node.path(), askedBy(node.key(), parents, winners)));
         } else {
             final ArtifactFetcher.Fetched fetched = fetcher.fetch(node.coordinates, repositories);
-            out.add(new Resolved(node.coordinates, scope, fetched.file(), fetched.sha256(), fetched.repository(), node.path()));
+            out.add(new Resolved(node.coordinates, scope, fetched.file(), fetched.sha256(), fetched.repository(), node.path(),
+                    askedBy(node.key(), parents, winners)));
         }
         for (final Node child : node.children) {
-            collect(child, scopes, out);
+            collect(child, scopes, parents, winners, out);
         }
     }
 

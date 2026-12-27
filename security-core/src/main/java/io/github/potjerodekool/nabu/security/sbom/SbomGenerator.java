@@ -105,12 +105,58 @@ public final class SbomGenerator {
                 subjectProperties);
         final var properties = new LinkedHashMap<String, String>();
         properties.put("nabu:source", "nabu.lock");
-        properties.put("nabu:graph", "flat");
-        properties.put("nabu:graph-note", "nabu.lock lists the resolved artifacts in class path order; what depends on what is not recorded");
+        final var groups = java.util.stream.Stream.of(own, processors, testRunner, antlr).filter(java.util.Objects::nonNull).toList();
+        final boolean recorded = groups.stream().flatMap(g -> g.artifacts().stream()).noneMatch(a -> a.by().isEmpty());
+        if (recorded) {
+            properties.put("nabu:graph", "resolved");
+        } else {
+            properties.put("nabu:graph", "flat");
+            properties.put("nabu:graph-note", "nabu.lock does not record what depends on what (a lock of before format 3: resolve again with nabu build --update)");
+        }
         final var incomplete = components.stream().filter(c -> c.incompleteReason() != null).count();
         properties.put("nabu:inventory", incomplete == 0 ? "complete as far as the lock goes" : "incomplete (" + incomplete + " components, see nabu:incomplete)");
-        return new Bom(subject, components, components.stream().map(Component::bomRef).toList(), "nabu", options.toolVersion(),
-                options.timestamp(), properties);
+        final var all = components.stream().map(Component::bomRef).toList();
+        if (!recorded) {
+            return new Bom(subject, components, all, "nabu", options.toolVersion(), options.timestamp(), properties);
+        }
+        final var graph = new LinkedHashMap<String, List<String>>();
+        final var known = new java.util.HashSet<>(all);
+        for (final var group : groups) {
+            edges(graph, known, group);
+        }
+        // what the module itself declares; of the processors and tools only what the module does not already use
+        final var direct = new java.util.LinkedHashSet<String>();
+        final var used = own.artifacts().stream().map(LockedArtifact::purl).collect(java.util.stream.Collectors.toSet());
+        for (final var group : groups) {
+            group.artifacts().stream().filter(a -> a.by().contains("module") && (group == own || !used.contains(a.purl())))
+                    .forEach(a -> direct.add(a.purl()));
+        }
+        for (final var dependency : module.moduleDependencies()) {
+            direct.add("module:" + dependency);
+            locks.stream().filter(l -> l.name().equals(dependency)).findFirst().ifPresent(other -> other.artifacts().stream()
+                    .filter(a -> a.by().contains("module") && known.contains(a.purl()))
+                    .forEach(a -> add(graph, "module:" + dependency, a.purl())));
+        }
+        // the modules of the workspace and the native parts
+        components.stream().filter(c -> !c.properties().containsKey("nabu:scope")).forEach(c -> direct.add(c.bomRef()));
+        return new Bom(subject, components, List.copyOf(direct), "nabu", options.toolVersion(), options.timestamp(), properties, graph);
+    }
+
+    private static void edges(final java.util.Map<String, List<String>> graph, final java.util.Set<String> known, final LockedModule group) {
+        for (final var artifact : group.artifacts()) {
+            for (final var parent : artifact.by()) {
+                if (!parent.equals("module") && known.contains(parent) && known.contains(artifact.purl())) {
+                    add(graph, parent, artifact.purl());
+                }
+            }
+        }
+    }
+
+    private static void add(final java.util.Map<String, List<String>> graph, final String parent, final String child) {
+        final var children = graph.computeIfAbsent(parent, key -> new ArrayList<>());
+        if (!children.contains(child)) {
+            children.add(child);
+        }
     }
 
     private static Module select(final List<Module> modules, final String name, final Path projectFile) {

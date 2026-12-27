@@ -211,7 +211,8 @@ class WorkspaceBuilderTest {
         assertTrue(outcome.lockWritten());
         final String lock = Files.readString(workspace.resolve("nabu.lock"));
         final String sha = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(libJar));
-        assertTrue(lock.contains("format 1"), lock);
+        assertTrue(lock.contains("format 3"), lock);
+        assertTrue(lock.contains("artifact lib:lib:1 compile " + sha + "\nby module\n"), lock);
         assertTrue(lock.contains("module ws.core\n"), lock);
         assertTrue(lock.contains("artifact lib:lib:1 compile " + sha), lock);
         assertTrue(lock.contains("module ws.app\n"), lock);
@@ -343,7 +344,7 @@ class WorkspaceBuilderTest {
         final String sha = "0".repeat(64);
         for (final String text : List.of(
                 "module a\ndeclared " + sha + "\n",                                        // no format line
-                "format 3\n",                                                              // another format
+                "format 4\n",                                                              // another format
                 "format 1\nmodule a\n",                                                    // no declared
                 "format 1\nmodule a\ndeclared nothex\n",
                 "format 1\nartifact g:a:1 compile " + sha + "\n",                          // before a module
@@ -426,7 +427,7 @@ class WorkspaceBuilderTest {
         build();
         final Path lockFile = workspace.resolve("nabu.lock");
         LockFile.read(lockFile).withPins(List.of(new LockFile.Pin("lib", PIN_A), new LockFile.Pin("org.example", PIN_B))).write(lockFile);
-        assertTrue(Files.readString(lockFile).contains("\nformat 2\n"));
+        assertTrue(Files.readString(lockFile).contains("\nformat 3\npin lib "), "a lock with the graph stays format 3");
         assertEquals(all(Status.UP_TO_DATE, Status.UP_TO_DATE, Status.UP_TO_DATE), statuses(build()), "pins are not part of what the modules declare");
 
         // a resolve that writes the lock again

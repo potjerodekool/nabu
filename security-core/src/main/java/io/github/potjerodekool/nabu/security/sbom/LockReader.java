@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 /**
- * Reads {@code nabu.lock}, format 1: {@code module <name>}, {@code declared <sha256>} and {@code artifact
+ * Reads {@code nabu.lock}; format 3 adds {@code by <module|coordinates>} lines under an artifact (who asks for it). Format 1: {@code module <name>}, {@code declared <sha256>} and {@code artifact
  * <group:artifact:version[:classifier][@extension]> <scope> <sha256>} lines, and (format 2) {@code pin <groupId> <fingerprint>} lines before the first
  * module: the full fingerprint of the OpenPGP key that may sign what a group publishes (#289). The file is written by {@code nabu build}; a test in the
  * build module writes a lock with the build's own class and reads it back here, so that the two do not drift apart.
@@ -60,15 +60,15 @@ public final class LockReader {
             final var p = line.split("\\s+");
             switch (p[0]) {
                 case "format" -> {
-                    if (p.length != 2 || !(p[1].equals("1") || p[1].equals("2"))) {
-                        throw new SbomException(where + "unknown format (this nabu reads format 1 and 2): " + line);
+                    if (p.length != 2 || !(p[1].equals("1") || p[1].equals("2") || p[1].equals("3"))) {
+                        throw new SbomException(where + "unknown format (this nabu reads format 1, 2 and 3): " + line);
                     }
                     format = true;
                     formatVersion = Integer.parseInt(p[1]);
                 }
                 case "pin" -> {
-                    if (formatVersion != 2 || name != null) {
-                        throw new SbomException(where + "a pin needs \"format 2\" and goes before the first module: " + line);
+                    if (formatVersion < 2 || name != null) {
+                        throw new SbomException(where + "a pin needs \"format 2\" or later and goes before the first module: " + line);
                     }
                     if (p.length != 3 || !GROUP.matcher(p[1]).matches() || !FINGERPRINT.matcher(p[2]).matches()) {
                         throw new SbomException(where + "expected: pin <groupId> <fingerprint: 40 lower case hexadecimal characters>");
@@ -99,6 +99,16 @@ public final class LockReader {
                         throw new SbomException(where + "expected: artifact <group:artifact:version[:classifier][@extension]> <scope> <sha256>");
                     }
                     artifacts.add(artifact(p[1], p[2], p[3], where));
+                }
+                case "by" -> {
+                    if (formatVersion != 3 || artifacts == null || artifacts.isEmpty() || p.length != 2) {
+                        throw new SbomException(where + "expected: by <module|group:artifact:version> after an artifact line of format 3");
+                    }
+                    final var last = artifacts.removeLast();
+                    final var by = new ArrayList<>(last.by());
+                    by.add(p[1].equals("module") ? p[1] : artifact(p[1], "compile", "", where).purl());
+                    artifacts.add(new LockedArtifact(last.groupId(), last.artifactId(), last.version(), last.classifier(), last.extension(),
+                            last.scope(), last.sha256(), by));
                 }
                 default -> throw new SbomException(where + "unknown line: " + line);
             }

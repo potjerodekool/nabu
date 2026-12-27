@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Nabu Secure reads {@code nabu.lock} with a reader of its own (it must not depend on the build). This test writes a lock with the
@@ -19,6 +20,30 @@ class LockFormatCrossCheckTest {
 
     @TempDir
     Path dir;
+
+    @Test
+    void theGraphIsFormat3AndBothReadersAndThePinWriterKeepIt() throws Exception {
+        final var lock = new LockFile(List.of(new LockFile.ModuleLock("m", "c".repeat(64), List.of(
+                new LockFile.Artifact(new MavenCoordinates("org.example", "lib", "1.0", null, "jar"), "compile", "ab".repeat(32), List.of("module")),
+                new LockFile.Artifact(new MavenCoordinates("org.example", "data", "2.0", "tests", "zip"), "compile", "cd".repeat(32),
+                        List.of("org.example:lib:1.0"))))));
+        final var file = dir.resolve(LockFile.NAME);
+        Files.writeString(file, lock.format());
+        assertTrue(lock.format().contains("format 3\n"));
+        assertEquals(lock.format(), LockFile.read(file).format());
+        final var read = LockReader.read(file).get(0).artifacts();
+        assertEquals(List.of("module"), read.get(0).by());
+        assertEquals(List.of("pkg:maven/org.example/lib@1.0"), read.get(1).by());
+
+        io.github.potjerodekool.nabu.security.sbom.LockPins.write(file,
+                List.of(new io.github.potjerodekool.nabu.security.sbom.LockedPin("org.example", "1".repeat(40))));
+        final var pinned = lock.withPins(List.of(new LockFile.Pin("org.example", "1".repeat(40))));
+        assertEquals(pinned.format(), Files.readString(file));
+        assertEquals(1, LockFile.read(file).pins().size());
+        assertEquals(1, LockReader.readPins(file).size());
+        io.github.potjerodekool.nabu.security.sbom.LockPins.write(file, List.of());
+        assertEquals(lock.format(), Files.readString(file));
+    }
 
     @Test
     void theReaderOfNabuSecureReadsWhatTheBuildWrites() throws Exception {

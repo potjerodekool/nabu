@@ -229,7 +229,7 @@ public final class WorkspaceBuilder {
                 artifacts = new ArrayList<>();
                 for (final DependencyResolver.Resolved r : resolution.artifacts()) {
                     if (r.file() != null) {
-                        artifacts.add(new LockFile.Artifact(r.coordinates(), r.scope(), r.sha256()));
+                        artifacts.add(new LockFile.Artifact(r.coordinates(), r.scope(), r.sha256(), r.by()));
                         files.put(r.coordinates().toString(), r.file());
                     }
                 }
@@ -643,7 +643,7 @@ public final class WorkspaceBuilder {
         final List<LockFile.Artifact> result = new ArrayList<>();
         for (final DependencyResolver.Resolved r : resolution.artifacts()) {
             if (r.file() != null) {
-                result.add(new LockFile.Artifact(r.coordinates(), r.scope(), r.sha256()));
+                result.add(new LockFile.Artifact(r.coordinates(), r.scope(), r.sha256(), r.by()));
                 files.put(r.coordinates().toString(), r.file());
             }
         }

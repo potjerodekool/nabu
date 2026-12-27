@@ -13,7 +13,10 @@ import java.util.List;
  */
 public final class OutputFormats {
 
-    public static final List<String> NAMES = List.of("sarif", "nabu-findings", "semgrep-json", "trivy-json", "hadolint-json");
+    /** The format of a tool that reports no findings (Syft, Cosign): it is installed, checked and pinned, and no analysis runs it. */
+    public static final String NONE = "none";
+
+    public static final List<String> NAMES = List.of("sarif", "nabu-findings", "semgrep-json", "trivy-json", "hadolint-json", NONE);
 
     private OutputFormats() {
     }

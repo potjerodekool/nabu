@@ -1013,3 +1013,1175 @@ sha256 = "978733c2db2c55f60638deb2ea35f5dd05873e8417f408493f1e54aa7b4a525d"
 size = 30281545
 kind = "zip"
 executable = "dependency-check/bin/dependency-check.sh"
+
+[[tool]]
+id = "syft"
+name = "Syft"
+description = "Makes a list of the software in a directory or an image (an SBOM). It reports no findings: Nabu installs, checks and pins it, and does not run it in a gate. Nabu makes the SBOM of its own build itself."
+category = "supply-chain"
+license = "Apache-2.0"
+trust = "official"
+network = false
+offline = true
+output-format = "none"
+command = []
+health-check = ["version"]
+
+[[tool.version]]
+version = "1.58.0"
+
+[[tool.version.artifact]]
+platform = "windows-x86_64"
+url = "https://github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_windows_amd64.zip"
+sha256 = "ded1dc54ffa38b527ec49d075ae3725ed1b772582c0388a848cfdaebbae73d5f"
+size = 30624992
+kind = "zip"
+executable = "syft.exe"
+
+[[tool.version.artifact]]
+platform = "linux-x86_64"
+url = "https://github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_amd64.tar.gz"
+sha256 = "8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8"
+size = 31785991
+kind = "tar.gz"
+executable = "syft"
+
+[[tool.version.artifact]]
+platform = "linux-aarch64"
+url = "https://github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_linux_arm64.tar.gz"
+sha256 = "3d9c44f7ce58599d3bd81461dfec1db79d0df5590485376831b079896448b1e2"
+size = 28895079
+kind = "tar.gz"
+executable = "syft"
+
+[[tool.version.artifact]]
+platform = "macos-aarch64"
+url = "https://github.com/anchore/syft/releases/download/v1.58.0/syft_1.58.0_darwin_arm64.tar.gz"
+sha256 = "24818be31c9473ad791e80802412e0942da8a2747facb53432b0c3053a699053"
+size = 28497959
+kind = "tar.gz"
+executable = "syft"
+
+[[tool]]
+id = "cosign"
+name = "Cosign"
+description = "Signs and verifies artifacts with Sigstore. It reports no findings: Nabu installs, checks and pins it, and does not run it in a gate."
+category = "supply-chain"
+license = "Apache-2.0"
+trust = "official"
+network = true
+offline = false
+output-format = "none"
+command = []
+health-check = ["version"]
+
+[[tool.version]]
+version = "3.1.7"
+
+[[tool.version.artifact]]
+platform = "windows-x86_64"
+url = "https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-windows-amd64.exe"
+sha256 = "be12bfd0f59136ea1c044edbca976a15b448a931239c58e020edc90dd6721695"
+size = 193268736
+kind = "file"
+executable = "cosign.exe"
+
+[[tool.version.artifact]]
+platform = "linux-x86_64"
+url = "https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64"
+sha256 = "51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe"
+size = 147611357
+kind = "file"
+executable = "cosign"
+
+[[tool.version.artifact]]
+platform = "linux-aarch64"
+url = "https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-arm64"
+sha256 = "c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977"
+size = 138265318
+kind = "file"
+executable = "cosign"
+
+[[tool.version.artifact]]
+platform = "macos-aarch64"
+url = "https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-darwin-arm64"
+sha256 = "b631fe3891235e5359c0564b789b958862b36cb16ef476954caac7e57c150522"
+size = 100220306
+kind = "file"
+executable = "cosign"
+
+[[tool]]
+id = "checkov"
+name = "Checkov"
+description = "Checks infrastructure as code (Terraform, CloudFormation, Kubernetes, Dockerfile and more) for misconfigurations (a Python package: it comes with its own Python 3.13 and its wheels). Runs offline."
+category = "configuration"
+license = "Apache-2.0"
+trust = "official"
+network = false
+offline = true
+output = "stdout"
+output-format = "sarif"
+command = ["-s", "-m", "checkov.main", "--directory", "{input}", "--output", "sarif", "--output-file-path", "console", "--skip-download", "--quiet", "--soft-fail"]
+ok-exit-codes = [0]
+health-check = ["-s", "-m", "checkov.main", "--version"]
+timeout-seconds = 1800
+
+# checkov 3.4.18 for Python 3.13.18 (python-build-standalone 20261215). Made by security-catalog/tools/python_bundle.py: check this diff, every URL and hash is in it.
+[[tool.version]]
+version = "3.4.18"
+
+[[tool.version.artifact]]
+platform = "linux-x86_64"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-unknown-linux-gnu-install_only.tar.gz"
+sha256 = "f047c0214cc4e037b2189b0d48be9e499bb51d8342fe981d4584b2e1414f9740"
+size = 67613864
+kind = "tar.gz"
+executable = "python/bin/python3.13"
+skip-links = true
+site-packages = "python/lib/python3.13/site-packages"
+
+[[tool.version.artifact]]
+platform = "linux-aarch64"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-aarch64-unknown-linux-gnu-install_only.tar.gz"
+sha256 = "afa942232391bfac4d2be350fc27cb5d9cff324ec3f1e6c512d7d3d9d59d8737"
+size = 52533144
+kind = "tar.gz"
+executable = "python/bin/python3.13"
+skip-links = true
+site-packages = "python/lib/python3.13/site-packages"
+
+[[tool.version.artifact]]
+platform = "macos-aarch64"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-aarch64-apple-darwin-install_only.tar.gz"
+sha256 = "181427362c2020b901e316118aecf7f1c8960a5cba34981c597e2dde35b01793"
+size = 23102466
+kind = "tar.gz"
+executable = "python/bin/python3.13"
+skip-links = true
+site-packages = "python/lib/python3.13/site-packages"
+
+[[tool.version.artifact]]
+platform = "windows-x86_64"
+url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-pc-windows-msvc-install_only.tar.gz"
+sha256 = "92289fa6f7d1a60d0f2d16518af4e18061a6a2f9408876ff8b74a7c7e87c212b"
+size = 48533034
+kind = "tar.gz"
+executable = "python/python.exe"
+skip-links = true
+site-packages = "python/Lib/site-packages"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/09/e3/9f777774ebe8f664bcd564f9de3936490a16effa82a969372161c9b0fb21/aiodns-3.6.1-py3-none-any.whl"
+sha256 = "46233ccad25f2037903828c5d05b64590eaa756e51d12b4a5616e2defcbc98c7"
+size = 7975
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/71/43/1947f06babed6b3f1d7f38b0c767f52df66bfb2bc10b468c4a7de9eceff2/aiohappyeyeballs-2.7.1-py3-none-any.whl"
+sha256 = "9243213661e29250eb41368e5daa826fc017156c3b8a11440826b2e3ed376472"
+size = 15038
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/68/30/173960c42b05a6c59f7558e4b12a4b0d9ba376cf6aa9bde7f9e08a30ca8d/aiohttp-3.14.5-py3-none-any.whl"
+sha256 = "efc21a454892828368b11c2c780de0ff8bc991f73f6b99c6b66e56205470929b"
+size = 279517
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/ad/14/c48c2f5c96960f5649a72b96a0a31d45384b37d89a63f7ccea76bf4fceba/aiomultiprocess-0.9.1-py3-none-any.whl"
+sha256 = "3a7b3bb3c38dbfb4d9d1194ece5934b6d32cf0280e8edbe64a7d215bba1322c6"
+size = 17517
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/fb/76/641ae371508676492379f16e2fa48f4e2c11741bd63c48be4b12a6b09cba/aiosignal-1.4.0-py3-none-any.whl"
+sha256 = "053243f8b92b990551949e63930a839ff0cf0b0ebbe0597b0f3fb19e1a0fe82e"
+size = 7490
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/99/91/8acff4f5e50511b911bbccb72b8628a49c68ce14148cd9f6431094859a90/annotated_types-0.8.0-py3-none-any.whl"
+sha256 = "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0"
+size = 13427
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/9a/7a/e32fbe6c4ef02934fa1188035039d5bc9d5b8928c8e8d4f74ab78bd31e9c/argcomplete-3.9.3-py3-none-any.whl"
+sha256 = "ef2964bcf8ec0b46015be696bf5fa2ad78e2f3b176163da58a0439f01a11cc3b"
+size = 45288
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/13/ac/19dbba27e891f39feb4170b884da449ee2699ef4ebb88eefeda364bbbbcf/asteval-1.0.6-py3-none-any.whl"
+sha256 = "5e119ed306e39199fd99c881cea0e306b3f3807f050c9be79829fe274c6378dc"
+size = 22406
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/64/b4/17d4b0b2a2dc85a6df63d1157e028ed19f90d4cd97c36717afef2bc2f395/attrs-26.1.0-py3-none-any.whl"
+sha256 = "c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309"
+size = 67548
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/1c/04/c098d58514ed0f2ca9884632cdf379b89ca2834ca2990b079095c03a0a98/bc_detect_secrets-1.5.55-py3-none-any.whl"
+sha256 = "49fde122463c6ee330d82a696d88d158a782811f18be6da5359095af4bc652b7"
+size = 129525
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/de/88/27b4b4374e96bfd6b8e49cdde4e5aaa61eb9046b8ead9b18dd2d3ad6a154/bc_jsonpath_ng-1.6.1-py3-none-any.whl"
+sha256 = "2c85bb1d194376808fe1fc49558dd484e39024b15c719995e22de811e6ba4dc8"
+size = 29783
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/3d/0b/3f1c7a4f7a8e721d9343707c124ead49ae12dad5f7bedcf7068464d24c1a/bc_python_hcl2-0.4.5-py3-none-any.whl"
+sha256 = "b5df1c92ec504f8964e7123fa79eda23f6f1a4d025ea1b964d304f162a3154cb"
+size = 15520
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/1c/cb/2f6aa982e2860c1156830db3da7f823b71784ed7d533ca289ea9b6c6347a/beartype-0.23.1-py3-none-any.whl"
+sha256 = "4461b4dc57e3fdd6c8a8464b22cf118002eea107c33e9fef651c69068ab3cce3"
+size = 1582101
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/88/c6/92fcd42f1ba33e1184263f25bfabf3d27c383410470f169e4b8163bf9c17/beautifulsoup4-4.15.0-py3-none-any.whl"
+sha256 = "d6f88de62e1d4e38ecb1077eb9724cd0eff29d2a08ca16a401e9b9e93f117cf9"
+size = 109924
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/e5/ca/78d423b324b8d77900030fa59c4aa9054261ef0925631cd2501dd015b7b7/boolean_py-5.0-py3-none-any.whl"
+sha256 = "ef28a70bd43115208441b53a045d1549e2f0ec6e3d08a9d142cbc41c1938e8d9"
+size = 26577
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/ce/4e/181f3fb8bb54b34a6cfa1e36f9088f66ce8f00c8bf5d1d78a07db9193f9a/boto3-1.35.49-py3-none-any.whl"
+sha256 = "b660c649a27a6b47a34f6f858f5bd7c3b0a798a16dec8dda7cbebeee80fd1f60"
+size = 139160
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/fc/dd/d87e2a145fad9e08d0ec6edcf9d71f838ccc7acdd919acc4c0d4a93515f8/botocore-1.35.99-py3-none-any.whl"
+sha256 = "b22d27b6b617fc2d7342090d6129000af2efd20174215948c0d7ae2da0fab445"
+size = 13293216
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/11/0e/7d8225aab3bc1a0f5811f8e1b557aa034ac04bdf641925b30d3caf586b28/cached_property-2.0.1-py3-none-any.whl"
+sha256 = "f617d70ab1100b7bcf6e42228f9ddcb78c676ffa167278d9f730d1c2fba69ccb"
+size = 7428
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/72/76/20fa66124dbe6be5cafeb312ece67de6b61dd91a0247d1ea13db4ebb33c2/cachetools-5.5.2-py3-none-any.whl"
+sha256 = "d26a22bcc62eb95c3beabd9f1ee5e820d3d2704fe2967cbe350e20c8ffcd3f0a"
+size = 10080
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl"
+sha256 = "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f"
+size = 127913
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/d2/0d/07ab8eb9b7015274353eac2add4067bde1ab1b51912bbae505392905eedd/charset_normalizer-3.5.3-py3-none-any.whl"
+sha256 = "96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132"
+size = 68878
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/4e/2d/8925ab49f9c1735fc3d4d3397ab2ec4a96ec96d3291ec0ad7807c30d3c8f/checkov-3.4.18-py3-none-any.whl"
+sha256 = "0339bcfb70a2129dd5b55bc2810a6b9c351237aea39fba1492b5f93fb45dbe72"
+size = 2386993
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl"
+sha256 = "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37"
+size = 126163
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/ac/fc/cdebdc2595700ebc9a57890360750bcc8ae1bfa1863c028db5be5652f23a/click_option_group-0.5.10-py3-none-any.whl"
+sha256 = "667f9dafdbe15f69c7e877e14c94175ab2e16b6a1ab4b7ffac51513ed624a8dc"
+size = 11531
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/e9/df/f33a9ce500c64262b4e6793cdf69844458dc0db432cd70c55273551f2478/cloudsplaining-0.7.0-py3-none-any.whl"
+sha256 = "8e93c7b1671c8353f520627cdf7917ec543581c9b9936b3d344817bb4747174e"
+size = 1795724
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/d1/d6/3965ed04c63042e047cb6a3e6ed1a63a35087b6a609aa3a15ed8ac56c221/colorama-0.4.6-py2.py3-none-any.whl"
+sha256 = "4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6"
+size = 25335
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/e2/b3/1650a06626a382e6c34c8bc8684dfb0daa3f8a03fffd5b7fa10a416a8e12/configargparse-1.10.2-py3-none-any.whl"
+sha256 = "926e28ca8262f066dfeb6585e227a78f01bd3d7f3fb63fad1c8045c5da1401ac"
+size = 49710
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/76/56/6d6872f79d14c0cb02f1646cbb4592eef935857c0951a105874b7b62a0c3/contextlib2-21.6.0-py2.py3-none-any.whl"
+sha256 = "3fbdb64466afd23abaf6c977627b75b6139a5a3e8ce38405c5b413aed7a0471f"
+size = 13277
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/08/91/125e78ce5fc4727a42c66d13d5acfb43a0863a88b6db3d9c2759284f6fcd/cyclonedx_python_lib-11.14.0-py3-none-any.whl"
+sha256 = "c0ead422aba6888b749fa167e05fb08914d08eca54e68790099efd68637263f6"
+size = 539958
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/c0/bb/03ad4489fe19a410fe0065bbfb5424d28455eac9115e9cee7a56b6b1ec37/decorator-5.3.2-py3-none-any.whl"
+sha256 = "d3fb2a434ac31e231d14175ecbda823d83f26b7e45270cd7cd4d0350264b79e2"
+size = 11830
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/07/6c/aa3f2f849e01cb6a001cd8554a88d4c77c5c1a31c95bdf1cf9301e6d9ef4/defusedxml-0.7.1-py2.py3-none-any.whl"
+sha256 = "a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61"
+size = 25604
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/75/23/529140fe1aab80fc6992f93a706deec709140a6397439139a054e1515c45/docker-7.2.0-py3-none-any.whl"
+sha256 = "a3f45fdeb9165e2d25d9a1d02ddf3bc70fb572cf5ebbf9b58558c22caf29b71f"
+size = 148775
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/7a/6c/79cd5bc1b880d8c1a9a5550aa8dacd57353fa3bb2457227e1fb47383eb49/dockerfile_parse-2.0.1-py2.py3-none-any.whl"
+sha256 = "bdffd126d2eb26acf1066acb54cb2e336682e1d72b974a40894fac76a4df17f6"
+size = 14845
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/c9/12/02fdb87afeab1987442164a2db470a995122c800f15265e9b7a5103a3fd9/dpath-2.1.3-py3-none-any.whl"
+sha256 = "d9560e03ccd83b3c6f29988b0162ce9b34fd28b9d8dbda46663b20c68d9cdae3"
+size = 17232
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/51/79/119091c98e2bf49e24ed9f3ae69f816d715d2904aefa6a2baa039a2ba0b0/ecdsa-0.19.2-py2.py3-none-any.whl"
+sha256 = "840f5dc5e375c68f36c1a7a5b9caad28f95daa65185c9253c0c08dd952bb7399"
+size = 150818
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/9a/9a/e35b4a917281c0b8419d4207f4334c8e8c5dbf4f3f5f9ada73958d937dcc/frozenlist-1.8.0-py3-none-any.whl"
+sha256 = "0c18a16eab41e82c295618a77502e17b195883241c563b00f0aa5106fc4eaa0d"
+size = 13409
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/a0/61/5c78b91c3143ed5c14207f463aecfc8f9dbb5092fb2869baf37c273b2705/gitdb-4.0.12-py3-none-any.whl"
+sha256 = "67073e15955400952c6565cc3e707c554a4eea2e428946f7a4c162fab9bd9bcf"
+size = 62794
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/6b/50/2a923c4dc02522ff9567f07c67ed1deca6d5fa9474f4708168b8088dfa37/gitpython-3.2.1-py3-none-any.whl"
+sha256 = "d66b0832aa8755c1a84892937282df0befb16c97e5a64aeebd68be9c5e323f53"
+size = 231548
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl"
+sha256 = "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4"
+size = 70668
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/9e/28/7daa5f782f5e2cbbec00556bf23ca106023470ebab3ae1040ee778269af1/importlib_metadata-7.2.1-py3-none-any.whl"
+sha256 = "ffef94b0b66046dd8ea2d619b701fe978d9264d38f3998bc4c27ec3b146a87c8"
+size = 25037
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl"
+sha256 = "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67"
+size = 134899
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/14/2f/967ba146e6d58cf6a652da73885f52fc68001525b4197effc174321d70b4/jmespath-1.1.0-py3-none-any.whl"
+sha256 = "a5663118de4908c91729bea0acadca56526eb2698e83de10cd116ae0f4e97c64"
+size = 20419
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/69/90/f63fb5873511e014207a475e2bb4e8b2e570d655b00ac19a9a0ca0a385ee/jsonschema-4.26.0-py3-none-any.whl"
+sha256 = "d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce"
+size = 90630
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl"
+sha256 = "98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe"
+size = 18437
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/2a/93/2d896b5fd3d79b4cadd8882c06650e66d003f465c9d12c488d92853dff78/junit_xml-1.9-py2.py3-none-any.whl"
+sha256 = "ec5ca1a55aefdd76d28fcc0b135251d156c7106fa979686a4b48d62b761b4732"
+size = 7130
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/82/3d/14ce75ef66813643812f3093ab17e46d3a206942ce7376d31ec2d36229e7/lark-1.3.1-py3-none-any.whl"
+sha256 = "c629b661023a014c37da873b4ff58a817398d12635d3bbb2c5a03be7fe5d1e12"
+size = 113151
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/af/40/791891d4c0c4dab4c5e187c17261cedc26285fd41541577f900470a45a4d/license_expression-30.4.4-py3-none-any.whl"
+sha256 = "421788fdcadb41f049d2dc934ce666626265aeccefddd25e162a26f23bcbf8a4"
+size = 120615
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/90/c6/a60b9c563fac91489ec9c90b325ae2c375716dc84b84702bfad71c35d85a/markdown-3.11.5-py3-none-any.whl"
+sha256 = "4bf779938bcae68e41a4dafe94d1162e15ceb29ef2812d2507642c82bc608151"
+size = 123864
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/ec/38/b3f8b95b76e9d02532d6fffce4ff475ab2e0968b9d25fbcb1041424f5fac/multidict-7.3.0-py3-none-any.whl"
+sha256 = "d1d864bdcc5bc0e1cbd1d0c2a4ade7ce7e5474955440a60fb1fd6d0196657fdb"
+size = 29875
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/e9/93/aa6613aa70d6eb4868e667068b5a11feca9645498fd31b954b6c4bb82fa5/networkx-2.6.3-py3-none-any.whl"
+sha256 = "80b6b89c77d1dfb64a4c7854981b60aeea6360ac02c6d4e4913319e0a313abef"
+size = 1927288
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/6f/d6/dc41590e65a95198ad7490ed0fb34a1148e8eb5032c35c8d157b55aa496d/packageurl_python-0.13.4-py3-none-any.whl"
+sha256 = "62aa13d60a0082ff115784fefdfe73a12f310e455365cca7c6d362161067f35f"
+size = 26203
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/ec/1a/610693ac4ee14fcdf2d9bf3c493370e4f2ef7ae2e19217d7a237ff42367d/packaging-23.2-py3-none-any.whl"
+sha256 = "8c491190033a9af7e1d931d0b5dacc2ef47509b34dd0de67ed209b5203fc88c7"
+size = 53011
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/f3/6a/0fa5bfa0587d7d9285b6d07bfbd1b27bd73cfd934119bd58998e77550c4d/platformdirs-4.16.0-py3-none-any.whl"
+sha256 = "b1e850499b77dd0c1d949a34c72f54efa964c59e66eb94bcc9ea05ceeb33dc18"
+size = 95660
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/a3/58/35da89ee790598a0700ea49b2a66594140f44dec458c07e8e3d4979137fc/ply-3.11-py2.py3-none-any.whl"
+sha256 = "096f9b8350b65ebd2fd1346b12452efe5b9607f7482813ffca50c22722a807ce"
+size = 49567
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/0c/fa/abd81b7ce825250e3e7e02f2a94315707db28a4426c8c35ca5bde92a75cf/policy_sentry-0.13.2-py3-none-any.whl"
+sha256 = "e82c3bc1783606449399c4221f67d05f6b08d8a184ba2fee87d04541d7282b86"
+size = 966631
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/b8/d0/2d400c99b00d83b6aa7a1e595f1ad48fc62e888d5848e9ecbc70622cf067/prettytable-3.19.0-py3-none-any.whl"
+sha256 = "66d0eaf75f21198e92ce09e59a12c140be76c78b8a89252e7e87ac8994f96383"
+size = 37554
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/f5/cd/785c64ed382f3f04201870267b02783f63b4678c2acfddc177a3ebcc2727/propcache-0.5.4-py3-none-any.whl"
+sha256 = "62c60aec739ed00124573cce1178138fd690c7676352d67a37328c1cf51d7468"
+size = 16338
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/7e/56/94f6a9ac81193713e6be0d41c62d6b916b53c814c05d8b3a0d90976db0d6/py_serializable-2.2.0-py3-none-any.whl"
+sha256 = "2cce775abc5aac12115f9ff572a145c7276d04a770090334bd4e51ed9c782415"
+size = 23101
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/99/56/01afa944d13dcc2586086c4d1312c43e5bad7f8f9b3473bf0a777a616d90/pycep_parser-0.5.1-py3-none-any.whl"
+sha256 = "8c3f99c0dc1301193b1bcbe0a44c6b2763f6d2daf24964ca48dcdfbb73087fa0"
+size = 23606
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl"
+sha256 = "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e"
+size = 62600
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/8a/8c/824a686c4ba815ddb0722f9e66272088bccd4e1ae1d2f7015375e4a4fc7f/pydantic-2.14.4-py3-none-any.whl"
+sha256 = "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc"
+size = 494865
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/ec/8b/ce4d6756098c77d74e9a6d7c9c3f705d72c66f9e05f4af7a0305c6a2dbb3/pyparsing-3.3.4-py3-none-any.whl"
+sha256 = "908d480b884e4c8418067f47abf4c4a90ac920b2b4e9436d6ca18080337b2dac"
+size = 124815
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/ec/57/56b9bcc3c9c6a792fcbaf139543cee77261f3651ca9da0c93f5c1221264b/python_dateutil-2.9.0.post0-py2.py3-none-any.whl"
+sha256 = "a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427"
+size = 229892
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/10/c2/6604a71269e0c1bd75656d5a001432d16f2cc5b8c057140ec797155c295e/rdflib-7.6.0-py3-none-any.whl"
+sha256 = "30c0a3ebf4c0e09215f066be7246794b6492e054e782d7ac2a34c9f70a15e0dd"
+size = 615416
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/2c/58/ca301544e1fa93ed4f80d724bf5b194f6e4b945841c5bfd555878eea9fcb/referencing-0.37.0-py3-none-any.whl"
+sha256 = "381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231"
+size = 26766
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl"
+sha256 = "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0"
+size = 73075
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/66/05/7957af15543b8c9799209506df4660cba7afc4cf94bfb60513827e96bed6/s3transfer-0.10.4-py3-none-any.whl"
+sha256 = "244a76a24355363a68164241438de1b72f8781664920260c48465896b712a41e"
+size = 83175
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/0d/93/ca8aa5a772efd69043d0a745172d92bee027caa7565c7f774a2f44b91207/schema-0.7.5-py2.py3-none-any.whl"
+sha256 = "f3ffdeeada09ec34bf40d7d79996d9f7175db93b7a5065de0faa7f41083c1e6c"
+size = 17603
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/6a/23/8146aad7d88f4fcb3a6218f41a60f6c2d4e3a72de72da1825dc7c8f7877c/semantic_version-2.10.0-py2.py3-none-any.whl"
+sha256 = "de78a3b8e0feda74cabc54aab2da702113e33ac9d9eb9d2389bcf1f58b7d9177"
+size = 15552
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl"
+sha256 = "4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274"
+size = 11050
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/c1/d4/59e74daffcb57a07668852eeeb6035af9f32cbfd7a1d2511f17d2fe6a738/smmap-5.0.3-py3-none-any.whl"
+sha256 = "c106e05d5a61449cf6ba9a1e650227ecfb141590d2a98412103ff35d89fc7b2f"
+size = 24390
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/32/46/9cb0e58b2deb7f82b84065f37f3bffeb12413f947f9388e4cac22c4621ce/sortedcontainers-2.4.0-py2.py3-none-any.whl"
+sha256 = "a163dcaede0f1c021485e957a39245190e74249897e2ae4b2aa38595db237ee0"
+size = 29575
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/68/61/738a07f9d9db838bb0b81d3c99f3e0c812cbff141863174fcd6d5dea5517/soupsieve-4.1.6-py3-none-any.whl"
+sha256 = "85558f511c7d71e6695637939f3ff5997d54100abeca44df0d02903fe9368808"
+size = 66010
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/88/f5/1ac402e1f8d253fa60ac167c4a1fb7eeb0f29a04942788e2d43c984cd749/spdx_tools-0.8.5-py3-none-any.whl"
+sha256 = "7c2d5865941be9d2e898f5b084e8d5422dd298dc5a29320ddb198fec304f59c4"
+size = 286573
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/40/44/4a5f08c96eb108af5cb50b41f76142f0afa346dfa99d5296fe7202a11854/tabulate-0.9.0-py3-none-any.whl"
+sha256 = "024ca478df22e9340661486f85298cff5f6dcdba14f3813e8830015b9ed1948f"
+size = 35252
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/67/e1/434566ffce04448192369c1a282931cf4ae593e91907558eaecd2e9f2801/termcolor-2.3.0-py3-none-any.whl"
+sha256 = "3afb05607b89aed0ffe25202399ee0867ad4d3cb4180d98aaf8eefa6a5f7d475"
+size = 6872
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/62/3b/1be88874b4a3ba59026e1eb28bf3a1e9b56641162e86cbfd38baeb3282d9/tqdm-4.70.2-py3-none-any.whl"
+sha256 = "5420da0446299e28e4ffacbf567e78f76c304202c830ce2d8333284137ec592e"
+size = 80326
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl"
+sha256 = "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8"
+size = 45571
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/de/0c/ea2544850a7c135e15033a5c7a8e7211136184b7ae63e2239d557c2b3019/typing_inspection-0.4.5-py3-none-any.whl"
+sha256 = "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39"
+size = 14874
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/af/c9/a0529375e0162327fd1cb0dc6785c7a6e56dfae011c2d7b57d611ff84347/unidiff-1.0.1-py3-none-any.whl"
+sha256 = "5e2ca461eda8a4c761ad0922e3e8a65742f359dc60301a3a055b70fd7c158680"
+size = 18733
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/3b/2f/82884e030326b0ecef245b693532569ac19f01023d7612d8063226cd96ba/uritools-7.0.3-py3-none-any.whl"
+sha256 = "d65981a3fd2e18972a67324834d7e8a013d5998835210b9d06355d6f987f58ce"
+size = 12940
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/2a/6c/4df62db7d535c9b55abf7dfc92f86f15234eb82f7f45ce9ffc2be9f70743/urllib3-2.8.1-py3-none-any.whl"
+sha256 = "12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435"
+size = 137362
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/d0/fa/11b9b721d6e4026b4552b5f344e1c115b08684bfb42824d790c060434799/wcwidth-0.9.6-py3-none-any.whl"
+sha256 = "a1e564ff7fc57c735e8d798048c2be7ccad6f6e8caa5e2e44979ec56b98aa85c"
+size = 329650
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/47/9d/7ebe9cb05267a65a8217f724aea0e50071a084402e6e0f76f51434d94c2e/xmltodict-1.1.1-py3-none-any.whl"
+sha256 = "6bf5d7f787c3faa3d6925421162bc403bc8bc8294a915cbf710b23f3b7beed96"
+size = 14959
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/54/22/318c7980066769c6bcd9221ed2248294f5698811da099013098c670565ed/yarl-1.25.1-py3-none-any.whl"
+sha256 = "681c758b0490f9e96b78e5fa8e8dc6e648e9185bb6eaebe73183c33ea0c445f3"
+size = 63617
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "any"
+url = "https://files.pythonhosted.org/packages/b8/44/7bd2007260da11cccca29ba2d4c345f1287aa663db38ee7cefeabf6386a5/zipp-4.1.2-py3-none-any.whl"
+sha256 = "b30cb6cd253122169c47de245ca24a86bac2a5d3802ba15bf7ba6414eb9e144d"
+size = 10581
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-aarch64"
+url = "https://files.pythonhosted.org/packages/37/6f/3b5ce4c3b2192d250f04908f2bfd91ef34552ec8f7716a5d4abdb8d67bb2/cffi-2.1.1-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl"
+sha256 = "f16c709686a78c727bbbf059f92b0bf41c6fc60deec706d2dc19f529175a6125"
+size = 222369
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-aarch64"
+url = "https://files.pythonhosted.org/packages/f3/a5/28b76a7449eb702966b88bef599e2360b411fbb3afeee8fe560939be06ec/markupsafe-3.0.4-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl"
+sha256 = "7018d4af1cd272e847aa5917983ab5e83e4f6579f9dbfecd4a79c0ca80b144c2"
+size = 24395
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-aarch64"
+url = "https://files.pythonhosted.org/packages/57/06/de83b859944409bb9058bc6110581a3d7fc1f54d6df1222744911d7f6b19/numpy-2.5.5-cp313-cp313-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl"
+sha256 = "ae2b8285d0b4eed24739c3ca9ec0fa424a0247489c01e1d5fe2815a599e11d33"
+size = 15278148
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-aarch64"
+url = "https://files.pythonhosted.org/packages/6d/31/d0cfebd456defb234414795ae7599696bf124843dfe077d0c9ece0c93554/orjson-3.13.0-cp313-cp313-manylinux_2_17_aarch64.manylinux2014_aarch64.whl"
+sha256 = "b081f0e7b600ff24513dec4ca75507fa05e904607847e386e8310d5b7b96b6c7"
+size = 128981
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-aarch64"
+url = "https://files.pythonhosted.org/packages/63/11/731b565ae1e81c43dac247a248ee204628186f6df97c9927bd06c62237f8/pycares-4.11.0-cp313-cp313-manylinux_2_28_aarch64.whl"
+sha256 = "bac55842047567ddae177fb8189b89a60633ac956d5d37260f7f71b517fd8b87"
+size = 637796
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-aarch64"
+url = "https://files.pythonhosted.org/packages/e8/35/70928b77f724fa0f4824e0527891df02cf9b34101aab6e2ab348fd127f06/pydantic_core-2.50.5-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl"
+sha256 = "8bbe282e79dc71b24ba7be284eacf27c8ddff8f26911e2030a0dd123c6aed326"
+size = 2131539
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-aarch64"
+url = "https://files.pythonhosted.org/packages/d5/a1/945b4de33a198bd0321931e9ef9dc218ca67c384cc6033f11aad5ed4c9c1/pyyaml-6.0.5-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl"
+sha256 = "3979ce0c178aac8e75a6b4f03df9a6fe9d1f0a69b641b820c096ac0c19d96a36"
+size = 805466
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-aarch64"
+url = "https://files.pythonhosted.org/packages/db/03/5f14032bf9641e841715b3a4648bad137684254094db8c2ecc0bc4f679f4/regex-2026.12.28-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl"
+sha256 = "119719250932cc4fc38e6fbcb0ebc40a1b7b4172396db28b00708ec99764543f"
+size = 887495
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-aarch64"
+url = "https://files.pythonhosted.org/packages/4a/04/8d0da5ba0a44c82e92ad3f8c28cfed1b3ac2ac7df5e6f7485040be85c913/rpds_py-2026.12.2-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.whl"
+sha256 = "6885748ebe0e4e703fa4837496f44833e9b11a6a45be63414f98e8f0c9a98487"
+size = 368521
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-aarch64"
+url = "https://files.pythonhosted.org/packages/86/6c/e1483aea43fd8be81666cb103aea0f6127f71731de666c156e6b6f8c2338/rustworkx-0.18.1-cp310-abi3-manylinux_2_28_aarch64.whl"
+sha256 = "c42a0a52463ff78c0dd03426efa7b40b17b433689c2a5ab6aaaf14173c2a9e31"
+size = 2157792
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-x86_64"
+url = "https://files.pythonhosted.org/packages/95/95/86342356ff5953b3fb06f7ef7c5bee212d45e770abc7218d451b9148313c/cffi-2.1.1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "a931079504ecc49efed7744c476a5c343a92fabf66dec2db95edb1b2fdc770e2"
+size = 221824
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-x86_64"
+url = "https://files.pythonhosted.org/packages/63/e0/cec6865dfe88cb48fedd4b20aed6af5158e41092adcbf3e028bcc6ec2108/markupsafe-3.0.4-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "434139499bb20b502ed3baa1f169e618f924a97e7a777fea1a49446d80106cf6"
+size = 23017
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-x86_64"
+url = "https://files.pythonhosted.org/packages/40/d6/68dd5a83914bbcaf32b3165993f7955979916708cb0156d1e28231e18803/numpy-2.5.5-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "824025655df929268bfe6b47ed91a00d14209a6f760847cf150be446829e1ce4"
+size = 15713899
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-x86_64"
+url = "https://files.pythonhosted.org/packages/45/46/f8d83189ff5b7b2ff225a58c5908618cc4e86afe09e65d17a30ac68c9da4/orjson-3.13.0-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+sha256 = "cbed5f4c4b88d94bcc36115f4c3bb3aa25da1563a5c3328aa3acebce2b083040"
+size = 130370
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-x86_64"
+url = "https://files.pythonhosted.org/packages/ea/77/a00d962b90432993afbf3bd05da8fe42117e0d9037cd7fd428dc41094d7b/pycares-4.11.0-cp313-cp313-manylinux_2_28_x86_64.whl"
+sha256 = "aa160dc9e785212c49c12bb891e242c949758b99542946cc8e2098ef391f93b0"
+size = 641012
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-x86_64"
+url = "https://files.pythonhosted.org/packages/13/c2/62015187d0e986dafc530ea4df390fce3d3379c744959148806668d40ab9/pydantic_core-2.50.5-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "cbfde3ad127786f1dea1a6cd89a5eb824a16203f24743ad2b4e07506f43bc844"
+size = 2264332
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-x86_64"
+url = "https://files.pythonhosted.org/packages/6d/02/123fb71a562339d0d384f474ebd0020cf4abb4520716ba5e68b52aa69a43/pyyaml-6.0.5-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "7ff4001d34d9ff63ad938638843db68848258d6c7f5d3590b2fd95ace847002e"
+size = 839453
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-x86_64"
+url = "https://files.pythonhosted.org/packages/3e/c8/68117825cc809c40747d0d285536ec064dd99a0787da153ff9164d331484/regex-2026.12.28-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl"
+sha256 = "27bdb2e9826017de09ed4f87955368974b840cc9f1d0339d003189eb96489572"
+size = 897130
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-x86_64"
+url = "https://files.pythonhosted.org/packages/8c/44/b8418e71d6bffe76552139f1f5e82315f9bead4bdd42be4a2b77a1977589/rpds_py-2026.12.2-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "ab65e50ee17fdc6bffc64aaf4b5c904b1f0b022f9f823fdfe01929f8e6c2752c"
+size = 370391
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "linux-x86_64"
+url = "https://files.pythonhosted.org/packages/a2/ec/80ffcc38ffd28798a31563485a7c35d7d7ccebad83d388717442731e7477/rustworkx-0.18.1-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+sha256 = "1ebd2441a51c68a784df8c62dc2e6f1a9f58c0eb1c2e21fd59776e08f55c0c0b"
+size = 2366881
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "macos-aarch64"
+url = "https://files.pythonhosted.org/packages/55/41/4c7042f317b9217502988f0873af87e16ad606dc20f84e546e3e6ce9764c/cffi-2.1.1-cp313-cp313-macosx_11_0_arm64.whl"
+sha256 = "19ee6127ee34de7d83ce3d371ebc5ed91addbdcc39f9ab15ce4eb35a4e534971"
+size = 184764
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "macos-aarch64"
+url = "https://files.pythonhosted.org/packages/ca/e0/4030bea613677e333c8a2c901fd405055f657f9d06acba5b7357984b6ef7/markupsafe-3.0.4-cp313-cp313-macosx_11_0_arm64.whl"
+sha256 = "73e77980c7207854f00fc4e71fb1626868d5740ab4012623d55c7a99ad122a72"
+size = 12061
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "macos-aarch64"
+url = "https://files.pythonhosted.org/packages/03/bd/a1a721ab8da5632c811caf56b7735646a440eddbbf6e57817ae1a900c9c9/numpy-2.5.5-cp313-cp313-macosx_14_0_arm64.whl"
+sha256 = "e0cf407a83118faf0463ade48a4533982f1737c7c58aac29e08855f7d9ad2977"
+size = 5508218
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "macos-aarch64"
+url = "https://files.pythonhosted.org/packages/a9/56/f8ad2546150168858c16915c452b00eecb79597597524d1ad6ae14ad4eab/orjson-3.13.0-cp313-cp313-macosx_10_15_x86_64.macosx_11_0_arm64.macosx_10_15_universal2.whl"
+sha256 = "64e8f345048d988c8b68d3882e5d41028fca1219a9939b32e4a77be34c8ae8e3"
+size = 222892
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "macos-aarch64"
+url = "https://files.pythonhosted.org/packages/f4/ac/0317d6d0d3bd7599c53b8f1db09ad04260647d2f6842018e322584791fd5/pycares-4.11.0-cp313-cp313-macosx_11_0_arm64.whl"
+sha256 = "e0fcd3a8bac57a0987d9b09953ba0f8703eb9dca7c77f7051d8c2ed001185be8"
+size = 141974
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "macos-aarch64"
+url = "https://files.pythonhosted.org/packages/6f/8a/53d7448d3e0c3fd8fb30621ef493e5340d6779f80cba2d515fc81915f96e/pydantic_core-2.50.5-cp313-cp313-macosx_11_0_arm64.whl"
+sha256 = "639a51931869c0594d8723b2f529c547db1aa33dc9571d001dc205d896170c08"
+size = 2110593
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "macos-aarch64"
+url = "https://files.pythonhosted.org/packages/8b/87/1a880870af3b20046734a240d26cef63c8233c4decbed3cdcc8d04314004/pyyaml-6.0.5-cp313-cp313-macosx_11_0_arm64.whl"
+sha256 = "a4b16f83777eef76db37cc56ff6a00db7a9fd140e3b3eac8e3c10ba8bde7fe9b"
+size = 180512
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "macos-aarch64"
+url = "https://files.pythonhosted.org/packages/95/fc/a61aaeb13627df7eacd4cf57cb0382d0409f8cb60f24f00d874e375e47fd/regex-2026.12.28-cp313-cp313-macosx_11_0_arm64.whl"
+sha256 = "4e41a0daf05dc6864ff513a43725b425e1e991a30c0218af1fe097bd4ef02f0f"
+size = 355268
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "macos-aarch64"
+url = "https://files.pythonhosted.org/packages/a7/db/11931315c30431b1371761808358e77620365b7906f3cd804ce7586ee596/rpds_py-2026.12.2-cp313-cp313-macosx_11_0_arm64.whl"
+sha256 = "e3ed3e61f29b8f22d91e800cf27b775dfe6069462a86bb5a4121c8ff0a6ee751"
+size = 340234
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "macos-aarch64"
+url = "https://files.pythonhosted.org/packages/54/e6/08c5d1e21d3f97f172210f409fa6de12684de1b36952ec7c1f4545cfb5af/rustworkx-0.18.1-cp310-abi3-macosx_11_0_arm64.whl"
+sha256 = "77103c119e71d816c04bcc60443184cae9550c1d49e5c28a046850252c0e9846"
+size = 2110294
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "windows-x86_64"
+url = "https://files.pythonhosted.org/packages/60/a6/8b149b2c3f2e11aaa1618ef64500b45f50f22c57a977a4dff1aff1f91042/cffi-2.1.1-cp313-cp313-win_amd64.whl"
+sha256 = "1aa5645c30469b09530c4ebca77ebf8f17618293c58f8549cb1a543a50236e7d"
+size = 185688
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "windows-x86_64"
+url = "https://files.pythonhosted.org/packages/6f/36/163da64de88a13db79214ef75fa041be7fa13bdb42261cf5b7484de14bfb/markupsafe-3.0.4-cp313-cp313-win_amd64.whl"
+sha256 = "1f1f9477e174582b0a1b583d60b66e1f2cf5d3fe12cee985e4aedf44766600e5"
+size = 14313
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "windows-x86_64"
+url = "https://files.pythonhosted.org/packages/45/74/bb9161943fb65caf24e4bb04c788f5c7815e6cb78ac595e7f46781033c82/numpy-2.5.5-cp313-cp313-win_amd64.whl"
+sha256 = "e0608d1585557b68dcb6a70a41654f7536567960afad79d91752d2863b242b68"
+size = 12573354
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "windows-x86_64"
+url = "https://files.pythonhosted.org/packages/fb/f8/bcfc50b4ab851c4f9c0ee62f52bf3b28f0bcd0d9fe08e0ad98d4585148db/orjson-3.13.0-cp313-cp313-win_amd64.whl"
+sha256 = "4ee06e53b998c71ce3eb93b86222912fdd9dcced685ac64d4525d36fac338ea4"
+size = 121371
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "windows-x86_64"
+url = "https://files.pythonhosted.org/packages/2a/14/bc89ad7225cba73068688397de09d7cad657d67b93641c14e5e18b88e685/pycares-4.11.0-cp313-cp313-win_amd64.whl"
+sha256 = "6f74b1d944a50fa12c5006fd10b45e1a45da0c5d15570919ce48be88e428264c"
+size = 144556
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "windows-x86_64"
+url = "https://files.pythonhosted.org/packages/7b/08/2759efbffc5643787a5a0a6e19b98805d102346a8e52ad2a181a92bd55ea/pydantic_core-2.50.5-cp313-cp313-win_amd64.whl"
+sha256 = "d34c0d4dd4a318f2be788a60a972c3a1ed5da0155a7c06d6dd810dc5d60ad704"
+size = 2268229
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "windows-x86_64"
+url = "https://files.pythonhosted.org/packages/ba/db/36a78e3403099d31d9746d13fdcde5accc43c1155f375a34d15983a479a7/pywin32-312-cp313-cp313-win_amd64.whl"
+sha256 = "c53e878d15a1c44788082bfe712a905433473aa38f86375b7cf8b45e3acbaaf9"
+size = 6914298
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "windows-x86_64"
+url = "https://files.pythonhosted.org/packages/03/5e/5d53fea63184b75c8feac06df4c6ac13b63df5210fbcd1dbc73a99e4e726/pyyaml-6.0.5-cp313-cp313-win_amd64.whl"
+sha256 = "3070a496f8da53a60a49c809704bb9114f12ddada9eac7c5adabf7b41dd62230"
+size = 154876
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "windows-x86_64"
+url = "https://files.pythonhosted.org/packages/11/03/d31531aeccd6ec96d7daec6eba4254e2e7e608b80f2ef00e3ee786a8591f/regex-2026.12.28-cp313-cp313-win_amd64.whl"
+sha256 = "ea80f956647ab69775b9897af1445eb0d1606de0604593ed32c20c16d0dca402"
+size = 291489
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "windows-x86_64"
+url = "https://files.pythonhosted.org/packages/ac/cf/6a354556201da81192eb37b86faa2cf80c5f6da8854536e66c0da2910f7b/rpds_py-2026.12.2-cp313-cp313-win_amd64.whl"
+sha256 = "2bf8492dd919de30588bf6403a023f81368d2eee63c5bdd75355ee5feb4a48ad"
+size = 233592
+kind = "wheel"
+into = "{site-packages}"
+
+[[tool.version.artifact]]
+platform = "windows-x86_64"
+url = "https://files.pythonhosted.org/packages/3b/fc/c0961292208d5dda29eb8149ee395ac92fbfdff2649c5d8d2dd68f7a11a5/rustworkx-0.18.1-cp310-abi3-win_amd64.whl"
+sha256 = "91feb30971df6ac53d51503970e4aac67e4d9bc7834535f2b7cd3674645003ac"
+size = 2283143
+kind = "wheel"
+into = "{site-packages}"

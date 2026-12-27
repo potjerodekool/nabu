@@ -725,6 +725,10 @@ asked for with a system property of its own) and a job in `security-tools.yml`.
   from the real output (`level` warning is MEDIUM), only the files that match are given to it (`notes.txt` is not), the installation is unchanged afterwards, and a project with no
   Dockerfile is complete with nothing found and Hadolint is not started. **Tried only on Windows;** the Linux and macOS executables have their hashes checked against the publisher, but
   were not run, and Hadolint is not in the CI workflow.
+- **Syft, Cosign and Checkov.** Syft 1.58.0 and Cosign 3.1.7 report no findings: their entries have `output-format = "none"` and an empty command, so they are
+  installed, checked and pinned, and a gate that names one is INCOMPLETE. Checkov 3.4.18 is a Python package like Semgrep (`python_bundle.py`; its releases
+  on GitHub have no binaries any more) and writes SARIF. The hashes are those GitHub and PyPI show. **None of the three has been installed or run yet**; the
+  command of Checkov in particular is not confirmed.
 - **Not done:** the review of a first publisher for the keyring (a publisher is not made up); the scripts of provenance in CI; other output formats than
   SARIF, Nabu's own, Semgrep, Trivy and Hadolint.
 

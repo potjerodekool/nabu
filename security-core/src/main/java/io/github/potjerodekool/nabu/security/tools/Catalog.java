@@ -208,6 +208,9 @@ public final class Catalog {
         if (command == null) {
             throw new ToolException(file.getFileName() + ": " + where + ".command is required (the arguments, without the executable)");
         }
+        if (OutputFormats.NONE.equals(c.get("output-format")) && !command.isEmpty()) {
+            throw new ToolException(file.getFileName() + ": " + where + " has the output-format none (it reports no findings), so its command is empty");
+        }
         int filesPlaceholders = 0;
         int artifactPlaceholders = 0;
         int dataPlaceholders = 0;

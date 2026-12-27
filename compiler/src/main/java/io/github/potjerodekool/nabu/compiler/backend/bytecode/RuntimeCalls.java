@@ -250,6 +250,9 @@ final class RuntimeCalls {
             new Redirect("java/lang/Thread", "isInterrupted", "()Z", false, THREAD_SUPPORT, "isInterrupted"),
             new Redirect("java/lang/Thread", "interrupted", "()Z", true, THREAD_SUPPORT, "interrupted"),
             new Redirect("sun/nio/ch/NativeThread", "current", "()J", true, THREAD_SUPPORT, "nativeThreadCurrent"),
+            // JDK 21 on Windows asks for the id of the native thread by this name
+            new Redirect("sun/nio/ch/NativeThread", "currentNativeThread", "()J", true, THREAD_SUPPORT,
+                    "nativeThreadCurrent"),
             new Redirect("sun/nio/ch/NativeThread", "isNativeThread", "(J)Z", true, THREAD_SUPPORT, "isNativeThread"),
             new Redirect("sun/nio/ch/NativeThread", "signal", "(J)V", true, THREAD_SUPPORT, "nativeThreadSignal"),
             new Redirect("java/lang/Thread", "runWith", "(Ljava/lang/Object;Ljava/lang/Runnable;)V", false,
@@ -313,7 +316,34 @@ final class RuntimeCalls {
                             "interruptLock", "(Ljava/lang/Thread;)Ljava/lang/Object;", false));
                     continue;
                 }
+                if (insn instanceof FieldInsnNode field && field.getOpcode() == Opcodes.GETFIELD
+                        && "nioBlocker".equals(field.name)
+                        && ("java/lang/VirtualThread".equals(field.owner) || "java/lang/Thread".equals(field.owner))) {
+                    // Before JDK 25 VirtualThread.interrupt reads the field; JDK 25 asks Thread.nioBlocker().
+                    method.instructions.set(field, new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/Thread",
+                            "nioBlocker", "()" + field.desc, false));
+                    continue;
+                }
+                if (insn instanceof FieldInsnNode field && "java/lang/Thread".equals(field.owner)
+                        && ("threadLocals".equals(field.name) || "inheritableThreadLocals".equals(field.name))) {
+                    // Before JDK 25 ThreadLocal reads and writes these fields; the runtime has the accessor methods
+                    // that JDK 25 uses instead.
+                    method.instructions.set(field, accessor(field));
+                    continue;
+                }
                 if (insn instanceof MethodInsnNode call) {
+                    if (call.getOpcode() == Opcodes.INVOKESTATIC && "java/lang/Thread".equals(call.owner)
+                            && "blockedOn".equals(call.name)) {
+                        // Before JDK 25 Thread.blockedOn is static and for the current thread; the runtime has the
+                        // method of the thread.
+                        method.instructions.insertBefore(call, new MethodInsnNode(Opcodes.INVOKESTATIC,
+                                "java/lang/Thread", "currentThread", "()Ljava/lang/Thread;", false));
+                        method.instructions.insertBefore(call, new org.objectweb.asm.tree.InsnNode(Opcodes.SWAP));
+                        method.instructions.set(call, new MethodInsnNode(Opcodes.INVOKEVIRTUAL, call.owner, call.name,
+                                call.desc, false));
+                        method.maxStack++;
+                        continue;
+                    }
                     if (call.getOpcode() == Opcodes.INVOKESPECIAL && "java/lang/Thread".equals(call.owner)
                             && "run".equals(call.name) && "()V".equals(call.desc)) {
                         // super.run() of a JDK thread class (InnocuousThread): Thread itself is provided by the C
@@ -335,6 +365,15 @@ final class RuntimeCalls {
                 }
             }
         }
+    }
+
+    /** The method of {@code Thread} that JDK 25 has for this field: {@code threadLocals()}, {@code setThreadLocals}. */
+    private static MethodInsnNode accessor(final FieldInsnNode field) {
+        final boolean get = field.getOpcode() == Opcodes.GETFIELD;
+        final String name = get ? field.name
+                : "set" + Character.toUpperCase(field.name.charAt(0)) + field.name.substring(1);
+        return new MethodInsnNode(Opcodes.INVOKEVIRTUAL, field.owner, name,
+                get ? "()" + field.desc : "(" + field.desc + ")V", false);
     }
 
     /**

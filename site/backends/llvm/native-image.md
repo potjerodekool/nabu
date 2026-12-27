@@ -75,7 +75,7 @@ bin/nabu-native-image.cmd    (Windows)
 lib/*.jar                    the compiler, the language support and the backend with the LLVM libraries
 ```
 
-The launchers need a JDK 21 or later (`NABU_JAVA_HOME`, `JAVA_HOME` or the `PATH`); `NABU_JAVA_OPTS` holds options of the JVM that runs the compiler, for example `-Xmx3g`. The backend jar is about 500 MB, because it contains the LLVM libraries of its platform: a distribution is for one platform.
+The launchers need a JDK 21 or later (`NABU_JAVA_HOME`, `JAVA_HOME` or the `PATH`); `NABU_JAVA_OPTS` holds options of the JVM that runs the compiler, for example `-Xmx3g`. An executable gets the class library of the JDK that builds it, so its program can use what that version has: virtual threads work with JDK 21, `StructuredTaskScope` and `ScopedValue` as they are final need JDK 25. The backend jar is about 500 MB, because it contains the LLVM libraries of its platform: a distribution is for one platform.
 
 
 ## Licenses

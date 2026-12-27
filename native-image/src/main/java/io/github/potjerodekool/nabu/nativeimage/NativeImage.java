@@ -345,7 +345,7 @@ public final class NativeImage {
                 copyTree(lib, outputDir.resolve("lib"));
             }
             // the reports the backend points to are kept next to the executable
-            for (final String report : List.of(".unresolved.txt", ".warnings.txt")) {
+            for (final String report : List.of(".unresolved.txt", ".warnings.txt", ".differences.txt")) {
                 final Path reportFile = built.toAbsolutePath().getParent().resolve(arguments.imageName() + report);
                 if (Files.isRegularFile(reportFile)) {
                     Files.copy(reportFile, outputDir.resolve(reportFile.getFileName()), StandardCopyOption.REPLACE_EXISTING);

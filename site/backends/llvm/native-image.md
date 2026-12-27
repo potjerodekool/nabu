@@ -45,7 +45,9 @@ The `META-INF/native-image` configuration of the jars (reflection, resources, pr
 
 - `<name>` (`<name>.exe` on Windows), the executable;
 - `lib/tzdb.dat` next to it: the time zone data the program reads at run time, which must stay next to the executable;
-- `<name>.unresolved.txt` and `<name>.warnings.txt`: the JDK methods the program can reach but that are not implemented; the program stops when it executes one.
+- `<name>.differences.txt`: where the executable can fail or behave differently from the JVM, each with a code, what to do instead and who calls it, from the program down (see below).
+- `<name>.unresolved.txt`: every function without an implementation, grouped by class. Most are only reached through dispatch and are never executed themselves; the differences report leaves those out.
+- `<name>.warnings.txt`: the details of the warnings the build summarizes.
 
 On Windows the runtime of the MinGW toolchain (`libwinpthread`, `libgcc`) is linked into the executable, so it needs no DLLs of the toolchain and does not depend on which copy of `libwinpthread-1.dll` comes first on the `PATH`. With `--dynamic` it does: an older copy of that DLL from another program (Multipass, for example) then makes the executable fail to start with the error `0xC0000139`. On Linux and macOS nothing changes.
 
@@ -87,3 +89,16 @@ copied from that JDK. The OpenJDK is under the GNU General Public License, versi
 your choice. Nabu changes some of the JDK code it compiles, and that changed code stays under the OpenJDK license: when
 you distribute an executable, include that license text and say where the source of the OpenJDK release can be had
 (<https://openjdk.org/>). The file `NOTICE` in the root of the repository has the details.
+
+## The differences report
+
+| code | what happens |
+| --- | --- |
+| `NABU-N001` | a `native` method without an implementation: calling it stops the program |
+| `NABU-N002` | a `MethodHandle` or `VarHandle` invocation that was not rewritten: calling it stops the program |
+| `NABU-N003` | a method the build has no code for: calling it stops the program |
+| `NABU-N004` | an API that is not supported: it throws `UnsupportedOperationException` |
+| `NABU-N005` | no implementation, for a reason the build does not know |
+| `NABU-N006` | a static field of a class outside the compiled closure: it keeps its default value |
+
+The report lists what the program *can* reach according to the build, which is more than it does reach: a case deep in the JDK may never happen. The callers that are shown are the first ones the build found, not all of them. An empty report is not a proof that the executable behaves like the JVM.

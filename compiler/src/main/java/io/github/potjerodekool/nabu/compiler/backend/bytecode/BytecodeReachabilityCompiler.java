@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.backend.bytecode;
 
+import io.github.potjerodekool.nabu.backend.ClosureInfo;
 import io.github.potjerodekool.nabu.backend.ir.CallKind;
 import io.github.potjerodekool.nabu.backend.ir.IRAnnotation;
 import io.github.potjerodekool.nabu.backend.ir.IRBuilder;
@@ -1242,24 +1243,35 @@ public final class BytecodeReachabilityCompiler {
     private String context = "root";
 
     private void queueMethod(final MethodRef ref) {
-        if (WHY != null) {
-            why.putIfAbsent(methodNode(ref.ownerInternalName(), ref.name(), ref.desc()), context);
-        }
+        noteCaller(methodNode(ref.ownerInternalName(), ref.name(), ref.desc()));
         methodWorklist.add(ref);
     }
 
     private void queueInit(final String internalName) {
-        if (WHY != null) {
-            why.putIfAbsent("init " + internalName, context);
-        }
+        why.putIfAbsent("init " + internalName, context);
         initWorklist.add(internalName);
     }
 
     private void queueInstantiate(final String internalName) {
-        if (WHY != null) {
-            why.putIfAbsent("new " + internalName, context);
-        }
+        why.putIfAbsent("new " + internalName, context);
         instantiateWorklist.add(internalName);
+    }
+
+    /**
+     * The first caller of a method. A method that was queued as a root (all methods of the main class are) gets the
+     * caller that is found later, so the report shows how the program reaches it; not when that caller is itself
+     * reached through the method.
+     */
+    private void noteCaller(final String node) {
+        final String first = why.putIfAbsent(node, context);
+        if (!"reflection config".equals(first) || context.indexOf('(') < 0) {
+            return;
+        }
+        final List<String> chain = callers(context);
+        // Every method that can be invoked reflectively is "called" by the generated invoker: that says nothing.
+        if (!chain.contains(node) && chain.stream().noneMatch(n -> n.contains("/ReflectionData."))) {
+            why.put(node, context);
+        }
     }
 
     private static String methodNode(final String owner, final String name, final String desc) {
@@ -1398,6 +1410,7 @@ public final class BytecodeReachabilityCompiler {
     public List<IRModule> compileClosure(final List<ReflectEntry> reflectionRoots,
                                          final List<IRModule> alreadyCompiledModules) {
         final long start = System.nanoTime();
+        ClosureInfo.reset(this::callers);
 
         for (final ReflectEntry root : reflectionRoots) {
             queueReflectionRoot(root);
@@ -2087,6 +2100,8 @@ public final class BytecodeReachabilityCompiler {
     private void processMethodRef(final MethodRef ref) {
         ensureShape(ref.ownerInternalName());
         if (notFound.contains(ref.ownerInternalName())) {
+            noteMethod(ref.ownerInternalName(), ref.name(), ClosureInfo.Kind.MISSING,
+                    methodNode(ref.ownerInternalName(), ref.name(), ref.desc()));
             return;
         }
 
@@ -2199,6 +2214,8 @@ public final class BytecodeReachabilityCompiler {
             // die alleen via een subklasse-override bestaat) - niets te
             // loweren hier; als het een echte bug is meldt de latere
             // link-fase een ontbrekend symbool.
+            noteMethod(ref.ownerInternalName(), ref.name(), ClosureInfo.Kind.MISSING,
+                    methodNode(ref.ownerInternalName(), ref.name(), ref.desc()));
             return;
         }
 
@@ -2219,14 +2236,15 @@ public final class BytecodeReachabilityCompiler {
             final MethodNode bridgeTarget = returnOnlyBridgeTarget(declaringNode, match);
             final MethodNode m = bridgeTarget != null ? bridgeTarget : match;
             final String key = declaringInternal + "#" + m.name + "#" + m.desc;
-            if (WHY != null) {
-                final String node = methodNode(declaringInternal, m.name, m.desc);
-                final String refNode = methodNode(ref.ownerInternalName(), ref.name(), ref.desc());
-                if (!node.equals(refNode)) {
-                    why.putIfAbsent(node, refNode);
-                }
-                context = node;
+            final String node = methodNode(declaringInternal, m.name, m.desc);
+            final String refNode = methodNode(ref.ownerInternalName(), ref.name(), ref.desc());
+            if (!node.equals(refNode)) {
+                why.putIfAbsent(node, refNode);
             }
+            context = node;
+            final ClosureInfo.Kind kind = kindOf(declaringNode, m);
+            noteMethod(declaringInternal, m.name, kind, node);
+            noteMethod(ref.ownerInternalName(), m.name, kind, node);
             if (!loweredMethods.contains(key)) {
                 if (dispatchOnly(ref, declaringNode, m)) {
                     if (!declarationStubs.containsKey(key)) {
@@ -2254,6 +2272,38 @@ public final class BytecodeReachabilityCompiler {
                 }
             }
         }
+    }
+
+    private static void noteMethod(final String owner, final String name, final ClosureInfo.Kind kind,
+                                   final String node) {
+        final String member = "<init>".equals(name) ? "init" : "<clinit>".equals(name) ? "clinit" : name;
+        ClosureInfo.add(owner.replace('/', '.') + "_" + member, kind, node);
+    }
+
+    private static ClosureInfo.Kind kindOf(final ClassNode owner, final MethodNode method) {
+        if (("java/lang/invoke/MethodHandle".equals(owner.name) || "java/lang/invoke/VarHandle".equals(owner.name))
+                && (method.access & Opcodes.ACC_NATIVE) != 0) {
+            return ClosureInfo.Kind.POLYMORPHIC;
+        }
+        if ((method.access & Opcodes.ACC_NATIVE) != 0) {
+            return ClosureInfo.Kind.NATIVE;
+        }
+        final Set<String> unsupported = UNSUPPORTED.get(owner.name);
+        if (unsupported != null && !method.name.startsWith("<")
+                && (unsupported.contains("*") || unsupported.contains(method.name))) {
+            return ClosureInfo.Kind.UNSUPPORTED;
+        }
+        return (method.access & Opcodes.ACC_ABSTRACT) != 0 ? ClosureInfo.Kind.ABSTRACT : ClosureInfo.Kind.BODY;
+    }
+
+    /** The node and who queued it first, up to a root of the closure. */
+    private List<String> callers(final String node) {
+        final List<String> chain = new ArrayList<>();
+        final Set<String> seen = new HashSet<>();
+        for (String next = node; next != null && seen.add(next); next = why.get(next)) {
+            chain.add(next);
+        }
+        return chain;
     }
 
     /** Whether interface {@code sub} is {@code sup} or extends it, through any path. */

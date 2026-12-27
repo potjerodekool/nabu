@@ -56,6 +56,32 @@ class NativeImageCommandIT {
     }
 
     @Test
+    void theDifferencesReportSaysWhoCallsAMethodWithoutImplementation() throws Exception {
+        final Path jar = jar("app.Main", Map.of("app/Main.java", """
+                package app;
+
+                public class Main {
+                    static native int missing(int x);
+
+                    public static void main(String[] args) {
+                        System.out.println(args.length > 3 ? missing(1) : 0);
+                    }
+                }
+                """), Map.of());
+
+        build(0, "-d", temp.resolve("bin").toString(), "-jar", jar.toString());
+
+        final String report = Files.readString(temp.resolve("bin/hello.differences.txt")).replace("\r\n", "\n");
+        assertTrue(report.contains("""
+                app.Main_missing
+                    from a root of the build
+                      -> app.Main.main
+                      -> app.Main.missing
+                """), report);
+        assertTrue(report.contains("# NABU-N001"), report);
+    }
+
+    @Test
     void pgoTrainRunsTheWholeCycleAndTheProgramStillWorks() throws Exception {
         Assumptions.assumeTrue(NativeImage.findProfdata() != null, "needs llvm-profdata (PATH or NABU_LLVM_PROFDATA)");
         final Path jar = jar("app.Main", Map.of("app/Main.java", """

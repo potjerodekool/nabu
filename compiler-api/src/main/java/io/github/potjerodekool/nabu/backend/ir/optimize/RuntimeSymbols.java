@@ -37,6 +37,43 @@ public final class RuntimeSymbols {
     private RuntimeSymbols() {
     }
 
+    /** A prefix of symbol names, {@code #define JCL_X "pkg.Owner_"}. */
+    private static final Pattern PREFIX = Pattern.compile("#define (JCL_[A-Z_]+) \"([\\w.$]+_)\"");
+
+    /** A symbol written as such a prefix and a member: {@code JCL_X "member"}. */
+    private static final Pattern PREFIXED = Pattern.compile("(JCL_[A-Z_]+) \"([\\w$]+)\"");
+
+    /**
+     * The symbols of the C runtime that are written as a macro and a member. {@link #load()} does not see them: their
+     * functions get a stub that the linker replaces, so this is for saying what has no implementation.
+     */
+    public static Set<String> definedThroughMacros() {
+        final Set<String> symbols = new HashSet<>();
+        for (final String source : SOURCES) {
+            try (var in = open("nabu/runtime/" + source)) {
+                if (in == null) {
+                    continue;
+                }
+                final String text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                final java.util.Map<String, String> prefixes = new java.util.HashMap<>();
+                final Matcher prefix = PREFIX.matcher(text);
+                while (prefix.find()) {
+                    prefixes.put(prefix.group(1), prefix.group(2));
+                }
+                final Matcher prefixed = PREFIXED.matcher(text);
+                while (prefixed.find()) {
+                    final String start = prefixes.get(prefixed.group(1));
+                    if (start != null) {
+                        symbols.add(start + prefixed.group(2));
+                    }
+                }
+            } catch (final IOException e) {
+                // nothing to read off
+            }
+        }
+        return symbols;
+    }
+
     public static Set<String> load() {
         final Set<String> symbols = new HashSet<>();
         for (final String source : SOURCES) {

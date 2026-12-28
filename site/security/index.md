@@ -23,6 +23,7 @@ nabu security update --kev              # also the CISA list of actively exploit
 nabu security scan                      # match the components against that data, offline
 nabu security scan --sbom release.json  # a stored SBOM, without the project
 nabu security vex                       # CycloneDX VEX from the statements in nabu.vex.toml
+nabu security sign app.jar --cosign ~/keys/cosign.key   # app.jar.sigstore.json, checked with cosign verify-blob; nothing is published
 nabu security gate build                # run the build gate on its own (nabu build does this itself)
 nabu security status                    # the result of the last gate
 </pre>

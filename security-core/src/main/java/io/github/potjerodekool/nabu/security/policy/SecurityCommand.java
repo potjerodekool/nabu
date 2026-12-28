@@ -238,6 +238,8 @@ public final class SecurityCommand {
                   credential set keychain:NAME
                                        keeps a secret that a tool needs (asked for or piped in, never an argument) in the keychain of the system
                   sign <file> --key <env:NAME | keychain:NAME | key file>
+                  sign <file> --cosign <env:NAME | key file> [--cosign-password <env:NAME | keychain:NAME>]
+                                                       <file>.sigstore.json by the installed cosign; nothing is published
                                        writes <file>.nabu-sig
                   verify <file> [--sig <file>] [--key <ed25519:... | file>]...
                                                        checks it against the keys given, or signing.trusted-keys of the policy

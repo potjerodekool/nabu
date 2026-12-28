@@ -25,7 +25,16 @@ import java.util.Locale;
 public record ToolDefinition(String id, String name, String description, Trust trust, Trust declaredTrust, String license, boolean network,
                              boolean offline, String category, List<String> languages, List<String> fileTypes, List<String> phases,
                              String outputFormat, boolean outputFile, List<String> command, List<String> configArgs, List<String> noResolveArgs, List<String> incompleteOutput, List<String> healthCheck, List<Integer> okExitCodes,
-                             int timeoutSeconds, List<String> env, List<Version> versions, ToolData data) {
+                             int timeoutSeconds, List<String> env, List<Version> versions, ToolData data, Provenance provenance) {
+
+    /**
+     * How the writer of the catalog verifies that the artifacts are those of the publisher (a declaration that is checked when the catalog is
+     * written and released, not at installation).
+     *
+     * @param signer the workflow that may have signed, for a signed method; null otherwise
+     */
+    public record Provenance(String method, String signer) {
+    }
 
     public ToolDefinition {
         languages = languages == null ? List.of() : List.copyOf(languages);

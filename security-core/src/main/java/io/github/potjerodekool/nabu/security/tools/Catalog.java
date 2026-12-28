@@ -39,7 +39,7 @@ public final class Catalog {
     private static final Set<String> TOP = Set.of("format", "tool", "issued", "revoked");
     private static final Set<String> REVOKED = Set.of("id", "version", "sha256", "reason", "date");
     private static final Set<String> TOOL = Set.of("id", "name", "description", "trust", "license", "network", "offline", "category", "languages",
-            "file-types", "phases", "output-format", "output", "command", "config-args", "no-resolve-args", "incomplete-output", "ok-exit-codes", "health-check", "timeout-seconds", "env", "version", "data-dir", "data-update", "data-update-key-env", "data-max-age-days");
+            "file-types", "phases", "output-format", "output", "command", "config-args", "no-resolve-args", "incomplete-output", "ok-exit-codes", "health-check", "timeout-seconds", "env", "version", "data-dir", "data-update", "data-update-key-env", "data-max-age-days", "provenance");
     private static final Set<String> VERSION_KEYS = Set.of("version", "artifact");
     private static final Set<String> ARTIFACT = Set.of("platform", "url", "sha256", "size", "kind", "executable", "into", "skip-links", "site-packages");
 
@@ -316,7 +316,29 @@ public final class Catalog {
                 strings(file, where + ".languages", c.get("languages")), fileTypes,
                 strings(file, where + ".phases", c.get("phases")), format, output.equals("file"), command, configArgs, noResolveArgs, incompleteOutput,
                 healthCheck == null ? List.of("--version") : healthCheck, List.copyOf(okCodes), t.intValue(),
-                strings(file, where + ".env", c.get("env")), List.copyOf(versions), data);
+                strings(file, where + ".env", c.get("env")), List.copyOf(versions), data, provenance(file, where, c.get("provenance")));
+    }
+
+    private static final Set<String> SIGNED = Set.of("slsa", "github-attestation", "pgp");
+    private static final Set<String> UNSIGNED = Set.of("checksums", "digest");
+
+    private static ToolDefinition.Provenance provenance(final Path file, final String where, final Object value) {
+        if (value == null) {
+            return null;
+        }
+        final var at = where + ".provenance";
+        final var c = asConfig(file, at, value);
+        check(file, at, c, Set.of("method", "signer"));
+        final var method = string(file, at + ".method", c.get("method"), true);
+        final var signer = c.get("signer") == null ? null : string(file, at + ".signer", c.get("signer"), true);
+        final boolean signed = SIGNED.contains(method);
+        if (!signed && !UNSIGNED.contains(method)) {
+            throw new ToolException(file.getFileName() + ": " + at + ".method is checksums, digest, slsa, github-attestation or pgp, not " + method);
+        }
+        if (signed == (signer == null || signer.isBlank())) {
+            throw new ToolException(file.getFileName() + ": " + at + ".signer " + (signed ? "is required for " : "does not go with ") + method);
+        }
+        return new ToolDefinition.Provenance(method, signed ? signer : null);
     }
 
     /**
@@ -518,6 +540,7 @@ public final class Catalog {
                 + (t.trust() != t.declaredTrust() ? " (declared " + t.declaredTrust().name().toLowerCase(Locale.ROOT)
                 + (t.trust() == Trust.VERIFIED ? ", the catalog is signed by a publisher of the keyring: verified at most)" : ", the catalog is not signed by a trusted key)") : "")
                 + "  " + t.license() + "  " + (t.network() ? "needs network" : "no network") + "  " + t.name()
+                + "  provenance: " + (t.provenance() == null ? "not declared" : t.provenance().method())
                 + (installed.containsKey(t.id()) ? "  [installed " + installed.get(t.id()) + "]" : "");
     }
 }

@@ -7,10 +7,9 @@ name: Security tools (real binaries)
 # macOS is not run for a pull request: the hosted macOS arm64 runners are short of capacity, and a job that gets no runner is cancelled after 15 minutes without a test having
 # run (it happened on 3 of 4 pull requests). A pull request runs Linux x86-64, Linux arm64 and Windows; macOS runs by hand and every Monday, so a change that breaks only macOS is found within
 # a week. These tests are skipped in the other workflows, which have no binaries.
-# The job catalog-scripts runs the tests of the Python scripts of security-catalog/tools (nothing is downloaded) on every pull request that touches them, and on a run by hand or on Monday it also
-# runs check_provenance.py: the hash of every release artifact of the catalog against the checksums file that its publisher put in the same release (a few small files from github.com), and for
-# Dependency-Check, which has none, against the digests that the API of GitHub shows for the assets of its release (with the token of the run).
-# verify_slsa.py and verify_cosign.py are not run here: they need gh with an artifact, and cosign.
+# The job catalog-scripts runs on every pull request that touches the catalog or its scripts, and by hand and on Monday: the tests of the Python scripts of security-catalog/tools
+# (nothing is downloaded), and verify_provenance.py, which verifies every tool by the method that the catalog declares: the checksums files or digests of the publishers, and for the tools
+# with an attestation or SLSA provenance the artifacts themselves (a few hundred MB from github.com) with gh. verify_cosign.py, a second check of Trivy, is run by hand.
 # The job dependency-check runs the real Dependency-Check (a zip of 30 MB and the database of the NVD, about 200 MB, kept in the cache per week) on Linux x86-64, macOS and Windows, by hand and every Monday;
 # it needs the secret NVD_API_KEY and fails with a message if it is missing.
 # The job trivy does the same with the real Trivy (one archive of about 50 MB per platform), and the job hadolint with the real Hadolint (one executable of 50 to 95 MB per platform; a pull request does not run either).
@@ -332,7 +331,7 @@ jobs:
 
   catalog-scripts:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
 
     steps:
       - name: Checkout code
@@ -353,9 +352,9 @@ jobs:
             python -I "$t"
           done
 
-      - name: The hashes of the catalog against the checksums of the publishers
-        if: github.event_name != 'pull_request'
-        # the token goes only to api.github.com (the script sends it nowhere else): Dependency-Check has no checksums file, its digests come from the API, and anonymous calls from a shared runner are rationed
+      - name: Verify every tool of the catalog by the provenance that it declares
+        # the token is for gh (attestations) and for api.github.com (Dependency-Check has no checksums file). Downloads the artifacts that have an attestation.
         env:
+          GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: python -I security-catalog/tools/check_provenance.py
+        run: python -I security-catalog/tools/verify_provenance.py

@@ -79,14 +79,16 @@ public final class GateEngine {
                     : finding.ruleId() + (finding.location() == null ? "" : " at " + finding.location()) + " (" + finding.sourceTool() + ")";
             final var what = finding.severity() + " " + subject
                     + " [" + finding.fingerprint().substring(0, 12) + "]"
-                    + (finding.remediation() == null ? "" : ": " + finding.remediation());
+                    + (finding.remediation() == null ? "" : ": " + finding.remediation())
+                    + (finding.exploited() ? " (actively exploited: in the CISA KEV catalog)" : "");
             if (finding.status() == FindingStatus.EXCEPTED) {
                 outcome = outcome.combine(GateOutcome.WARN);
                 final var exemption = policy.exemptions().stream().map(e -> e.exemption())
                         .filter(e -> e.fingerprint().equals(finding.fingerprint())).findFirst().orElse(null);
                 reasons.add("accepted: " + what + (exemption == null ? "" : " (exception: " + exemption.reason() + "; owner " + exemption.owner()
                         + "; until " + exemption.expires() + ")"));
-            } else if (finding.status() == FindingStatus.OPEN && blockOn.contains(finding.severity())) {
+            } else if (finding.status() == FindingStatus.OPEN
+                    && (blockOn.contains(finding.severity()) || finding.exploited() && policy.blockExploited(phase))) {
                 outcome = outcome.combine(GateOutcome.FAIL);
                 reasons.add("FAIL: " + what);
             } else if (finding.status() == FindingStatus.OPEN) {

@@ -5,6 +5,7 @@ import io.github.potjerodekool.nabu.security.FindingStatus;
 import io.github.potjerodekool.nabu.security.GatePhase;
 import io.github.potjerodekool.nabu.security.SecurityFinding;
 import io.github.potjerodekool.nabu.security.SecurityReport;
+import io.github.potjerodekool.nabu.security.osv.KevStore;
 import io.github.potjerodekool.nabu.security.osv.OsvStore;
 import io.github.potjerodekool.nabu.security.osv.VulnerabilityCommand;
 import io.github.potjerodekool.nabu.security.osv.VulnerabilityScan;
@@ -111,6 +112,8 @@ public final class BuildGate {
         SignatureGate.run(projectDirectory, nabuHome.resolve("repository"), nabuHome, policy, now, failures, incomplete, warnings, notes, data);
         final var toolFingerprints = new java.util.HashSet<String>();
         externalTools(projectDirectory, phase, nabuHome, policy, runtime, now, findings, incomplete, problems, notes, toolFingerprints);
+        final var exploited = exploitedCatalog(VulnerabilityCommand.dataDirectory(nabuHome, environment, dataOverride), phase, policy, now,
+                incomplete, data);
         if (policy.enabled("dependency-scan")) {
             final var store = new OsvStore(VulnerabilityCommand.dataDirectory(nabuHome, environment, dataOverride));
             final var database = store.state().isEmpty() ? null : store.load();
@@ -121,7 +124,7 @@ public final class BuildGate {
                 final var full = SbomGenerator.generate(projectDirectory, name, new SbomGenerator.Options(toolVersion, now, false, ""));
                 final var bom = withoutNative(full);
                 leftOutNative |= bom.components().size() != full.components().size();
-                final var outcome = VulnerabilityScan.scan(bom, database, policy.maxVulnerabilityDataAgeDays(), now);
+                final var outcome = VulnerabilityScan.scan(bom, database, exploited, policy.maxVulnerabilityDataAgeDays(), now);
                 data.putAll(outcome.data());
                 incomplete.addAll(outcome.result().incomplete());
                 final var evaluation = ExemptionEvaluation.evaluate(policy, outcome.result().findings(), "module:" + name,
@@ -154,6 +157,9 @@ public final class BuildGate {
             release(projectDirectory, names, policy, toolVersion, now, incomplete, notes, failures, nabuHome);
         }
 
+        if (exploited != null) {
+            findings.replaceAll(exploited::mark); // those of the tools too
+        }
         final var judgement = GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes, failures, warnings);
         final var report = new SecurityReport("nabu", toolVersion, now, judgement.findings(), List.of(judgement.gate()),
                 new ArrayList<>(incomplete), data);
@@ -277,7 +283,7 @@ public final class BuildGate {
             final var provenanceFile = Provenance.file(projectDirectory, name);
             try {
                 if (policy.requireSbom() && !signed) {
-                    final var bom = SignatureGate.annotate(SbomGenerator.generate(projectDirectory, name, new SbomGenerator.Options(toolVersion, now, true, System.getProperty("os.name", ""))), signatureEntries);
+                    final var bom = SignatureGate.annotate(SbomGenerator.generate(projectDirectory, name, new SbomGenerator.Options(toolVersion, now, true, System.getProperty("os.name", "")).withSupplier(policy.sbomSupplier())), signatureEntries);
                     Files.createDirectories(sbomFile.getParent());
                     Files.writeString(sbomFile, CycloneDx.write(bom));
                     notes.add("SBOM of " + name + ": " + projectDirectory.relativize(sbomFile).toString().replace('\\', '/')
@@ -484,6 +490,32 @@ public final class BuildGate {
         }
     }
 
+    /** The catalog, or null. If the policy blocks on it, a missing or old catalog makes the gate INCOMPLETE. */
+    private static KevStore.Catalog exploitedCatalog(final Path directory, final GatePhase phase, final EffectivePolicy policy, final Instant now,
+                                                     final java.util.Set<String> incomplete, final java.util.Map<String, String> data) {
+        final boolean needed = policy.blockExploited(phase);
+        final var setting = "gates." + phase.name().toLowerCase(java.util.Locale.ROOT) + ".block-exploited";
+        KevStore.Catalog catalog = null;
+        try {
+            catalog = new KevStore(directory).load();
+        } catch (final IllegalStateException e) {
+            incomplete.add(e.getMessage());
+            return null;
+        }
+        if (catalog == null) {
+            if (needed) {
+                incomplete.add(setting + " is on, but there is no catalog of exploited vulnerabilities: run nabu security update --kev");
+            }
+            return null;
+        }
+        data.putAll(catalog.describe(now));
+        if (needed && catalog.ageDays(now) > policy.maxVulnerabilityDataAgeDays()) {
+            incomplete.add("the catalog of exploited vulnerabilities is " + catalog.ageDays(now) + " days old, more than the "
+                    + policy.maxVulnerabilityDataAgeDays() + " days that the policy allows (vulnerability-data.max-age-days): run nabu security update --kev");
+        }
+        return catalog;
+    }
+
     private static Bom withoutNative(final Bom bom) {
         return new Bom(bom.subject(), bom.components().stream().filter(c -> !c.properties().containsKey("nabu:linked-into")).toList(),
                 bom.dependsOn(), bom.toolName(), bom.toolVersion(), bom.timestamp(), bom.properties(), bom.graph());
@@ -495,7 +527,7 @@ public final class BuildGate {
         }
         return new SecurityFinding(module + ":" + f.id(), f.ruleId(), f.category(), f.severity(), f.confidence(), f.title(), f.description(),
                 f.location(), f.componentId(), f.vulnerabilityId(), f.sourceTool(), f.fingerprint(), f.references(), f.status(),
-                f.remediation(), f.originalResult());
+                f.remediation(), f.originalResult(), f.exploited());
     }
 
     /** What {@code nabu security status} shows: the last report as it was written, or null. */

@@ -52,7 +52,7 @@ public final class DependencyResolver {
      * @param requestedBy how it was reached: {@code guava <- module}
      */
     public record Resolved(MavenCoordinates coordinates, String scope, Path file, String sha256, String repository, String requestedBy,
-                           List<String> by) {
+                           List<String> by, List<License> licenses, String supplier) {
     }
 
     public record Resolution(List<Resolved> artifacts, List<String> warnings) {
@@ -78,6 +78,8 @@ public final class DependencyResolver {
         final Node parent;
         final List<Exclusion> exclusions;
         final List<Node> children = new ArrayList<>();
+        List<License> licenses = List.of();
+        String supplier;
 
         Node(final MavenCoordinates coordinates, final String declaredScope, final Node parent, final List<Exclusion> exclusions) {
             this.coordinates = coordinates;
@@ -238,6 +240,8 @@ public final class DependencyResolver {
 
             final PomModels.Effective pom = models.effective(node.coordinates.pom());
             warnings.addAll(pom.warnings());
+            node.licenses = pom.licenses();
+            node.supplier = pom.supplier();
             for (final PomModels.Dep d : pom.dependencies()) {
                 if (d.optional() || isExcluded(node.exclusions, d)) {
                     continue;
@@ -328,11 +332,12 @@ public final class DependencyResolver {
                          final Map<String, Node> winners, final List<Resolved> out) {
         final String scope = scopes.get(node.key());
         if ("pom".equals(node.coordinates.extension())) {
-            out.add(new Resolved(node.coordinates, scope, null, null, null, node.path(), askedBy(node.key(), parents, winners)));
+            out.add(new Resolved(node.coordinates, scope, null, null, null, node.path(), askedBy(node.key(), parents, winners),
+                    node.licenses, node.supplier));
         } else {
             final ArtifactFetcher.Fetched fetched = fetcher.fetch(node.coordinates, repositories);
             out.add(new Resolved(node.coordinates, scope, fetched.file(), fetched.sha256(), fetched.repository(), node.path(),
-                    askedBy(node.key(), parents, winners)));
+                    askedBy(node.key(), parents, winners), node.licenses, node.supplier));
         }
         for (final Node child : node.children) {
             collect(child, scopes, parents, winners, out);

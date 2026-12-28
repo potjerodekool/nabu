@@ -111,6 +111,24 @@ public final class CycloneDx {
             final var choice = new LinkedHashMap<String, Object>();
             choice.put("license", license);
             m.put("licenses", List.of(choice));
+        } else if (!c.licenses().isEmpty()) {
+            final var choices = new ArrayList<Object>();
+            for (final var declared : c.licenses()) {
+                final var license = new LinkedHashMap<String, Object>();
+                if (declared.spdxId() != null) {
+                    license.put("id", declared.spdxId());
+                } else {
+                    license.put("name", declared.name() != null ? declared.name() : declared.url());
+                    if (declared.url() != null) {
+                        license.put("url", declared.url());
+                    }
+                }
+                choices.add(Map.of("license", license));
+            }
+            m.put("licenses", choices);
+        }
+        if (c.supplier() != null) {
+            m.put("supplier", Map.of("name", c.supplier()));
         }
         if (c.purl() != null) {
             m.put("purl", c.purl());

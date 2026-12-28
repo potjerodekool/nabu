@@ -13,17 +13,20 @@ import java.util.List;
  * @param scope      {@code compile}, {@code runtime}, {@code provided} or {@code test}
  * @param sha256     the hash of the file, 64 hexadecimal characters
  * @param by         who asks for it: {@code module} and the package URLs of artifacts; empty when the lock does not record it (before format 3)
+ * @param licenses   what the POM says about its license, empty when it names none or the lock does not record it
+ * @param supplier   the organization of the POM, or null
  */
 public record LockedArtifact(String groupId, String artifactId, String version, String classifier, String extension, String scope,
-                             String sha256, List<String> by) {
+                             String sha256, List<String> by, List<License> licenses, String supplier) {
 
     public LockedArtifact {
         by = List.copyOf(by);
+        licenses = List.copyOf(licenses);
     }
 
     public LockedArtifact(final String groupId, final String artifactId, final String version, final String classifier, final String extension,
                           final String scope, final String sha256) {
-        this(groupId, artifactId, version, classifier, extension, scope, sha256, List.of());
+        this(groupId, artifactId, version, classifier, extension, scope, sha256, List.of(), List.of(), null);
     }
 
     /** The package URL: {@code pkg:maven/group/artifact@version?classifier=..&type=..} (the type is left out for a jar). */

@@ -71,6 +71,9 @@ public final class JsonReport {
         m.put("fingerprint", f.fingerprint());
         m.put("references", List.copyOf(f.references()));
         m.put("status", f.status().name());
+        if (f.exploited()) {
+            m.put("exploited", true);
+        }
         m.put("remediation", f.remediation());
         m.put("originalResult", f.originalResult());
         return m;

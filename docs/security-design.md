@@ -276,8 +276,12 @@ Reachability, when it comes, only orders findings: no path found never means saf
   data in memory anyway; so the database is plain files, private to `OsvStore`, which can be replaced later.
 - **Not done:** NVD, GitHub and vendor advisories; online lookup (off, nothing is sent); an incremental update (the archive is
   downloaded in full each time, about the size of the OSV Maven bucket); SEMVER ranges are compared in the order of Maven, which is
-  the same for the versions that semantic versioning allows; reachability; storing SBOMs per release and matching them again (a
-  separate issue); a signature on the archive (OSV publishes none: the checksum is of what was received, not proof of origin; #229).
+  the same for the versions that semantic versioning allows; reachability; a signature on the archive (OSV publishes none: the checksum is of what was received, not proof of origin; #229).
+- **A stored SBOM (#383, built).** `nabu security scan --sbom <file>` matches a CycloneDX JSON SBOM, of Nabu or of another tool such as Syft, without
+  the project. The report names the file, its SHA-256, the tool that made it, its signature and the state of the data. A component that is not a Maven package
+  with a version makes the result INCOMPLETE; a signature that does not verify refuses the file. **Where the SBOM of a release is kept:** with the released
+  files, signed (`nabu security sign`; the release gate writes `target/nabu/security/<module>.cdx.json`, which `nabu clean` removes, so it has to be copied).
+  Nabu keeps no archive of its own. The Cyber Resilience Act asks for the technical documentation to be kept for at least ten years or the support period.
 - **Exploited vulnerabilities (#384, built).** `nabu security update --kev` (or `--kev-from <file>` without the network) keeps the CISA Known Exploited
   Vulnerabilities catalog next to the advisories, with its source, time and SHA-256; a plain `update` refreshes one that was downloaded. A finding whose
   CVE, or an alias of it, is in it is marked (`exploited` in the JSON and SARIF report, a note in the reasons of a gate). `gates.<phase>.block-exploited`

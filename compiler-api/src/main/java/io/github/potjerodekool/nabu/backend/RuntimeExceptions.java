@@ -29,6 +29,7 @@ public final class RuntimeExceptions {
             "java/lang/NoSuchMethodException",
             "java/lang/NoSuchFieldException",
             "java/lang/NegativeArraySizeException",
+            "java/lang/NoClassDefFoundError",
             "java/lang/InterruptedException",
             "java/lang/IllegalMonitorStateException",
             "java/lang/IllegalThreadStateException",

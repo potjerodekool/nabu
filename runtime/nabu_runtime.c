@@ -2953,6 +2953,18 @@ void nabu_throw_npe(const char *site) {
     abort();
 }
 
+/* A method of a class that is not on the class path: the message is the internal name, as the JVM gives it. */
+void nabu_throw_no_class_def(const char *internal_name) {
+    void *obj = nabu_new_exception("java/lang/NoClassDefFoundError", internal_name);
+    if (obj == NULL) {
+        obj = nabu_str_mem(sizeof(nabu_object) + 2 * sizeof(void *));
+        nabu_init_object_ex(obj, "java/lang/NoClassDefFoundError", "java/lang/Error");
+    }
+    nabu_throw(obj);
+    fprintf(stderr, "nabu: unhandled NoClassDefFoundError: %s\n", internal_name);
+    abort();
+}
+
 /* An integer division or remainder by zero. */
 void nabu_throw_arith(void) {
     void *obj = nabu_new_exception("java/lang/ArithmeticException", "/ by zero");

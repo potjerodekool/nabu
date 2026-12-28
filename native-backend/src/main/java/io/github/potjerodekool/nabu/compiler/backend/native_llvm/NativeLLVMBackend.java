@@ -529,7 +529,8 @@ public class NativeLLVMBackend implements Backend {
                 System.err.println("[NativeLLVMBackend] warning: " + unresolved.size()
                         + " called JDK functions in " + byClass.size() + " classes have no"
                         + " implementation (native, signature-polymorphic or not found) and abort"
-                        + " the program when they are executed. List by class: " + unresolvedPath);
+                        + " the program when they are executed (those of a class that is not on the class"
+                        + " path throw NoClassDefFoundError). List by class: " + unresolvedPath);
             }
             BuildDiagnostics.report(replaceExtension(outputObj, ".warnings.txt"));
             DifferenceReport.report(replaceExtension(outputObj, ".differences.txt"), unresolved,

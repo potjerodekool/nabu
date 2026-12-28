@@ -72,8 +72,9 @@ final class DifferenceReport {
                 case POLYMORPHIC -> Code.NABU_N002;
                 case MISSING -> Code.NABU_N003;
                 case BODY -> Code.NABU_N005;
-                // Dispatch goes to a subclass; an unsupported method has a body and is added below.
-                case ABSTRACT, UNSUPPORTED -> null;
+                // Dispatch goes to a subclass; an unsupported method has a body and is added below; a method of a
+                // class that is not on the class path throws NoClassDefFoundError, as on the JVM.
+                case ABSTRACT, UNSUPPORTED, ABSENT -> null;
             };
             if (code != null) {
                 findings.add(new Finding(code, symbol, ClosureInfo.path(method.node())));

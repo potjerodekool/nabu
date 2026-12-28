@@ -108,7 +108,26 @@ public final class LockReader {
                     final var by = new ArrayList<>(last.by());
                     by.add(p[1].equals("module") ? p[1] : artifact(p[1], "compile", "", where).purl());
                     artifacts.add(new LockedArtifact(last.groupId(), last.artifactId(), last.version(), last.classifier(), last.extension(),
-                            last.scope(), last.sha256(), by));
+                            last.scope(), last.sha256(), by, last.licenses(), last.supplier()));
+                }
+                case "license" -> {
+                    final var l = line.split("\\s+", 3);
+                    if (formatVersion != 3 || artifacts == null || artifacts.isEmpty() || l.length != 3) {
+                        throw new SbomException(where + "expected: license <url|-> <name|-> after an artifact line of format 3");
+                    }
+                    final var last = artifacts.removeLast();
+                    final var licenses = new ArrayList<>(last.licenses());
+                    licenses.add(new License(l[2].equals("-") ? null : l[2], l[1].equals("-") ? null : l[1]));
+                    artifacts.add(new LockedArtifact(last.groupId(), last.artifactId(), last.version(), last.classifier(), last.extension(),
+                            last.scope(), last.sha256(), last.by(), licenses, last.supplier()));
+                }
+                case "supplier" -> {
+                    if (formatVersion != 3 || artifacts == null || artifacts.isEmpty() || p.length < 2) {
+                        throw new SbomException(where + "expected: supplier <name> after an artifact line of format 3");
+                    }
+                    final var last = artifacts.removeLast();
+                    artifacts.add(new LockedArtifact(last.groupId(), last.artifactId(), last.version(), last.classifier(), last.extension(),
+                            last.scope(), last.sha256(), last.by(), last.licenses(), line.split("\\s+", 2)[1]));
                 }
                 default -> throw new SbomException(where + "unknown line: " + line);
             }

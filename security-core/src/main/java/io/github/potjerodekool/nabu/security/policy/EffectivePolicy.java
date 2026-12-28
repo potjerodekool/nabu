@@ -81,6 +81,11 @@ public final class EffectivePolicy {
         return (Boolean) get("gates." + phase.name().toLowerCase(Locale.ROOT) + ".mandatory");
     }
 
+    /** The supplier of the product, for the SBOM, or null. */
+    public String sbomSupplier() {
+        return (String) get("sbom.supplier");
+    }
+
     public boolean requireSbom() {
         return (Boolean) get("gates.release.require-sbom");
     }

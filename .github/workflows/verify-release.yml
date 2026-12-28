@@ -27,7 +27,7 @@ jobs:
             platform: macosx-arm64
           - os: windows-latest
             platform: windows-x86_64
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && github.event_name != 'pull_request' && fromJSON(vars.MACOS_RUNNER || '"macos-latest"') || matrix.os }}
     defaults:
       run:
         shell: bash
@@ -48,7 +48,7 @@ jobs:
 
       - name: C toolchain and libgc (macOS)
         if: runner.os == 'macOS'
-        run: brew install bdw-gc
+        run: brew list --versions bdw-gc >/dev/null || brew install bdw-gc
 
       - name: C toolchain and libgc (Windows)
         if: runner.os == 'Windows'

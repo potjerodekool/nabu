@@ -43,7 +43,7 @@ permissions:
 
 jobs:
   threads:
-    runs-on: macos-latest
+    runs-on: ${{ fromJSON(vars.MACOS_RUNNER || '"macos-latest"') }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
@@ -56,7 +56,7 @@ jobs:
         uses: ./.github/actions/maven-cache
 
       - name: Boehm GC
-        run: brew install bdw-gc
+        run: brew list --versions bdw-gc >/dev/null || brew install bdw-gc
 
       - name: Compile the runtime (quick feedback on C errors)
         run: |

@@ -37,7 +37,7 @@ jobs:
             jit: '1'
           - os: macos-latest
             jit: '1'
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && github.event_name != 'pull_request' && fromJSON(vars.MACOS_RUNNER || '"macos-latest"') || matrix.os }}
     env:
       # the Cranelift JIT is not checked on macOS/arm64 yet: with it CurrencyTest crashes there
       NABU_JIT: ${{ matrix.jit }}
@@ -51,7 +51,7 @@ jobs:
       - name: GNU timeout (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install coreutils
+          brew list --versions coreutils >/dev/null || brew install coreutils
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
 
       # the collector: the tests run the interpreter with it too, as a native executable has it
@@ -61,7 +61,7 @@ jobs:
 
       - name: libgc (macOS)
         if: runner.os == 'macOS'
-        run: brew install bdw-gc pkg-config
+        run: brew list --versions bdw-gc pkgconf >/dev/null || brew install bdw-gc pkg-config
 
       - name: Interpreter tests against java
         run: |

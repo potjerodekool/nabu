@@ -4,7 +4,7 @@
     check_provenance.py [catalog.toml]
 
 The catalog pins every artifact by SHA-256, but whoever writes the catalog could have pinned the wrong bytes (a mirror, a build of their own, a file that was swapped on the day they
-looked). A release of Gitleaks, OSV-Scanner, Trivy, Hadolint and python-build-standalone lists the SHA-256 of its files in a checksums file of its own, next to the files: this compares the two. A hash
+looked). A release of Gitleaks, OSV-Scanner, Trivy, Hadolint, Syft, Cosign and python-build-standalone lists the SHA-256 of its files in a checksums file of its own, next to the files: this compares the two. A hash
 that differs, a file the checksums file does not list, or a checksums file that cannot be read is an error. OWASP Dependency-Check has no checksums file: for it the SHA-256 that GitHub shows
 for each asset of the release is used (api.github.com, the field digest of an asset; GitHub computed it from the bytes that were uploaded, so it is not a statement of the publisher, but it does
 catch a catalog that pins other bytes than the release has). Wheels are not checked here: their hashes come from PyPI, which is where
@@ -27,6 +27,8 @@ CHECKSUMS = {
     "/aquasecurity/trivy": "trivy_{version}_checksums.txt",
     "/hadolint/hadolint": "checksums.sha256",
     "/astral-sh/python-build-standalone": "SHA256SUMS",
+    "/anchore/syft": "syft_{version}_checksums.txt",
+    "/sigstore/cosign": "cosign_checksums.txt",
 }
 
 # publishers without a checksums file: the digest that GitHub shows for each asset of the release (the API address of the release is used instead of a file)

@@ -503,6 +503,18 @@ class ToolsTest {
         return file;
     }
 
+    @Test
+    void theToolsOfTheCatalogThatReportNoFindingsAreReadAndAScannerAmongThemIsNot() throws Exception {
+        final var catalog = Catalog.load(java.nio.file.Path.of("..", "security-catalog", "catalog.toml"), Set.of());
+        for (final var id : java.util.List.of("syft", "cosign")) {
+            assertEquals(OutputFormats.NONE, catalog.find(id).outputFormat(), id);
+            assertTrue(catalog.find(id).command().isEmpty(), id);
+        }
+        assertEquals("sarif", catalog.find("checkov").outputFormat());
+        final var file = writeCatalog(catalogText("official", "fake", "1.0", new byte[] {1}, "output-format = \"none\""));
+        assertTrue(assertThrows(ToolException.class, () -> Catalog.load(file, Set.of())).getMessage().contains("command is empty"));
+    }
+
     private void lock(final String... artifacts) throws IOException {
         final var text = new StringBuilder("format 1\n\nmodule com.example.core\ndeclared " + "a".repeat(64) + "\n");
         for (final var a : artifacts) {

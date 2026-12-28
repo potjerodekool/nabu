@@ -95,6 +95,9 @@ public final class ToolAnalysis implements AnalysisProvider {
         if (tool == null) {
             return AnalysisResult.incomplete(id + " is not installed (nabu security tools install " + id + ")");
         }
+        if (OutputFormats.NONE.equals(tool.outputFormat())) {
+            return AnalysisResult.incomplete(id + " reports no findings (it is installed and pinned, not a scanner); it was not run");
+        }
         final var revoked = new Revocations(store.root()).problem(tool);
         if (revoked != null) {
             return AnalysisResult.incomplete(revoked + "; it was not run");

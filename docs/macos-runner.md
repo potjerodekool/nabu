@@ -22,7 +22,7 @@ As an administrator:
 
 1. FileVault and the firewall on, automatic login off.
 2. A standard (not administrator) user `ci`, with *Remote Login* for that user only.
-3. Xcode command line tools, Homebrew, and `brew install bdw-gc pkg-config coreutils`. `ci` cannot install with Homebrew: the workflows only
+3. Xcode command line tools, Homebrew, and `brew install bdw-gc pkg-config coreutils maven gh`. `ci` cannot install with Homebrew: the workflows only
    install what is missing, so a new dependency of a macOS job has to be installed here.
 4. `sudo mkdir -p /Users/runner && sudo chown ci /Users/runner`: `actions/setup-python` installs only there.
 5. `sudo pmset -a sleep 0 disksleep 0 autorestart 1`. After a restart FileVault has to be unlocked by hand.

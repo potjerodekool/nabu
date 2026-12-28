@@ -18,7 +18,7 @@ import java.util.Map;
 /** What one pom file says, as written: nothing is inherited or interpolated yet. */
 record RawPom(String groupId, String artifactId, String version, String packaging, Parent parent,
               Map<String, String> properties, List<Dependency> management, List<Dependency> dependencies,
-              boolean profilesWithDependencies) {
+              boolean profilesWithDependencies, List<License> licenses, String organization) {
 
     record Parent(String groupId, String artifactId, String version) {
     }
@@ -63,7 +63,22 @@ record RawPom(String groupId, String artifactId, String version, String packagin
         }
 
         return new RawPom(text(project, "groupId"), text(project, "artifactId"), text(project, "version"),
-                text(project, "packaging"), parent, properties, management, dependencies(child(project, "dependencies")), profiles);
+                text(project, "packaging"), parent, properties, management, dependencies(child(project, "dependencies")), profiles,
+                licenses(child(project, "licenses")), text(child(project, "organization"), "name"));
+    }
+
+    private static List<License> licenses(final Element element) {
+        final List<License> result = new ArrayList<>();
+        if (element != null) {
+            for (final Element license : children(element)) {
+                final String name = text(license, "name");
+                final String url = text(license, "url");
+                if ("license".equals(license.getTagName()) && (name != null || url != null)) {
+                    result.add(new License(name, url));
+                }
+            }
+        }
+        return result;
     }
 
     private static List<Dependency> dependencies(final Element element) {
@@ -128,6 +143,9 @@ record RawPom(String groupId, String artifactId, String version, String packagin
     }
 
     private static String text(final Element parent, final String name) {
+        if (parent == null) {
+            return null;
+        }
         final Element element = child(parent, name);
         if (element == null) {
             return null;

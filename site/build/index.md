@@ -93,6 +93,7 @@ A key that Nabu does not know, or a value of the wrong type, is an error that na
 - `"module:<name>"` is another module of the workspace. It is built first, its jar is on the class path, and so is what it needs in `compile` scope. With `scope = "provided"` it is not passed on to the modules that depend on this one; with `scope = "test"` only the tests see it.
 - `"group:artifact:classifier"` names a classified jar. `${platform}` in the classifier is the machine that builds (`windows-x86_64`, `linux-arm64`, `macosx-arm64`, ...); `nabu.lock` holds what was resolved on the machine that wrote it.
 - The `by` lines under an artifact in `nabu.lock` say who asks for it: `module` for what `module.toml` declares, else the artifact. They are what the SBOM of Nabu Secure shows as direct and transitive. A lock written by an earlier Nabu has none; `nabu build --update` adds them. A Nabu from before them refuses such a lock (`format 3`).
+- `license` and `supplier` lines in `nabu.lock` say what the POM of an artifact says about it; they are in the SBOM. The supplier of your own product is `supplier` under `[security.sbom]`.
 - Dependencies of scope `test` are resolved too, and taking part in choosing versions and order as in Maven, but they are not on the class path of the module (and they are in `nabu.lock`).
 
 ### Annotation processors

@@ -22,7 +22,7 @@ final class Settings {
     /** The version of the format that this code reads and writes. */
     static final int FORMAT = 1;
 
-    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, TOOLS, REVOCATIONS, KEY_FINGERPRINTS, FINGERPRINT, HTTPS_URL, CONFIG_FILE, CREDENTIAL, SIGNATURE_MODE }
+    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, TOOLS, REVOCATIONS, KEY_FINGERPRINTS, FINGERPRINT, HTTPS_URL, CONFIG_FILE, CREDENTIAL, SIGNATURE_MODE, TEXT }
 
     record Setting(String key, Kind kind, Object defaultValue) {
     }
@@ -36,6 +36,7 @@ final class Settings {
     static {
         add("format", Kind.FORMAT, FORMAT);
         add("profile", Kind.PROFILE, Profile.STANDARD);
+        add("sbom.supplier", Kind.TEXT, null);
         add("analysis.sast", Kind.BOOLEAN, false);
         add("analysis.secrets", Kind.BOOLEAN, true);
         add("analysis.dependency-scan", Kind.BOOLEAN, true);
@@ -46,6 +47,7 @@ final class Settings {
             add("gates." + name + ".block-on", Kind.SEVERITIES,
                     phase == GatePhase.DEVELOPMENT ? Set.of(Severity.CRITICAL) : Set.of(Severity.CRITICAL, Severity.HIGH));
             add("gates." + name + ".mandatory", Kind.BOOLEAN, phase != GatePhase.DEVELOPMENT);
+            add("gates." + name + ".block-exploited", Kind.BOOLEAN, false);
         }
         add("tools.sast", Kind.TOOLS, Set.of());
         add("tools.secrets", Kind.TOOLS, Set.of());
@@ -217,6 +219,13 @@ final class Settings {
                 }
                 return mode;
             }
+            case TEXT -> {
+                if (raw instanceof String s && !s.isBlank()) {
+                    return s.strip();
+                }
+                problem.add("must be a text, not " + show(raw));
+                return null;
+            }
             case CONFIG_FILE -> {
                 if (raw instanceof String s && !s.isBlank()) {
                     return s;
@@ -243,7 +252,7 @@ final class Settings {
     static boolean atLeastAsStrict(final Setting setting, final Object candidate, final Object floor) {
         return switch (setting.kind()) {
             case FORMAT, CREDENTIAL -> true;
-            case CONFIG_FILE, FINGERPRINT, HTTPS_URL -> candidate.equals(floor);
+            case CONFIG_FILE, FINGERPRINT, HTTPS_URL, TEXT -> candidate.equals(floor);
             case BOOLEAN -> !((Boolean) floor) || (Boolean) candidate;
             case PROFILE -> ((Profile) candidate).compareTo((Profile) floor) >= 0;
             case SIGNATURE_MODE -> ((SignatureMode) candidate).compareTo((SignatureMode) floor) >= 0;

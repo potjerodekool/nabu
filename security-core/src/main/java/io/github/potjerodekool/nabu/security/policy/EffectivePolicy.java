@@ -81,6 +81,16 @@ public final class EffectivePolicy {
         return (Boolean) get("gates." + phase.name().toLowerCase(Locale.ROOT) + ".mandatory");
     }
 
+    /** The supplier of the product, for the SBOM, or null. */
+    public String sbomSupplier() {
+        return (String) get("sbom.supplier");
+    }
+
+    /** True if a vulnerability that is known to be exploited blocks in this phase, whatever its severity. */
+    public boolean blockExploited(final GatePhase phase) {
+        return (Boolean) get("gates." + phase.name().toLowerCase(Locale.ROOT) + ".block-exploited");
+    }
+
     public boolean requireSbom() {
         return (Boolean) get("gates.release.require-sbom");
     }

@@ -118,6 +118,9 @@ public final class SarifReport {
         props.put("confidence", f.confidence().name());
         props.put("sourceTool", f.sourceTool());
         props.put("status", f.status().name());
+        if (f.exploited()) {
+            props.put("exploited", true);
+        }
         if (f.componentId() != null) {
             props.put("componentId", f.componentId());
         }

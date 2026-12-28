@@ -403,6 +403,8 @@ public class InstructionEmitter {
         LLVMValueRef fn;
         if (type instanceof IRType.Int intType && intType.bits() == 64) {
             fn = globalValueMap.get("@nabu_long_to_string");
+        } else if (IRType.CHAR.equals(type)) {
+            fn = globalValueMap.get("@nabu_char_to_string");
         } else if (type instanceof IRType.Int) {
             fn = globalValueMap.get("@nabu_int_to_string");
         } else if (type instanceof IRType.Float floatType && floatType.bits() == 32) {
@@ -545,6 +547,7 @@ public class InstructionEmitter {
         // Totale bytes = ARRAY_HEADER_SIZE + count * elemSize
         LLVMValueRef count = resolveValue(a.size());
         long elemSize = arrayElementSize(a.allocType());
+        emitSizeCheck(count);
         LLVMValueRef totalBytes = arrayTotalBytes(count, elemSize);
         // An array of primitives has no pointers: the collector need not scan it (the memory of that allocation is not
         // cleared, so that is done here). -Dnabu.atomicArrays=false switches it off.
@@ -958,7 +961,7 @@ public class InstructionEmitter {
         final LLVMValueRef index = resolveValue(as.index());
         emitBoundsCheck(array, index, as.array(), as.index());
         LLVMValueRef elemPtr = arrayElementPtr(array, index, elemType);
-        final LLVMValueRef elementStore = LLVMBuildStore(builder, toElementWidth(resolveValue(as.value()), elemType), elemPtr);
+        final LLVMValueRef elementStore = LLVMBuildStore(builder, toElementWidth(resolveValue(as.value()), elemType, isUnsigned(as.value())), elemPtr);
         tbaa.mark(elementStore, "arr." + Tbaa.typeKey(elemType));
         if (CARD_MARKING && LLVMGetTypeKind(elemType) == LLVMPointerTypeKind) {
             markCard(elemPtr);
@@ -1048,6 +1051,16 @@ public class InstructionEmitter {
                 index32, length);
     }
 
+    /** Throws NegativeArraySizeException when the size of a new array is below zero. */
+    private void emitSizeCheck(final LLVMValueRef count) {
+        if (LLVMIsAConstantInt(count) != null && LLVMConstIntGetSExtValue(count) >= 0) {
+            return;
+        }
+        final LLVMTypeRef i32 = LLVMInt32TypeInContext(ctx);
+        final LLVMValueRef size = coerceInt(count, i32, false);
+        emitGuard(LLVMBuildICmp(builder, LLVMIntSLT, size, LLVMConstInt(i32, 0, 0), ".arr.neg"), "nabu_throw_negative_size", size);
+    }
+
     /**
      * Continues in a block where {@code failure} is false; when it is true, calls the runtime
      * function {@code thrower} (which does not return) with the given integer arguments.
@@ -1092,7 +1105,7 @@ public class InstructionEmitter {
      * Gives an integer value the width of the array element it is stored in: an int constant
      * stored into a char[] or byte[] would otherwise write past its element and overwrite the next one.
      */
-    private LLVMValueRef toElementWidth(final LLVMValueRef value, final LLVMTypeRef elemType) {
+    private LLVMValueRef toElementWidth(final LLVMValueRef value, final LLVMTypeRef elemType, final boolean unsigned) {
         final LLVMTypeRef valueType = LLVMTypeOf(value);
         if (LLVMGetTypeKind(valueType) != LLVMIntegerTypeKind || LLVMGetTypeKind(elemType) != LLVMIntegerTypeKind) {
             return value;
@@ -1103,7 +1116,8 @@ public class InstructionEmitter {
             return LLVMBuildTrunc(builder, value, elemType, ".elem.trunc");
         }
         if (valueWidth < elemWidth) {
-            return valueWidth == 1
+            // a char widens without a sign: (int) of U+FFFF is 65535
+            return valueWidth == 1 || unsigned
                     ? LLVMBuildZExt(builder, value, elemType, ".elem.zext")
                     : LLVMBuildSExt(builder, value, elemType, ".elem.sext");
         }
@@ -1112,6 +1126,7 @@ public class InstructionEmitter {
 
     private void emitArrayLength(IRInstruction.ArrayLength al) {
         LLVMValueRef array = resolveValue(al.array());
+        emitReceiverNullCheck(array, "array length");
         PointerPointer<Pointer> idx = new PointerPointer<>(1);
         idx.put(0, LLVMConstInt(LLVMInt64TypeInContext(ctx), 0, 0));
         LLVMValueRef lenPtr = LLVMBuildGEP2(builder, LLVMInt32TypeInContext(ctx),
@@ -1490,6 +1505,14 @@ public class InstructionEmitter {
         // (zie CallTargets); vóór de dispatch-routes, want een array heeft
         // geen vtable.
         final IRInstruction.Call call = classLayouts.canonicalize(CallTargets.normalize(rawCall));
+
+        // getClass() of null throws; the runtime answers it for its own use
+        if ("java.lang.Object_getClass".equals(call.function()) && !call.args().isEmpty() && !isFunctionThis(call.args().get(0))) {
+            final LLVMValueRef target = resolveValue(call.args().get(0));
+            if (LLVMGetTypeKind(LLVMTypeOf(target)) == LLVMPointerTypeKind) {
+                emitReceiverNullCheck(target, call.function());
+            }
+        }
 
         if (tryEmitArrayGetClass(call)) {
             return;
@@ -4031,6 +4054,10 @@ private void emitThrow(IRInstruction.Throw throwInst) {
 
         // receiver-object = alles vóór de Named
         LLVMValueRef obj = resolveValue(list.get(0));
+        // a field of null throws (this is never null)
+        if (!isFunctionThis(list.get(0)) && LLVMGetTypeKind(LLVMTypeOf(obj)) == LLVMPointerTypeKind) {
+            emitReceiverNullCheck(obj, named.name());
+        }
 
         ClassLayouts.ClassLayout layout;
         int fieldIndex = named.fieldIndex();

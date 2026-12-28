@@ -2979,6 +2979,20 @@ void nabu_throw_aioobe(int32_t index, int32_t length) {
     abort();
 }
 
+/* A new array of a size below zero. */
+void nabu_throw_negative_size(int32_t size) {
+    char message[24];
+    snprintf(message, sizeof message, "%d", (int) size);
+    void *obj = nabu_new_exception("java/lang/NegativeArraySizeException", message);
+    if (obj == NULL) {
+        obj = nabu_str_mem(sizeof(nabu_object) + 2 * sizeof(void *));
+        nabu_init_object_ex(obj, "java/lang/NegativeArraySizeException", "java/lang/RuntimeException");
+    }
+    nabu_throw(obj);
+    fprintf(stderr, "nabu: unhandled NegativeArraySizeException\n");
+    abort();
+}
+
 int nabu_is_jstring(const void *p) {
     return p != NULL && nabu_string_meta.type != NULL
             && ((const void *const *) p)[0] == nabu_string_meta.type;
@@ -3326,6 +3340,30 @@ char *nabu_int_to_string(int32_t value) {
     return nabu_string_meta.type != NULL ? (char *) nabu_jstring_new(out) : out;
 }
 
+/* "" + c: the one character, in the UTF-8 that the runtime keeps strings in. */
+char *nabu_char_to_string(int32_t value) {
+    unsigned c = (unsigned) value & 0xFFFFu;
+    char *out = malloc(4);
+    if (out == NULL) {
+        fprintf(stderr, "nabu: cannot allocate memory for char->string\n");
+        abort();
+    }
+    if (c < 0x80) {
+        out[0] = (char) c;
+        out[1] = '\0';
+    } else if (c < 0x800) {
+        out[0] = (char) (0xC0 | (c >> 6));
+        out[1] = (char) (0x80 | (c & 0x3F));
+        out[2] = '\0';
+    } else {
+        out[0] = (char) (0xE0 | (c >> 12));
+        out[1] = (char) (0x80 | ((c >> 6) & 0x3F));
+        out[2] = (char) (0x80 | (c & 0x3F));
+        out[3] = '\0';
+    }
+    return nabu_string_meta.type != NULL ? (char *) nabu_jstring_new(out) : out;
+}
+
 char *nabu_long_to_string(int64_t value) {
     char buf[24];
     int n = snprintf(buf, sizeof(buf), "%lld", (long long) value);
@@ -3350,7 +3388,8 @@ static void nabu_java_fp(char *out, size_t cap, double v, int is_float) {
     if (v < -1.7976931348623157e308) { snprintf(out, cap, "-Infinity"); return; }
     if (v == 0) { snprintf(out, cap, signbit(v) ? "-0.0" : "0.0"); return; }
     char sci[48];
-    for (int prec = 0; prec <= 17; prec++) {
+    /* two digits at least, as Java: the smallest double is 4.9E-324, although 5E-324 reads back as the same value */
+    for (int prec = 1; prec <= 17; prec++) {
         snprintf(sci, sizeof sci, "%.*e", prec, v);
         if (is_float ? strtof(sci, NULL) == (float) v : strtod(sci, NULL) == v) break;
     }

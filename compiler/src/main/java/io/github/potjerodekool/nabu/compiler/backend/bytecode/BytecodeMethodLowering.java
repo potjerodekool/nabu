@@ -85,6 +85,8 @@ public final class BytecodeMethodLowering {
     private final Deque<IRValue> stack = new ArrayDeque<>();
 
     private Frame<BasicValue>[] frames;
+    /** The frames with the types of the references, made when a load needs one. */
+    private Frame<BasicValue>[] referenceFrames;
 
     private final Set<String> referencedBinaryNames;
 
@@ -551,7 +553,7 @@ public final class BytecodeMethodLowering {
         switch (insn.getType()) {
             case AbstractInsnNode.INSN -> emitZeroOperand(opcode);
             case AbstractInsnNode.INT_INSN -> emitIntOperand(opcode, ((IntInsnNode) insn).operand);
-            case AbstractInsnNode.VAR_INSN -> emitVarInsn(opcode, ((VarInsnNode) insn).var);
+            case AbstractInsnNode.VAR_INSN -> emitVarInsn((VarInsnNode) insn);
             case AbstractInsnNode.TYPE_INSN -> emitTypeInsn(opcode, ((TypeInsnNode) insn).desc);
             case AbstractInsnNode.FIELD_INSN -> emitFieldInsn(opcode, (FieldInsnNode) insn);
             case AbstractInsnNode.METHOD_INSN -> emitMethodInsn(opcode, (MethodInsnNode) insn);
@@ -914,9 +916,12 @@ public final class BytecodeMethodLowering {
 
     // --- Categorie 2: locals -------------------------------------------
 
-    private void emitVarInsn(final int opcode, final int varIndex) {
+    private void emitVarInsn(final VarInsnNode insn) {
+        final int opcode = insn.getOpcode();
+        final int varIndex = insn.var;
         switch (opcode) {
-            case Opcodes.ILOAD, Opcodes.LLOAD, Opcodes.FLOAD, Opcodes.DLOAD, Opcodes.ALOAD ->
+            case Opcodes.ALOAD -> stack.push(loadReference(insn));
+            case Opcodes.ILOAD, Opcodes.LLOAD, Opcodes.FLOAD, Opcodes.DLOAD ->
                     stack.push(builder.emitLoad(slotPtr(varIndex, opcode - Opcodes.ILOAD)));
             case Opcodes.ISTORE, Opcodes.LSTORE, Opcodes.FSTORE, Opcodes.DSTORE, Opcodes.ASTORE ->
                     storeToSlot(varIndex, opcode - Opcodes.ISTORE, stack.pop());
@@ -988,6 +993,72 @@ public final class BytecodeMethodLowering {
             localSlots.put(slotKey(varIndex, kind), ptr);
         }
         builder.emitStore(ptr, stored);
+    }
+
+    /**
+     * The load of a reference local. javac gives a slot to another variable once a scope is over, and the slot keeps the type of the first:
+     * an exception caught in the slot of an {@code Object[]} was taken for an array, and {@code getClass()} said so. Where the slot says
+     * array or String and the value certainly is something else, the load has the type of the value.
+     */
+    private IRValue loadReference(final VarInsnNode insn) {
+        final IRValue slot = slotPtr(insn.var, KIND_REF);
+        if (slot.type() instanceof IRType.Ptr pointer && pointer.pointee() instanceof IRType.Ptr declared
+                && declared.jvmDescriptor() != null
+                && (declared.jvmDescriptor().startsWith("[") || declared.jvmDescriptor().equals("Ljava/lang/String;"))) {
+            final Type actual = referenceType(insn);
+            if (actual != null && !actual.getDescriptor().equals(declared.jvmDescriptor())) {
+                return builder.emitLoad(new IRType.Ptr(IRType.I8, actual.getDescriptor()), slot);
+            }
+        }
+        return builder.emitLoad(slot);
+    }
+
+    /** The type of the value that this ALOAD reads, or null when it is not known (an array element, two types that meet). */
+    private Type referenceType(final VarInsnNode insn) {
+        if (referenceFrames == null) {
+            try {
+                referenceFrames = new Analyzer<>(new ReferenceTypes()).analyze(classNode.name, methodNode);
+            } catch (final AnalyzerException e) {
+                throw new IllegalStateException(
+                        "Cannot analyze the types of " + ownerQualifiedName + "." + methodNode.name + methodNode.desc, e);
+            }
+        }
+        final var frame = referenceFrames[methodNode.instructions.indexOf(insn)];
+        final var value = frame == null ? null : frame.getLocal(insn.var);
+        final Type type = value == null ? null : value.getType();
+        if (type == null || (type.getSort() != Type.OBJECT && type.getSort() != Type.ARRAY)
+                || type.getDescriptor().equals("Ljava/lang/Object;") || type.getDescriptor().equals("Lnull;")) {
+            return null;
+        }
+        return type;
+    }
+
+    /** As {@link BasicInterpreter}, but a reference keeps its type: where two meet, it is not known. */
+    private static final class ReferenceTypes extends BasicInterpreter {
+
+        ReferenceTypes() {
+            super(Opcodes.ASM9);
+        }
+
+        @Override
+        public BasicValue newValue(final Type type) {
+            return type != null && (type.getSort() == Type.OBJECT || type.getSort() == Type.ARRAY) ? new BasicValue(type) : super.newValue(type);
+        }
+
+        @Override
+        public BasicValue merge(final BasicValue first, final BasicValue second) {
+            if (first.equals(second)) {
+                return first;
+            }
+            if (first.isReference() && second.isReference()) {
+                // null takes the type of the other
+                if ("Lnull;".equals(first.getType().getDescriptor())) {
+                    return second;
+                }
+                return "Lnull;".equals(second.getType().getDescriptor()) ? first : BasicValue.REFERENCE_VALUE;
+            }
+            return super.merge(first, second);
+        }
     }
 
     private static boolean isNarrowInt(final IRType type) {
@@ -1461,6 +1532,9 @@ public final class BytecodeMethodLowering {
                 args.set(i, builder.emitCast(args.get(i), IRType.BOOL));
             } else if (argTypes[i].getSort() == Type.CHAR) {
                 args.set(i, builder.emitCast(args.get(i), IRType.CHAR));
+            } else if (argTypes[i].getSort() == Type.INT && args.get(i).type().equals(IRType.CHAR)) {
+                // (int) of a char is no instruction: the value still says char, and would print as one
+                args.set(i, builder.emitCast(args.get(i), IRType.I32));
             }
         }
 
@@ -1701,10 +1775,12 @@ public final class BytecodeMethodLowering {
      */
     private IRValue emitRecordToString(final String recordInternalName, final IRValue self,
                                         final String[] fieldNames, final List<Handle> getters) {
-        final int slash = recordInternalName.lastIndexOf('/');
-        final String simpleName = slash < 0
-                ? recordInternalName
-                : recordInternalName.substring(slash + 1);
+        // the name as written: of a nested record (Outer$Pair) only Pair
+        final String simpleName = classNode.innerClasses.stream()
+                .filter(inner -> inner.name.equals(recordInternalName) && inner.innerName != null)
+                .map(inner -> inner.innerName)
+                .findFirst()
+                .orElse(recordInternalName.substring(recordInternalName.lastIndexOf('/') + 1));
 
         IRValue acc = builder.constString(simpleName + "[");
         for (int i = 0; i < fieldNames.length; i++) {
@@ -1713,8 +1789,12 @@ public final class BytecodeMethodLowering {
             }
             acc = builder.emitBinaryOp(IRInstruction.BinaryOp.Op.ADD, acc,
                     builder.constString(fieldNames[i] + "="));
-            acc = builder.emitBinaryOp(IRInstruction.BinaryOp.Op.ADD, acc,
-                    callGetter(self, getters.get(i)));
+            IRValue value = callGetter(self, getters.get(i));
+            if (getters.get(i).getDesc().endsWith("C")) {
+                // else it prints as a number
+                value = builder.emitCast(value, IRType.CHAR);
+            }
+            acc = builder.emitBinaryOp(IRInstruction.BinaryOp.Op.ADD, acc, value);
         }
         return builder.emitBinaryOp(IRInstruction.BinaryOp.Op.ADD, acc, builder.constString("]"));
     }
@@ -1804,12 +1884,11 @@ public final class BytecodeMethodLowering {
             return builder.emitCast(value, IRType.I32);
         }
         if (type instanceof IRType.Float) {
-            // Float/Double.hashCode is gebaseerd op de IEEE-754 bitpatronen
-            // (floatToIntBits/doubleToLongBits); een bit-reinterpretatie-
-            // cast is in Nabu's IR nog niet beschikbaar, dus benaderen we
-            // dit met een waardeconversie - voldoende voor consistentie
-            // binnen dit gecompileerde programma.
-            return builder.emitCast(value, IRType.I32);
+            // as Float.hashCode and Double.hashCode: of the bits, not of the value
+            final boolean wide = ((IRType.Float) type).bits() == 64;
+            final String owner = wide ? "java/lang/Double" : "java/lang/Float";
+            noteMethodReference(owner, "hashCode", wide ? "(D)I" : "(F)I", false);
+            return builder.emitCall(CallKind.STATIC, owner.replace('/', '.') + "_hashCode", IRType.I32, List.of(type), List.of(value));
         }
         throw new UnsupportedOperationException(
                 "ObjectMethods.bootstrap hashCode for field type " + type

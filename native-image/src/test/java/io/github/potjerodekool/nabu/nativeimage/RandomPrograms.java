@@ -6,8 +6,8 @@ import java.util.Map;
 import java.util.Random;
 
 /**
- * Random Java programs that compute with every primitive type: the same seed gives the same sources. Each program folds every value that it
- * assigns into its result, so one wrong intermediate value shows. All of them are in one jar, with a main class that runs them.
+ * Random Java programs that compute with every primitive type, and with arrays, objects, references, calls and exceptions: the same seed
+ * gives the same sources. Each program folds every value that it assigns into its result, so one wrong intermediate value shows. All of them are in one jar, with a main class that runs them.
  *
  * <pre>
  * java app.Main             prints "&lt;number&gt; &lt;result&gt;" of every program
@@ -30,10 +30,81 @@ final class RandomPrograms {
     private static final int STATEMENTS = 40;
     private static final int DEPTH = 3;
 
+    /** The types that every program declares. */
+    private static final String TYPES = """
+                interface Shape {
+                    long measure(int x);
+
+                    default int twice(int x) {
+                        return x * 2;
+                    }
+                }
+
+                static class Base implements Shape {
+                    static int counter;
+                    boolean f_boolean;
+                    byte f_byte;
+                    short f_short;
+                    char f_char;
+                    int f_int;
+                    long f_long;
+                    float f_float;
+                    double f_double;
+
+                    public long measure(int x) {
+                        return f_long + x * 31L + f_int;
+                    }
+                }
+
+                static final class Child extends Base {
+                    @Override
+                    public long measure(int x) {
+                        counter++;
+                        return super.measure(x ^ f_char) - f_byte + (long) f_double;
+                    }
+
+                    @Override
+                    public int twice(int x) {
+                        return x << f_short;
+                    }
+                }
+
+                static final class Other implements Shape {
+                    public long measure(int x) {
+                        return ~(long) x;
+                    }
+                }
+
+                record Pair(int left, long right) {
+                }
+
+                static final class Failure extends RuntimeException {
+                    final int code;
+
+                    Failure(int code) {
+                        this.code = code;
+                    }
+                }
+
+                static int check(int x) {
+                    if ((x & 3) == 0) {
+                        throw new Failure(x);
+                    }
+                    return 100 / ((x & 7) - 1);
+                }
+
+                static long sum(int n, long acc) {
+                    return n <= 0 ? acc : sum(n - 1, acc * 31 + n);
+                }
+            """;
+
+    private static final int LENGTH = 3;
+
     private final Random random;
     private final StringBuilder body = new StringBuilder();
     private int statement;
     private int loops;
+    private int bindings;
 
     private RandomPrograms(final Random random) {
         this.random = random;
@@ -78,14 +149,43 @@ final class RandomPrograms {
                         .append(i).append("];\n");
             }
         }
+        for (final var type : Type.values()) {
+            body.append("        ").append(type.java).append("[] ").append(array(type)).append(" = new ").append(type.java).append('[')
+                    .append(LENGTH).append("];\n");
+        }
+        line(2, "int[][] grid = new int[2][3];");
+        line(2, "Base ob0 = new Base();");
+        line(2, "Base ob1 = new Child();");
+        line(2, "Base ob2 = null;");
+        line(2, "Shape[] shapes = {new Other(), null, new Child()};");
+        line(2, "Object any = \"text\";");
         for (int i = 0; i < STATEMENTS; i++) {
             statement(2, 0);
         }
-        return "package app;\n\nfinal class P" + number + " {\n" + declarations + "\n    static void run() {\n" + body + "    }\n}\n";
+        return "package app;\n\nfinal class P" + number + " {\n" + TYPES + "\n" + declarations + "\n    static void run() {\n" + body
+                + "    }\n}\n";
     }
 
     private static String initials(final Type type) {
         return type.java + "s";
+    }
+
+    private static String array(final Type type) {
+        return "a_" + type.java;
+    }
+
+    /** An index into an array of {@link #LENGTH}: now and then one too far. */
+    private String index() {
+        return "((" + expression(Type.INT, 1) + ") & 3)";
+    }
+
+    private String object() {
+        return "ob" + random.nextInt(3);
+    }
+
+    /** The variable in a concatenation; not the character 0, which ends a text of a native program. */
+    private static String text(final Type type, final String variable) {
+        return type == Type.CHAR ? "(" + variable + " == 0 ? '0' : " + variable + ")" : variable;
     }
 
     private static String variable(final Type type, final int i) {
@@ -119,6 +219,10 @@ final class RandomPrograms {
     }
 
     private void statement(final int indent, final int nesting) {
+        if (random.nextInt(5) < 2) {
+            heap(indent);
+            return;
+        }
         final var type = type();
         final var target = variable(type);
         switch (random.nextInt(nesting < 2 ? 10 : 7)) {
@@ -127,22 +231,11 @@ final class RandomPrograms {
                 fold(indent, type, target);
             }
             case 3 -> {
-                if (type == Type.BOOLEAN) {
-                    line(indent, target + " " + pick("&=", "|=", "^=") + " " + expression(type, 2) + ";");
-                } else if (type == Type.FLOAT || type == Type.DOUBLE) {
-                    line(indent, target + " " + pick("+=", "-=", "*=", "/=", "%=") + " " + expression(numeric(), 2) + ";");
-                } else {
-                    // no division here: it throws on zero, which is tried in a statement of its own
-                    line(indent, target + " " + pick("+=", "-=", "*=", "&=", "|=", "^=", "<<=", ">>=", ">>>=") + " " + expression(integral(), 2) + ";");
-                }
+                line(indent, compound(type, target));
                 fold(indent, type, target);
             }
             case 4 -> {
-                if (type == Type.BOOLEAN) {
-                    line(indent, target + " = !" + target + ";");
-                } else {
-                    line(indent, pick(target + "++;", target + "--;", "++" + target + ";", "--" + target + ";"));
-                }
+                line(indent, step(type, target));
                 fold(indent, type, target);
             }
             case 5 -> {
@@ -184,6 +277,141 @@ final class RandomPrograms {
                 line(indent, "}");
             }
         }
+    }
+
+    private String compound(final Type type, final String target) {
+        if (type == Type.BOOLEAN) {
+            return target + " " + pick("&=", "|=", "^=") + " " + expression(type, 2) + ";";
+        }
+        if (type == Type.FLOAT || type == Type.DOUBLE) {
+            return target + " " + pick("+=", "-=", "*=", "/=", "%=") + " " + expression(numeric(), 2) + ";";
+        }
+        // no division here: it throws on zero, which is tried in a statement of its own
+        return target + " " + pick("+=", "-=", "*=", "&=", "|=", "^=", "<<=", ">>=", ">>>=") + " " + expression(integral(), 2) + ";";
+    }
+
+    private String step(final Type type, final String target) {
+        return type == Type.BOOLEAN ? target + " = !" + target + ";" : pick(target + "++;", target + "--;", "++" + target + ";", "--" + target + ";");
+    }
+
+    /** A statement on arrays, objects, references or calls. What it throws is part of the result. */
+    private void heap(final int indent) {
+        final var type = type();
+        final var target = variable(type);
+        final var element = array(type) + "[" + index() + "]";
+        final var field = object() + ".f_" + type.java;
+        line(indent, "try {");
+        final int in = indent + 1;
+        switch (random.nextInt(18)) {
+            case 0 -> {
+                line(in, element + " = " + expression(type, 2) + ";");
+                line(in, target + " = " + element + ";");
+                fold(in, type, target);
+            }
+            case 1 -> {
+                line(in, random.nextBoolean() ? compound(type, element) : step(type, element));
+                line(in, target + " = " + element + ";");
+                fold(in, type, target);
+            }
+            case 2 -> {
+                line(in, array(type) + " = " + (random.nextInt(4) == 0 ? "null" : "new " + type.java + "[((" + expression(Type.INT, 1) + ") & 7) - 1]")
+                        + ";");
+                line(in, "Main.fold(" + (statement++) + ", " + array(type) + ".length);");
+            }
+            case 3 -> {
+                final var cell = "grid[(" + expression(Type.INT, 1) + ") & 1][" + index() + "]";
+                line(in, cell + " += " + expression(Type.INT, 2) + ";");
+                line(in, "Main.fold(" + (statement++) + ", " + cell + ");");
+            }
+            case 4 -> line(in, object() + " = " + pick("new Base()", "new Child()", "new Child()", "null", object()) + ";");
+            case 5 -> {
+                line(in, field + " = " + expression(type, 2) + ";");
+                line(in, target + " = " + field + ";");
+                fold(in, type, target);
+            }
+            case 6 -> {
+                line(in, random.nextBoolean() ? compound(type, field) : step(type, field));
+                line(in, target + " = " + field + ";");
+                fold(in, type, target);
+            }
+            case 7 -> {
+                final var result = variable(Type.LONG);
+                line(in, result + " = " + object() + ".measure(" + expression(Type.INT, 2) + ");");
+                fold(in, Type.LONG, result);
+            }
+            case 8 -> {
+                final var result = variable(Type.LONG);
+                final var at = index();
+                if (random.nextBoolean()) {
+                    line(in, "shapes[" + at + "] = " + pick(object(), "new Other()", "null") + ";");
+                }
+                line(in, result + " = shapes[" + at + "].measure(" + expression(Type.INT, 1) + ") + shapes[" + at + "].twice("
+                        + expression(Type.INT, 1) + ");");
+                fold(in, Type.LONG, result);
+            }
+            case 9 -> line(in, "any = " + pick(object(), "\"text\"", "new int[1]", "new Other()", "null",
+                    "new Pair(" + expression(Type.INT, 1) + ", " + expression(Type.LONG, 1) + ")",
+                    "Integer.valueOf(" + expression(Type.INT, 1) + ")") + ";");
+            case 10 -> {
+                // only between classes of the program: a native program does not yet check a cast to a class of the JDK (String, Integer),
+                // nor one of an object of such a class or of an array
+                line(in, "if (any == null || any instanceof Base || any instanceof Other || any instanceof Pair) {");
+                line(in + 1, pick(object() + " = (Child) any;", object() + " = (Base) any;", "shapes[0] = (Shape) any;"));
+                line(in, "}");
+            }
+            case 11 -> {
+                final var binding = "c" + (bindings++);
+                line(in, "if (any instanceof " + pick("Base", "Child") + " " + binding + ") {");
+                line(in + 1, "Main.fold(" + (statement++) + ", " + binding + ".measure(1));");
+                line(in, "} else {");
+                line(in + 1, "Main.fold(" + (statement++) + ", (any instanceof Shape ? 1 : 0) + (any instanceof String ? 2 : 0)"
+                        + " + (any instanceof Pair ? 4 : 0) + (any instanceof int[] ? 8 : 0));");
+                line(in, "}");
+            }
+            case 12 -> {
+                final var result = variable(Type.INT);
+                line(in, "try {");
+                line(in + 1, result + " = check(" + expression(Type.INT, 2) + ");");
+                line(in, "} catch (Failure e) {");
+                line(in + 1, result + " = e.code;");
+                line(in, "} finally {");
+                line(in + 1, "Base.counter += 3;");
+                line(in, "}");
+                fold(in, Type.INT, result);
+                line(in, "Main.fold(" + (statement++) + ", Base.counter);");
+            }
+            case 13 -> {
+                final var result = variable(Type.LONG);
+                line(in, result + " = sum((" + expression(Type.INT, 1) + ") & 15, " + expression(Type.LONG, 1) + ");");
+                fold(in, Type.LONG, result);
+            }
+            case 14 -> {
+                final var other = type();
+                line(in, "Main.fold(" + (statement++) + ", (\"v=\" + " + text(type, target) + " + ',' + " + text(other, variable(other))
+                        + " + any.getClass().getSimpleName()).hashCode());");
+            }
+            case 15 -> {
+                final var pair = "p" + (bindings++);
+                line(in, "Pair " + pair + " = new Pair(" + expression(Type.INT, 1) + ", " + expression(Type.LONG, 1) + ");");
+                line(in, "Main.fold(" + (statement++) + ", " + pair + ".left() + " + pair + ".right() * 31 + (" + pair
+                        + ".equals(any) ? 1 : 0) + " + pair + ".hashCode() + " + pair + ".toString().hashCode());");
+            }
+            case 16 -> {
+                final var box = "b" + (bindings++);
+                line(in, "Integer " + box + " = " + expression(Type.INT, 2) + ";");
+                line(in, "Main.fold(" + (statement++) + ", (" + box + " == Integer.valueOf(" + box + ".intValue()) ? 1 : 0) + " + box
+                        + ".hashCode() * 2);");
+            }
+            default -> {
+                // an Object[]: a native program does not yet check what is stored into a String[] (ArrayStoreException)
+                line(in, "Object[] objects = new Object[2];");
+                line(in, "objects[(" + expression(Type.INT, 1) + ") & 3] = any;");
+                line(in, "Main.fold(" + (statement++) + ", objects[0] == any ? 1 : 0);");
+            }
+        }
+        line(indent, "} catch (RuntimeException e) {");
+        line(indent + 1, "Main.fold(" + (statement++) + ", e.getClass().getName().hashCode());");
+        line(indent, "}");
     }
 
     private Type integral() {

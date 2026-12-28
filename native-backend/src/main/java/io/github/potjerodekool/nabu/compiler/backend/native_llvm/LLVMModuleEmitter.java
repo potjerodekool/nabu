@@ -1174,6 +1174,13 @@ public void setReflectionRegistry(
                         new PointerPointer<>(new Pointer[] { LLVMInt32TypeInContext(ctx) }), 1, 0));
         LLVMSetLinkage(intToString, LLVMExternalLinkage);
         globalValueMap.put("@nabu_int_to_string", intToString);
+        // i8* nabu_char_to_string(i32): the character, not its number
+        LLVMValueRef charToString = LLVMAddFunction(mod,
+                new BytePointer("nabu_char_to_string"),
+                LLVMFunctionType(i8ptr,
+                        new PointerPointer<>(new Pointer[] { LLVMInt32TypeInContext(ctx) }), 1, 0));
+        LLVMSetLinkage(charToString, LLVMExternalLinkage);
+        globalValueMap.put("@nabu_char_to_string", charToString);
         LLVMValueRef longToString = LLVMAddFunction(mod,
                 new BytePointer("nabu_long_to_string"),
                 LLVMFunctionType(i8ptr,

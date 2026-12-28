@@ -29,6 +29,8 @@ The toolchain it needs (gcc or clang, libgc) is described in [Installing the LLV
 | `--gc` | `BOEHM` (default) or `NONE` |
 | `-O0` … `-O3`, `-Os`, `-Oz`, `--opt` | `NONE`, `DEFAULT`, `AGGRESSIVE`, `SIZE` or `SIZE_AGGRESSIVE` |
 | `-g`, `--debug` | emit full debug info (DWARF) in the executable and the object files. Off by default: smaller output and far less memory while compiling. With it, JDK methods that LLVM inlined become frames of a stack trace too |
+| `--fail-on-differences` | fail the build when the differences report has a place (those of the JDK included) |
+| `--accept-differences <file>` | the same, but the places of that earlier report are accepted: only new ones fail the build |
 | `--strict`, `--no-fallback` | fail the build when the program or its libraries call a method that has no implementation (a `native` method of the program, a library method that could not be compiled) |
 | `--static` | link the runtime of the toolchain into the executable. This is the default on Windows: the executable runs without the MinGW `bin` directory on the `PATH` |
 | `--dynamic` | do not link it in (Windows): the executable needs the MinGW DLLs, `libwinpthread-1.dll`, on the `PATH` |
@@ -102,3 +104,8 @@ you distribute an executable, include that license text and say where the source
 | `NABU-N006` | a static field of a class outside the compiled closure: it keeps its default value |
 
 The report lists what the program *can* reach according to the build, which is more than it does reach: a case deep in the JDK may never happen. The callers that are shown are the first ones the build found, not all of them. An empty report is not a proof that the executable behaves like the JVM.
+
+**Failing the build.** `--fail-on-differences` fails when the report has any place. A small program has a handful; a Spring application has more than a
+thousand, most in libraries that it never reaches, because the callers are a static over-approximation (dispatch goes to every class that could be there).
+For those, keep a report that you have looked at, for example in the repository, and build with `--accept-differences <that file>`: only places that it
+does not have fail the build. The file has to be somewhere else than the output directory, where the build writes its own report.

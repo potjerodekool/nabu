@@ -12,8 +12,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -78,6 +80,10 @@ public final class NativeImage {
                   -g, --debug                emit full debug info (DWARF) in the executable; larger, but inlined JDK
                                              methods become frames of a stack trace too (off by default)
                   --strict, --no-fallback    fail when the program or its libraries call a method without implementation
+                  --fail-on-differences      fail when <name>.differences.txt has a place where the executable can fail or
+                                             differ from the JVM, those of the JDK included
+                  --accept-differences <file>  the same, but the places of this earlier report are accepted: only new
+                                             ones fail the build
                   --static                   link the toolchain runtime into the executable (the default on Windows: the
                                              executable needs no MinGW DLLs)
                   --dynamic                  do not (Windows: the executable needs the MinGW DLLs on the PATH)
@@ -328,6 +334,9 @@ public final class NativeImage {
                     return 1;
                 }
             }
+            if (arguments.failOnDifferences() && !differencesAccepted(arguments, built.toAbsolutePath().getParent(), outputDir, err)) {
+                return 1;
+            }
             final Path exe = outputDir.resolve(exeName);
             Files.copy(built, exe, StandardCopyOption.REPLACE_EXISTING);
             exe.toFile().setExecutable(true);
@@ -391,6 +400,37 @@ public final class NativeImage {
     /** Prefixes of the names (package.Class_member) of classes of the JDK and of the runtime. */
     private static final List<String> JDK_PREFIXES = List.of("java.", "javax.", "jdk.", "sun.", "com.sun.",
             "io.github.potjerodekool.nabu.");
+
+    /**
+     * Whether every place of the differences report is one of the accepted report. If not, the new ones are said and the report is put
+     * next to where the executable would have been.
+     */
+    private static boolean differencesAccepted(final NativeImageArguments arguments, final Path builtDir, final Path outputDir,
+                                               final PrintStream err) throws IOException {
+        final String name = arguments.imageName() + ".differences.txt";
+        final Path accepted = arguments.acceptedDifferences();
+        final Path kept = outputDir.resolve(name);
+        // the report of this build would replace the accepted one, and the next build would pass with the new places in it
+        if (accepted != null && Files.exists(kept) && Files.isSameFile(accepted, kept)) {
+            err.println("nabu-native-image: --accept-differences: " + accepted + " is where this build writes its report; keep the accepted report elsewhere");
+            return false;
+        }
+        final Set<String> added = new LinkedHashSet<>(Differences.read(builtDir.resolve(name)));
+        if (accepted != null) {
+            added.removeAll(Differences.read(accepted));
+        }
+        if (added.isEmpty()) {
+            return true;
+        }
+        Files.copy(builtDir.resolve(name), kept, StandardCopyOption.REPLACE_EXISTING);
+        err.println("nabu-native-image: " + added.size() + " places where the executable can fail or differ from the JVM"
+                + (accepted == null ? "" : " that " + accepted + " does not have") + " (see " + kept + "):");
+        added.stream().limit(30).forEach(p -> err.println("  " + p));
+        if (added.size() > 30) {
+            err.println("  ... " + (added.size() - 30) + " more");
+        }
+        return false;
+    }
 
     /**
      * The unresolved functions of the report (see NativeLLVMBackend) that belong to the program or its libraries. The

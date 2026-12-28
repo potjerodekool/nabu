@@ -23,6 +23,8 @@ import java.util.jar.JarFile;
  * @param gc        the garbage collector: BOEHM or NONE
  * @param opt       the optimization level: NONE, DEFAULT or AGGRESSIVE
  * @param debug     emit full debug info (DWARF) in the executable and the object files (off by default)
+ * @param failOnDifferences fail the build when the differences report has a place that is not accepted
+ * @param acceptedDifferences an earlier differences report whose places are accepted, or null
  * @param strict    fail the build instead of producing a program that can fail on a missing JDK method
  * @param keepWork  keep the directory with the intermediate files
  * @param staticLink link the runtime of the toolchain into the executable (Windows/MinGW; the default there)
@@ -51,14 +53,16 @@ public record NativeImageArguments(List<Path> classPath,
                                    List<String> warnings,
                                    List<String> excludes,
                                    String pgo,
-                                   String pgoTrain) {
+                                   String pgoTrain,
+                                   boolean failOnDifferences,
+                                   Path acceptedDifferences) {
 
     public enum Action { BUILD, HELP, VERSION, DOCTOR }
 
     /** The same arguments with another output directory. */
     NativeImageArguments withOutputDir(final Path dir) {
         return new NativeImageArguments(classPath, mainClass, imageName, dir, gc, opt, debug, strict, keepWork,
-                staticLink, strip, action, warnings, excludes, pgo, pgoTrain);
+                staticLink, strip, action, warnings, excludes, pgo, pgoTrain, failOnDifferences, acceptedDifferences);
     }
 
     /** A command line that cannot be used; the message is meant for the user. */
@@ -94,6 +98,8 @@ public record NativeImageArguments(List<Path> classPath,
         boolean strip = false;
         String pgo = null;
         String pgoTrain = null;
+        boolean failOnDifferences = false;
+        Path acceptedDifferences = null;
         Action action = Action.BUILD;
 
         for (int i = 0; i < args.size(); i++) {
@@ -132,6 +138,14 @@ public record NativeImageArguments(List<Path> classPath,
                 debug = true;
             } else if (arg.equals("--strict") || arg.equals("--no-fallback")) {
                 strict = true;
+            } else if (arg.equals("--fail-on-differences")) {
+                failOnDifferences = true;
+            } else if (arg.equals("--accept-differences")) {
+                acceptedDifferences = Path.of(value(args, ++i, arg));
+                failOnDifferences = true;
+                if (!Files.isRegularFile(acceptedDifferences)) {
+                    throw new UsageException("differences report not found: " + acceptedDifferences);
+                }
             } else if (arg.equals("--exclude")) {
                 for (final String prefix : value(args, ++i, arg).split(",")) {
                     if (!prefix.isBlank()) {
@@ -170,7 +184,7 @@ public record NativeImageArguments(List<Path> classPath,
 
         if (action != Action.BUILD) {
             return new NativeImageArguments(classPath, null, imageName, outputDir, gc, opt, debug, strict, keepWork,
-                    staticLink, strip, action, warnings, List.copyOf(excludes), pgo, pgoTrain);
+                    staticLink, strip, action, warnings, List.copyOf(excludes), pgo, pgoTrain, failOnDifferences, acceptedDifferences);
         }
 
         String mainClass;
@@ -228,7 +242,7 @@ public record NativeImageArguments(List<Path> classPath,
         }
         return new NativeImageArguments(List.copyOf(classPath), mainClass, imageName,
                 outputDir != null ? outputDir : Path.of("."), gc, opt, debug, strict, keepWork, staticLink, strip,
-                action, List.copyOf(warnings), List.copyOf(excludes), pgo, pgoTrain);
+                action, List.copyOf(warnings), List.copyOf(excludes), pgo, pgoTrain, failOnDifferences, acceptedDifferences);
     }
 
     private static String value(final List<String> args, final int index, final String option)

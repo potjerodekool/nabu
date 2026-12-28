@@ -3607,10 +3607,26 @@ static void *format_with_jdk(void *loc, const char *fmt, void *arr, int *done) {
     format_in_fallback = 0;
     return res != NULL ? (void *)strdup((const char *)res) : NULL;
 }
-/* Locale.getDefault(FORMAT), NULL while the program has not touched it (then it is the English of the interpreter). */
+static void *system_properties(void);
+static void *props_call(const char *name, const char *desc, void *a0, void *a1);
+/* Locale.getDefault(FORMAT). While the program has not touched Locale that is the locale of the system; NULL for English, which
+ * is what the formatting here writes by itself. */
 static void *default_format_locale(void) {
     void **slot = (void **)nabu_interp_static_address("java/util/Locale", "defaultFormatLocale");
-    return slot != NULL ? *slot : NULL;
+    if (slot != NULL && *slot != NULL) return *slot;
+    static void *of_system; static int asked;
+    if (!asked) {
+        asked = 1;
+        system_properties();
+        const char *language = (const char *)props_call("getProperty", "(Ljava/lang/String;)Ljava/lang/String;", (void *)strdup("user.language.format"), NULL);
+        const char *country = (const char *)props_call("getProperty", "(Ljava/lang/String;)Ljava/lang/String;", (void *)strdup("user.country.format"), NULL);
+        if (language != NULL && strcmp(language, "en") != 0) {
+            nabu_classfile_load_class("java/util/Locale");
+            void *a[2] = { (void *)strdup(language), (void *)strdup(country != NULL ? country : "") };
+            of_system = nabu_interp_invoke_by_name("java/util/Locale", "of", "(Ljava/lang/String;Ljava/lang/String;)Ljava/util/Locale;", a, 2);
+        }
+    }
+    return of_system;
 }
 /* Whether numbers of this locale are written otherwise than in English. */
 static int format_needs_locale(void *loc) {

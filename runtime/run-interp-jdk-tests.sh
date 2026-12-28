@@ -33,6 +33,10 @@ for m in java.management java.prefs java.xml java.logging jdk.unsupported; do ji
 printf 'ServiceTest$Greeter=ServiceTest$En\n' > "$O/dev/services.txt"
 export NABU_DEV_DIR="$O/dev" NABU_CLASSPATH="$O/classes:$O/lib.jar"
 gcc -w ${NABU_TEST_CFLAGS:--O2 -fno-strict-aliasing} -DNABU_GC_NONE -I"$R" -o "$O/test_run" "$R/test_run.c" "$R"/nabu_runtime.c "$R"/gc_none.c "$R"/nabu_interpreter.c "$R"/nabu_classfile.c "$R"/test_stubs.c -lpthread -ldl -lm || exit 1
+# The expected output is English, whatever the language of the machine: for the interpreter and for the java that it is compared
+# with. The language of the system itself is checked at the end.
+export NABU_SYSPROPS="user.language=en|user.country=US"
+java() { command java -Duser.language=en -Duser.country=US "$@"; }
 fail=0
 # class  expected-output (| separated lines)
 check() {
@@ -365,4 +369,7 @@ if printf '#include <gc.h>\nint main(void) { GC_init(); return 0; }\n' | gcc -x 
 else
   echo "SKIP the tests with the collector: libgc is not installed"
 fi
+# the language of the system (above it is set to English)
+lang_out=$(cd "$O" && env -u NABU_SYSPROPS LC_ALL=nl_NL.UTF-8 timeout 60 ./test_run "$O/classes/SystemLanguageTest.class" SystemLanguageTest 2>&1)
+if [ "$lang_out" == $'nl NL\n1.234.567,50' ]; then echo "PASS SystemLanguageTest"; else echo "FAIL SystemLanguageTest"; echo "$lang_out"; fail=1; fi
 exit $fail

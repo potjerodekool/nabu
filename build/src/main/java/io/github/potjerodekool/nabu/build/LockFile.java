@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.build;
 
+import io.github.potjerodekool.nabu.build.resolve.License;
 import io.github.potjerodekool.nabu.build.resolve.MavenCoordinates;
 
 import java.io.IOException;
@@ -27,7 +28,8 @@ import java.util.regex.Pattern;
  * </pre>
  *
  * The {@code by} lines under an artifact say who asks for it: {@code module} (the module declares it) or the coordinates of an artifact of the same entry
- * that does. A lock with them says {@code format 3}; a lock of an earlier format has none until it is resolved again ({@code --update}).
+ * that does. {@code license <url|-> <name|->} and {@code supplier <name>} lines say what the POM of the artifact (or a parent) says about it, as it was
+ * written. A lock with any of them says {@code format 3}; a lock of an earlier format has none until it is resolved again ({@code --update}).
  *
  * {@code declared} is the hash of what the module asks for (its dependencies and repositories): when module.toml changes it, the lock is
  * out of date.
@@ -41,7 +43,11 @@ import java.util.regex.Pattern;
  */
 final class LockFile {
 
-    record Artifact(MavenCoordinates coordinates, String scope, String sha256, List<String> by) {
+    record Artifact(MavenCoordinates coordinates, String scope, String sha256, List<String> by, List<License> licenses, String supplier) {
+
+        Artifact(final MavenCoordinates coordinates, final String scope, final String sha256, final List<String> by) {
+            this(coordinates, scope, sha256, by, List.of(), null);
+        }
 
         /** An artifact of which it is not recorded who asks for it (a lock of before format 3). */
         Artifact(final MavenCoordinates coordinates, final String scope, final String sha256) {
@@ -52,7 +58,10 @@ final class LockFile {
             final var c = coordinates;
             return "artifact " + c.groupId() + ":" + c.artifactId() + ":" + c.version() + (c.classifier() != null ? ":" + c.classifier() : "")
                     + (c.extension().equals("jar") ? "" : "@" + c.extension()) + " " + scope + " " + sha256
-                    + by.stream().map(asked -> "\nby " + asked).collect(java.util.stream.Collectors.joining());
+                    + by.stream().map(asked -> "\nby " + asked).collect(java.util.stream.Collectors.joining())
+                    + licenses.stream().map(l -> "\nlicense " + (l.url() == null || l.url().contains(" ") ? "-" : l.url()) + " "
+                            + (l.name() == null ? "-" : l.name())).collect(java.util.stream.Collectors.joining())
+                    + (supplier == null ? "" : "\nsupplier " + supplier);
         }
     }
 
@@ -145,7 +154,7 @@ final class LockFile {
     }
 
     private String formatVersion() {
-        if (modules.stream().flatMap(m -> m.artifacts().stream()).anyMatch(a -> !a.by().isEmpty())) {
+        if (modules.stream().flatMap(m -> m.artifacts().stream()).anyMatch(a -> !a.by().isEmpty() || !a.licenses().isEmpty() || a.supplier() != null)) {
             return "3";
         }
         return pins.isEmpty() ? "1" : "2";
@@ -231,7 +240,25 @@ final class LockFile {
                     final Artifact last = artifacts.removeLast();
                     final List<String> by = new ArrayList<>(last.by());
                     by.add(p[1].equals("module") ? p[1] : parseCoordinates(p[1], where).toString());
-                    artifacts.add(new Artifact(last.coordinates(), last.scope(), last.sha256(), List.copyOf(by)));
+                    artifacts.add(new Artifact(last.coordinates(), last.scope(), last.sha256(), List.copyOf(by), last.licenses(), last.supplier()));
+                }
+                case "license" -> {
+                    final String[] l = line.split("\\s+", 3);
+                    if (formatVersion != 3 || artifacts == null || artifacts.isEmpty() || l.length != 3) {
+                        throw new BuildException(where + "expected: license <url|-> <name|-> after an artifact line of format 3");
+                    }
+                    final Artifact last = artifacts.removeLast();
+                    final List<License> licenses = new ArrayList<>(last.licenses());
+                    licenses.add(new License(l[2].equals("-") ? null : l[2], l[1].equals("-") ? null : l[1]));
+                    artifacts.add(new Artifact(last.coordinates(), last.scope(), last.sha256(), last.by(), List.copyOf(licenses), last.supplier()));
+                }
+                case "supplier" -> {
+                    if (formatVersion != 3 || artifacts == null || artifacts.isEmpty() || p.length < 2) {
+                        throw new BuildException(where + "expected: supplier <name> after an artifact line of format 3");
+                    }
+                    final Artifact last = artifacts.removeLast();
+                    artifacts.add(new Artifact(last.coordinates(), last.scope(), last.sha256(), last.by(), last.licenses(),
+                            line.split("\\s+", 2)[1]));
                 }
                 default -> throw new BuildException(where + "not understood: " + line);
             }

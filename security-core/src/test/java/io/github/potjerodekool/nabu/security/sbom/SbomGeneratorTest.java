@@ -82,6 +82,26 @@ class SbomGeneratorTest {
     }
 
     @Test
+    void licensesAndSuppliersOfTheLockAreInTheSbomAndWhatIsNotKnownIsSaid() {
+        final var lock = "format 3\n\nmodule com.example.core\ndeclared " + "a".repeat(64) + "\n"
+                + "artifact org.example:a:1 compile " + SbomFixture.H1 + "\nby module\n"
+                + "license https://www.apache.org/licenses/LICENSE-2.0.txt The Apache Software License, Version 2.0\n"
+                + "license https://example.org/own Our Own License\nsupplier Example  Foundation\n"
+                + "artifact org.example:b:1 compile " + SbomFixture.H2 + "\nby module\n";
+        SbomFixture.project(dir, lock, "");
+        final var bom = SbomGenerator.generate(dir, "com.example.core", options(false, "Linux").withSupplier("Us B.V."));
+        final var a = find(bom, "a");
+        assertEquals("Apache-2.0", a.licenses().get(0).spdxId());
+        assertNull(a.licenses().get(1).spdxId());
+        assertEquals("Example  Foundation", a.supplier());
+        assertEquals("unknown", find(bom, "b").properties().get("nabu:license"));
+        assertEquals("unknown", find(bom, "b").properties().get("nabu:supplier"));
+        assertEquals("Us B.V.", bom.subject().supplier());
+        final var json = CycloneDx.write(bom);
+        assertTrue(json.contains("Apache-2.0") && json.contains("Our Own License") && json.contains("Us B.V."), json);
+    }
+
+    @Test
     void theScopeOfTheLockBecomesTheScopeOfTheSbom() {
         SbomFixture.project(dir);
         final var bom = SbomGenerator.generate(dir, "com.example.core", options(false, "Linux"));

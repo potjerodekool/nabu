@@ -23,7 +23,16 @@ import java.util.List;
 public final class SbomGenerator {
 
     /** What the generator needs besides the files. */
-    public record Options(String toolVersion, Instant timestamp, boolean nativeExecutable, String platform) {
+    public record Options(String toolVersion, Instant timestamp, boolean nativeExecutable, String platform, String supplier) {
+
+        public Options(final String toolVersion, final Instant timestamp, final boolean nativeExecutable, final String platform) {
+            this(toolVersion, timestamp, nativeExecutable, platform, null);
+        }
+
+        /** The supplier of the product itself ({@code sbom.supplier} of the policy), or null. */
+        public Options withSupplier(final String name) {
+            return new Options(toolVersion, timestamp, nativeExecutable, platform, name);
+        }
     }
 
     private SbomGenerator() {
@@ -102,7 +111,7 @@ public final class SbomGenerator {
         subjectProperties.put("nabu:origin", "workspace");
         final var subject = new Component(module.mainClass() != null ? "application" : "library", "module:" + module.name(), null,
                 module.name(), module.version(), "pkg:generic/" + module.name() + "@" + module.version(), null, null, null, null,
-                subjectProperties);
+                subjectProperties, options.supplier(), List.of());
         final var properties = new LinkedHashMap<String, String>();
         properties.put("nabu:source", "nabu.lock");
         final var groups = java.util.stream.Stream.of(own, processors, testRunner, antlr).filter(java.util.Objects::nonNull).toList();
@@ -189,6 +198,14 @@ public final class SbomGenerator {
             case "provided" -> "optional";
             default -> "excluded";
         };
-        components.add(new Component("library", ref, a.groupId(), a.artifactId(), a.version(), ref, a.sha256(), scope, null, null, properties));
+        // what is not known is said, not guessed
+        if (a.licenses().isEmpty()) {
+            properties.put("nabu:license", "unknown");
+        }
+        if (a.supplier() == null) {
+            properties.put("nabu:supplier", "unknown");
+        }
+        components.add(new Component("library", ref, a.groupId(), a.artifactId(), a.version(), ref, a.sha256(), scope, null, null, properties,
+                a.supplier(), a.licenses()));
     }
 }

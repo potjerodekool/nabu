@@ -32,7 +32,7 @@ final class PomModels {
     }
 
     record Effective(MavenCoordinates coordinates, String packaging, Map<String, String> properties,
-                     Map<String, Dep> management, List<Dep> dependencies, List<String> warnings) {
+                     Map<String, Dep> management, List<Dep> dependencies, List<String> warnings, List<License> licenses, String supplier) {
     }
 
     private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{([^}]+)}");
@@ -172,8 +172,22 @@ final class PomModels {
                     d.type(), d.classifier(), d.optional(), List.copyOf(exclusions)));
         }
 
+        // licenses and organization are inherited: those of the nearest pom of the chain that names any
+        final List<License> licenses = chain.stream().map(RawPom::licenses).filter(l -> !l.isEmpty()).findFirst().orElse(List.of()).stream()
+                .map(l -> new License(line(l.name(), properties), line(l.url(), properties))).toList();
+        final String supplier = chain.stream().map(RawPom::organization).filter(o -> o != null).findFirst().orElse(null);
+
         return new Effective(new MavenCoordinates(groupId, pom.artifactId(), resolvedVersion, null, "pom"), packaging,
-                Map.copyOf(properties), management, List.copyOf(dependencies), List.copyOf(warnings));
+                Map.copyOf(properties), management, List.copyOf(dependencies), List.copyOf(warnings), licenses, line(supplier, properties));
+    }
+
+    /** The text on one line with its properties filled in, or null: what a pom says goes into a line of nabu.lock. */
+    private static String line(final String text, final Map<String, String> properties) {
+        if (text == null) {
+            return null;
+        }
+        final String filled = fill(text, properties).replaceAll("[\\s\\p{Cntrl}]+", " ").strip();
+        return filled.isEmpty() || filled.contains("${") ? null : filled;
     }
 
     private static Dep interpolated(final RawPom.Dependency d, final Map<String, String> properties, final MavenCoordinates pom) {

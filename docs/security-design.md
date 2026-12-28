@@ -139,7 +139,7 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
   the layers below it: a lower layer can switch on, block more, shorten limits and narrow the approvers, and cannot do the opposite.
   The error names both values and both files (and the line).
 - **Settings.** `profile` (basic, standard, strict), `analysis.{sast,secrets,dependency-scan,license-scan,sbom}`,
-  `gates.<phase>.{block-on,mandatory}` for development, build, release and deployment, `gates.release.{require-sbom,
+  `gates.<phase>.{block-on,mandatory,block-exploited}` for development, build, release and deployment, `gates.release.{require-sbom,
   require-signature}`, `vulnerability-data.max-age-days`, `exception-policy.{max-days,approver-roles}`, `credentials.<name>`.
   An unknown key is an error with its line. `nabu security config effective [--project <dir>]` prints every setting with its origin.
 - **Exceptions** are `[[security.exceptions]]` with `fingerprint` (the 64 characters of one finding: no wildcard), `reason`, `owner`,
@@ -223,6 +223,9 @@ may be left out when the project has one). Checked on the lock of the petstore d
   what its POM asks for, also when the version it names lost. Of the processors and tools only what is declared and not already used by the module is
   directly under it. A lock of an earlier format has no graph: the SBOM stays flat (`nabu:graph = flat`) until `nabu build --update`, because reading a
   locked build does not read POMs.
+- **Supplier and licenses.** `nabu.lock` records per artifact what its POM, or the nearest parent, names (`license`, `supplier` lines); the SBOM gives
+  them, with the SPDX id only for names and URLs that can mean one license. What is not there is `unknown` (`nabu:license`, `nabu:supplier`), never guessed.
+  The supplier of the product is `sbom.supplier` in the policy.
 - **Incomplete is said.** With `--native` (or a `[native]` table in `module.toml`) the SBOM also lists what is in a native executable and
   not in the lock: the C runtime of Nabu (version of Nabu), the JDK classes that are compiled in, `libgc`, `libgcc` and, on Windows,
   `libwinpthread` (from the toolchain of the build machine). The last four have **no version**: it is not recorded anywhere. They
@@ -273,8 +276,18 @@ Reachability, when it comes, only orders findings: no path found never means saf
   data in memory anyway; so the database is plain files, private to `OsvStore`, which can be replaced later.
 - **Not done:** NVD, GitHub and vendor advisories; online lookup (off, nothing is sent); an incremental update (the archive is
   downloaded in full each time, about the size of the OSV Maven bucket); SEMVER ranges are compared in the order of Maven, which is
-  the same for the versions that semantic versioning allows; reachability; storing SBOMs per release and matching them again (a
-  separate issue); a signature on the archive (OSV publishes none: the checksum is of what was received, not proof of origin; #229).
+  the same for the versions that semantic versioning allows; reachability; a signature on the archive (OSV publishes none: the checksum is of what was received, not proof of origin; #229).
+- **A stored SBOM (#383, built).** `nabu security scan --sbom <file>` matches a CycloneDX JSON SBOM, of Nabu or of another tool such as Syft, without
+  the project. The report names the file, its SHA-256, the tool that made it, its signature and the state of the data. A component that is not a Maven package
+  with a version makes the result INCOMPLETE; a signature that does not verify refuses the file. **Where the SBOM of a release is kept:** with the released
+  files, signed (`nabu security sign`; the release gate writes `target/nabu/security/<module>.cdx.json`, which `nabu clean` removes, so it has to be copied).
+  Nabu keeps no archive of its own. The Cyber Resilience Act asks for the technical documentation to be kept for at least ten years or the support period.
+- **Exploited vulnerabilities (#384, built).** `nabu security update --kev` (or `--kev-from <file>` without the network) keeps the CISA Known Exploited
+  Vulnerabilities catalog next to the advisories, with its source, time and SHA-256; a plain `update` refreshes one that was downloaded. A finding whose
+  CVE, or an alias of it, is in it is marked (`exploited` in the JSON and SARIF report, a note in the reasons of a gate). `gates.<phase>.block-exploited`
+  (default false) blocks on it whatever the severity; an accepted exception still counts. With it on, a missing catalog or one older than
+  `vulnerability-data.max-age-days` makes the gate INCOMPLETE. **Limits:** a vulnerability that is not on the list may be exploited too, and Nabu
+  reports nothing to an authority (the Cyber Resilience Act asks that of the manufacturer).
 - **VEX (#385, built).** `nabu security vex` writes CycloneDX 1.5 VEX from the statements of the maintainer in `nabu.vex.toml` (status `not_affected`,
   `affected`, `fixed` or `under_investigation`; `not_affected` needs a justification; owner and date are required). A statement names one version by its
   package URL; one for a version that is not used is left out and said. **Accepted exceptions of the policy are not exported**: accepting a risk says nothing

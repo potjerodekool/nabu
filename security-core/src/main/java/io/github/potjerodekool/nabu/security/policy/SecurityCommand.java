@@ -111,9 +111,17 @@ public final class SecurityCommand {
         }
         try {
             final var version = nabuVersion();
+            String supplier = null;
+            if (java.nio.file.Files.exists(project.resolve("project.toml"))) {
+                try {
+                    supplier = PolicyFiles.load(project, nabuHome, environment).sbomSupplier();
+                } catch (final PolicyException e) {
+                    err.println("nabu security: the supplier of the policy is not in the SBOM, the policy cannot be read: " + e.getMessage());
+                }
+            }
             final var generated = io.github.potjerodekool.nabu.security.sbom.SbomGenerator.generate(project, module,
                     new io.github.potjerodekool.nabu.security.sbom.SbomGenerator.Options(version, timestamp(System.getenv()), nativeExecutable,
-                            System.getProperty("os.name", "")));
+                            System.getProperty("os.name", "")).withSupplier(supplier));
             // with dependencies.require-signature on, the SBOM says per component what was found about its signature; without, it is as it always was
             var annotated = generated;
             if (java.nio.file.Files.exists(project.resolve("project.toml"))) {

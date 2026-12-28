@@ -46,6 +46,24 @@ class LockFormatCrossCheckTest {
     }
 
     @Test
+    void licensesAndSuppliersAreWrittenAndReadByBoth() throws Exception {
+        final var licenses = List.of(new io.github.potjerodekool.nabu.build.resolve.License("The MIT License", "https://opensource.org/licenses/MIT"),
+                new io.github.potjerodekool.nabu.build.resolve.License(null, "https://example.org/l"),
+                new io.github.potjerodekool.nabu.build.resolve.License("Name Only", null));
+        final var lock = new LockFile(List.of(new LockFile.ModuleLock("m", "c".repeat(64), List.of(
+                new LockFile.Artifact(new MavenCoordinates("org.example", "lib", "1.0", null, "jar"), "compile", "ab".repeat(32), List.of("module"),
+                        licenses, "The Example Project")))));
+        final var file = dir.resolve(LockFile.NAME);
+        Files.writeString(file, lock.format());
+        assertEquals(lock.format(), LockFile.read(file).format());
+        final var read = LockReader.read(file).get(0).artifacts().get(0);
+        assertEquals("The Example Project", read.supplier());
+        assertEquals(3, read.licenses().size());
+        assertEquals("MIT", read.licenses().get(0).spdxId());
+        assertEquals("Name Only", read.licenses().get(2).name());
+    }
+
+    @Test
     void theReaderOfNabuSecureReadsWhatTheBuildWrites() throws Exception {
         final var h = "ab".repeat(32);
         final var lock = new LockFile(List.of(

@@ -33,6 +33,7 @@ import java.util.jar.JarFile;
  * @param action    what to do
  * @param warnings  options that are accepted but have no effect
  * @param excludes  prefixes of class names (dots or slashes) that are treated as not on the class path
+ * @param locales   language tags whose locale data goes into the executable; empty for those of the building machine
  * @param pgo       profile-guided optimization: {@code instrument} (build a program that counts) or the {@code .profdata}
  *                  file to build with; null for none
  * @param pgoTrain  a command that runs the instrumented program under a workload: the whole cycle (instrumented
@@ -52,6 +53,7 @@ public record NativeImageArguments(List<Path> classPath,
                                    Action action,
                                    List<String> warnings,
                                    List<String> excludes,
+                                   List<String> locales,
                                    String pgo,
                                    String pgoTrain,
                                    boolean failOnDifferences,
@@ -62,7 +64,7 @@ public record NativeImageArguments(List<Path> classPath,
     /** The same arguments with another output directory. */
     NativeImageArguments withOutputDir(final Path dir) {
         return new NativeImageArguments(classPath, mainClass, imageName, dir, gc, opt, debug, strict, keepWork,
-                staticLink, strip, action, warnings, excludes, pgo, pgoTrain, failOnDifferences, acceptedDifferences);
+                staticLink, strip, action, warnings, excludes, locales, pgo, pgoTrain, failOnDifferences, acceptedDifferences);
     }
 
     /** A command line that cannot be used; the message is meant for the user. */
@@ -86,6 +88,7 @@ public record NativeImageArguments(List<Path> classPath,
         final List<String> positional = new ArrayList<>();
         final List<String> warnings = new ArrayList<>();
         final List<String> excludes = new ArrayList<>();
+        final List<String> locales = new ArrayList<>();
         Path jar = null;
         String imageName = null;
         Path outputDir = null;
@@ -152,6 +155,10 @@ public record NativeImageArguments(List<Path> classPath,
                         excludes.add(prefix.trim());
                     }
                 }
+            } else if (arg.equals("--include-locales")) {
+                addTags(locales, value(args, ++i, arg));
+            } else if (arg.startsWith("--include-locales=")) {
+                addTags(locales, arg.substring("--include-locales=".length()));
             } else if (arg.equals("--keep-work")) {
                 keepWork = true;
             } else if (arg.equals("--static")) {
@@ -184,7 +191,7 @@ public record NativeImageArguments(List<Path> classPath,
 
         if (action != Action.BUILD) {
             return new NativeImageArguments(classPath, null, imageName, outputDir, gc, opt, debug, strict, keepWork,
-                    staticLink, strip, action, warnings, List.copyOf(excludes), pgo, pgoTrain, failOnDifferences, acceptedDifferences);
+                    staticLink, strip, action, warnings, List.copyOf(excludes), List.copyOf(locales), pgo, pgoTrain, failOnDifferences, acceptedDifferences);
         }
 
         String mainClass;
@@ -242,7 +249,15 @@ public record NativeImageArguments(List<Path> classPath,
         }
         return new NativeImageArguments(List.copyOf(classPath), mainClass, imageName,
                 outputDir != null ? outputDir : Path.of("."), gc, opt, debug, strict, keepWork, staticLink, strip,
-                action, List.copyOf(warnings), List.copyOf(excludes), pgo, pgoTrain, failOnDifferences, acceptedDifferences);
+                action, List.copyOf(warnings), List.copyOf(excludes), List.copyOf(locales), pgo, pgoTrain, failOnDifferences, acceptedDifferences);
+    }
+
+    private static void addTags(final List<String> locales, final String tags) {
+        for (final String tag : tags.split(",")) {
+            if (!tag.isBlank()) {
+                locales.add(tag.trim());
+            }
+        }
     }
 
     private static String value(final List<String> args, final int index, final String option)

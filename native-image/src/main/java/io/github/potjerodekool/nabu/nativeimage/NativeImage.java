@@ -92,6 +92,9 @@ public final class NativeImage {
                                              program cannot reach in practice (the dialects of a database library
                                              that are not used) but that the analysis cannot rule out; this makes
                                              the executable and the build smaller
+                  --include-locales <tag>[,..]  the languages (nl-NL,de) whose numbers and dates the executable writes as
+                                             the JVM does (default: the language of this machine). About 2 MB more for
+                                             another language than English of the United States
                   --strip                    strip the symbol table from the executable afterwards. Smaller, but stack
                                              traces lose their function names
                   --pgo <instrument|file>    profile-guided optimization: 'instrument' builds a program that counts what
@@ -270,7 +273,18 @@ public final class NativeImage {
                 return 1;
             }
 
-            final String classPath = arguments.classPath().stream()
+            final List<Path> entries = new ArrayList<>(arguments.classPath());
+            final List<Locale> locales = LocaleData.locales(arguments.locales());
+            if (locales.isEmpty()) {
+                System.clearProperty("nabu.locales");
+            } else {
+                final Path localeData = work.resolve("locale-data");
+                LocaleData.write(localeData, locales);
+                entries.add(localeData);
+                System.setProperty("nabu.locales",
+                        locales.stream().map(Locale::toLanguageTag).collect(Collectors.joining(",")));
+            }
+            final String classPath = entries.stream()
                     .map(p -> p.toAbsolutePath().toString())
                     .collect(Collectors.joining(java.io.File.pathSeparator));
             final CompilerOptions options = new CompilerOptions.CompilerOptionsBuilder()

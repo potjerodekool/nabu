@@ -437,7 +437,7 @@ public class Linker {
                         java.nio.file.StandardCopyOption.REPLACE_EXISTING);
 
                 final List<String> extras = new ArrayList<>(List.of("nabu_runtime.c", "nabu_runtime.h", "jcl_lite.c", "nabu_gc.h",
-                        "gc_boehm.c", "gc_none.c", "gc_bdwgc.c", "nabu_profile_rt.c", "nabu_interpreter.c", "nabu_interpreter.h",
+                        "gc_boehm.c", "gc_none.c", "gc_bdwgc.c", "nabu_profile_rt.c", "nabu_interpreter.c", "nabu_interpreter.h", "nabu_locale.h",
                         "nabu_classfile.c", "nabu_unicode.h", "nabu_fileio.h", "nabu_nio.h", "nabu_inflater.h",
                         "nabu_deflater.h", "nabu_npe.h", "nabu_interp_mem.h", "nabu_net.h", "nabu_unixfs.h"));
                 // the sources of the collector (-Dnabu.gc.vendored=true), listed in bdwgc/FILES

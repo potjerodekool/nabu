@@ -3,6 +3,7 @@
 #else
 #include <alloca.h>
 #endif
+#include "nabu_locale.h"
 #include "nabu_unicode.h"
 #include "nabu_inflater.h"
 #include "nabu_deflater.h"
@@ -6763,6 +6764,8 @@ static void *system_properties(void) {
 #else
     const char *osn = "Linux", *fsep = "/", *psep = ":", *lsep = "\n", *tmp = "/tmp";
 #endif
+    nabu_locale_t display, format;
+    nabu_system_locale(&display, &format);
     const char *kv[][2] = {
         {"line.separator", lsep}, {"file.separator", fsep}, {"path.separator", psep},
         {"java.version", "25"}, {"java.specification.version", "25"}, {"java.vendor", "Nabu"}, {"java.vm.name", "Nabu interpreter"},
@@ -6774,7 +6777,9 @@ static void *system_properties(void) {
         {"os.arch", "amd64"},
 #endif
         {"user.dir", cwd}, {"user.home", home != NULL ? home : cwd}, {"user.name", user != NULL ? user : "user"},
-        {"user.language", "en"}, {"user.country", "US"}, {"user.script", ""}, {"user.variant", ""}, {"user.language.display", "en"}, {"user.country.display", "US"},
+        {"user.language", display.language}, {"user.country", display.country}, {"user.script", display.script}, {"user.variant", ""},
+        {"user.language.display", display.language}, {"user.country.display", display.country},
+        {"user.language.format", format.language}, {"user.country.format", format.country},
         {"file.encoding", "UTF-8"}, {"native.encoding", "UTF-8"}, {"sun.jnu.encoding", "UTF-8"}, {"stdout.encoding", "UTF-8"}, {"stderr.encoding", "UTF-8"}, {"stdin.encoding", "UTF-8"},
     };
     for (size_t i = 0; i < sizeof kv / sizeof kv[0]; i++) props_call("setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", strdup(kv[i][0]), strdup(kv[i][1]));
@@ -6787,6 +6792,14 @@ static void *system_properties(void) {
             if (eq == NULL) continue;
             *eq = 0;
             props_call("setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", strdup(item), strdup(eq + 1));
+            /* -Duser.language sets the language of numbers and dates too */
+            if (strcmp(item, "user.language") == 0 || strcmp(item, "user.country") == 0) {
+                char also[32];
+                snprintf(also, sizeof also, "%s.format", item);
+                props_call("setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", strdup(also), strdup(eq + 1));
+                snprintf(also, sizeof also, "%s.display", item);
+                props_call("setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", strdup(also), strdup(eq + 1));
+            }
         }
         free(copy);
     }
@@ -6811,6 +6824,7 @@ STATIC_PROP(native_sp_fileEncoding, "file.encoding") STATIC_PROP(native_sp_jnuEn
 STATIC_PROP(native_sp_osName, "os.name") STATIC_PROP(native_sp_osArch, "os.arch") STATIC_PROP(native_sp_osVersion, "os.version")
 STATIC_PROP(native_sp_javaLibraryPath, "java.library.path") STATIC_PROP(native_sp_bootLibraryPath, "sun.boot.library.path")
 STATIC_PROP(native_sp_userLanguageDisplay, "user.language.display") STATIC_PROP(native_sp_userCountryDisplay, "user.country.display")
+STATIC_PROP(native_sp_userLanguageFormat, "user.language.format") STATIC_PROP(native_sp_userCountryFormat, "user.country.format")
 
 /* NativeLibraries.findBuiltinLib: the JDK's own libraries count as built in (their natives are in this runtime, or are
  * not there at all), so System.loadLibrary of one does not look for a file */
@@ -9469,6 +9483,8 @@ static void register_builtins(void) {
     register_native("jdk/internal/util/StaticProperty", "sunBootLibraryPath", "()Ljava/lang/String;", native_sp_bootLibraryPath);
     register_native("jdk/internal/util/StaticProperty", "userLanguageDisplay", "()Ljava/lang/String;", native_sp_userLanguageDisplay);
     register_native("jdk/internal/util/StaticProperty", "userCountryDisplay", "()Ljava/lang/String;", native_sp_userCountryDisplay);
+    register_native("jdk/internal/util/StaticProperty", "userLanguageFormat", "()Ljava/lang/String;", native_sp_userLanguageFormat);
+    register_native("jdk/internal/util/StaticProperty", "userCountryFormat", "()Ljava/lang/String;", native_sp_userCountryFormat);
     register_native("java/math/BigDecimal", "valueOf", "(D)Ljava/math/BigDecimal;", native_bigdecimal_valueOf_double);
     register_native("java/math/BigDecimal", "toString", "()Ljava/lang/String;", native_bigdecimal_toString);
     register_native("java/lang/String", "stripLeading", "()Ljava/lang/String;", native_string_stripLeading);

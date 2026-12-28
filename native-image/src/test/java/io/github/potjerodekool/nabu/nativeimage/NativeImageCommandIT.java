@@ -118,6 +118,31 @@ class NativeImageCommandIT {
     }
 
     @Test
+    void theLanguageIsThatOfTheSystemAndIncludedLanguagesAreWrittenAsOnTheJvm() throws Exception {
+        final Path jar = jar("app.Main", Map.of("app/Main.java", """
+                package app;
+
+                import java.time.LocalDate;
+                import java.time.format.DateTimeFormatter;
+                import java.util.Locale;
+
+                public class Main {
+                    public static void main(String[] args) {
+                        System.out.println(Locale.getDefault().getLanguage() + " " + Locale.getDefault(Locale.Category.FORMAT).getLanguage());
+                        System.out.println(String.format(Locale.GERMANY, "%,.2f", 1234567.5));
+                        System.out.println(DateTimeFormatter.ofPattern("d MMMM", Locale.GERMANY).format(LocalDate.of(2026, 3, 1)));
+                        System.out.println(String.format(Locale.US, "%,.2f", 1234567.5));
+                    }
+                }
+                """), Map.of());
+
+        final Path exe = build(0, "--include-locales", "de-DE", "-d", temp.resolve("bin").toString(), "-jar", jar.toString());
+
+        assertEquals(Locale.getDefault().getLanguage() + " " + Locale.getDefault(Locale.Category.FORMAT).getLanguage() + "\n"
+                + "1.234.567,50\n1 M\u00e4rz\n1,234,567.50\n", run(exe));
+    }
+
+    @Test
     void floatingPointNumbersConvertToIntegersAsTheJvmDoes() throws Exception {
         final Path jar = jar("app.Main", Map.of("app/Main.java", """
                 package app;

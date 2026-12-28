@@ -22,21 +22,20 @@ As an administrator:
 
 1. FileVault and the firewall on, automatic login off.
 2. A standard (not administrator) user `ci`, with *Remote Login* for that user only.
-3. Xcode command line tools, Homebrew, and `brew install bdw-gc pkg-config coreutils maven gh`. `ci` cannot install with Homebrew: the workflows only
+3. Xcode command line tools, Homebrew, and `brew install bdw-gc pkg-config coreutils maven gh python@3.12`. `ci` cannot install with Homebrew: the workflows only
    install what is missing, so a new dependency of a macOS job has to be installed here.
-4. `sudo mkdir -p /Users/runner && sudo chown ci /Users/runner`: `actions/setup-python` installs only there.
-5. `sudo pmset -a sleep 0 disksleep 0 autorestart 1`. After a restart FileVault has to be unlocked by hand.
+4. `sudo pmset -a sleep 0 disksleep 0 autorestart 1`. After a restart FileVault has to be unlocked by hand.
 
 As `ci`:
 
-6. Unpack the [runner](https://github.com/actions/runner/releases) for `osx-arm64` in `~/actions-runner` and compare its checksum.
-7. `./config.sh --url https://github.com/potjerodekool/nabu --name macmini --labels self-hosted,macOS,ARM64`, with the token of
+5. Unpack the [runner](https://github.com/actions/runner/releases) for `osx-arm64` in `~/actions-runner` and compare its checksum.
+6. `./config.sh --url https://github.com/potjerodekool/nabu --name macmini --labels self-hosted,macOS,ARM64`, with the token of
    *Settings, Actions, Runners, New self-hosted runner*.
-8. Put `/opt/homebrew/bin` first in `~/actions-runner/.path`, and copy `bin/runsvc.sh` to `~/actions-runner/runsvc.sh`.
+7. Put `/opt/homebrew/bin` first in `~/actions-runner/.path`, and copy `bin/runsvc.sh` to `~/actions-runner/runsvc.sh`.
 
 As an administrator again, so that it starts without a login:
 
-9. `/Library/LaunchDaemons/nabu.actions-runner.plist` (owner `root:wheel`) with `UserName` `ci`, `WorkingDirectory`
+8. `/Library/LaunchDaemons/nabu.actions-runner.plist` (owner `root:wheel`) with `UserName` `ci`, `WorkingDirectory`
    `/Users/ci/actions-runner`, `ProgramArguments` `/Users/ci/actions-runner/runsvc.sh`, `HOME` `/Users/ci`, `RunAtLoad` and `KeepAlive`; then
    `sudo launchctl bootstrap system /Library/LaunchDaemons/nabu.actions-runner.plist`.
 
@@ -44,4 +43,4 @@ As an administrator again, so that it starts without a login:
 
 - One job at a time; a second one waits.
 - The machine is not clean between jobs: the home directory of `ci` (the Maven cache, `~/.nabu`) stays.
-- No `sudo`: the core dumps of `native-macos.yml` need a hosted runner.
+- No `sudo`: `actions/setup-python` cannot install (the workflows use the Python of Homebrew instead), and the core dumps of `native-macos.yml` need a hosted runner.

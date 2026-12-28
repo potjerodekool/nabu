@@ -44,10 +44,17 @@ jobs:
         id: mavencache
         uses: ./.github/actions/maven-cache
 
+      # On the project's own Mac, setup-python needs sudo, which the runner's user does not have: the Python of Homebrew is used there.
       - name: Setup Python
+        if: runner.environment == 'github-hosted'
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+
+      - name: Python of the self-hosted Mac
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: echo "$(brew --prefix python@3.12)/libexec/bin" >> "$GITHUB_PATH"
 
       - name: C toolchain and libgc (Linux)
         if: runner.os == 'Linux'

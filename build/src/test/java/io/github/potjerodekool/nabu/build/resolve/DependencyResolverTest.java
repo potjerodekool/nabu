@@ -91,6 +91,21 @@ class DependencyResolverTest {
     }
 
     @Test
+    void licensesAndOrganizationAreThoseOfTheNearestPomThatNamesThem() throws Exception {
+        repo.pom("p:parent:1").packaging("pom").publish();
+        repo.pom("a:a:1").parent("p:parent:1").publish();
+        final var parent = dir.resolve("repo/p/parent/1/parent-1.pom");
+        Files.writeString(parent, Files.readString(parent).replace("</project>", "<organization><name>The\n  Org</name></organization>"
+                + "<licenses><license><name>MIT</name><url>https://example.org/mit</url></license></licenses></project>"));
+        // the pom was changed, so its checksum is written again
+        final var digest = java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(parent));
+        Files.writeString(parent.resolveSibling("parent-1.pom.sha256"), java.util.HexFormat.of().formatHex(digest));
+        final var a = resolve("a:a:1").artifacts().get(0);
+        assertEquals("The Org", a.supplier());
+        assertEquals(List.of(new License("MIT", "https://example.org/mit")), a.licenses());
+    }
+
+    @Test
     void aCycleEndsWhereItCameBack() {
         repo.pom("a:a:1").dep("b:b:1").publish();
         repo.pom("b:b:1").dep("a:a:1").publish();

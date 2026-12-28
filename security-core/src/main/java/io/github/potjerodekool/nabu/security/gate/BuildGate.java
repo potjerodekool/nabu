@@ -283,7 +283,7 @@ public final class BuildGate {
             final var provenanceFile = Provenance.file(projectDirectory, name);
             try {
                 if (policy.requireSbom() && !signed) {
-                    final var bom = SignatureGate.annotate(SbomGenerator.generate(projectDirectory, name, new SbomGenerator.Options(toolVersion, now, true, System.getProperty("os.name", ""))), signatureEntries);
+                    final var bom = SignatureGate.annotate(SbomGenerator.generate(projectDirectory, name, new SbomGenerator.Options(toolVersion, now, true, System.getProperty("os.name", "")).withSupplier(policy.sbomSupplier())), signatureEntries);
                     Files.createDirectories(sbomFile.getParent());
                     Files.writeString(sbomFile, CycloneDx.write(bom));
                     notes.add("SBOM of " + name + ": " + projectDirectory.relativize(sbomFile).toString().replace('\\', '/')

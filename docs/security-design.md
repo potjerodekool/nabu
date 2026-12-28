@@ -223,6 +223,9 @@ may be left out when the project has one). Checked on the lock of the petstore d
   what its POM asks for, also when the version it names lost. Of the processors and tools only what is declared and not already used by the module is
   directly under it. A lock of an earlier format has no graph: the SBOM stays flat (`nabu:graph = flat`) until `nabu build --update`, because reading a
   locked build does not read POMs.
+- **Supplier and licenses.** `nabu.lock` records per artifact what its POM, or the nearest parent, names (`license`, `supplier` lines); the SBOM gives
+  them, with the SPDX id only for names and URLs that can mean one license. What is not there is `unknown` (`nabu:license`, `nabu:supplier`), never guessed.
+  The supplier of the product is `sbom.supplier` in the policy.
 - **Incomplete is said.** With `--native` (or a `[native]` table in `module.toml`) the SBOM also lists what is in a native executable and
   not in the lock: the C runtime of Nabu (version of Nabu), the JDK classes that are compiled in, `libgc`, `libgcc` and, on Windows,
   `libwinpthread` (from the toolchain of the build machine). The last four have **no version**: it is not recorded anywhere. They

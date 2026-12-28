@@ -21,7 +21,7 @@ class GateCommandTest {
 
     private static final Instant NOW = Instant.parse("2026-12-22T10:00:00Z");
 
-    private static final String ADVISORY = "{\"id\":\"GHSA-gate-0001\",\"database_specific\":{\"severity\":\"HIGH\"},\"affected\":[{\"package\":"
+    private static final String ADVISORY = "{\"id\":\"GHSA-gate-0001\",\"aliases\":[\"CVE-2099-0001\"],\"database_specific\":{\"severity\":\"HIGH\"},\"affected\":[{\"package\":"
             + "{\"ecosystem\":\"Maven\",\"name\":\"com.google.guava:guava\"},\"ranges\":[{\"type\":\"ECOSYSTEM\",\"events\":[{\"introduced\":\"0\"},"
             + "{\"fixed\":\"33.0\"}]}]}]}";
 
@@ -77,6 +77,36 @@ class GateCommandTest {
         assertTrue(status.out().contains("BUILD gate: FAIL"), status.out());
         assertTrue(status.out().contains("findings: 1"), status.out());
         assertTrue(status.out().contains("vulnerability-data.age-days: 0"), status.out());
+    }
+
+    @Test
+    void anExploitedVulnerabilityBlocksWhateverItsSeverityWhenThePolicySaysSo() throws Exception {
+        // the development gate blocks on CRITICAL only; the advisory of the fixture is not
+        final var reported = project("[security]\nprofile = \"standard\"\n\n[security.gates.build]\nblock-on = [\"CRITICAL\"]\n");
+        data();
+        assertTrue(run("gate", "build", "--project", reported.toString()).out().contains("WARN"));
+
+        final var blocked = project("[security]\nprofile = \"standard\"\n\n[security.gates.build]\nblock-on = [\"CRITICAL\"]\nblock-exploited = true\n");
+        final var missing = run("gate", "build", "--project", blocked.toString());
+        assertTrue(missing.out().contains("INCOMPLETE"), missing.out() + missing.err());
+        assertTrue(missing.out().contains("nabu security update --kev"), missing.out());
+
+        final var file = Files.writeString(dir.resolve("kev.json"), "{\"vulnerabilities\":[{\"cveID\":\"CVE-2099-0009\"}]}");
+        final var store = new io.github.potjerodekool.nabu.security.osv.KevStore(dir.resolve("home").resolve("security").resolve("osv"));
+        store.importCatalog(file, "fixture", NOW);
+        final var other = run("gate", "build", "--project", blocked.toString());
+        assertEquals(0, other.code(), other.out());
+        assertFalse(other.out().contains("actively exploited"), other.out());
+
+        Files.writeString(file, "{\"vulnerabilities\":[{\"cveID\":\"CVE-2099-0001\"}]}");
+        store.importCatalog(file, "fixture", NOW);
+        final var exploited = run("gate", "build", "--project", blocked.toString());
+        assertEquals(1, exploited.code(), exploited.out() + exploited.err());
+        assertTrue(exploited.out().contains("build gate: FAIL (blocks)"), exploited.out());
+        assertTrue(exploited.out().contains("actively exploited"), exploited.out());
+
+        store.importCatalog(file, "fixture", NOW.minus(java.time.Duration.ofDays(400)));
+        assertTrue(run("gate", "build", "--project", blocked.toString()).out().contains("days old"));
     }
 
     @Test

@@ -46,6 +46,7 @@ final class Settings {
             add("gates." + name + ".block-on", Kind.SEVERITIES,
                     phase == GatePhase.DEVELOPMENT ? Set.of(Severity.CRITICAL) : Set.of(Severity.CRITICAL, Severity.HIGH));
             add("gates." + name + ".mandatory", Kind.BOOLEAN, phase != GatePhase.DEVELOPMENT);
+            add("gates." + name + ".block-exploited", Kind.BOOLEAN, false);
         }
         add("tools.sast", Kind.TOOLS, Set.of());
         add("tools.secrets", Kind.TOOLS, Set.of());

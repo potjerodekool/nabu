@@ -288,6 +288,10 @@ Reachability, when it comes, only orders findings: no path found never means saf
   (default false) blocks on it whatever the severity; an accepted exception still counts. With it on, a missing catalog or one older than
   `vulnerability-data.max-age-days` makes the gate INCOMPLETE. **Limits:** a vulnerability that is not on the list may be exploited too, and Nabu
   reports nothing to an authority (the Cyber Resilience Act asks that of the manufacturer).
+- **VEX (#385, built).** `nabu security vex` writes CycloneDX 1.5 VEX from the statements of the maintainer in `nabu.vex.toml` (status `not_affected`,
+  `affected`, `fixed` or `under_investigation`; `not_affected` needs a justification; owner and date are required). A statement names one version by its
+  package URL; one for a version that is not used is left out and said. **Accepted exceptions of the policy are not exported**: accepting a risk says nothing
+  about whether the product is affected. The file is signed like any other (`nabu security sign`). Not done: a VEX for a stored SBOM.
 
 ## Tools and runtimes (issue #228, not in the first slice)
 

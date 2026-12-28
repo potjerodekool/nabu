@@ -2962,7 +2962,7 @@ public class InstructionEmitter {
                     ? LLVMBuildUIToFP(builder, src, target, name)
                     : LLVMBuildSIToFP(builder, src, target, name);
         } else if (srcFp && dstInt) {
-            result = LLVMBuildFPToSI(builder, src, target, name);
+            result = floatingToInteger(src, target, name);
         } else if (srcFp && dstFp) {
             result = LLVMBuildFPCast(builder, src, target, name);
         } else if (isPointerType(actual) && dstInt) {
@@ -2976,6 +2976,27 @@ public class InstructionEmitter {
             result = LLVMBuildBitCast(builder, src, target, name);
         }
         storeLocal(cast.result(), result);
+    }
+
+    /**
+     * The conversion of Java (JLS 5.1.3): NaN is 0, and a value outside the range of the type is its smallest or largest value. A plain
+     * {@code fptosi} is undefined there. A byte, short or char is what is left of the int.
+     */
+    private LLVMValueRef floatingToInteger(final LLVMValueRef src, final LLVMTypeRef target, final BytePointer name) {
+        final int bits = LLVMGetIntTypeWidth(target);
+        final LLVMTypeRef wide = bits == 64 ? target : LLVMInt32TypeInContext(LLVMGetTypeContext(target));
+        final String intrinsic = "llvm.fptosi.sat.i" + (bits == 64 ? 64 : 32)
+                + (LLVMGetTypeKind(LLVMTypeOf(src)) == LLVMFloatTypeKind ? ".f32" : ".f64");
+        final LLVMModuleRef mod = LLVMGetGlobalParent(LLVMGetBasicBlockParent(LLVMGetInsertBlock(builder)));
+        LLVMValueRef fn = LLVMGetNamedFunction(mod, intrinsic);
+        final LLVMTypeRef type = LLVMFunctionType(wide, new PointerPointer<LLVMTypeRef>(1).put(0, LLVMTypeOf(src)), 1, 0);
+        if (fn == null) {
+            fn = LLVMAddFunction(mod, intrinsic, type);
+        }
+        if (bits >= 32) {
+            return LLVMBuildCall2(builder, type, fn, src, 1, name);
+        }
+        return LLVMBuildTrunc(builder, LLVMBuildCall2(builder, type, fn, src, 1, new BytePointer(".sat")), target, name);
     }
 
     /**

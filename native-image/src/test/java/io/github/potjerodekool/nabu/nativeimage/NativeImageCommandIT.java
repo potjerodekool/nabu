@@ -82,6 +82,32 @@ class NativeImageCommandIT {
     }
 
     @Test
+    void floatingPointNumbersConvertToIntegersAsTheJvmDoes() throws Exception {
+        final Path jar = jar("app.Main", Map.of("app/Main.java", """
+                package app;
+
+                public class Main {
+                    static double[] values = {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 1e19, -1e19, -2.9};
+
+                    public static void main(String[] args) {
+                        for (double d : values) {
+                            float f = (float) d;
+                            System.out.println((int) d + " " + (long) d + " " + (short) d + " " + (int) (char) d + " " + (byte) d
+                                    + " " + (int) f + " " + (long) f);
+                        }
+                    }
+                }
+                """), Map.of());
+
+        final Path exe = build(0, "-d", temp.resolve("bin").toString(), "-jar", jar.toString());
+
+        final String high = "2147483647 9223372036854775807 -1 65535 -1 2147483647 9223372036854775807\n";
+        final String low = "-2147483648 -9223372036854775808 0 0 0 -2147483648 -9223372036854775808\n";
+        assertEquals("0 0 0 0 0 0 0\n" + high + low + "2147483647 9223372036854775807 -1 65535 -1 2147483647 9223372036854775807\n" + low
+                + "-2 -2 -2 65534 -2 -2 -2\n", run(exe));
+    }
+
+    @Test
     void pgoTrainRunsTheWholeCycleAndTheProgramStillWorks() throws Exception {
         Assumptions.assumeTrue(NativeImage.findProfdata() != null, "needs llvm-profdata (PATH or NABU_LLVM_PROFDATA)");
         final Path jar = jar("app.Main", Map.of("app/Main.java", """

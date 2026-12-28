@@ -58,6 +58,33 @@ class ConstantFolderTest {
     }
 
     @Test
+    void aDivisionByZeroIsLeftForRunTime() {
+        for (final var op : List.of(IRInstruction.BinaryOp.Op.DIV, IRInstruction.BinaryOp.Op.MOD)) {
+            final var module = buildModule(b -> {
+                b.beginFunction("foo", IRType.I32, List.of(), 0);
+                b.emitReturn(b.emitBinaryOp(op, b.constInt(63), b.constInt(0)));
+            });
+
+            assertFalse(new ConstantFolder().run(module.functions().getFirst()), op.name());
+        }
+    }
+
+    @Test
+    void anIntOverflowsAsItDoesAtRunTime() {
+        final var module = buildModule(b -> {
+            b.beginFunction("foo", IRType.I32, List.of(), 0);
+            b.emitReturn(b.emitBinaryOp(IRInstruction.BinaryOp.Op.ADD, b.constInt(Integer.MAX_VALUE), b.constInt(1)));
+        });
+
+        final var function = module.functions().getFirst();
+        new ConstantFolder().run(function);
+
+        final var value = function.blocks().stream().flatMap(block -> block.instructions().stream())
+                .filter(IRInstruction.Move.class::isInstance).map(i -> ((IRInstruction.Move) i).value()).findFirst().orElseThrow();
+        assertEquals(Integer.MIN_VALUE, ((IRValue.ConstInt) value).value());
+    }
+
+    @Test
     void testFoldIntegerComparison() {
         final var module = buildModule(b -> {
             b.beginFunction("foo", IRType.BOOL, List.of(), 0);

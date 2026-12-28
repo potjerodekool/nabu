@@ -93,12 +93,17 @@ public class ConstantFolder implements OptimizationPass {
             );
         }
 
-        final var result = switch (op.op()) {
+        // a division by zero throws at run time: it is not computed here
+        if (r == 0 && (op.op() == IRInstruction.BinaryOp.Op.DIV || op.op() == IRInstruction.BinaryOp.Op.MOD)) {
+            return null;
+        }
+
+        final var computed = switch (op.op()) {
             case ADD -> l + r;
             case SUB -> l - r;
             case MUL -> l * r;
-            case DIV -> r == 0 ? l : l / r;
-            case MOD -> r == 0 ? l : l % r;
+            case DIV -> l / r;
+            case MOD -> l % r;
             case AND -> l & r;
             case OR  -> l | r;
             case XOR -> l ^ r;
@@ -111,6 +116,8 @@ public class ConstantFolder implements OptimizationPass {
             case USHR -> left.type() instanceof IRType.Int t && t.bits() == 64 ? l >>> (r & 63) : (long) ((int) l >>> (int) (r & 31));
             default -> l;
         };
+        // an int overflows at 32 bits, and a later comparison of the constant must see that
+        final var result = left.type() instanceof IRType.Int t && t.bits() == 32 ? (long) (int) computed : computed;
 
         return new IRInstruction.Move(
                 op.result(),

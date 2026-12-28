@@ -54,6 +54,18 @@ class SupplyTest {
         return new Out(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
     }
 
+    @Test
+    void signingWithCosignNeedsTheInstalledCosignAndSignsNothingWithoutIt() throws Exception {
+        setUp();
+        keygen();
+        final var file = Files.writeString(dir.resolve("app.jar"), "bytes");
+        final var result = command("sign", Map.of(), file.toString(), "--cosign", keys.resolve("release.key").toString(),
+                "--key", keys.resolve("release.key").toString(), "--project", project.toString());
+        assertEquals(1, result.code(), result.out());
+        assertTrue(result.err().contains("cosign is not installed"), result.err());
+        assertFalse(Files.exists(dir.resolve("app.jar.nabu-sig")), "no half a signature");
+    }
+
     private String keygen() {
         final var result = command("keygen", Map.of(), "--private", keys.resolve("release.key").toString(), "--public", keys.resolve("release.pub").toString(),
                 "--project", project.toString());

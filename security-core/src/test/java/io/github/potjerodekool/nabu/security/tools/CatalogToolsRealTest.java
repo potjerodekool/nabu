@@ -74,6 +74,32 @@ class CatalogToolsRealTest {
         installsAndIsNotAScanner("cosign");
     }
 
+    @Test
+    void cosignSignsWithAKeyOfItsOwnAndVerifiesWithoutALog() throws Exception {
+        install("cosign");
+        final var environment = new java.util.HashMap<>(System.getenv());
+        environment.put("COSIGN_PASSWORD", "test-only");
+        final var keys = Files.createDirectories(dir.resolve("cosign-keys"));
+        final var installed = store.find("cosign");
+        final var cosign = store.executable(installed);
+        final var runtime = new LocalProcessRuntime(environment);
+        final var made = runtime.run(new ToolRuntime.RunRequest(cosign, java.util.List.of("generate-key-pair", "--output-key-prefix",
+                keys.resolve("release").toString()), java.util.List.of("COSIGN_PASSWORD"), 60, 65536));
+        assertTrue(made.exitCode() == 0, made.stderr());
+        final var project = Files.createDirectories(dir.resolve("project"));
+        final var sbom = Files.writeString(project.resolve("sbom.json"), "{}\n");
+
+        final var bundle = CosignSigner.sign(sbom, keys.resolve("release.key").toString(), null, project, store.root().getParent(), false, environment);
+
+        final var verify = java.util.List.of("verify-blob", "--key", keys.resolve("release.pub").toString(), "--bundle", bundle.toString(),
+                "--rekor-threshold=0", sbom.toString());
+        final var good = runtime.run(new ToolRuntime.RunRequest(cosign, verify, java.util.List.of(), 60, 65536));
+        assertTrue(good.exitCode() == 0, good.stderr());
+        assertTrue(!Files.readString(bundle).contains("tlogEntries"), "nothing was published");
+        Files.writeString(sbom, "{ }\n");
+        assertTrue(runtime.run(new ToolRuntime.RunRequest(cosign, verify, java.util.List.of(), 60, 65536)).exitCode() != 0);
+    }
+
     private void installsAndIsNotAScanner(final String id) throws Exception {
         install(id);
         final var result = new ToolAnalysis(id, store, new LocalProcessRuntime()).analyze(new AnalysisContext(dir, GatePhase.BUILD, false));

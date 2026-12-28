@@ -30,7 +30,13 @@ cosign verify-blob --key cosign.pub --bundle sbom.sigstore.json --rekor-threshol
 4. The documentation gives the command that a receiver runs, with `--rekor-threshold=0` and what that means.
 5. Attestations (the SBOM bound to the artifact, `attest-blob`) come after the blob signature.
 
-### To decide
+### Built (#388, 2026-12-28)
+
+Decided: **a key**. `nabu security sign <file> --cosign <env:NAME | key file> [--cosign-password <env:NAME | keychain:NAME>]` writes
+`<file>.sigstore.json` with the installed Cosign (checked like a scanner: not revoked, unchanged, verified, the pinned version). With `--key` as well, both
+signatures are made. Nothing is published, and there is no option to log yet. Not built: attestations, keyless, and signing the releases of Nabu itself.
+
+### Was to decide
 
 - **A key, or keyless?** The proposal is a key: it works offline and publishes nothing. Keyless needs an identity provider and writes the identity (often an
   e-mail address or a CI workflow) into a public log; it fits a release from CI, not a build on a developer machine.

@@ -18,6 +18,7 @@ import java.util.Map;
  * <pre>
  * keygen     --private &lt;file&gt; --public &lt;file&gt; [--project &lt;dir&gt;]
  * sign       &lt;file&gt; --key &lt;env:NAME | key file&gt; [--project &lt;dir&gt;]
+ * sign       &lt;file&gt; --cosign &lt;env:NAME | key file&gt; [--cosign-password &lt;env:NAME | keychain:NAME&gt;] [--key ...] [--project &lt;dir&gt;]
  * verify     &lt;file&gt; [--sig &lt;file&gt;] [--key &lt;ed25519:... | public key file&gt;]... [--project &lt;dir&gt;]
  * provenance [module] [--project &lt;dir&gt;]
  * </pre>
@@ -36,12 +37,12 @@ public final class SupplyCommand {
             return switch (command) {
                 case "keygen" -> keygen(args, out, err);
                 case "credential" -> credential(args, out, err, Keychain.system(), SupplyCommand::readHidden);
-                case "sign" -> sign(args, out, err, environment, now);
+                case "sign" -> sign(args, out, err, nabuHome, environment, now);
                 case "verify" -> verify(args, out, err, nabuHome, environment);
                 case "signatures" -> signatures(args, out, err, nabuHome, environment, now);
                 default -> provenance(args, out, err, environment, now, toolVersion);
             };
-        } catch (final SupplyException | PolicyException e) {
+        } catch (final SupplyException | PolicyException | io.github.potjerodekool.nabu.security.tools.ToolException e) {
             err.println("nabu security: " + e.getMessage());
             return 1;
         }
@@ -113,15 +114,21 @@ public final class SupplyCommand {
         return 0;
     }
 
-    private static int sign(final List<String> args, final PrintStream out, final PrintStream err, final Map<String, String> environment,
-                            final Instant now) {
+    private static int sign(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome,
+                            final Map<String, String> environment, final Instant now) {
         Path file = null;
         String key = null;
+        String cosignKey = null;
+        String cosignPassword = null;
         Path project = Path.of("").toAbsolutePath();
         for (int i = 0; i < args.size(); i++) {
             final var arg = args.get(i);
             if (arg.equals("--key") && i + 1 < args.size()) {
                 key = args.get(++i);
+            } else if (arg.equals("--cosign") && i + 1 < args.size()) {
+                cosignKey = args.get(++i);
+            } else if (arg.equals("--cosign-password") && i + 1 < args.size()) {
+                cosignPassword = args.get(++i);
             } else if (arg.equals("--project") && i + 1 < args.size()) {
                 project = Path.of(args.get(++i)).toAbsolutePath();
             } else if (!arg.startsWith("-") && file == null) {
@@ -131,17 +138,28 @@ public final class SupplyCommand {
                 return 2;
             }
         }
-        if (file == null || key == null) {
-            err.println("nabu security sign: <file> and --key <env:NAME | keychain:NAME | key file> are required");
+        if (file == null || key == null && cosignKey == null || cosignKey == null && cosignPassword != null) {
+            err.println("nabu security sign: <file> and --key <env:NAME | keychain:NAME | key file> or --cosign <env:NAME | key file> are required");
             return 2;
         }
         if (!Files.isRegularFile(file)) {
             err.println("nabu security: " + file + " does not exist");
             return 1;
         }
-        final var pair = KeyFiles.loadPrivate(key, project, environment);
-        final var signature = Signatures.sign(file, pair, now);
-        out.println("nabu security: signed " + file.getFileName() + " with key " + KeyFiles.keyId(pair.publicKey()) + ": " + signature);
+        final var pair = key == null ? null : KeyFiles.loadPrivate(key, project, environment);
+        if (cosignKey != null) {
+            final boolean requirePinned = Files.exists(project.resolve("project.toml"))
+                    && PolicyFiles.load(project, nabuHome, environment).toolsRequirePinned();
+            final var bundle = io.github.potjerodekool.nabu.security.tools.CosignSigner.sign(file, cosignKey, cosignPassword, project, nabuHome,
+                    requirePinned, environment);
+            out.println("nabu security: signed " + file.getFileName() + " with cosign, nothing published: " + bundle);
+            out.println("nabu security: check with: cosign verify-blob --key <public key> --bundle " + bundle.getFileName()
+                    + " --rekor-threshold=0 " + file.getFileName());
+        }
+        if (pair != null) {
+            final var signature = Signatures.sign(file, pair, now);
+            out.println("nabu security: signed " + file.getFileName() + " with key " + KeyFiles.keyId(pair.publicKey()) + ": " + signature);
+        }
         return 0;
     }
 

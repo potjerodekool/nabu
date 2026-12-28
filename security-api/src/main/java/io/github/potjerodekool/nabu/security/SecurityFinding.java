@@ -38,7 +38,8 @@ public record SecurityFinding(String id,
                               List<String> references,
                               FindingStatus status,
                               String remediation,
-                              String originalResult) {
+                              String originalResult,
+                              boolean exploited) {
 
     public SecurityFinding {
         require(id, "id");
@@ -58,6 +59,21 @@ public record SecurityFinding(String id,
         if (value == null) {
             throw new IllegalArgumentException(name + " is required");
         }
+    }
+
+    /** A finding of which it is not said that the vulnerability is being exploited. */
+    public SecurityFinding(final String id, final String ruleId, final FindingCategory category, final Severity severity,
+                           final Confidence confidence, final String title, final String description, final Location location,
+                           final String componentId, final String vulnerabilityId, final String sourceTool, final String fingerprint,
+                           final List<String> references, final FindingStatus status, final String remediation, final String originalResult) {
+        this(id, ruleId, category, severity, confidence, title, description, location, componentId, vulnerabilityId, sourceTool, fingerprint,
+                references, status, remediation, originalResult, false);
+    }
+
+    /** The same finding, of which the vulnerability is known to be exploited. The fingerprint is the same: an exception stays valid. */
+    public SecurityFinding asExploited() {
+        return new SecurityFinding(id, ruleId, category, severity, confidence, title, description, location, componentId,
+                vulnerabilityId, sourceTool, fingerprint, references, status, remediation, originalResult, true);
     }
 
     /** A finding with the fingerprint computed from its parts, {@link FindingStatus#OPEN} and no remediation or original result. */
@@ -82,6 +98,6 @@ public record SecurityFinding(String id,
     /** The same finding with another status. */
     public SecurityFinding withStatus(final FindingStatus newStatus) {
         return new SecurityFinding(id, ruleId, category, severity, confidence, title, description, location, componentId,
-                vulnerabilityId, sourceTool, fingerprint, references, newStatus, remediation, originalResult);
+                vulnerabilityId, sourceTool, fingerprint, references, newStatus, remediation, originalResult, exploited);
     }
 }

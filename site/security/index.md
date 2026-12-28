@@ -19,6 +19,7 @@ title: Nabu Secure
 nabu security config effective          # the settings that apply, each with the file and line it comes from
 nabu security sbom                      # CycloneDX SBOM of a module, made from nabu.lock
 nabu security update                    # fetch the OSV data of Maven (the only step that needs the network)
+nabu security update --kev              # also the CISA list of actively exploited vulnerabilities
 nabu security scan                      # match the components against that data, offline
 nabu security gate build                # run the build gate on its own (nabu build does this itself)
 nabu security status                    # the result of the last gate
@@ -68,6 +69,8 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
 <ul>
     <li><code>nabu security sbom [--native]</code>: the CycloneDX SBOM of a module from <code>nabu.lock</code>; <code>--native</code> adds what is linked into an executable.</li>
     <li><code>nabu security update</code> and <code>scan</code>: the OSV data of Maven is fetched once and the scan is offline. Data that is missing or older than <code>max-age-days</code> makes the result incomplete.</li>
+    <li>Actively exploited vulnerabilities: after <code>update --kev</code>, a finding in the CISA KEV catalog is marked, and <code>block-exploited = true</code> under
+        <code>[security.gates.&lt;phase&gt;]</code> blocks on it whatever its severity. A vulnerability that is not on the list may be exploited too.</li>
     <li><code>nabu security provenance</code>: a provenance file for a module; <code>keygen</code>, <code>sign</code> and <code>verify</code> make and check Ed25519 signatures (<code>.nabu-sig</code>).
         The private key stays outside the project; a signing key is read from an environment variable or a key file, never from the policy.</li>
 </ul>

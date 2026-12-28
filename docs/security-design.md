@@ -139,7 +139,7 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
   the layers below it: a lower layer can switch on, block more, shorten limits and narrow the approvers, and cannot do the opposite.
   The error names both values and both files (and the line).
 - **Settings.** `profile` (basic, standard, strict), `analysis.{sast,secrets,dependency-scan,license-scan,sbom}`,
-  `gates.<phase>.{block-on,mandatory}` for development, build, release and deployment, `gates.release.{require-sbom,
+  `gates.<phase>.{block-on,mandatory,block-exploited}` for development, build, release and deployment, `gates.release.{require-sbom,
   require-signature}`, `vulnerability-data.max-age-days`, `exception-policy.{max-days,approver-roles}`, `credentials.<name>`.
   An unknown key is an error with its line. `nabu security config effective [--project <dir>]` prints every setting with its origin.
 - **Exceptions** are `[[security.exceptions]]` with `fingerprint` (the 64 characters of one finding: no wildcard), `reason`, `owner`,
@@ -278,6 +278,12 @@ Reachability, when it comes, only orders findings: no path found never means saf
   downloaded in full each time, about the size of the OSV Maven bucket); SEMVER ranges are compared in the order of Maven, which is
   the same for the versions that semantic versioning allows; reachability; storing SBOMs per release and matching them again (a
   separate issue); a signature on the archive (OSV publishes none: the checksum is of what was received, not proof of origin; #229).
+- **Exploited vulnerabilities (#384, built).** `nabu security update --kev` (or `--kev-from <file>` without the network) keeps the CISA Known Exploited
+  Vulnerabilities catalog next to the advisories, with its source, time and SHA-256; a plain `update` refreshes one that was downloaded. A finding whose
+  CVE, or an alias of it, is in it is marked (`exploited` in the JSON and SARIF report, a note in the reasons of a gate). `gates.<phase>.block-exploited`
+  (default false) blocks on it whatever the severity; an accepted exception still counts. With it on, a missing catalog or one older than
+  `vulnerability-data.max-age-days` makes the gate INCOMPLETE. **Limits:** a vulnerability that is not on the list may be exploited too, and Nabu
+  reports nothing to an authority (the Cyber Resilience Act asks that of the manufacturer).
 
 ## Tools and runtimes (issue #228, not in the first slice)
 

@@ -37,7 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","ubuntu-24.04-arm","windows-latest"]' || '["ubuntu-latest","ubuntu-24.04-arm","macos-latest","windows-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && github.event_name != 'pull_request' && fromJSON(vars.MACOS_RUNNER || '"macos-latest"') || matrix.os }}
     defaults:
       run:
         shell: bash
@@ -49,10 +49,17 @@ jobs:
       - name: Setup Java
         uses: ./.github/actions/setup-java
 
+      # On the project's own Mac, setup-python needs sudo, which the runner's user does not have: the Python of Homebrew is used there.
       - name: Setup Python
+        if: runner.environment == 'github-hosted'
         uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+
+      - name: Python of the self-hosted Mac
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: echo "$(brew --prefix python@3.12)/libexec/bin" >> "$GITHUB_PATH"
 
       - name: Maven cache
         id: mavencache
@@ -93,7 +100,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest ]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && github.event_name != 'pull_request' && fromJSON(vars.MACOS_RUNNER || '"macos-latest"') || matrix.os }}
     timeout-minutes: 45
     defaults:
       run:
@@ -136,7 +143,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest ]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && github.event_name != 'pull_request' && fromJSON(vars.MACOS_RUNNER || '"macos-latest"') || matrix.os }}
     timeout-minutes: 30
     defaults:
       run:
@@ -178,7 +185,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest ]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && github.event_name != 'pull_request' && fromJSON(vars.MACOS_RUNNER || '"macos-latest"') || matrix.os }}
     timeout-minutes: 30
     defaults:
       run:
@@ -220,7 +227,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest ]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && github.event_name != 'pull_request' && fromJSON(vars.MACOS_RUNNER || '"macos-latest"') || matrix.os }}
     timeout-minutes: 30
     defaults:
       run:
@@ -265,7 +272,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ ubuntu-latest, macos-latest, windows-latest ]
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-latest' && github.event_name != 'pull_request' && fromJSON(vars.MACOS_RUNNER || '"macos-latest"') || matrix.os }}
     timeout-minutes: 60
     defaults:
       run:

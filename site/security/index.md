@@ -20,6 +20,7 @@ nabu security config effective          # the settings that apply, each with the
 nabu security sbom                      # CycloneDX SBOM of a module, made from nabu.lock
 nabu security update                    # fetch the OSV data of Maven (the only step that needs the network)
 nabu security scan                      # match the components against that data, offline
+nabu security vex                       # CycloneDX VEX from the statements in nabu.vex.toml
 nabu security gate build                # run the build gate on its own (nabu build does this itself)
 nabu security status                    # the result of the last gate
 </pre>

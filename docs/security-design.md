@@ -275,6 +275,10 @@ Reachability, when it comes, only orders findings: no path found never means saf
   downloaded in full each time, about the size of the OSV Maven bucket); SEMVER ranges are compared in the order of Maven, which is
   the same for the versions that semantic versioning allows; reachability; storing SBOMs per release and matching them again (a
   separate issue); a signature on the archive (OSV publishes none: the checksum is of what was received, not proof of origin; #229).
+- **VEX (#385, built).** `nabu security vex` writes CycloneDX 1.5 VEX from the statements of the maintainer in `nabu.vex.toml` (status `not_affected`,
+  `affected`, `fixed` or `under_investigation`; `not_affected` needs a justification; owner and date are required). A statement names one version by its
+  package URL; one for a version that is not used is left out and said. **Accepted exceptions of the policy are not exported**: accepting a risk says nothing
+  about whether the product is affected. The file is signed like any other (`nabu security sign`). Not done: a VEX for a stored SBOM.
 
 ## Tools and runtimes (issue #228, not in the first slice)
 

@@ -532,6 +532,8 @@ public class NativeLLVMBackend implements Backend {
                         + " the program when they are executed. List by class: " + unresolvedPath);
             }
             BuildDiagnostics.report(replaceExtension(outputObj, ".warnings.txt"));
+            DifferenceReport.report(replaceExtension(outputObj, ".differences.txt"), unresolved,
+                    BuildDiagnostics.warnings(BuildDiagnostics.Category.STATIC_FIELD_OUTSIDE_CLOSURE));
             // The emitter's maps (values, layouts, strings) are only needed up to here.
             emitter = null;
             if (partitioned) {

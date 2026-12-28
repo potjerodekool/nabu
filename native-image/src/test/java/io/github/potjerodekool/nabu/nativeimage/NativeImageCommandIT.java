@@ -82,6 +82,42 @@ class NativeImageCommandIT {
     }
 
     @Test
+    void aClassThatIsNotOnTheClassPathThrowsAsOnTheJvm() throws Exception {
+        final Path jar = jar("app.Main", Map.of("app/Main.java", """
+                package app;
+
+                public class Main {
+                    public static void main(String[] args) {
+                        try {
+                            lib.Lib.hello();
+                        } catch (NoClassDefFoundError e) {
+                            System.out.println("static " + e.getMessage());
+                        }
+                        try {
+                            new lib.Lib();
+                        } catch (NoClassDefFoundError e) {
+                            System.out.println("new " + e.getMessage());
+                        }
+                    }
+                }
+                """, "lib/Lib.java", """
+                package lib;
+
+                public class Lib {
+                    public static void hello() {
+                    }
+                }
+                """), Map.of(), "lib/");
+
+        final Path exe = build(0, "-d", temp.resolve("bin").toString(), "-jar", jar.toString());
+
+        assertEquals("static lib/Lib\nnew lib/Lib\n", run(exe));
+        // It does what the JVM does, so it is no difference.
+        final Path report = temp.resolve("bin/hello.differences.txt");
+        assertTrue(!Files.exists(report) || !Files.readString(report).contains("lib.Lib"));
+    }
+
+    @Test
     void floatingPointNumbersConvertToIntegersAsTheJvmDoes() throws Exception {
         final Path jar = jar("app.Main", Map.of("app/Main.java", """
                 package app;
@@ -293,6 +329,12 @@ class NativeImageCommandIT {
     /** Compiles the sources with javac and puts the classes and the resources in {@code hello.jar}. */
     private Path jar(final String mainClass, final Map<String, String> sources, final Map<String, String> resources)
             throws IOException {
+        return jar(mainClass, sources, resources, null);
+    }
+
+    /** @param leftOut a prefix of classes that are compiled but not put in the jar, or null */
+    private Path jar(final String mainClass, final Map<String, String> sources, final Map<String, String> resources,
+                     final String leftOut) throws IOException {
         final String gcc = Linker.resolveCompiler("gcc");
         Assumptions.assumeTrue(!gcc.equals("gcc") && Files.isExecutable(Path.of(gcc)),
                 "no gcc: set -Dnabu.gcc=<path> or -Dnabu.toolchain.bin=<dir>");
@@ -317,6 +359,9 @@ class NativeImageCommandIT {
         try (var jarOut = new JarOutputStream(Files.newOutputStream(jar), manifest);
              var walk = Files.walk(classes)) {
             for (final Path file : walk.filter(Files::isRegularFile).toList()) {
+                if (leftOut != null && classes.relativize(file).toString().replace('\\', '/').startsWith(leftOut)) {
+                    continue;
+                }
                 jarOut.putNextEntry(new JarEntry(classes.relativize(file).toString().replace('\\', '/')));
                 jarOut.write(Files.readAllBytes(file));
                 jarOut.closeEntry();

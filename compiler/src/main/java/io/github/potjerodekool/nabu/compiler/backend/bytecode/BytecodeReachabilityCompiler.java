@@ -2100,7 +2100,7 @@ public final class BytecodeReachabilityCompiler {
     private void processMethodRef(final MethodRef ref) {
         ensureShape(ref.ownerInternalName());
         if (notFound.contains(ref.ownerInternalName())) {
-            noteMethod(ref.ownerInternalName(), ref.name(), ClosureInfo.Kind.MISSING,
+            noteMethod(ref.ownerInternalName(), ref.name(), missingClassKind(ref.ownerInternalName()),
                     methodNode(ref.ownerInternalName(), ref.name(), ref.desc()));
             return;
         }
@@ -2272,6 +2272,16 @@ public final class BytecodeReachabilityCompiler {
                 }
             }
         }
+    }
+
+    /**
+     * What a class without a shape is: not on the class path, as it would be for the JVM, or left out by this build
+     * (excluded, or made by the C runtime).
+     */
+    private ClosureInfo.Kind missingClassKind(final String internalName) {
+        return internalName.startsWith("[") || isExcluded(internalName) || RUNTIME_PROVIDED.contains(internalName)
+                ? ClosureInfo.Kind.MISSING
+                : ClosureInfo.Kind.ABSENT;
     }
 
     private static void noteMethod(final String owner, final String name, final ClosureInfo.Kind kind,

@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.backend.native_llvm;
 
+import io.github.potjerodekool.nabu.backend.ClosureInfo;
 import io.github.potjerodekool.nabu.backend.CompileOptions;
 import io.github.potjerodekool.nabu.compiler.backend.native_llvm.gc.GarbageCollector;
 import io.github.potjerodekool.nabu.compiler.backend.native_llvm.gc.GarbageCollectors;
@@ -392,6 +393,7 @@ public void setReflectionRegistry(
         final LLVMTypeRef trapType = LLVMFunctionType(LLVMVoidTypeInContext(ctx),
                 trapParams, 1, 0);
         final LLVMValueRef trap = LLVMAddFunction(mod, "nabu_unresolved", trapType);
+        final LLVMValueRef noClass = LLVMAddFunction(mod, "nabu_throw_no_class_def", trapType);
 
         final List<String> stubbed = new java.util.ArrayList<>();
         final LLVMBuilderRef stubBuilder = LLVMCreateBuilderInContext(ctx);
@@ -430,7 +432,15 @@ public void setReflectionRegistry(
                 LLVMBuildRetVoid(stubBuilder);
                 continue;
             }
-            LLVMBuildCall2(stubBuilder, trapType, trap, args, 1, "");
+            final ClosureInfo.Method method = ClosureInfo.find(name);
+            if (method != null && method.kind() == ClosureInfo.Kind.ABSENT) {
+                // A class that is not on the class path: fail as the JVM does, with an error that can be caught.
+                final String owner = method.node().substring(0, method.node().lastIndexOf('.'));
+                args.put(0, LLVMBuildGlobalStringPtr(stubBuilder, new BytePointer(owner), new BytePointer(".absent.name")));
+                LLVMBuildCall2(stubBuilder, trapType, noClass, args, 1, "");
+            } else {
+                LLVMBuildCall2(stubBuilder, trapType, trap, args, 1, "");
+            }
             LLVMBuildUnreachable(stubBuilder);
             java.lang.ref.Reference.reachabilityFence(args);
             stubbed.add(name);

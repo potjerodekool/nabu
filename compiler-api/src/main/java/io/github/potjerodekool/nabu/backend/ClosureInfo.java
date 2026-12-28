@@ -20,8 +20,10 @@ public final class ClosureInfo {
         BODY,
         /** Abstract: only reached through dispatch, to the implementation of a subclass. */
         ABSTRACT,
-        /** The class or the method was not found, or the class is excluded. */
+        /** The method was not found, or the class is excluded or has no code of its own here. */
         MISSING,
+        /** The class is not on the class path: the JVM fails too, with NoClassDefFoundError. */
+        ABSENT,
         /** Replaced by a body that throws UnsupportedOperationException. */
         UNSUPPORTED,
         /** Declared native. */

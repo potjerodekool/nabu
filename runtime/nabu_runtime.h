@@ -169,6 +169,7 @@ void nabu_throw_arith(void);
 /** Throws ArrayIndexOutOfBoundsException for an index outside the array. */
 void nabu_throw_aioobe(int32_t index, int32_t length);
 void nabu_throw_negative_size(int32_t size);
+void nabu_throw_no_class_def(const char *internal_name);
 
 /**
  * Bepaalt of een gevangen exception-object van het gegeven type is (of een

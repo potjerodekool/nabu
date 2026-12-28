@@ -111,6 +111,9 @@ void nabu_main_returned(void);
  */
 char *nabu_int_to_string(int32_t value);
 
+/** The string of one Java char. */
+char *nabu_char_to_string(int32_t value);
+
 /** Als {@link nabu_int_to_string}, maar voor 64-bits gehele getallen. */
 char *nabu_long_to_string(int64_t value);
 
@@ -165,6 +168,7 @@ void nabu_throw_arith(void);
 
 /** Throws ArrayIndexOutOfBoundsException for an index outside the array. */
 void nabu_throw_aioobe(int32_t index, int32_t length);
+void nabu_throw_negative_size(int32_t size);
 
 /**
  * Bepaalt of een gevangen exception-object van het gegeven type is (of een

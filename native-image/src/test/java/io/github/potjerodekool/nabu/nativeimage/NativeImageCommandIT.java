@@ -108,6 +108,54 @@ class NativeImageCommandIT {
     }
 
     @Test
+    void objectsArraysAndTextsBehaveAsOnTheJvm() throws Exception {
+        final Path jar = jar("app.Main", Map.of("app/Main.java", """
+                package app;
+
+                public class Main {
+                    record Pair(char left, float right) {}
+                    static class Box { int f; }
+                    static Object[] nothing = {null};
+                    static int[] negative = {-1};
+
+                    static String thrown(Runnable action) {
+                        try {
+                            action.run();
+                            return "none";
+                        } catch (RuntimeException e) {
+                            return e.getClass().getSimpleName();
+                        }
+                    }
+
+                    public static void main(String[] args) {
+                        System.out.println(thrown(() -> new int[negative[0]].clone()));
+                        System.out.println(thrown(() -> ((Box) nothing[0]).f = 1));
+                        System.out.println(thrown(() -> System.out.println(((int[]) nothing[0]).length)));
+                        System.out.println(thrown(() -> nothing[0].getClass()));
+                        for (int i = 0; i < 1; i++) {
+                            int[] numbers = new int[1];
+                            numbers[0] = (char) negative[0];
+                            System.out.println(numbers[0]);
+                        }
+                        try {
+                            Object[] objects = new Object[1];
+                            objects[negative[0]] = null;
+                        } catch (RuntimeException e) {
+                            System.out.println(e.getClass().getSimpleName());
+                        }
+                        char c = 'q';
+                        System.out.println("v=" + c + " " + new Pair(c, 1.5f) + " " + new Pair(c, 1.5f).hashCode() + " " + Double.MIN_VALUE);
+                    }
+                }
+                """), Map.of());
+
+        final Path exe = build(0, "-d", temp.resolve("bin").toString(), "-jar", jar.toString());
+
+        assertEquals("NegativeArraySizeException\nNullPointerException\nNullPointerException\nNullPointerException\n65535\n"
+                + "ArrayIndexOutOfBoundsException\nv=q Pair[left=q, right=1.5] " + (31 * 'q' + Float.hashCode(1.5f)) + " 4.9E-324\n", run(exe));
+    }
+
+    @Test
     void pgoTrainRunsTheWholeCycleAndTheProgramStillWorks() throws Exception {
         Assumptions.assumeTrue(NativeImage.findProfdata() != null, "needs llvm-profdata (PATH or NABU_LLVM_PROFDATA)");
         final Path jar = jar("app.Main", Map.of("app/Main.java", """

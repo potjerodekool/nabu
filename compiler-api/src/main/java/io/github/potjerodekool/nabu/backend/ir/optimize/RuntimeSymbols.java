@@ -43,6 +43,9 @@ public final class RuntimeSymbols {
     /** A symbol written as such a prefix and a member: {@code JCL_X "member"}. */
     private static final Pattern PREFIXED = Pattern.compile("(JCL_[A-Z_]+) \"([\\w$]+)\"");
 
+    /** A macro that makes a symbol of a member, {@code #define JCL_X(n) "pkg.Owner_" n}. */
+    private static final Pattern MACRO = Pattern.compile("#define (JCL_[A-Z_]+)\\((\\w+)\\) \"([\\w.$]+_)\" \\2\\b");
+
     /**
      * The symbols of the C runtime that are written as a macro and a member. {@link #load()} does not see them: their
      * functions get a stub that the linker replaces, so this is for saying what has no implementation.
@@ -65,6 +68,14 @@ public final class RuntimeSymbols {
                     final String start = prefixes.get(prefixed.group(1));
                     if (start != null) {
                         symbols.add(start + prefixed.group(2));
+                    }
+                }
+                // the same with a macro that takes the member: #define JCL_X(n) "pkg.Owner_" n, used as JCL_X("member")
+                final Matcher macro = MACRO.matcher(text);
+                while (macro.find()) {
+                    final Matcher used = Pattern.compile(Pattern.quote(macro.group(1)) + "\\(\"([\\w$]+)\"\\)").matcher(text);
+                    while (used.find()) {
+                        symbols.add(macro.group(3) + used.group(1));
                     }
                 }
             } catch (final IOException e) {

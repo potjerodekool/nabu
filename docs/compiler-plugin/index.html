@@ -18,6 +18,35 @@ These extensions are registered in the plugin.xml of the plugin.
 &lt;/plugin&gt;
 </pre>
 
+<h2>Plugins of a project</h2>
+<p><code>nabu build</code> takes plugins from <code>project.toml</code> (for every module) and <code>module.toml</code>, resolved
+from the repositories like dependencies:</p>
+
+<pre class="code">
+# project.toml
+[plugin-management]
+"com.acme:other-plugin" = { version = "2.0" }
+
+[plugins]
+"com.acme:marking-plugin" = { version = "1.0" }
+
+# module.toml
+[plugins]
+"com.acme:other-plugin" = {}                        # the version of [plugin-management]
+"com.acme:marking-plugin" = { enabled = false }     # not in this module
+</pre>
+
+<ul>
+    <li>A plugin and its libraries are locked in <code>nabu.lock</code>, in a group <code>&lt;module&gt;:plugins</code>. They are not on
+        the class path of the module.</li>
+    <li>A plugin runs inside the compiler, so the plugin and every library of it must be signed by a key that <code>nabu.lock</code> or
+        the policy pins for its group, or have a signature exception of the policy. Fetch and pin a key with
+        <code>nabu security deps keys fetch</code> and <code>pin</code>.</li>
+    <li>A module with plugins is compiled by the Nabu compiler, also when it has only Java sources.</li>
+    <li>A <code>nabu</code> that is a native executable cannot load plugins.</li>
+</ul>
+
+<h2>Extension points</h2>
 <table>
     <thead>
         <tr><th>Description</th><th>Interface</th><th>More</th></tr>

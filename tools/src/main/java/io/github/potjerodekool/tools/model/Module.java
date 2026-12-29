@@ -72,4 +72,12 @@ public interface Module {
     DependencyManagement dependencyManagement();
 
     List<Repository> repositories();
+
+    /**
+     * The compiler plugins of this module ({@code [plugins]} of module.toml): added to those of the project, or, with {@code enabled = false},
+     * taken away from them. What the module ends up with is {@link io.github.potjerodekool.tools.Plugins#of}.
+     */
+    default List<PluginDeclaration> plugins() {
+        return List.of();
+    }
 }

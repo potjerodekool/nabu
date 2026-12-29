@@ -36,7 +36,7 @@ public final class Parser {
         try {
             final var config = read(path);
             // "security" is read by Nabu Secure (security-core), not here: only its presence is allowed
-            checkKeys(path, "", config, Set.of("workspace", "java", "repositories", "dependency-management", "security"));
+            checkKeys(path, "", config, Set.of("workspace", "java", "repositories", "dependency-management", "plugins", "plugin-management", "security"));
 
             final var project = new MutableProject();
             if (config.contains("workspace")) {
@@ -50,6 +50,12 @@ public final class Parser {
             }
             if (config.contains("dependency-management")) {
                 project.dependencyManagement(parseManagement(table(path, "dependency-management", config.get("dependency-management")), path));
+            }
+            if (config.contains("plugins")) {
+                project.plugins(parsePlugins(table(path, "plugins", config.get("plugins")), path, "plugins", false));
+            }
+            if (config.contains("plugin-management")) {
+                project.pluginManagement(parsePlugins(table(path, "plugin-management", config.get("plugin-management")), path, "plugin-management", true));
             }
             return project;
         } catch (final com.electronwill.nightconfig.core.io.ParsingException e) {
@@ -87,7 +93,7 @@ public final class Parser {
     public static Module parseModule(final Path path) {
         try {
             final var config = read(path);
-            checkKeys(path, "", config, Set.of("module", "java", "sources", "dependencies", "annotation-processors", "native", "dependency-management", "repositories", "antlr", "test", "copy"));
+            checkKeys(path, "", config, Set.of("module", "java", "sources", "dependencies", "annotation-processors", "plugins", "native", "dependency-management", "repositories", "antlr", "test", "copy"));
 
             final var module = new MutableModule();
             module.directory(path.toAbsolutePath().getParent());
@@ -108,6 +114,9 @@ public final class Parser {
             }
             if (config.contains("annotation-processors")) {
                 parseProcessors(table(path, "annotation-processors", config.get("annotation-processors")), module, path);
+            }
+            if (config.contains("plugins")) {
+                module.plugins(parsePlugins(table(path, "plugins", config.get("plugins")), path, "plugins", false));
             }
             if (config.contains("native")) {
                 module.nativeSettings(parseNative(table(path, "native", config.get("native")), path));
@@ -214,6 +223,34 @@ public final class Parser {
                     optionalString(path, where + ".version", processorConfig.get("version")), DEFAULT_SCOPE));
         }
         module.annotationProcessors(processors);
+    }
+
+    /**
+     * {@code "groupId:artifactId" = { version = "...", enabled = false }}. In {@code [plugin-management]} a version is required and
+     * {@code enabled} is not allowed: it only says which version a module gets.
+     */
+    private static List<PluginDeclaration> parsePlugins(final Config config, final Path path, final String table, final boolean management) {
+        final var plugins = new ArrayList<PluginDeclaration>();
+        for (final var entry : config.entrySet()) {
+            final String key = entry.getKey();
+            final String where = table + ".\"" + key + "\"";
+            final var pluginConfig = table(path, where, entry.getValue());
+            final var groupAndArtifact = key.split(":");
+            if (groupAndArtifact.length != 2 || groupAndArtifact[0].isBlank() || groupAndArtifact[1].isBlank()) {
+                throw new ProjectException(path, where + ": expected \"groupId:artifactId\"");
+            }
+            checkKeys(path, where, pluginConfig, management ? Set.of("version") : Set.of("version", "enabled"));
+            final String version = optionalString(path, where + ".version", pluginConfig.get("version"));
+            if (management && version == null) {
+                throw new ProjectException(path, where + ": a version is required in [plugin-management]");
+            }
+            final Object enabled = pluginConfig.get("enabled");
+            if (enabled != null && !(enabled instanceof Boolean)) {
+                throw new ProjectException(path, where + ".enabled: expected true or false");
+            }
+            plugins.add(new PluginDeclaration(groupAndArtifact[0], groupAndArtifact[1], version, enabled == null || (Boolean) enabled));
+        }
+        return List.copyOf(plugins);
     }
 
     private static void parseDependencies(final Config config, final MutableModule module, final Path path) {

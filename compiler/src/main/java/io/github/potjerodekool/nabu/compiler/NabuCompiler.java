@@ -88,6 +88,13 @@ public class NabuCompiler implements Compiler {
 
             final var fileManager = compilerContext.getFileManager();
 
+            final var pluginErrors = compilerContext.getPluginRegistry().getErrors();
+            if (!pluginErrors.isEmpty()) {
+                pluginErrors.forEach(message -> compilerDiagnosticListener.report(
+                        new DefaultDiagnostic(Diagnostic.Kind.ERROR, message, null)));
+                return -1;
+            }
+
             final var versionErrors = fullOptions.validateVersions();
             if (!versionErrors.isEmpty()) {
                 versionErrors.forEach(message -> compilerDiagnosticListener.report(

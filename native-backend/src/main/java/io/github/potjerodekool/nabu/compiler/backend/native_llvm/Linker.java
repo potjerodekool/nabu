@@ -53,6 +53,42 @@ public class Linker {
                              boolean    debugInfo) throws CompileException {
         List<String> cmd = buildCommand(objectFiles, executable, targetTriple, gcStrategy,
                 cachedRuntime(targetTriple, gcStrategy, debugInfo), debugInfo);
+        if (targetTriple != null && targetTriple.contains("apple")) {
+            linkWithLineTables(cmd, objectFiles, executable, debugInfo);
+        } else {
+            run(cmd);
+        }
+        return cmd;
+    }
+
+    /** macOS: links twice, to get the line tables into the executable ({@link MacLineTables}). */
+    private static void linkWithLineTables(final List<String> cmd,
+                                           final List<Path> objectFiles,
+                                           final Path executable,
+                                           final boolean debugInfo) throws CompileException {
+        Path work = null;
+        try {
+            work = java.nio.file.Files.createTempDirectory("nabu-lines");
+            final List<String> withSections = new ArrayList<>(cmd);
+            withSections.addAll(MacLineTables.sectionArguments(work));
+            run(withSections);
+            // with debugInfo the names in the debug map are relative to the directory of the objects (-oso_prefix)
+            final Path objectDirectory = debugInfo && !objectFiles.isEmpty()
+                    ? objectFiles.get(0).toAbsolutePath().getParent() : null;
+            if (MacLineTables.collect(executable, objectDirectory, work)) {
+                run(withSections);
+            }
+        } catch (IOException e) {
+            throw new CompileException("Could not add the line tables to " + executable + ": " + e.getMessage(), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CompileException("Linker onderbroken", e);
+        } finally {
+            if (work != null) MacLineTables.delete(work);
+        }
+    }
+
+    private static void run(final List<String> cmd) throws CompileException {
         try {
             final ProcessBuilder linker = new ProcessBuilder(cmd).redirectErrorStream(true);
             // Apple's linker writes the modification time of every object file into the debug map of the executable: zero instead, so that the same
@@ -71,7 +107,6 @@ public class Linker {
             Thread.currentThread().interrupt();
             throw new CompileException("Linker onderbroken", e);
         }
-        return cmd;
     }
 
     /**

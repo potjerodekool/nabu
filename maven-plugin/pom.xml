@@ -33,6 +33,13 @@
         </dependency>
 
         <dependency>
+            <!-- the marketplace and the signatures of compiler plugins, as nabu build has them -->
+            <groupId>io.github.potjerodekool</groupId>
+            <artifactId>nabu-build</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+
+        <dependency>
             <groupId>org.apache.maven</groupId>
             <artifactId>maven-plugin-api</artifactId>
             <version>${maven.version}</version>

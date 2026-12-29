@@ -7071,7 +7071,7 @@ BIND(void *, jcl_Runtime_getRuntime, "java.lang.Runtime_getRuntime", (void)) { r
 BIND(int64_t, jcl_Runtime_maxMemory, "java.lang.Runtime_maxMemory", (void *self)) { (void)self; return INT64_MAX; }
 BIND(int64_t, jcl_Runtime_freeMemory, "java.lang.Runtime_freeMemory", (void *self)) { (void)self; return (int64_t)64 * 1024 * 1024; }
 BIND(int64_t, jcl_Runtime_totalMemory, "java.lang.Runtime_totalMemory", (void *self)) { (void)self; return (int64_t)256 * 1024 * 1024; }
-BIND(void, jcl_System_gc, "java.lang.System_gc", (void)) { }
+BIND(void, jcl_System_gc, "java.lang.System_gc", (void)) { nabu_gc_collect(); }
 BIND(void *, jcl_System_lineSeparator, "java.lang.System_lineSeparator", (void)) {
 #ifdef _WIN32
     return nabu_jstring_new("\r\n");

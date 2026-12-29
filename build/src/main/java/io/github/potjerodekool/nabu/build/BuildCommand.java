@@ -1,6 +1,8 @@
 package io.github.potjerodekool.nabu.build;
 
 import io.github.potjerodekool.nabu.build.resolve.ArtifactFetcher;
+import io.github.potjerodekool.nabu.build.resolve.RepositoryCredentials;
+import io.github.potjerodekool.nabu.build.resolve.ResolveException;
 import io.github.potjerodekool.nabu.build.resolve.Transport;
 import io.github.potjerodekool.tools.Checks;
 import io.github.potjerodekool.tools.Parser;
@@ -82,7 +84,15 @@ public final class BuildCommand {
 
     /** The front door for the {@code nabu} command. */
     public static int run(final List<String> args, final PrintStream out, final PrintStream err) {
-        return new BuildCommand(Path.of(System.getProperty("user.dir")), ArtifactFetcher.defaultCache(), new Transport.Default(), out, err)
+        final RepositoryCredentials credentials;
+        try {
+            credentials = RepositoryCredentials.ofUser();
+        } catch (final ResolveException e) {
+            err.println("nabu: " + e.getMessage());
+            return 1;
+        }
+        credentials.warnings().forEach(warning -> err.println("nabu: warning: " + warning));
+        return new BuildCommand(Path.of(System.getProperty("user.dir")), ArtifactFetcher.defaultCache(), new Transport.Default(credentials), out, err)
                 .execute(args);
     }
 

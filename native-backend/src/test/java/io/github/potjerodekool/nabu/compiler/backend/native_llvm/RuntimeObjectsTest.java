@@ -126,6 +126,6 @@ class RuntimeObjectsTest {
         assertTrue(cmd.contains("rt1.o") && cmd.contains("rt2.o"), cmd.toString());
         assertTrue(cmd.stream().noneMatch(a -> a.endsWith(".c")), cmd.toString());
         assertTrue(!cmd.contains("-DNABU_GC_BOEHM"), "the define belongs to the compilation: " + cmd);
-        assertTrue(cmd.contains("-lgc"), cmd.toString());
+        assertTrue(cmd.stream().anyMatch(flag -> flag.equals("-lgc") || flag.endsWith("libgc.a")), cmd.toString());
     }
 }

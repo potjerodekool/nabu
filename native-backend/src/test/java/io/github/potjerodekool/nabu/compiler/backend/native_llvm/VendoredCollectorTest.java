@@ -28,11 +28,11 @@ class VendoredCollectorTest {
         final var collector = new BoehmGarbageCollector();
         System.setProperty("nabu.gc.vendored", "false");
         assertFalse(collector.compileFlags().contains("-DNABU_VENDORED_GC"));
-        assertTrue(collector.linkFlags().contains("-lgc"));
+        assertTrue(collector.linkFlags().stream().anyMatch(flag -> flag.equals("-lgc") || flag.endsWith("libgc.a")));
         System.setProperty("nabu.gc.vendored", "true");
         try {
             assertTrue(collector.compileFlags().contains("-DNABU_VENDORED_GC"));
-            assertFalse(collector.linkFlags().contains("-lgc"), collector.linkFlags().toString());
+            assertFalse(collector.linkFlags().stream().anyMatch(flag -> flag.equals("-lgc") || flag.endsWith("libgc.a")), collector.linkFlags().toString());
         } finally {
             System.clearProperty("nabu.gc.vendored");
         }

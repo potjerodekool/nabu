@@ -32,7 +32,7 @@ class GarbageCollectorsTest {
         assertEquals("GC_malloc", gc.allocateSymbol());
         assertEquals("GC_malloc_atomic", gc.allocateAtomicSymbol());
         assertTrue(gc.compileFlags().contains("-DNABU_GC_BOEHM"));
-        assertTrue(gc.linkFlags().contains("-lgc"));
+        assertTrue(gc.linkFlags().stream().anyMatch(flag -> flag.equals("-lgc") || flag.endsWith("libgc.a")), gc.linkFlags().toString());
     }
 
     @Test

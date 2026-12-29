@@ -870,7 +870,7 @@ public class InstructionEmitter {
         LLVMValueRef array = resolveValue(al.array());
         LLVMTypeRef elemType = types.map(al.elemType());
         final LLVMValueRef index = resolveValue(al.index());
-        emitBoundsCheck(array, index, al.array(), al.index());
+        emitBoundsCheck(array, index, al.array(), al.index(), "Cannot load from " + arrayKind(al.elemType()) + " array");
         LLVMValueRef elemPtr = arrayElementPtr(array, index, elemType);
         LLVMValueRef val = LLVMBuildLoad2(builder, elemType, elemPtr,
                 new BytePointer(nameOf(al.result())));
@@ -959,9 +959,11 @@ public class InstructionEmitter {
         LLVMValueRef array = resolveValue(as.array());
         LLVMTypeRef elemType = types.map(as.elemType());
         final LLVMValueRef index = resolveValue(as.index());
-        emitBoundsCheck(array, index, as.array(), as.index());
+        emitBoundsCheck(array, index, as.array(), as.index(), "Cannot store to " + arrayKind(as.elemType()) + " array");
+        final LLVMValueRef value = toElementWidth(resolveValue(as.value()), elemType, isUnsigned(as.value()));
+        emitArrayStoreCheck(array, value);
         LLVMValueRef elemPtr = arrayElementPtr(array, index, elemType);
-        final LLVMValueRef elementStore = LLVMBuildStore(builder, toElementWidth(resolveValue(as.value()), elemType, isUnsigned(as.value())), elemPtr);
+        final LLVMValueRef elementStore = LLVMBuildStore(builder, value, elemPtr);
         tbaa.mark(elementStore, "arr." + Tbaa.typeKey(elemType));
         if (CARD_MARKING && LLVMGetTypeKind(elemType) == LLVMPointerTypeKind) {
             markCard(elemPtr);
@@ -969,6 +971,79 @@ public class InstructionEmitter {
         if (NURSERY && LLVMGetTypeKind(elemType) == LLVMPointerTypeKind) {
             rememberStore(elemPtr, LLVMGetOperand(elementStore, 0));
         }
+    }
+
+    private LLVMValueRef byteOffset(final LLVMValueRef pointer, final int bytes) {
+        final PointerPointer<Pointer> indices = new PointerPointer<>(1);
+        indices.put(0, LLVMConstInt(LLVMInt64TypeInContext(ctx), bytes, 0));
+        final LLVMValueRef result = LLVMBuildGEP2(builder, LLVMInt8TypeInContext(ctx), pointer, indices, 1, "");
+        Reference.reachabilityFence(indices);
+        return result;
+    }
+
+    /** Throws ArrayStoreException for a reference that the array, whose type may be narrower than declared, cannot hold. */
+    private void emitArrayStoreCheck(final LLVMValueRef array, final LLVMValueRef value) {
+        if (LLVMGetTypeKind(LLVMTypeOf(value)) != LLVMPointerTypeKind || LLVMIsAConstantPointerNull(value) != null) {
+            return;
+        }
+        final LLVMModuleRef mod = LLVMGetGlobalParent(LLVMGetBasicBlockParent(LLVMGetInsertBlock(builder)));
+        final LLVMTypeRef ptrType = LLVMPointerTypeInContext(ctx, 0);
+        final PointerPointer<Pointer> params = new PointerPointer<>(2);
+        params.put(0, ptrType);
+        params.put(1, ptrType);
+        final LLVMTypeRef fnType = LLVMFunctionType(LLVMVoidTypeInContext(ctx), params, 2, 0);
+        LLVMValueRef fn = LLVMGetNamedFunction(mod, "nabu_check_array_store");
+        if (fn == null || fn.isNull()) {
+            fn = LLVMAddFunction(mod, "nabu_check_array_store", fnType);
+            LLVMSetLinkage(fn, LLVMExternalLinkage);
+        }
+        // Inline: null, or a class of value that this array type took before (the runtime's cache), is a plain store
+        final LLVMValueRef function = LLVMGetBasicBlockParent(LLVMGetInsertBlock(builder));
+        final String handler = getHandlerLabel();
+        final LLVMBasicBlockRef checkBB = LLVMAppendBasicBlockInContext(ctx, function, new BytePointer("store.check"));
+        final LLVMBasicBlockRef slowBB = LLVMAppendBasicBlockInContext(ctx, function, new BytePointer("store.slow"));
+        final LLVMBasicBlockRef joinBB = LLVMAppendBasicBlockInContext(ctx, function, new BytePointer("store.done"));
+        if (handler != null) {
+            continuationHandlers.put(checkBB, handler);
+            continuationHandlers.put(slowBB, handler);
+            continuationHandlers.put(joinBB, handler);
+        }
+        final LLVMTypeRef i8 = LLVMInt8TypeInContext(ctx);
+        final LLVMTypeRef i32 = LLVMInt32TypeInContext(ctx);
+        final LLVMTypeRef i64 = LLVMInt64TypeInContext(ctx);
+        LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, value, LLVMConstNull(ptrType), ""), joinBB, checkBB);
+
+        LLVMPositionBuilderAtEnd(builder, checkBB);
+        final LLVMValueRef type = LLVMBuildPtrToInt(builder, LLVMBuildLoad2(builder, ptrType, value, ""), i64, "");
+        final LLVMValueRef word = LLVMBuildLoad2(builder, i32, byteOffset(array, 4), "");
+        final LLVMValueRef hash = LLVMBuildXor(builder, LLVMBuildLShr(builder, type, LLVMConstInt(i64, 4, 0), ""),
+                LLVMBuildZExt(builder, word, i64, ""), "");
+        // nabu_array_store_cache of the runtime: 256 entries of { i64 type, i32 word, i32 unused }
+        final LLVMValueRef offset = LLVMBuildMul(builder,
+                LLVMBuildAnd(builder, hash, LLVMConstInt(i64, 255, 0), ""), LLVMConstInt(i64, 16, 0), "");
+        LLVMValueRef cache = LLVMGetNamedGlobal(mod, "nabu_array_store_cache");
+        if (cache == null || cache.isNull()) {
+            cache = LLVMAddGlobal(mod, LLVMArrayType(i8, 256 * 16), "nabu_array_store_cache");
+            LLVMSetLinkage(cache, LLVMExternalLinkage);
+        }
+        final PointerPointer<Pointer> indices = new PointerPointer<>(1);
+        indices.put(0, offset);
+        final LLVMValueRef entry = LLVMBuildGEP2(builder, i8, cache, indices, 1, "");
+        final LLVMValueRef sameType = LLVMBuildICmp(builder, LLVMIntEQ, LLVMBuildLoad2(builder, i64, entry, ""), type, "");
+        final LLVMValueRef sameWord = LLVMBuildICmp(builder, LLVMIntEQ,
+                LLVMBuildLoad2(builder, i32, byteOffset(entry, 8), ""), word, "");
+        LLVMBuildCondBr(builder, LLVMBuildAnd(builder, sameType, sameWord, ""), joinBB, slowBB);
+
+        LLVMPositionBuilderAtEnd(builder, slowBB);
+        final PointerPointer<Pointer> args = new PointerPointer<>(2);
+        args.put(0, array);
+        args.put(1, value);
+        emitCallOrInvoke("nabu_check_array_store", fnType, fn, args, 2, null);
+        LLVMBuildBr(builder, joinBB);
+        LLVMPositionBuilderAtEnd(builder, joinBB);
+        Reference.reachabilityFence(indices);
+        Reference.reachabilityFence(params);
+        Reference.reachabilityFence(args);
     }
 
     /**
@@ -995,7 +1070,7 @@ public class InstructionEmitter {
 
     /** Throws ArrayIndexOutOfBoundsException (or NullPointerException for a null array) for a bad index. */
     private void emitBoundsCheck(final LLVMValueRef array, final LLVMValueRef index,
-                                final IRValue arrayIr, final IRValue indexIr) {
+                                final IRValue arrayIr, final IRValue indexIr, final String npeMessage) {
         if (LLVMGetTypeKind(LLVMTypeOf(index)) != LLVMIntegerTypeKind) {
             return;
         }
@@ -1033,7 +1108,7 @@ public class InstructionEmitter {
             }
         }
         if (!skipNull) {
-            emitReceiverNullCheck(array, "array access");
+            emitReceiverNullCheck(array, "array access", npeMessage);
         } else {
             // nog steeds null-check op blok-niveau? knownNonNull bevat de LLVM-waarde al.
             knownNonNull.add(array);
@@ -1126,7 +1201,7 @@ public class InstructionEmitter {
 
     private void emitArrayLength(IRInstruction.ArrayLength al) {
         LLVMValueRef array = resolveValue(al.array());
-        emitReceiverNullCheck(array, "array length");
+        emitReceiverNullCheck(array, "array length", "Cannot read the array length");
         PointerPointer<Pointer> idx = new PointerPointer<>(1);
         idx.put(0, LLVMConstInt(LLVMInt64TypeInContext(ctx), 0, 0));
         LLVMValueRef lenPtr = LLVMBuildGEP2(builder, LLVMInt32TypeInContext(ctx),
@@ -1202,7 +1277,7 @@ public class InstructionEmitter {
 
         // Object-veldtoegang: Values(obj, Named(...))
         if (isObjectFieldAccess(target)) {
-            LLVMValueRef llvmPtr = resolveObjectFieldPointer(target);
+            LLVMValueRef llvmPtr = resolveObjectFieldPointer(target, "Cannot read");
             if (llvmPtr == null) {
                 // Onbekend veld (bibliotheek/layout): geen load bouwen;
                 // het resultaat wordt als undef behandeld om verdere
@@ -1416,7 +1491,7 @@ public class InstructionEmitter {
     private void emitStore(IRInstruction.Store store) {
         IRValue target = store.ptr();
         LLVMValueRef ptr = isObjectFieldAccess(target)
-                ? resolveObjectFieldPointer(target)
+                ? resolveObjectFieldPointer(target, "Cannot assign")
                 : resolveValue(target);
         if (ptr == null) {
             // Geen layout (bibliotheekklasse): schrijven zou buiten het
@@ -1510,7 +1585,7 @@ public class InstructionEmitter {
         if ("java.lang.Object_getClass".equals(call.function()) && !call.args().isEmpty() && !isFunctionThis(call.args().get(0))) {
             final LLVMValueRef target = resolveValue(call.args().get(0));
             if (LLVMGetTypeKind(LLVMTypeOf(target)) == LLVMPointerTypeKind) {
-                emitReceiverNullCheck(target, call.function());
+                emitReceiverNullCheck(target, call.function(), invokeMessage(call));
             }
         }
 
@@ -1985,7 +2060,7 @@ public class InstructionEmitter {
 
         LLVMTypeRef ptrType = LLVMPointerType(LLVMInt8TypeInContext(ctx), 0);
 
-        emitReceiverNullCheck(obj, call.function());
+        emitReceiverNullCheck(obj, call.function(), invokeMessage(call));
         final ArrayGuard arrayGuard = emitArrayReceiverGuard(call, receiver, obj);
         // Closed world: every concrete class under the receiver's class has the same function in this slot
         // by the class the call names (the verifier guarantees the receiver is one of its instances), not by the IR type
@@ -2451,7 +2526,7 @@ public class InstructionEmitter {
         // dus de concrete layout van het ontvangertype is hier niet nodig: een
         // GEP op de header zelf volstaat (en werkt ook als het ontvangertype
         // tot een pointer zonder descriptor is gedegenereerd).
-        emitReceiverNullCheck(obj, call.function());
+        emitReceiverNullCheck(obj, call.function(), invokeMessage(call));
         // Closed world: every concrete implementer of the interface has the same function for this method
         final LLVMValueRef direct = classLayouts.monomorphicInterface(call.function(), call.paramTypes());
         LLVMValueRef fnPtr;
@@ -2514,6 +2589,71 @@ public class InstructionEmitter {
         return null;
     }
 
+    /** The element kind of an array as the JVM names it in the message of a NullPointerException. */
+    private static String arrayKind(final IRType elemType) {
+        if (IRType.CHAR.equals(elemType)) {
+            return "char";
+        }
+        if (elemType instanceof IRType.Int i) {
+            return switch (i.bits()) {
+                case 1, 8 -> "byte/boolean";
+                case 16 -> "short";
+                case 64 -> "long";
+                default -> "int";
+            };
+        }
+        if (elemType instanceof IRType.Bool) {
+            return "byte/boolean";
+        }
+        if (elemType instanceof IRType.Float f) {
+            return f.bits() == 32 ? "float" : "double";
+        }
+        return "object";
+    }
+
+    /** {@code Cannot invoke "String.length()"}, from the name of the called function ({@code owner_method}). */
+    private static String invokeMessage(final IRInstruction.Call call) {
+        final String function = call.function();
+        final int split = function.indexOf('_', function.lastIndexOf('.') + 1);
+        if (split < 0) {
+            return "Cannot invoke \"" + function + "()\"";
+        }
+        final var parameters = new java.util.StringJoiner(", ");
+        for (int i = 1; i < call.args().size(); i++) {
+            parameters.add(typeName(call.args().get(i).type()));
+        }
+        return "Cannot invoke \"" + shortName(function.substring(0, split)) + "." + function.substring(split + 1)
+                + "(" + parameters + ")\"";
+    }
+
+    /** A type as Java writes it, from the descriptor of a reference. */
+    private static String typeName(final IRType type) {
+        if (type instanceof IRType.Ptr p) {
+            String descriptor = p.jvmDescriptor();
+            if (descriptor == null) {
+                return "Object";
+            }
+            if (descriptor.startsWith("L[")) {
+                descriptor = descriptor.substring(1, descriptor.length() - 1);
+            }
+            int dimensions = 0;
+            while (descriptor.startsWith("[", dimensions)) {
+                dimensions++;
+            }
+            final String element = descriptor.substring(dimensions);
+            final String name = element.startsWith("L")
+                    ? shortName(element.substring(1, element.length() - 1).replace('/', '.'))
+                    : org.objectweb.asm.Type.getType(element).getClassName();
+            return name + "[]".repeat(dimensions);
+        }
+        return arrayKind(type);
+    }
+
+    private static String shortName(final String className) {
+        return "java.lang.String".equals(className) ? "String"
+                : "java.lang.Object".equals(className) ? "Object" : className;
+    }
+
     /** Null checks: candidates, removed by the nullness analysis, by this block, emitted. */
     static final java.util.concurrent.atomic.AtomicLong NC_CANDIDATES = new java.util.concurrent.atomic.AtomicLong(),
             NC_BY_ANALYSIS = new java.util.concurrent.atomic.AtomicLong(),
@@ -2526,7 +2666,7 @@ public class InstructionEmitter {
                 + NC_EMITTED.get() + " emitted";
     }
 
-    private void emitReceiverNullCheck(final LLVMValueRef obj, final String callee) {
+    private void emitReceiverNullCheck(final LLVMValueRef obj, final String callee, final String message) {
         if (LLVMIsConstant(obj) != 0 && LLVMIsNull(obj) == 0) {
             return; // niet-null constante, bv. een String-literal
         }
@@ -2554,9 +2694,10 @@ public class InstructionEmitter {
         }
         NC_EMITTED.incrementAndGet();
         LLVMValueRef npe = globalValueMap.get("@nabu_throw_npe");
-        final PointerPointer<Pointer> npeParams = new PointerPointer<>(1);
+        final PointerPointer<Pointer> npeParams = new PointerPointer<>(2);
         npeParams.put(0, LLVMPointerTypeInContext(ctx, 0));
-        final LLVMTypeRef npeType = LLVMFunctionType(LLVMVoidTypeInContext(ctx), npeParams, 1, 0);
+        npeParams.put(1, LLVMPointerTypeInContext(ctx, 0));
+        final LLVMTypeRef npeType = LLVMFunctionType(LLVMVoidTypeInContext(ctx), npeParams, 2, 0);
         final LLVMBasicBlockRef current = LLVMGetInsertBlock(builder);
         final LLVMValueRef function = LLVMGetBasicBlockParent(current);
         if (npe == null || npe.isNull()) {
@@ -2591,9 +2732,11 @@ public class InstructionEmitter {
         final LLVMValueRef siteStr = NPE_SITES
                 ? LLVMBuildGlobalStringPtr(builder, callee + " in " + enclosingFunctionName(), ".npe.site")
                 : LLVMConstNull(LLVMPointerTypeInContext(ctx, 0));
-        final PointerPointer<Pointer> npeArgs = new PointerPointer<>(1);
+        final PointerPointer<Pointer> npeArgs = new PointerPointer<>(2);
         npeArgs.put(0, siteStr);
-        emitCallOrInvoke("nabu_throw_npe", npeType, npe, npeArgs, 1, null);
+        // the text of the exception: a string per field and method, shared by all places that use it
+        npeArgs.put(1, constants.resolveString(message, IRGlobal.Linkage.PRIVATE));
+        emitCallOrInvoke("nabu_throw_npe", npeType, npe, npeArgs, 2, null);
         LLVMBuildUnreachable(builder);
         LLVMPositionBuilderAtEnd(builder, nonNullBB);
         blockNonNull.add(obj);
@@ -3034,15 +3177,20 @@ public class InstructionEmitter {
         if (ptr.jvmDescriptor().startsWith("[")) {
             return checkedNameCast(value, ptr.jvmDescriptor());
         }
-        if (!ptr.jvmDescriptor().startsWith("L") || ptr.jvmDescriptor().startsWith("L[")) {
+        if (!ptr.jvmDescriptor().startsWith("L")) {
             return value;
+        }
+        if (ptr.jvmDescriptor().startsWith("L[")) {
+            // a checkcast to an array type comes from bytecode with the array descriptor wrapped as a class name
+            return checkedNameCast(value, ptr.jvmDescriptor().substring(1, ptr.jvmDescriptor().length() - 1));
         }
         final String internal = ClassLayouts.fromDescriptor(ptr.jvmDescriptor());
         if (internal == null || "java/lang/Object".equals(internal)) {
             return value;
         }
         final ClassLayouts.ClassLayout layout = classLayouts.get(internal);
-        if (layout != null && layout.isInterface) {
+        // Class has no type info in the program; the runtime knows its objects by name
+        if ((layout != null && layout.isInterface) || "java/lang/Class".equals(internal)) {
             return checkedNameCast(value, internal);
         }
         if (layout == null || layout.typeInfoGlobal == null) {
@@ -4047,7 +4195,7 @@ private void emitThrow(IRInstruction.Throw throwInst) {
     /** Resolveert Values(obj, Named(...)) naar een GEP-pointer in het object-struct,
      * of {@code null} als de klasse geen layout heeft (bibliotheekklasse buiten
      * deze compilatie) — dan kan de caller degraderen in plaats van falen. */
-    private LLVMValueRef resolveObjectFieldPointer(IRValue value) {
+    private LLVMValueRef resolveObjectFieldPointer(IRValue value, final String access) {
         IRValue.Values values = (IRValue.Values) value;
         var list = values.values();
         IRValue.Named named = (IRValue.Named) list.getLast();
@@ -4056,7 +4204,7 @@ private void emitThrow(IRInstruction.Throw throwInst) {
         LLVMValueRef obj = resolveValue(list.get(0));
         // a field of null throws (this is never null)
         if (!isFunctionThis(list.get(0)) && LLVMGetTypeKind(LLVMTypeOf(obj)) == LLVMPointerTypeKind) {
-            emitReceiverNullCheck(obj, named.name());
+            emitReceiverNullCheck(obj, named.name(), access + " field \"" + named.name() + "\"");
         }
 
         ClassLayouts.ClassLayout layout;

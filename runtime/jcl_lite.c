@@ -974,6 +974,21 @@ BIND(void, jcl_java_lang_System_arraycopy, "java.lang.System_arraycopy", (void *
      * een kopie van een byte[] (String/StringBuilder-buffers) tot 8x voorbij
      * het einde van de doel-array, dwars door de heap. */
     size_t es = jcl_arr_esize(src);
+    /* Between arrays of different types every element is checked; what comes before the first wrong one is copied. */
+    if (es == 8 && src != dst && ((const uint32_t *)src)[1] != ((const uint32_t *)dst)[1]) {
+        void *const *from = (void *const *)((const char *)src + 8) + srcPos;
+        for (int32_t i = 0; i < len; i++) {
+            if (!nabu_array_store_allowed(dst, from[i])) {
+                void *wrong = from[i];
+                if (i > 0) {
+                    memmove((char *)dst + 8 + (size_t)dstPos * es, from, (size_t)i * es);
+                    NABU_WRITE_BARRIER_RANGE((char *)dst + 8 + (size_t)dstPos * es, (size_t)i * es);
+                }
+                nabu_throw_array_store(wrong);
+                return;
+            }
+        }
+    }
     memmove((char *)dst + 8 + (size_t)dstPos * es, (const char *)src + 8 + (size_t)srcPos * es, (size_t)len * es);
     if (es == 8) NABU_WRITE_BARRIER_RANGE((char *)dst + 8 + (size_t)dstPos * es, (size_t)len * es);
 }
@@ -4119,7 +4134,7 @@ BIND(void *, jcl_java_lang_reflect_Array_newInstance, "java.lang.reflect.Array_n
 /* Object.getClass() of an array (the backend calls this for an array-typed
  * receiver; an array has no object header). */
 void *nabu_array_class(void *a) {
-    if (a == NULL) { nabu_throw_npe("getClass"); return NULL; }
+    if (a == NULL) { nabu_throw_npe("getClass", "Cannot invoke \"Object.getClass()\""); return NULL; }
     const char *name = jcl_arr_type_name(a);
     return jcl_class(name != NULL ? name : "[Ljava/lang/Object;");
 }

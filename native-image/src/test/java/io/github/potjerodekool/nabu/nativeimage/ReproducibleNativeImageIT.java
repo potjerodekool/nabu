@@ -41,7 +41,7 @@ class ReproducibleNativeImageIT {
                     try (var pool = Executors.newFixedThreadPool(2)) {
                         System.out.println(pool.submit(() -> IntStream.range(0, 100).sum()).get());
                     }
-                    System.out.println(String.format("%.2f", Math.PI));
+                    System.out.println(String.format(Locale.ROOT, "%.2f", Math.PI));   // whatever the language of the machine
                 }
             }
             """;

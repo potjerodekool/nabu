@@ -2035,8 +2035,38 @@ static void nabu_load_lines(void) {
     free(names);
     fclose(f);
 }
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <mach-o/getsect.h>
+#include <mach-o/ldsyms.h>
+static int nabu_lines_loaded = 0;
+static volatile int nabu_lines_ready = 0;
+
+/* A copy of a section of the segment __NABU, which the second link of the backend adds (MacLineTables). */
+static unsigned char *nabu_line_section(const char *name, size_t *size) {
+    unsigned long length = 0;
+    const uint8_t *data = getsectiondata(&_mh_execute_header, "__NABU", name, &length);
+    unsigned char *copy = data != NULL && length > 0 ? malloc(length + 1) : NULL;
+    if (copy == NULL) return NULL;
+    memcpy(copy, data, length);
+    copy[length] = 0;
+    *size = length;
+    return copy;
+}
+
+static void nabu_load_lines(void) {
+    nabu_lines_loaded = 1;
+    nabu_debug_sections ds;
+    memset(&ds, 0, sizeof ds);
+    ds.line = nabu_line_section("__debug_line", &ds.line_size);
+    ds.info = nabu_line_section("__debug_info", &ds.info_size);
+    ds.abbrev = nabu_line_section("__debug_abbrev", &ds.abbrev_size);
+    ds.ranges = nabu_line_section("__debug_ranges", &ds.ranges_size);
+    ds.str = (void *) nabu_line_section("__debug_str", &ds.str_size);
+    nabu_digest_debug(&ds, (intptr_t) _dyld_get_image_vmaddr_slide(0));
+}
 #else
-static int nabu_lines_loaded = 1; /* no line tables read on this platform (macOS: Mach-O) */
+static int nabu_lines_loaded = 1; /* no line tables read on this platform */
 static volatile int nabu_lines_ready = 0;
 static void nabu_load_lines(void) {
 }

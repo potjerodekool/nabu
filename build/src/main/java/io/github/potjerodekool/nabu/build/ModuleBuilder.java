@@ -41,7 +41,11 @@ public final class ModuleBuilder {
      * @param release the Java release the module is compiled for ({@code --release}); null: the minimum of the {@code [java]} table
      *                of the module, or the JDK that runs the build when there is none
      */
-    public record Options(Integer release, List<Path> processorPath, List<Path> generatedSources) {
+    /**
+     * @param pluginPath the compiler plugins and their libraries ({@code --plugin-path}); a module with plugins is compiled by the Nabu compiler, also when it has
+     *                   only Java sources, because javac cannot run them
+     */
+    public record Options(Integer release, List<Path> processorPath, List<Path> generatedSources, List<Path> pluginPath) {
         public Options(final Integer release) {
             this(release, List.of());
         }
@@ -50,8 +54,12 @@ public final class ModuleBuilder {
             this(release, processorPath, List.of());
         }
 
+        public Options(final Integer release, final List<Path> processorPath, final List<Path> generatedSources) {
+            this(release, processorPath, generatedSources, List.of());
+        }
+
         public static Options defaults() {
-            return new Options(null, List.of(), List.of());
+            return new Options(null, List.of(), List.of(), List.of());
         }
     }
 
@@ -82,15 +90,17 @@ public final class ModuleBuilder {
         final int release = options.release() != null ? options.release()
                 : module.jdk() != null ? module.jdk().minimalVersion() : Runtime.version().feature();
         checkProcessors(module.name(), options.processorPath());
+        checkPlugins(module.name(), options.pluginPath());
         final List<String> messages = new ArrayList<>();
         final String language;
-        if (nabu.isEmpty()) {
+        if (nabu.isEmpty() && options.pluginPath().isEmpty()) {
             language = "java";
             compileJava(module, java, classpath, options.processorPath(), classes, release, messages);
         } else {
-            // with both languages the Nabu compiler compiles both (as for the petstore): Java that uses Nabu and Nabu that uses Java
-            language = java.isEmpty() ? "nabu" : "mixed";
-            compileNabu(module, sourceRoots, classpath, options.processorPath(), classes, release, messages, !java.isEmpty());
+            // with both languages the Nabu compiler compiles both (as for the petstore): Java that uses Nabu and Nabu that uses Java. With compiler
+            // plugins it compiles Java alone too: only the Nabu compiler runs them
+            language = nabu.isEmpty() ? "java" : java.isEmpty() ? "nabu" : "mixed";
+            compileNabu(module, sourceRoots, classpath, options.processorPath(), options.pluginPath(), classes, release, messages, !java.isEmpty());
         }
 
         copyResources(module, existing(moduleDirectory, module.resources()), classes);
@@ -109,6 +119,14 @@ public final class ModuleBuilder {
     static void checkProcessors(final String module, final List<Path> processorPath) {
         if (!processorPath.isEmpty() && System.getProperty("org.graalvm.nativeimage.imagecode") != null) {
             throw new BuildException(module + ": annotation processors cannot run in a nabu that is a native executable; "
+                    + "build this module with the nabu that runs on a JDK");
+        }
+    }
+
+    /** A compiler plugin is a class in a jar, as an annotation processor is: a native executable cannot load one. */
+    static void checkPlugins(final String module, final List<Path> pluginPath) {
+        if (!pluginPath.isEmpty() && System.getProperty("org.graalvm.nativeimage.imagecode") != null) {
+            throw new BuildException(module + ": compiler plugins cannot run in a nabu that is a native executable; "
                     + "build this module with the nabu that runs on a JDK");
         }
     }
@@ -153,14 +171,15 @@ public final class ModuleBuilder {
         final int release = options.release() != null ? options.release()
                 : module.jdk() != null ? module.jdk().minimalVersion() : Runtime.version().feature();
         checkProcessors(module.name(), options.processorPath());
+        checkPlugins(module.name(), options.pluginPath());
         final List<String> messages = new ArrayList<>();
         final String language;
-        if (found.nabu().isEmpty()) {
+        if (found.nabu().isEmpty() && options.pluginPath().isEmpty()) {
             language = "java";
             compileJava(module, found.java(), classpath, options.processorPath(), classes, release, messages);
         } else {
-            language = found.java().isEmpty() ? "nabu" : "mixed";
-            compileNabu(module, roots, classpath, List.of(), classes, release, messages, !found.java().isEmpty());
+            language = found.nabu().isEmpty() ? "java" : found.java().isEmpty() ? "nabu" : "mixed";
+            compileNabu(module, roots, classpath, List.of(), options.pluginPath(), classes, release, messages, !found.java().isEmpty());
         }
         copyResources(module, existing(module.directory(), module.testResources()), classes);
         return new Result(classes, null, language, found.java().size() + found.nabu().size(), List.copyOf(messages));
@@ -283,7 +302,8 @@ public final class ModuleBuilder {
 
     private static final Object NABU_COMPILER = new Object();
 
-    private static void compileNabu(final Module module, final List<Path> sourceRoots, final List<Path> classpath, final List<Path> processorPath, final Path classes,
+    private static void compileNabu(final Module module, final List<Path> sourceRoots, final List<Path> classpath, final List<Path> processorPath,
+                                    final List<Path> pluginPath, final Path classes,
                                     final int release, final List<String> messages, final boolean withJava) {
         final List<String> errors = new ArrayList<>();
         final NabuCompiler compiler = new NabuCompiler();
@@ -316,6 +336,9 @@ public final class ModuleBuilder {
             }
             builder.option(CompilerOption.SOURCE_OUTPUT, generated.toString());
             builder.option(CompilerOption.ANNOTATION_PROCESSOR_PATH, String.join(File.pathSeparator, processorPath.stream().map(p -> p.toAbsolutePath().toString()).toList()));
+        }
+        if (!pluginPath.isEmpty()) {
+            builder.option(CompilerOption.PLUGIN_PATH, String.join(File.pathSeparator, pluginPath.stream().map(p -> p.toAbsolutePath().toString()).toList()));
         }
         final CompilerOptions options = builder.build();
         final int code;

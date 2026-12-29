@@ -111,7 +111,7 @@ public final class BuildGate {
         final var warnings = new ArrayList<String>();
         SignatureGate.run(projectDirectory, nabuHome.resolve("repository"), nabuHome, policy, now, failures, incomplete, warnings, notes, data);
         final var toolFingerprints = new java.util.HashSet<String>();
-        externalTools(projectDirectory, phase, nabuHome, policy, runtime, now, findings, incomplete, problems, notes, toolFingerprints);
+        externalTools(projectDirectory, phase, nabuHome, environment, policy, runtime, now, findings, incomplete, problems, notes, toolFingerprints);
         final var exploited = exploitedCatalog(VulnerabilityCommand.dataDirectory(nabuHome, environment, dataOverride), phase, policy, now,
                 incomplete, data);
         if (policy.enabled("dependency-scan")) {
@@ -179,7 +179,8 @@ public final class BuildGate {
      * that is switched on and names tools runs each of them on the project; <b>a tool that is not installed, that cannot run here or that fails
      * makes the gate INCOMPLETE, never a pass</b>. An analysis that is on and names no tool is only a note: nothing runs, and the report says so.
      */
-    private static void externalTools(final Path projectDirectory, final GatePhase phase, final Path nabuHome, final EffectivePolicy policy,
+    private static void externalTools(final Path projectDirectory, final GatePhase phase, final Path nabuHome, final Map<String, String> environment,
+                                      final EffectivePolicy policy,
                                       final ToolRuntime runtime, final Instant now, final List<SecurityFinding> findings,
                                       final java.util.Set<String> incomplete, final List<ExemptionEvaluation.Problem> problems,
                                       final List<String> notes, final java.util.Set<String> toolFingerprints) {
@@ -191,6 +192,7 @@ public final class BuildGate {
             incomplete.add(e.getMessage());
             return;
         }
+        final var plugins = new io.github.potjerodekool.nabu.security.tools.SecurityPlugins(projectDirectory, nabuHome, environment);
         final var context = new AnalysisContext(projectDirectory, phase, policy.toolsOffline());
         final var all = new ArrayList<SecurityFinding>();
         for (final var analysis : List.of("sast", "secrets", "license-scan", "dependency-scan")) {
@@ -236,7 +238,8 @@ public final class BuildGate {
                     notes.add(id + " (" + analysis + "): not run, see above");
                     continue;
                 }
-                final var analyzer = new ToolAnalysis(id, store, runtime, config == null ? null : Path.of(config));
+                final var analyzer = new ToolAnalysis(id, store, runtime, config == null ? null : Path.of(config))
+                        .withPlugins(plugins);
                 final var directOnly = !policy.toolsResolveTransitive() && installedTool != null && !installedTool.noResolveArgs().isEmpty();
                 final var result = (directOnly ? analyzer.withoutTransitiveResolution() : analyzer).analyze(context);
                 incomplete.addAll(result.incomplete());

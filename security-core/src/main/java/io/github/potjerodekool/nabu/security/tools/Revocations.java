@@ -131,6 +131,9 @@ public final class Revocations {
         if (tool.trust() != Trust.VERIFIED) {
             return null;   // an official tool needs no list; one that is not verified has no catalog that a list could come from, and is not run without isolation
         }
+        if (tool.catalogKey() != null && tool.catalogKey().startsWith(SecurityPlugins.CATALOG_KEY)) {
+            return null;   // from a plugin of the project: what is revoked is its key (the policy), there is no list of a catalog
+        }
         if (tool.catalogKey() == null) {
             return tool.id() + " came from a catalog whose signature is not recorded, so its list of revoked tools is unknown (install it again)";
         }

@@ -32,7 +32,16 @@ public final class LockReader {
         return parse(file).pins();
     }
 
-    private record Parsed(List<LockedModule> modules, List<LockedPin> pins) {
+    /** A {@code plugin} line: a plugin of a marketplace. */
+    public record LockedPlugin(String id, String version, String source, String location, String url, String key, String sha256) {
+    }
+
+    /** The {@code plugin} lines of the lock. */
+    public static List<LockedPlugin> readPlugins(final Path file) {
+        return parse(file).plugins();
+    }
+
+    private record Parsed(List<LockedModule> modules, List<LockedPin> pins, List<LockedPlugin> plugins) {
     }
 
     private static Parsed parse(final Path file) {
@@ -47,6 +56,7 @@ public final class LockReader {
         String declared = null;
         List<LockedArtifact> artifacts = null;
         final var pins = new java.util.TreeSet<LockedPin>();
+        final var plugins = new ArrayList<LockedPlugin>();
         int formatVersion = 0;
         boolean format = false;
         int number = 0;
@@ -82,6 +92,7 @@ public final class LockReader {
                     if (formatVersion < 4 || name != null || p.length != 8 || !SHA.matcher(p[7]).matches()) {
                         throw new SbomException(where + "expected, in format 4 and before the first module: plugin <id> <version> <maven|github> <location> <url> <key> <sha256>");
                     }
+                    plugins.add(new LockedPlugin(p[1], p[2], p[3], p[4], p[5], p[6], p[7]));
                 }
                 case "module" -> {
                     if (name != null) {
@@ -144,7 +155,7 @@ public final class LockReader {
         if (!format) {
             throw new SbomException(file.getFileName() + ": the line \"format 1\" is missing");
         }
-        return new Parsed(result, List.copyOf(pins));
+        return new Parsed(result, List.copyOf(pins), List.copyOf(plugins));
     }
 
     private static LockedArtifact artifact(final String coordinates, final String scope, final String sha256, final String where) {

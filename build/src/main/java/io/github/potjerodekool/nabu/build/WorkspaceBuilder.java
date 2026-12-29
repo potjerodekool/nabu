@@ -356,7 +356,8 @@ public final class WorkspaceBuilder {
                 }
             }
 
-            resolvedOf.put(module.name(), new Resolved(artifacts, files, processors, antlrTool, plugins));
+            resolvedOf.put(module.name(), new Resolved(artifacts, files, processors, antlrTool,
+                    SecurityOnly.all(plugins.stream().map(ClasspathEntry::file).toList()) ? List.of() : plugins));
         }
 
         // the compiler plugins and their libraries run inside the compiler: every one of them must be signed by a pinned key, whatever the policy asks of

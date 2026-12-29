@@ -18,6 +18,7 @@ import java.util.Map;
  * <pre>
  * keygen     --private &lt;file&gt; --public &lt;file&gt; [--project &lt;dir&gt;]
  * sign       &lt;file&gt; --key &lt;env:NAME | key file&gt; [--project &lt;dir&gt;]
+ * sign       &lt;file&gt; --pkcs11 &lt;provider configuration&gt; --alias &lt;name&gt; --pin &lt;env:NAME | keychain:NAME&gt; [--project &lt;dir&gt;]
  * sign       &lt;file&gt; --cosign &lt;env:NAME | key file&gt; [--cosign-password &lt;env:NAME | keychain:NAME&gt;] [--key ...] [--project &lt;dir&gt;]
  * verify     &lt;file&gt; [--sig &lt;file&gt;] [--key &lt;ed25519:... | public key file&gt;]... [--project &lt;dir&gt;]
  * provenance [module] [--project &lt;dir&gt;]
@@ -120,11 +121,20 @@ public final class SupplyCommand {
         String key = null;
         String cosignKey = null;
         String cosignPassword = null;
+        Path pkcs11 = null;
+        String alias = null;
+        String pin = null;
         Path project = Path.of("").toAbsolutePath();
         for (int i = 0; i < args.size(); i++) {
             final var arg = args.get(i);
             if (arg.equals("--key") && i + 1 < args.size()) {
                 key = args.get(++i);
+            } else if (arg.equals("--pkcs11") && i + 1 < args.size()) {
+                pkcs11 = Path.of(args.get(++i));
+            } else if (arg.equals("--alias") && i + 1 < args.size()) {
+                alias = args.get(++i);
+            } else if (arg.equals("--pin") && i + 1 < args.size()) {
+                pin = args.get(++i);
             } else if (arg.equals("--cosign") && i + 1 < args.size()) {
                 cosignKey = args.get(++i);
             } else if (arg.equals("--cosign-password") && i + 1 < args.size()) {
@@ -138,15 +148,20 @@ public final class SupplyCommand {
                 return 2;
             }
         }
-        if (file == null || key == null && cosignKey == null || cosignKey == null && cosignPassword != null) {
-            err.println("nabu security sign: <file> and --key <env:NAME | keychain:NAME | key file> or --cosign <env:NAME | key file> are required");
+        if (pkcs11 == null ? alias != null || pin != null : alias == null || pin == null || key != null) {
+            err.println("nabu security sign: --pkcs11 <provider configuration> goes with --alias <name> and --pin <env:NAME | keychain:NAME>, and not with --key");
+            return 2;
+        }
+        if (file == null || key == null && cosignKey == null && pkcs11 == null || cosignKey == null && cosignPassword != null) {
+            err.println("nabu security sign: <file> and --key <env:NAME | keychain:NAME | key file>, --pkcs11 <configuration> or --cosign <env:NAME | key file> are required");
             return 2;
         }
         if (!Files.isRegularFile(file)) {
             err.println("nabu security: " + file + " does not exist");
             return 1;
         }
-        final var pair = key == null ? null : KeyFiles.loadPrivate(key, project, environment);
+        final var pair = pkcs11 != null ? Pkcs11Keys.load(pkcs11, alias, pin, project, environment)
+                : key == null ? null : KeyFiles.loadPrivate(key, project, environment);
         if (cosignKey != null) {
             final boolean requirePinned = Files.exists(project.resolve("project.toml"))
                     && PolicyFiles.load(project, nabuHome, environment).toolsRequirePinned();
@@ -159,6 +174,10 @@ public final class SupplyCommand {
         if (pair != null) {
             final var signature = Signatures.sign(file, pair, now);
             out.println("nabu security: signed " + file.getFileName() + " with key " + KeyFiles.keyId(pair.publicKey()) + ": " + signature);
+            if (pkcs11 != null) {
+                // Nabu did not make this key, so this is where its public key is learned
+                out.println("nabu security: to trust it, put this in the policy: signing.trusted-keys = [\"" + pair.publicKey() + "\"]");
+            }
         }
         return 0;
     }

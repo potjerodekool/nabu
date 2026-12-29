@@ -114,7 +114,7 @@ public final class EffectivePolicy {
         return (Set<String>) get("dependencies.allowed-repositories");
     }
 
-    /** The public keys ({@code ed25519:<base64>}) whose signatures count; empty if there are none. */
+    /** The public keys ({@code ed25519:<base64>} or {@code ecdsa-p256:<base64>}) whose signatures count; empty if there are none. */
     @SuppressWarnings("unchecked")
     public Set<String> trustedKeys() {
         return (Set<String>) get("signing.trusted-keys");

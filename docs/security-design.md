@@ -419,7 +419,7 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   (2) The date in the signature: a validly signed list that is older than the one that is kept is refused, since an old list is the one without the newest revocations. (3) The age:
   `dependencies.revoked-keys-max-age-days` (7 by default; a lower layer may only shorten it) is how long the fetched copy may be used; a copy that is older, or was never fetched, makes the gate INCOMPLETE (never a pass),
   with `run: nabu security deps keys revocations`. The keys of the policy, of the file and of the fetched list all count. The list names keys, not artifacts, and its signature is the only trust it needs: the
-  transport (https) is not trusted for it. Not built: a list that is signed by more than one key, or that has an expiry of its own.
+  transport (https) is not trusted for it. Not built, on purpose: a list that is signed by more than one key, or that has an expiry of its own. The signature, the refusal of an older list and the maximum age already keep a forged, rolled back or stale list out; a second signer only helps against a stolen signer key, and an expiry of its own would let the publisher decide what `revoked-keys-max-age-days` leaves to the organization.
   A server whose certificate comes from a certificate authority of the organization needs that authority in the trust store
   of the JDK, for example with `-Djavax.net.ssl.trustStore` in `NABU_JAVA_OPTS`; the message of a failed fetch says so.
   keyserver.ubuntu.com answers for some revoked keys with the revocation signature alone. `refresh` and `fetch` add such a
@@ -459,9 +459,18 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
 - **Not done:** verification of repository signatures (`.asc`, PGP; proposal in `docs/pgp-verification-proposal.md`, issue #289). A
   checksum file is already required (a missing one is an error, `allowMissingChecksum` is not set by anything), but it comes from the same
   repository as the file, so it does not protect against a repository that serves a bad file on the first resolve; only a signature of the
-  publisher does. Also not done: Sigstore/Cosign and keys in an HSM,
-  a hardware token or a KMS (a file outside the repository or an environment variable for now); the result of `reproduce --native` in the provenance or the release gate; recording the parameters of a native build (toolchain versions, partitions) beyond
+  publisher does. Also not done: keyless Sigstore and a KMS (see above); the result of `reproduce --native` in the provenance or the release gate; recording the parameters of a native build (toolchain versions, partitions) beyond
   `SOURCE_DATE_EPOCH`.
+- **A key on a hardware token (#289, part 4).** `nabu security sign <file> --pkcs11 <provider configuration> --alias <name> --pin <env:NAME |
+  keychain:NAME>` signs through the SunPKCS11 provider of the JDK. The provider of JDK 25 (and of 27) has **no Ed25519**, so such a key is ECDSA on
+  P-256: the signature file says `"algorithm": "ECDSA-P256"` and the public key is `ecdsa-p256:<base64>`, which `signing.trusted-keys`, `verify --key`
+  and the revocations take as they take `ed25519:` keys. An older Nabu reads such a signature as malformed, which is not valid. The configuration file
+  names a library that is loaded into the process, so it is refused in the project or a repository; the PIN is only a reference. Tested against SoftHSM
+  (`pkcs11.yml`), **not with a hardware token**. **Not built:** an external KMS (each has an API and a login of its own), and making keys on the token
+  (`keytool` or the tool of the vendor does that).
+- **Keyless signing and Sigstore (#289, part 4): not built, on purpose.** Signing with Cosign and a key of your own is built (#388). Keyless signing
+  needs an identity provider and writes the identity (often an e-mail address or a CI workflow) into a public log; that does not fit a build on a
+  developer machine or without network. Signing the releases of Nabu keyless is not built either.
 - **Algorithm.** Ed25519 was chosen because the JDK has it. A hook of the tooling pointed at an announcement (2 December 2026) that
   names ML-DSA-87 for signatures; the JDK of this build has no ML-DSA, and the format names its algorithm (`"algorithm": "Ed25519"`),
   so another one can be added without breaking the files that exist.

@@ -6,15 +6,19 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class RuntimeObjectsTest {
 
@@ -77,6 +81,26 @@ class RuntimeObjectsTest {
         final List<Path> changed = RuntimeObjects.get(List.of(wrapper), gcc, List.of("-g"), "x");
 
         assertNotEquals(one, changed, "a patch of the collector has to give other objects");
+    }
+
+    /** As on macOS, where the temporary directory is behind a symbolic link: the compiler then sees another name than it was given. */
+    @Test
+    void theDebugInformationDoesNotNameTheUnpackedDirectoryBehindASymbolicLink() throws Exception {
+        final String gcc = NativeToolchain.assumeGcc();
+        final Path real = Files.createDirectories(temp.resolve("random-4711"));
+        final Path unpacked = temp.resolve("link");
+        try {
+            Files.createSymbolicLink(unpacked, real);
+        } catch (final IOException | UnsupportedOperationException e) {
+            assumeTrue(false, "no symbolic links here: " + e);
+        }
+        final Path c = Files.writeString(unpacked.resolve("part.c"), "int part(void) { return 7; }\n");
+
+        final List<Path> objects = RuntimeObjects.get(List.of(c), gcc, List.of("-g"), "x", unpacked);
+
+        assertNotNull(objects);
+        final String object = new String(Files.readAllBytes(objects.get(0)), StandardCharsets.ISO_8859_1);
+        assertFalse(object.contains("random-4711"), "the object names the directory it was compiled in");
     }
 
     @Test

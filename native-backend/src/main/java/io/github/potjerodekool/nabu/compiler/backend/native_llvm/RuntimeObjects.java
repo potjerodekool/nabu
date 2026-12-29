@@ -50,7 +50,7 @@ final class RuntimeObjects {
         }
         try {
             // the objects of an unpacked runtime say other paths than those that were compiled before they did: another key
-            final String key = key(sources, compiler, flags, unpacked == null ? target : target + " paths mapped");
+            final String key = key(sources, compiler, flags, unpacked == null ? target : target + " real paths mapped");
             final List<Path> known = KNOWN.get(key);
             if (known != null && known.stream().allMatch(Files::isRegularFile)) {
                 return known;
@@ -73,7 +73,7 @@ final class RuntimeObjects {
                     cmd.add(compiler);
                     cmd.addAll(flags);
                     if (unpacked != null) {
-                        cmd.add(pathMapping(unpacked));
+                        cmd.addAll(pathMapping(unpacked));
                     }
                     cmd.add("-c");
                     cmd.add(source.toString());
@@ -118,9 +118,23 @@ final class RuntimeObjects {
         }
     }
 
-    /** Writes {@code nabu-runtime} where the compiler would write the name of the unpacked directory (debug information, {@code __FILE__}). */
-    static String pathMapping(final Path unpacked) {
-        return "-ffile-prefix-map=" + unpacked + "=nabu-runtime";
+    /**
+     * Writes {@code nabu-runtime} where the compiler would write the name of the unpacked directory (debug information, {@code __FILE__}).
+     * The directory is mapped under its real path too: the compiler asks the system where it runs, which answers without symbolic links (on
+     * macOS the temporary directory is one, {@code /var} is {@code /private/var}).
+     */
+    static List<String> pathMapping(final Path unpacked) {
+        final List<String> flags = new ArrayList<>();
+        flags.add("-ffile-prefix-map=" + unpacked + "=nabu-runtime");
+        try {
+            final Path real = unpacked.toRealPath();
+            if (!real.equals(unpacked)) {
+                flags.add("-ffile-prefix-map=" + real + "=nabu-runtime");
+            }
+        } catch (final IOException e) {
+            // no such directory: there is nothing to compile in it either
+        }
+        return flags;
     }
 
     static Path cacheDirectory() {

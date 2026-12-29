@@ -8,6 +8,7 @@
 #define _XOPEN_SOURCE 600
 #define _DARWIN_C_SOURCE
 #endif
+#include "nabu_locale.h"
 #include "nabu_runtime.h"
 #include "nabu_gc.h"
 #define nabu_is_jstring nabu_is_jstring_inline  /* jcl_lite.c asks at every call: inline */
@@ -1230,15 +1231,29 @@ static void jcl_props_put_system(void) {
     /* Eigen systeemeigenschappen, zoals -Dkey=value op de JVM: een native
      * programma heeft geen JVM-opties, dus via NABU_PROPERTIES="k=v;k2=v2"
      * (bv. NABU_PROPERTIES=picocli.trace=DEBUG). */
-    /* Locale-data: alleen de FALLBACK-adapter (root-locale uit java.base).
-     * De standaard CLDR-adapter ontdekt zijn data via ServiceLoader over de
-     * module-layers, wat een native programma niet heeft. Overschrijfbaar
-     * via NABU_PROPERTIES hieronder. */
-    jcl_map_put(jcl_props, (void *)"java.locale.providers", (void *)"FALLBACK");
+    /* Locale data: CLDR, as on the JVM, when the build put the data of other languages in (nabu-native-image
+     * --include-locales); otherwise only the FALLBACK adapter (the root locale of java.base). NABU_PROPERTIES below
+     * overrides it. */
+    jcl_map_put(jcl_props, (void *)"java.locale.providers",
+            (void *)(nabu_compiled_type_for("sun/util/resources/provider/LocaleDataProvider") != NULL ? "CLDR" : "FALLBACK"));
     /* As in a GraalVM native image: frameworks (Spring's NativeDetector) take their ahead-of-time paths and skip the
      * class path scanning and module layers a native program does not have. */
     jcl_map_put(jcl_props, (void *)"org.graalvm.nativeimage.imagecode", (void *)"runtime");
+    /* The language of the system, as on the JVM. NABU_PROPERTIES below replaces it, as -Duser.language does. */
+    nabu_locale_t display, format;
+    nabu_system_locale(&display, &format);
+    jcl_map_put(jcl_props, (void *)"user.language", (void *)jcl_dup(display.language));
+    jcl_map_put(jcl_props, (void *)"user.country", (void *)jcl_dup(display.country));
+    jcl_map_put(jcl_props, (void *)"user.script", (void *)jcl_dup(display.script));
     const char *extra = getenv("NABU_PROPERTIES");
+    if (extra == NULL || (strstr(extra, "user.language=") == NULL && strstr(extra, "user.country=") == NULL)) {
+        if (strcmp(display.language, format.language) != 0 || strcmp(display.country, format.country) != 0
+                || strcmp(display.script, format.script) != 0) {
+            jcl_map_put(jcl_props, (void *)"user.language.format", (void *)jcl_dup(format.language));
+            jcl_map_put(jcl_props, (void *)"user.country.format", (void *)jcl_dup(format.country));
+            jcl_map_put(jcl_props, (void *)"user.script.format", (void *)jcl_dup(format.script));
+        }
+    }
     if (extra != NULL && extra[0] != '\0') {
         char *copy = jcl_dup(extra);
         for (char *entry = copy; entry != NULL && *entry != '\0';) {
@@ -1255,7 +1270,6 @@ static void jcl_props_put_system(void) {
     jcl_map_put(jcl_props, (void *)"native.encoding", (void *)"UTF-8");
     jcl_map_put(jcl_props, (void *)"file.encoding", (void *)"UTF-8");
     jcl_map_put(jcl_props, (void *)"sun.jnu.encoding", (void *)"UTF-8");
-    jcl_map_put(jcl_props, (void *)"user.language", (void *)"en");
 }
 
 /* De runtime-eigen property-tabel (C-strings); bron voor zowel

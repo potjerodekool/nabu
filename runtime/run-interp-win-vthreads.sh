@@ -35,6 +35,7 @@ out_j=$(cd "$O" && java -cp classes StackOverflowTest 2>&1 | tr -d '\r')
 if [ "$out_n" == "$out_j" ]; then echo "PASS StackOverflowTest on Windows"; else echo "FAIL StackOverflowTest on Windows"; diff <(echo "$out_j") <(echo "$out_n"); exit 1; fi
 # the formats of other locales (French, German, Japanese: jdk.localedata); java as the runtime is: English, UTF-8 on standard output
 out_n=$(cd "$O" && NABU_DEV_DIR="$D/dev" NABU_CLASSPATH="$D/classes" NABU_JIT=0 timeout 120 ./test_run.exe "$D/classes/LocaleTest.class" LocaleTest 2>&1 | tr -d '\r')
+export NABU_SYSPROPS="user.language=en|user.country=US"   # the expected output is English, whatever the language of the machine
 out_j=$(cd "$O" && java -Duser.language=en -Duser.country=US -Dstdout.encoding=UTF-8 -cp classes LocaleTest 2>&1 | tr -d '\r')
 if [ "$out_n" == "$out_j" ]; then echo "PASS LocaleTest on Windows"; else echo "FAIL LocaleTest on Windows"; diff <(echo "$out_j") <(echo "$out_n"); exit 1; fi
 # sockets, the selector of the JDK on Windows (WEPoll) and the wakeup of a selector

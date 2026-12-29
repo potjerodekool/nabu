@@ -275,16 +275,54 @@ public final class WorkspaceBuilder {
                 final StringBuilder text = new StringBuilder();
                 declaredPlugins.forEach(p -> text.append("plugin ").append(p.key()).append(':').append(p.version()).append('\n'));
                 text.append(declared);
-                final List<DependencyResolver.Root> pluginRoots = declaredPlugins.stream()
-                        .map(p -> new DependencyResolver.Root(p.groupId(), p.artifactId(), p.version(), "compile")).toList();
-                final String group = module.name() + PLUGINS;
-                for (final LockFile.Artifact a : lockedGroup(module, group, sha256(text.toString().getBytes(StandardCharsets.UTF_8)),
-                        pluginRoots, DependencyResolver.Management.NONE, "the compiler plugins", options, fetcher, repositories, box, files)) {
-                    plugins.add(new ClasspathEntry(key(a.coordinates()), files.get(a.coordinates().toString()), a.sha256()));
+                final List<DependencyResolver.Root> pluginRoots = new ArrayList<>();
+                // the repositories of the project first: a repository of the marketplace only adds what they do not have
+                final List<Repository> pluginRepositories = new ArrayList<>(repositories);
+                final List<LockFile.LockedPlugin> mavenPlugins = new ArrayList<>();
+                final List<LockFile.LockedPlugin> githubPlugins = new ArrayList<>();
+                for (final PluginDeclaration p : declaredPlugins) {
+                    if (!p.marketplace()) {
+                        pluginRoots.add(new DependencyResolver.Root(p.groupId(), p.artifactId(), p.version(), "compile"));
+                        continue;
+                    }
+                    final LockFile.LockedPlugin found = marketplacePlugin(module, p, options, box, warnings);
+                    if (found.source().equals("maven")) {
+                        final MavenCoordinates c = MarketplaceLock.coordinates(found);
+                        pluginRoots.add(new DependencyResolver.Root(c.groupId(), c.artifactId(), c.version(), "compile"));
+                        // the name is that of no repository of a project, so no login of the user goes there
+                        pluginRepositories.add(new Repository("marketplace:" + found.id(), found.url()));
+                        mavenPlugins.add(found);
+                    } else {
+                        githubPlugins.add(found);
+                    }
+                }
+                if (!pluginRoots.isEmpty()) {
+                    final String group = module.name() + PLUGINS;
+                    for (final LockFile.Artifact a : lockedGroup(module, group, sha256(text.toString().getBytes(StandardCharsets.UTF_8)),
+                            pluginRoots, DependencyResolver.Management.NONE, "the compiler plugins", options, fetcher, pluginRepositories, box, files)) {
+                        plugins.add(new ClasspathEntry(key(a.coordinates()), files.get(a.coordinates().toString()), a.sha256()));
+                    }
+                    pluginGroups.add(group);
+                }
+                for (final LockFile.LockedPlugin p : mavenPlugins) {
+                    final LockFile.ModuleLock group = box.lock.module(module.name() + PLUGINS);
+                    final String wanted = MarketplaceLock.coordinates(p).toString();
+                    if (group.artifacts().stream().noneMatch(a -> a.coordinates().toString().equals(wanted) && a.sha256().equals(p.sha256()))) {
+                        throw new BuildException(module.name() + ": " + wanted + " is not the file that the marketplace checked for " + p.id()
+                                + " (sha256 " + p.sha256() + ")");
+                    }
+                    MarketplaceLock.checkId(p.id(), List.of(files.get(wanted)));
+                }
+                // the zip of a release is signed as a whole: its jars are not artifacts of the lock, the plugin line has their hash
+                for (final LockFile.LockedPlugin p : githubPlugins) {
+                    final List<Path> jars = GitHubPlugin.jars(p, cacheRoot, transport, options.offline());
+                    MarketplaceLock.checkId(p.id(), jars);
+                    for (final Path jar : jars) {
+                        plugins.add(new ClasspathEntry("plugin:" + p.id() + ":" + jar.getFileName(), jar, p.sha256()));
+                    }
                 }
                 lock = box.lock;
                 lockWritten = box.written;
-                pluginGroups.add(group);
             }
 
             // 1c. the ANTLR generator: code that the build runs, so it is in the lock and seen by the security gate too
@@ -405,6 +443,32 @@ public final class WorkspaceBuilder {
     /** What pass 1 found for a module: its locked artifacts, their files, its annotation processors and its compiler plugins. */
     private record Resolved(List<LockFile.Artifact> artifacts, Map<String, Path> files, List<ClasspathEntry> processors, List<Path> antlrTool,
                             List<ClasspathEntry> plugins) {
+    }
+
+    /** The line of the lock for a plugin of the marketplace, asking the marketplace when there is none (or with --update). */
+    private LockFile.LockedPlugin marketplacePlugin(final Module module, final PluginDeclaration plugin, final Options options, final LockBox box,
+                                                    final Set<String> warnings) {
+        final LockFile.LockedPlugin locked = box.lock.plugin(plugin.key(), plugin.version());
+        if (locked != null && !options.update()) {
+            return locked;
+        }
+        if (options.locked() || options.offline()) {
+            if (locked != null && options.offline()) {
+                return locked;
+            }
+            throw new BuildException(module.name() + ": the plugin " + plugin.key() + " " + plugin.version() + " is not in " + LockFile.NAME
+                    + ", and " + (options.locked() ? "--locked" : "--offline") + " does not allow asking the marketplace");
+        }
+        final List<String> notices = new ArrayList<>();
+        box.lock = new MarketplaceLock(marketplace(), securityHome).record(box.lock, plugin.key(), plugin.version(), null, notices);
+        warnings.addAll(notices);
+        box.lock.write(box.path);
+        box.written = true;
+        return box.lock.plugin(plugin.key(), plugin.version());
+    }
+
+    private Marketplace marketplace() {
+        return Marketplace.of(securityHome.resolve("settings.toml"), securityEnvironment, transport);
     }
 
     /** The suffix of the group of {@code nabu.lock} with the compiler plugins of a module. */

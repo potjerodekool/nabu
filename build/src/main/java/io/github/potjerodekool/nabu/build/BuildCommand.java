@@ -36,6 +36,7 @@ public final class BuildCommand {
               nabu clean [options]               remove target/nabu of every module (not nabu.lock)
               nabu deps [module] [options]       show the dependencies a module resolves to, as a tree
               nabu check [options]               read project.toml and the module.toml files and report what is wrong, without building
+              nabu plugins <command>             find plugins in the marketplace and add, update or remove them (nabu plugins --help)
 
             Options:
               --project, -p <file>   the workspace file (default: project.toml in the current directory)
@@ -101,6 +102,9 @@ public final class BuildCommand {
     }
 
     int execute(final List<String> args) {
+        if (!args.isEmpty() && args.getFirst().equals("plugins")) {
+            return plugins(args.subList(1, args.size()));
+        }
         final Parsed parsed;
         try {
             parsed = parse(args);
@@ -128,6 +132,22 @@ public final class BuildCommand {
             };
         } catch (final BuildException e) {
             err.println("nabu " + parsed.command() + ": " + e.getMessage());
+            return 1;
+        }
+    }
+
+    private int plugins(final List<String> args) {
+        final Path home = securityHome != null ? securityHome : Path.of(System.getProperty("user.home"), ".nabu");
+        final java.util.Map<String, String> environment = securityEnvironment != null ? securityEnvironment : System.getenv();
+        try {
+            return new PluginsCommand(workingDirectory, home, environment, transport, out).execute(args);
+        } catch (final IllegalArgumentException e) {
+            err.println("nabu: " + e.getMessage());
+            err.println();
+            err.print(PluginsCommand.USAGE);
+            return 2;
+        } catch (final BuildException e) {
+            err.println("nabu plugins: " + e.getMessage());
             return 1;
         }
     }

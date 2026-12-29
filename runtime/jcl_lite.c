@@ -3922,6 +3922,7 @@ BIND(int, jcl_java_lang_Class_isAssignableFrom, "java.lang.Class_isAssignableFro
     uint32_t before = __atomic_load_n(&e->seq, __ATOMIC_ACQUIRE);
     if (before != 0 && (before & 1) == 0 && e->target == self && e->from == o) {
         int answer = e->answer;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if (__atomic_load_n(&e->seq, __ATOMIC_ACQUIRE) == before) return answer;
     }
     int answer = jcl_class_isAssignableFrom_compute(self, o);

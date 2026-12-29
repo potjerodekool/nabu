@@ -144,6 +144,32 @@ central = "https://repo1.maven.org/maven2"
 
 in its `project.toml`. Repositories must be `https:` (a repository on this machine may be `http:` or `file:`). Files are checked against the `.sha256` or `.sha1` file of the repository and refused when they do not match.
 
+### A repository with a login
+
+A private repository (Nexus, Artifactory, GitHub Packages, ...) is named in `[repositories]` like any other. Its login is never in the project: it is in `~/.nabu/settings.toml`, under the name of the repository, as the `<servers>` of Maven's `settings.xml`:
+
+```toml
+# project.toml
+[repositories]
+central = "https://repo1.maven.org/maven2"
+acme = "https://repo.acme.example/maven"
+```
+
+```toml
+# ~/.nabu/settings.toml
+[repository.acme]
+username = "deploy"
+password = "${env:ACME_REPO_PASSWORD}"
+
+# or a token, sent as "Authorization: Bearer ..."
+# token = "${env:ACME_REPO_TOKEN}"
+```
+
+- `${env:NAME}` is read from the environment when the repository is used. A literal password works too, but then the file must be readable by you only (`chmod 600`): otherwise the build warns.
+- On a build server the environment alone is enough: `NABU_REPOSITORY_ACME_TOKEN`, or `NABU_REPOSITORY_ACME_USERNAME` and `NABU_REPOSITORY_ACME_PASSWORD`. The name of the repository is in capitals, with `_` for every character that is not a letter or a digit (`acme-releases` gives `NABU_REPOSITORY_ACME_RELEASES_TOKEN`). The environment wins over the file.
+- The login is sent over `https:` only (or to a repository on this machine), and only to the host of the repository: a redirect to another host, such as a storage service, is followed without it.
+- A repository that answers 401 or 403 gives an error that says whether the login was missing or refused. The login itself is never printed.
+
 ## Commands
 
 ```

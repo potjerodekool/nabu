@@ -251,6 +251,8 @@ class NativeImageCommandIT {
                         System.out.println(target[0]);
                         thrown(() -> System.out.println(((int[]) id(box)).length));
                         thrown(() -> System.out.println(((String[]) id("s")).length));
+                        thrown(() -> ((String) id(new int[1])).length());
+                        thrown(() -> System.out.println(((Class<?>) id("s")).getName()));
                         thrown(() -> none.f = 1);
                         thrown(() -> System.out.println(none.f));
                         thrown(() -> box.a[0] = 1);
@@ -275,6 +277,8 @@ class NativeImageCommandIT {
                 a
                 ClassCastException: class app.Main$Box cannot be cast to class [I
                 ClassCastException: class java.lang.String cannot be cast to class [Ljava.lang.String;
+                ClassCastException: class [I cannot be cast to class java.lang.String
+                ClassCastException: class java.lang.String cannot be cast to class java.lang.Class
                 NullPointerException: Cannot assign field "f"
                 NullPointerException: Cannot read field "f"
                 NullPointerException: Cannot store to int array

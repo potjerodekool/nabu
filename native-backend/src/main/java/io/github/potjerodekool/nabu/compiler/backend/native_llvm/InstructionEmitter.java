@@ -3140,7 +3140,8 @@ public class InstructionEmitter {
             return value;
         }
         final ClassLayouts.ClassLayout layout = classLayouts.get(internal);
-        if (layout != null && layout.isInterface) {
+        // Class has no type info in the program; the runtime knows its objects by name
+        if ((layout != null && layout.isInterface) || "java/lang/Class".equals(internal)) {
             return checkedNameCast(value, internal);
         }
         if (layout == null || layout.typeInfoGlobal == null) {

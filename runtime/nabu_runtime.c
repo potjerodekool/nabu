@@ -2720,6 +2720,24 @@ static void nabu_throw_cce(const char *actual, const char *wanted) {
     abort();
 }
 
+/* The JVM name of the array type of obj, or NULL when obj is not an array of a known type. */
+static const char *nabu_array_type_of(const void *obj) {
+    if (nabu_jcl_is_object(obj)) return NULL;
+    const int32_t *w = (const int32_t *) obj;
+    const int32_t es = w[1] & 0xff;
+    if (w[0] < 0 || !(es == 1 || es == 2 || es == 4 || es == 8)) return NULL;
+    return nabu_array_type_name((int32_t) ((uint32_t) w[1] >> 8));
+}
+
+/* What has no class name may be an array: it casts to Object, Cloneable and Serializable only. */
+static void *nabu_checkcast_unnamed(void *obj, const char *wanted) {
+    const char *array = nabu_array_type_of(obj);
+    if (array == NULL || strcmp(wanted, "java/lang/Object") == 0 || strcmp(wanted, "java/lang/Cloneable") == 0
+            || strcmp(wanted, "java/io/Serializable") == 0) return obj;
+    nabu_throw_cce(array, wanted);
+    return obj;
+}
+
 /* A checked cast to a class: obj if it is an instance of the class (or null), else ClassCastException. Only an
  * object of a compiled class can fail: an object the C runtime made, or a class the program does not know, passes. */
 /* Casts to a class that succeeded, per (class of the object, wanted class), direct mapped: a hit skips the check that the
@@ -2737,7 +2755,7 @@ void *nabu_checkcast_class(void *obj, nabu_type_info *wanted) {
     if (own != NULL && __atomic_load_n(&entry->type, __ATOMIC_ACQUIRE) == (const void *) own
             && __atomic_load_n(&entry->wanted, __ATOMIC_ACQUIRE) == (const void *) wanted) return obj;
     const char *actual = nabu_compiled_type_name(obj);
-    if (actual == NULL) return obj;
+    if (actual == NULL) return nabu_checkcast_unnamed(obj, wanted->name);
     for (const nabu_type_info *t = ((nabu_object *) obj)->type; t != NULL; t = t->super_type) {
         if (t == wanted) {
             /* two stores are not one: a reader that sees the new type with the old wanted class just misses */
@@ -2775,7 +2793,7 @@ void *nabu_checkcast_name(void *obj, const char *wanted) {
         if (array == NULL || nabu_instanceof_array(obj, wanted)) return obj;
         nabu_throw_cce(array, wanted);
     }
-    if (actual == NULL) return obj;
+    if (actual == NULL) return nabu_checkcast_unnamed(obj, wanted);
     if (nabu_instanceof(obj, wanted)) {
         const uintptr_t type = ((const uintptr_t *) obj)[0];
         nabu_cast_entry *e = &nabu_cast_cache[((type >> 4) ^ ((uintptr_t) wanted >> 3)) & 1023];

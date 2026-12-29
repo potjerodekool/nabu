@@ -2604,6 +2604,38 @@ extern int nabu_class_is_annotation(const char *internal) __attribute__((weak));
 typedef struct { uintptr_t type_answer; const char *wanted; } nabu_instanceof_entry;
 static nabu_instanceof_entry nabu_instanceof_cache[NABU_INSTANCEOF_CACHE];
 
+/* The answer of nabu_instanceof without its cache, or -1 for what has no object header. */
+static int nabu_instanceof_walk(void *obj, const char *type_name) {
+    if (!nabu_jcl_is_object(obj) && nabu_compiled_type_name(obj) == NULL) return -1;
+    nabu_object *header = (nabu_object *) obj;
+    nabu_type_info *current = header->type;
+    if (current == NULL) return -1;
+
+    int answer = 0;
+    while (current != NULL && !answer) {
+        if (strcmp(current->name, type_name) == 0) {
+            answer = 1;
+            break;
+        }
+        for (int i = 0; i < current->interface_count; i++) {
+            if (strcmp(current->interfaces[i], type_name) == 0) {
+                answer = 1;
+                break;
+            }
+        }
+        current = current->super_type;
+    }
+
+    /* An annotation object (made by the runtime for an annotation type) is an Annotation. */
+    if (!answer && nabu_class_is_annotation != NULL
+            && strcmp(type_name, "java/lang/annotation/Annotation") == 0
+            && nabu_class_is_annotation(((nabu_type_info *)header->type)->name)) {
+        answer = 1;
+    }
+    return answer;
+}
+
+/* type_name has to stay where it is: the cache knows a name by its address. */
 int nabu_instanceof(void *obj, const char *type_name) {
     if (obj == NULL) {
         return 0;
@@ -2630,32 +2662,8 @@ int nabu_instanceof(void *obj, const char *type_name) {
         return (int) (seen & 1);
     }
 
-    if (!nabu_jcl_is_object(obj) && nabu_compiled_type_name(obj) == NULL) {
-        return 0;
-    }
-    if (current == NULL) return 0;
-
-    int answer = 0;
-    while (current != NULL && !answer) {
-        if (strcmp(current->name, type_name) == 0) {
-            answer = 1;
-            break;
-        }
-        for (int i = 0; i < current->interface_count; i++) {
-            if (strcmp(current->interfaces[i], type_name) == 0) {
-                answer = 1;
-                break;
-            }
-        }
-        current = current->super_type;
-    }
-
-    /* An annotation object (made by the runtime for an annotation type) is an Annotation. */
-    if (!answer && nabu_class_is_annotation != NULL
-            && strcmp(type_name, "java/lang/annotation/Annotation") == 0
-            && nabu_class_is_annotation(((nabu_type_info *)header->type)->name)) {
-        answer = 1;
-    }
+    const int answer = nabu_instanceof_walk(obj, type_name);
+    if (answer < 0) return 0;
     /* two stores are not one: a reader that sees the new type with the old name just misses */
     __atomic_store_n(&entry->wanted, (const char *) NULL, __ATOMIC_RELEASE);
     __atomic_store_n(&entry->type_answer, (uintptr_t) header->type | (uintptr_t) answer, __ATOMIC_RELEASE);
@@ -2834,13 +2842,20 @@ int nabu_array_store_allowed(void *array, void *value) {
                 return nabu_instanceof_array(value, element);
             }
         }
+    } else if (element[0] == 'L' && actual == NULL && !nabu_jcl_is_object(value)) {
+        const int32_t *w = (const int32_t *) value;
+        const int32_t es = w[1] & 0xff;
+        if (w[0] >= 0 && (es == 1 || es == 2 || es == 4 || es == 8)
+                && nabu_array_type_name((int32_t) ((uint32_t) w[1] >> 8)) != NULL) {
+            return strcmp(element, "Ljava/lang/Cloneable;") == 0 || strcmp(element, "Ljava/io/Serializable;") == 0;
+        }
     } else if (element[0] == 'L' && actual != NULL) {
         char wanted[256];
         const size_t length = strlen(element);
         if (length < 3 || length >= sizeof wanted) return 1;
         memcpy(wanted, element + 1, length - 2);
         wanted[length - 2] = 0;
-        allowed = nabu_instanceof(value, wanted);
+        allowed = nabu_instanceof_walk(value, wanted) != 0;
     }
     /* the first word of an array is its length and element type, not a class: only a class is remembered */
     if (allowed && actual != NULL) { e->type = type; e->word = word; }
@@ -2850,6 +2865,9 @@ int nabu_array_store_allowed(void *array, void *value) {
 void nabu_throw_array_store(void *value) {
     char message[512];
     const char *actual = nabu_compiled_type_name(value);
+    if (actual == NULL && !nabu_jcl_is_object(value)) {   /* an array: the JVM names its type ("[I") */
+        actual = nabu_array_type_name((int32_t) (((const uint32_t *) value)[1] >> 8));
+    }
     snprintf(message, sizeof message, "%s", actual != NULL ? actual : "");
     for (char *p = message; *p; p++) if (*p == '/') *p = '.';
     void *exception = nabu_new_exception("java/lang/ArrayStoreException", message);

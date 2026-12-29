@@ -243,6 +243,9 @@ class NativeImageCommandIT {
                         Box none = (Box) id(null);
                         thrown(() -> { Object[] o = new String[1]; o[0] = id(1); });
                         thrown(() -> { Object[] o = new CharSequence[2]; o[0] = "s"; o[1] = null; });
+                        thrown(() -> { Object[] o = new Number[1]; o[0] = id(1); });
+                        thrown(() -> { Object[] o = new Comparable<?>[1]; o[0] = id("s"); });
+                        thrown(() -> { Object[] o = new String[1]; o[0] = new int[1]; });
                         String[] target = new String[2];
                         thrown(() -> System.arraycopy(new Object[] {"a", 1}, 0, target, 0, 2));
                         System.out.println(target[0]);
@@ -265,6 +268,9 @@ class NativeImageCommandIT {
         assertEquals("""
                 ArrayStoreException: java.lang.Integer
                 none
+                none
+                none
+                ArrayStoreException: [I
                 ArrayStoreException: java.lang.Integer
                 a
                 ClassCastException: class app.Main$Box cannot be cast to class [I

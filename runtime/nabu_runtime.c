@@ -2833,21 +2833,22 @@ int nabu_instanceof_array(void *obj, const char *wanted) {
 
 /* Arrays are covariant: what is declared an Object[] may be a String[], so a store has to look at the array itself. Only
  * what the runtime can judge is refused: an object of a compiled class or an array of a known type. */
+/* Per array type and class of the value, the last answers that were yes, direct mapped. The compiled code looks here
+ * before it calls (see InstructionEmitter.emitArrayStoreCheck): the layout and the index are known there. An empty
+ * entry matches nothing, as the first word of a value is not zero. Threads run under the GIL. */
+typedef struct { uintptr_t type; uint32_t word; uint32_t unused; } nabu_array_store_entry;
+nabu_array_store_entry nabu_array_store_cache[256];
+
 int nabu_array_store_allowed(void *array, void *value) {
     if (array == NULL || value == NULL) return 1;
     const uint32_t word = ((const uint32_t *) array)[1];
-    /* per array type and class of the value: the last answers that were yes. Threads run under the GIL. */
-    static uint32_t any_word = 0;
-    if (word == any_word) return 1;                    /* an Object[] */
-    typedef struct { uintptr_t type; uint32_t word; } entry;
-    static entry cache[256];
     const uintptr_t type = ((const uintptr_t *) value)[0];
-    entry *e = &cache[((type >> 4) ^ word) & 255];
-    if (type != 0 && e->type == type && e->word == word) return 1;
+    nabu_array_store_entry *e = &nabu_array_store_cache[((type >> 4) ^ word) & 255];
+    if (e->type == type && e->word == word) return 1;
     const char *name = nabu_array_type_name((int32_t) (word >> 8));
     if (name == NULL || name[0] != '[') return 1;
     const char *element = name + 1;
-    if (strcmp(element, "Ljava/lang/Object;") == 0) { any_word = word; return 1; }
+    if (strcmp(element, "Ljava/lang/Object;") == 0) { e->type = type; e->word = word; return 1; }
     const char *actual = nabu_compiled_type_name(value);
     int allowed = 1;
     if (element[0] == '[') {
@@ -2876,7 +2877,7 @@ int nabu_array_store_allowed(void *array, void *value) {
         allowed = nabu_instanceof_walk(value, wanted) != 0;
     }
     /* the first word of an array is its length and element type, not a class: only a class is remembered */
-    if (allowed && actual != NULL) { e->type = type; e->word = word; }
+    if (allowed && (actual != NULL || nabu_jcl_is_object(value))) { e->type = type; e->word = word; }
     return allowed;
 }
 

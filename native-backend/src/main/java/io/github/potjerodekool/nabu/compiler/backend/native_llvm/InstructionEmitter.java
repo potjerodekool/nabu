@@ -973,6 +973,14 @@ public class InstructionEmitter {
         }
     }
 
+    private LLVMValueRef byteOffset(final LLVMValueRef pointer, final int bytes) {
+        final PointerPointer<Pointer> indices = new PointerPointer<>(1);
+        indices.put(0, LLVMConstInt(LLVMInt64TypeInContext(ctx), bytes, 0));
+        final LLVMValueRef result = LLVMBuildGEP2(builder, LLVMInt8TypeInContext(ctx), pointer, indices, 1, "");
+        Reference.reachabilityFence(indices);
+        return result;
+    }
+
     /** Throws ArrayStoreException for a reference that the array, whose type may be narrower than declared, cannot hold. */
     private void emitArrayStoreCheck(final LLVMValueRef array, final LLVMValueRef value) {
         if (LLVMGetTypeKind(LLVMTypeOf(value)) != LLVMPointerTypeKind || LLVMIsAConstantPointerNull(value) != null) {
@@ -989,10 +997,51 @@ public class InstructionEmitter {
             fn = LLVMAddFunction(mod, "nabu_check_array_store", fnType);
             LLVMSetLinkage(fn, LLVMExternalLinkage);
         }
+        // Inline: null, or a class of value that this array type took before (the runtime's cache), is a plain store
+        final LLVMValueRef function = LLVMGetBasicBlockParent(LLVMGetInsertBlock(builder));
+        final String handler = getHandlerLabel();
+        final LLVMBasicBlockRef checkBB = LLVMAppendBasicBlockInContext(ctx, function, new BytePointer("store.check"));
+        final LLVMBasicBlockRef slowBB = LLVMAppendBasicBlockInContext(ctx, function, new BytePointer("store.slow"));
+        final LLVMBasicBlockRef joinBB = LLVMAppendBasicBlockInContext(ctx, function, new BytePointer("store.done"));
+        if (handler != null) {
+            continuationHandlers.put(checkBB, handler);
+            continuationHandlers.put(slowBB, handler);
+            continuationHandlers.put(joinBB, handler);
+        }
+        final LLVMTypeRef i8 = LLVMInt8TypeInContext(ctx);
+        final LLVMTypeRef i32 = LLVMInt32TypeInContext(ctx);
+        final LLVMTypeRef i64 = LLVMInt64TypeInContext(ctx);
+        LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, value, LLVMConstNull(ptrType), ""), joinBB, checkBB);
+
+        LLVMPositionBuilderAtEnd(builder, checkBB);
+        final LLVMValueRef type = LLVMBuildPtrToInt(builder, LLVMBuildLoad2(builder, ptrType, value, ""), i64, "");
+        final LLVMValueRef word = LLVMBuildLoad2(builder, i32, byteOffset(array, 4), "");
+        final LLVMValueRef hash = LLVMBuildXor(builder, LLVMBuildLShr(builder, type, LLVMConstInt(i64, 4, 0), ""),
+                LLVMBuildZExt(builder, word, i64, ""), "");
+        // nabu_array_store_cache of the runtime: 256 entries of { i64 type, i32 word, i32 unused }
+        final LLVMValueRef offset = LLVMBuildMul(builder,
+                LLVMBuildAnd(builder, hash, LLVMConstInt(i64, 255, 0), ""), LLVMConstInt(i64, 16, 0), "");
+        LLVMValueRef cache = LLVMGetNamedGlobal(mod, "nabu_array_store_cache");
+        if (cache == null || cache.isNull()) {
+            cache = LLVMAddGlobal(mod, LLVMArrayType(i8, 256 * 16), "nabu_array_store_cache");
+            LLVMSetLinkage(cache, LLVMExternalLinkage);
+        }
+        final PointerPointer<Pointer> indices = new PointerPointer<>(1);
+        indices.put(0, offset);
+        final LLVMValueRef entry = LLVMBuildGEP2(builder, i8, cache, indices, 1, "");
+        final LLVMValueRef sameType = LLVMBuildICmp(builder, LLVMIntEQ, LLVMBuildLoad2(builder, i64, entry, ""), type, "");
+        final LLVMValueRef sameWord = LLVMBuildICmp(builder, LLVMIntEQ,
+                LLVMBuildLoad2(builder, i32, byteOffset(entry, 8), ""), word, "");
+        LLVMBuildCondBr(builder, LLVMBuildAnd(builder, sameType, sameWord, ""), joinBB, slowBB);
+
+        LLVMPositionBuilderAtEnd(builder, slowBB);
         final PointerPointer<Pointer> args = new PointerPointer<>(2);
         args.put(0, array);
         args.put(1, value);
         emitCallOrInvoke("nabu_check_array_store", fnType, fn, args, 2, null);
+        LLVMBuildBr(builder, joinBB);
+        LLVMPositionBuilderAtEnd(builder, joinBB);
+        Reference.reachabilityFence(indices);
         Reference.reachabilityFence(params);
         Reference.reachabilityFence(args);
     }

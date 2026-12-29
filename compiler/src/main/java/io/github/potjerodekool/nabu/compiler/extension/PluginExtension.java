@@ -4,12 +4,31 @@ import java.util.Map;
 
 public class PluginExtension {
 
+    private final String pluginId;
     private final Map<String, String> attributes;
+    private final ClassLoader classLoader;
 
     private Object singleton;
 
-    PluginExtension(final Map<String, String> attributes) {
+    /**
+     * @param pluginId    the id of the plugin that has this extension
+     * @param attributes  the attributes of the extension in plugin.xml
+     * @param classLoader the loader of the plugin: the implementation class is loaded with it
+     */
+    PluginExtension(final String pluginId,
+                    final Map<String, String> attributes,
+                    final ClassLoader classLoader) {
+        this.pluginId = pluginId;
         this.attributes = attributes;
+        this.classLoader = classLoader;
+    }
+
+    public String getPluginId() {
+        return pluginId;
+    }
+
+    ClassLoader getClassLoader() {
+        return classLoader;
     }
 
     public String getAttribute(final String name) {

@@ -18,6 +18,12 @@ public record CompilerOption(String optionName) {
     public static final CompilerOption CLASS_OUTPUT = new CompilerOption("-d");
     public static final CompilerOption ANNOTATION_PROCESSOR_PATH = new CompilerOption("--processor-path");
     public static final CompilerOption ANNOTATION_PROCESSOR_MODULE_PATH = new CompilerOption("--processor-module-path");
+    /**
+     * The compiler plugins of the project: jars separated by the path separator. Every jar with a {@code plugin.xml} is a plugin, the
+     * others are its libraries; they share one class loader. A plugin here wins over one with the same id on the class path of Nabu
+     * or in {@code ~/.nabu/plugins}. A jar that is missing or cannot be read stops the compilation.
+     */
+    public static final CompilerOption PLUGIN_PATH = new CompilerOption("--plugin-path");
     public static final CompilerOption BACKEND = new CompilerOption("--backend");
     public static final CompilerOption GC = new CompilerOption("--gc");
     public static final CompilerOption OPT = new CompilerOption("--opt");
@@ -50,6 +56,7 @@ public record CompilerOption(String optionName) {
             CLASS_OUTPUT,
             ANNOTATION_PROCESSOR_PATH,
             ANNOTATION_PROCESSOR_MODULE_PATH,
+            PLUGIN_PATH,
             BACKEND,
             GC,
             OPT,
@@ -72,6 +79,7 @@ public record CompilerOption(String optionName) {
             CLASS_OUTPUT,
             ANNOTATION_PROCESSOR_PATH,
             ANNOTATION_PROCESSOR_MODULE_PATH,
+            PLUGIN_PATH,
             BACKEND,
             GC,
             OPT,

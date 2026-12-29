@@ -225,6 +225,16 @@ jobs:
         perf report -i target/perf.data --stdio --no-children --sort dso -g none 2>/dev/null | head -30 > target/perf-dso.txt
         { echo '### Profile (self time)'; echo '```'; head -60 target/perf-flat.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+    # build.sh shows the end of its logs with `tail -40 two files`, which the tail of coreutils (macOS) refuses.
+    - name: Show the end of the build logs
+      if: failure()
+      working-directory: petstore-demo
+      run: |
+        for f in target/nabu-native/*/build.log target/nabu-native/*/build.err; do
+          [ -f "$f" ] || continue
+          echo "=== $f"; tail -n 60 "$f"
+        done
+
     - name: Keep the logs
       if: always()
       uses: actions/upload-artifact@v6

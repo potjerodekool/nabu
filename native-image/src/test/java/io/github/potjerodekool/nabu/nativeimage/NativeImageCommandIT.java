@@ -218,6 +218,67 @@ class NativeImageCommandIT {
     }
 
     @Test
+    void storesCastsAndNullReferencesThrowAsOnTheJvm() throws Exception {
+        final Path jar = jar("app.Main", Map.of("app/Main.java", """
+                package app;
+
+                public class Main {
+                    static class Box { int f; int[] a; String s; }
+
+                    static void thrown(Runnable action) {
+                        try {
+                            action.run();
+                            System.out.println("none");
+                        } catch (RuntimeException e) {
+                            System.out.println(e.getClass().getSimpleName() + ": " + e.getMessage());
+                        }
+                    }
+
+                    static Object id(Object o) {
+                        return o;
+                    }
+
+                    public static void main(String[] args) {
+                        Box box = new Box();
+                        Box none = (Box) id(null);
+                        thrown(() -> { Object[] o = new String[1]; o[0] = id(1); });
+                        thrown(() -> { Object[] o = new CharSequence[2]; o[0] = "s"; o[1] = null; });
+                        String[] target = new String[2];
+                        thrown(() -> System.arraycopy(new Object[] {"a", 1}, 0, target, 0, 2));
+                        System.out.println(target[0]);
+                        thrown(() -> System.out.println(((int[]) id(box)).length));
+                        thrown(() -> System.out.println(((String[]) id("s")).length));
+                        thrown(() -> none.f = 1);
+                        thrown(() -> System.out.println(none.f));
+                        thrown(() -> box.a[0] = 1);
+                        thrown(() -> System.out.println(box.a.length));
+                        thrown(() -> box.s.length());
+                        char zero = (char) args.length;
+                        String joined = "q" + zero + "r";
+                        System.out.println(joined.length() + " " + (int) joined.charAt(1));
+                    }
+                }
+                """), Map.of());
+
+        final Path exe = build(0, "-d", temp.resolve("bin").toString(), "-jar", jar.toString());
+
+        assertEquals("""
+                ArrayStoreException: java.lang.Integer
+                none
+                ArrayStoreException: java.lang.Integer
+                a
+                ClassCastException: class app.Main$Box cannot be cast to class [I
+                ClassCastException: class java.lang.String cannot be cast to class [Ljava.lang.String;
+                NullPointerException: Cannot assign field "f"
+                NullPointerException: Cannot read field "f"
+                NullPointerException: Cannot store to int array
+                NullPointerException: Cannot read the array length
+                NullPointerException: Cannot invoke "String.length()"
+                3 0
+                """, run(exe));
+    }
+
+    @Test
     void pgoTrainRunsTheWholeCycleAndTheProgramStillWorks() throws Exception {
         Assumptions.assumeTrue(NativeImage.findProfdata() != null, "needs llvm-profdata (PATH or NABU_LLVM_PROFDATA)");
         final Path jar = jar("app.Main", Map.of("app/Main.java", """

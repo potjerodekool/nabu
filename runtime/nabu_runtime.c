@@ -2805,6 +2805,67 @@ int nabu_instanceof_array(void *obj, const char *wanted) {
     return nabu_type_assignable(actual_name, wanted_name);
 }
 
+/* Arrays are covariant: what is declared an Object[] may be a String[], so a store has to look at the array itself. Only
+ * what the runtime can judge is refused: an object of a compiled class or an array of a known type. */
+int nabu_array_store_allowed(void *array, void *value) {
+    if (array == NULL || value == NULL) return 1;
+    const uint32_t word = ((const uint32_t *) array)[1];
+    /* per array type and class of the value: the last answers that were yes. Threads run under the GIL. */
+    static uint32_t any_word = 0;
+    if (word == any_word) return 1;                    /* an Object[] */
+    typedef struct { uintptr_t type; uint32_t word; } entry;
+    static entry cache[256];
+    const uintptr_t type = ((const uintptr_t *) value)[0];
+    entry *e = &cache[((type >> 4) ^ word) & 255];
+    if (type != 0 && e->type == type && e->word == word) return 1;
+    const char *name = nabu_array_type_name((int32_t) (word >> 8));
+    if (name == NULL || name[0] != '[') return 1;
+    const char *element = name + 1;
+    if (strcmp(element, "Ljava/lang/Object;") == 0) { any_word = word; return 1; }
+    const char *actual = nabu_compiled_type_name(value);
+    int allowed = 1;
+    if (element[0] == '[') {
+        if (actual != NULL) allowed = 0;               /* an object where an array is wanted */
+        else {
+            const int32_t *w = (const int32_t *) value;
+            const int32_t es = w[1] & 0xff;
+            if (w[0] >= 0 && (es == 1 || es == 2 || es == 4 || es == 8)
+                    && nabu_array_type_name((int32_t) ((uint32_t) w[1] >> 8)) != NULL) {
+                return nabu_instanceof_array(value, element);
+            }
+        }
+    } else if (element[0] == 'L' && actual != NULL) {
+        char wanted[256];
+        const size_t length = strlen(element);
+        if (length < 3 || length >= sizeof wanted) return 1;
+        memcpy(wanted, element + 1, length - 2);
+        wanted[length - 2] = 0;
+        allowed = nabu_instanceof(value, wanted);
+    }
+    /* the first word of an array is its length and element type, not a class: only a class is remembered */
+    if (allowed && actual != NULL) { e->type = type; e->word = word; }
+    return allowed;
+}
+
+void nabu_throw_array_store(void *value) {
+    char message[512];
+    const char *actual = nabu_compiled_type_name(value);
+    snprintf(message, sizeof message, "%s", actual != NULL ? actual : "");
+    for (char *p = message; *p; p++) if (*p == '/') *p = '.';
+    void *exception = nabu_new_exception("java/lang/ArrayStoreException", message);
+    if (exception == NULL) {
+        exception = calloc(1, sizeof(nabu_object) + 2 * sizeof(void *));
+        nabu_init_object_ex(exception, "java/lang/ArrayStoreException", "java/lang/RuntimeException");
+    }
+    nabu_throw(exception);
+    fprintf(stderr, "nabu: unhandled ArrayStoreException\n");
+    abort();
+}
+
+void nabu_check_array_store(void *array, void *value) {
+    if (!nabu_array_store_allowed(array, value)) nabu_throw_array_store(value);
+}
+
 /* -------------------------------------------------------
  * String-concat
  * ------------------------------------------------------- */
@@ -2969,11 +3030,11 @@ void *nabu_new_exception(const char *internal_name, const char *message) {
     return NULL;
 }
 
-void nabu_throw_npe(const char *site) {
+void nabu_throw_npe(const char *site, const char *message) {
     static int trace = -1;
     if (trace < 0) trace = getenv("NABU_TRACE_NPE") != NULL;
     if (trace) fprintf(stderr, "nabu: NullPointerException: %s\n", site != NULL ? site : "?");
-    void *obj = nabu_new_exception("java/lang/NullPointerException", NULL);
+    void *obj = nabu_new_exception("java/lang/NullPointerException", message);
     if (obj == NULL) {
         obj = nabu_str_mem(sizeof(nabu_object) + 2 * sizeof(void *));
         nabu_init_object_ex(obj, "java/lang/NullPointerException", "java/lang/RuntimeException");
@@ -3390,19 +3451,7 @@ char *nabu_char_to_string(int32_t value) {
         fprintf(stderr, "nabu: cannot allocate memory for char->string\n");
         abort();
     }
-    if (c < 0x80) {
-        out[0] = (char) c;
-        out[1] = '\0';
-    } else if (c < 0x800) {
-        out[0] = (char) (0xC0 | (c >> 6));
-        out[1] = (char) (0x80 | (c & 0x3F));
-        out[2] = '\0';
-    } else {
-        out[0] = (char) (0xE0 | (c >> 12));
-        out[1] = (char) (0x80 | ((c >> 6) & 0x3F));
-        out[2] = (char) (0x80 | (c & 0x3F));
-        out[3] = '\0';
-    }
+    out[nabu_utf8_put(out, c)] = '\0';      /* the character 0 as well: a C string cannot hold it as one byte */
     return nabu_string_meta.type != NULL ? (char *) nabu_jstring_new(out) : out;
 }
 
@@ -4020,7 +4069,7 @@ void nabu_monitor_acquire_n(void *obj, int depth) {
 void nabu_monitorenter(void *obj) {
     if (obj == NULL) {
         /* synchronized (null) throws a NullPointerException; nothing was entered. */
-        nabu_throw_npe("monitorenter");
+        nabu_throw_npe("monitorenter", NULL);
     }
     nabu_held_monitor_count++;
     obj = nabu_monitor_object(obj);

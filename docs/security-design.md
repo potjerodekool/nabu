@@ -358,7 +358,7 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   203,911,744 bytes. **Another JDK** (2026-12-27, Windows x86-64, a small program, its classes compiled once): with each of eight builds of JDK 25 (Temurin 25.0.1 to 25.0.4.1, GraalVM CE 25.0.2
   and 25.4.4.1.1) two builds gave the same bytes, without and with `-g`. Between them the bytes depend on the update of the JDK: 25.0.1, 25.0.2 and 25.0.3 or later each gave another executable,
   while the vendor made no difference at the same version. So a build is replayed with the same version of the JDK; `<module>.build.json` and the provenance of a module name it. **Not
-  shown:** another major version of the JDK; another JDK with a large program; a PGO build of a large program. On Linux x86-64 two builds give the same bytes too, without and with `-g`: `ReproducibleNativeImageIT` checks that in CI
+  shown:** another major version of the JDK; another JDK with a large program. On Linux x86-64 two builds give the same bytes too, without and with `-g`: `ReproducibleNativeImageIT` checks that in CI
   (`native-reproducible.yml`, for changes of the compiler, the backend or the runtime). Two builds in one JVM give the same bytes as well: the lambda classes are numbered per compilation (they were numbered per JVM).
   With PGO, two builds with the same `.profdata` file give the same bytes: the same test checks that on Windows where `llvm-profdata` 22 is installed, and in CI on Linux and macOS.
   Two training runs need not count the same, so `--pgo-train`, which trains anew, is **not** reproducible: four trainings of a small program (2026-12-27, Windows x86-64) gave four executables,
@@ -370,6 +370,10 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   proxied `@Configuration` in the order in which the JVM lists them (for the AOT step Nabu puts a copy of Spring's `FastClassEmitter` that sorts them before the jar; a version of that class that Nabu does not recognize gives a warning).
   Its jar is reproducible, and two native builds gave the same 176 MB.
   On Linux x86-64 two native builds of it from the same classes and AOT output, into two directories, gave the same 202 MB (2026-12-26), and so did two on Linux arm64. Its `petstore-linux` workflow checks that on request (`reproduce`, with `runner` for the machine).
+  **On macOS arm64** (2026-12-29, the petstore without `-g`) two builds into two directories gave the same 181,030,264 bytes, and **with one profile (PGO)** two builds gave the same bytes on macOS
+  arm64 (175,828,072) and on Linux x86-64 (200,800,376): `reproducepgo` of the same workflow.
+  **JDK 21** (2026-12-29, all native integration tests, 167): on Linux arm64 one failed (`OpenWorldInterpreterE2eIT`, a crash that also happens with JDK 25 and on `main`, so it is not of
+  JDK 21); on macOS arm64 one failed to link (`FileDispatcherImpl.force0` was missing), which is fixed and that test passed again. The five tests on Windows were not tried again.
   On macOS a build with `-g` only says in the executable where the debug information is (the object files, with their path and time): the linker leaves the output
   directory out of those paths and writes no times, so a debugger must be started from the output directory.
   The result of `--native` is kept in `target/nabu/security/<module>.native-reproducibility.json` with the SHA-256 of the executable; the provenance of a module

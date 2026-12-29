@@ -2188,6 +2188,16 @@ BIND(int32_t, jcl_FileDispatcherImpl_force0, JCL_FDI("force0"), (void *fdObj, ui
 #endif
     return 0;
 }
+#ifdef __APPLE__
+/* On macOS FileDispatcherImpl has a force0 of its own besides the one of its superclass: it asks the drive to write too. */
+BIND(int32_t, jcl_FileDispatcherImpl_macForce0, "sun.nio.ch.FileDispatcherImpl_force0", (void *fdObj, uint8_t metaData)) {
+    (void)metaData;
+    int fd = jcl_chan_fd(fdObj);
+    /* a file system that cannot do F_FULLFSYNC still takes fsync */
+    if (fd >= 0 && fcntl(fd, F_FULLFSYNC) == -1) fsync(fd);
+    return 0;
+}
+#endif
 BIND(int32_t, jcl_FileDispatcherImpl_truncate0, JCL_FDI("truncate0"), (void *fdObj, int64_t size)) {
     int fd = jcl_chan_fd(fdObj);
     if (fd < 0) { nabu_throw(jcl_throw("java/io/IOException", "java/lang/Exception", "Stream Closed")); return -1; }

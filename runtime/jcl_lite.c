@@ -4384,6 +4384,7 @@ typedef struct {
  * (Method.isDefault), a constructor of an abstract class. */
 #define JCL_INTERFACE_OWNER 0x40000000
 #define JCL_ABSTRACT_OWNER 0x20000000
+#define JCL_ENUM_OWNER 0x10000000
 
 static s_method *jcl_method_of(void *self) { return (s_method *)jcl_state_kind(self, K_METHOD); }
 
@@ -4967,7 +4968,7 @@ BIND(void *, jcl_java_lang_reflect_Method_getTypeParameters, "java.lang.reflect.
 BIND(int32_t, jcl_java_lang_reflect_Method_getModifiers, "java.lang.reflect.Method_getModifiers", (void *self)) {
     s_method *m = jcl_method_of(self);
     /* A no-argument constructor from the C runtime's table: public (access is not enforced). */
-    return m != NULL ? m->modifiers & ~(JCL_INTERFACE_OWNER | JCL_ABSTRACT_OWNER) : 1;
+    return m != NULL ? m->modifiers & ~(JCL_INTERFACE_OWNER | JCL_ABSTRACT_OWNER | JCL_ENUM_OWNER) : 1;
 }
 BIND(int, jcl_java_lang_reflect_Method_isVarArgs, "java.lang.reflect.Method_isVarArgs", (void *self)) {
     s_method *m = jcl_method_of(self);

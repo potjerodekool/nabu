@@ -305,7 +305,7 @@ public final class ReflectionMethods {
         final List<ExecutableElement> methods = new ArrayList<>();
         for (final var element : type.getEnclosedElements()) {
             if (element instanceof ExecutableElement method && method.getKind() == ElementKind.METHOD
-                    && !method.isSynthetic()) {
+                    && !method.isSynthetic() && !method.getSimpleName().startsWith("<")) {   // not <clinit>
                 methods.add(method);
             }
         }
@@ -388,6 +388,9 @@ public final class ReflectionMethods {
         int modifiers = ElementSignatures.modifiers(constructor, owner) & ~0x0400;
         if (owner.isAbstract()) {
             modifiers |= ReflectionDataGenerator.ABSTRACT_OWNER;
+        }
+        if (owner.getKind() == ElementKind.ENUM) {
+            modifiers |= ReflectionDataGenerator.ENUM_OWNER;
         }
         return new ReflectedMethod(ElementSignatures.internalName(owner), false, "<init>", descriptor.toString(),
                 modifiers, ElementSignatures.exceptions(constructor), genericSignatureOrNull(constructor),

@@ -45,4 +45,26 @@ public class MutableProject implements Project {
     public void dependencyManagement(final DependencyManagement dependencyManagement) {
         this.dependencyManagement = dependencyManagement;
     }
+
+    private List<PluginDeclaration> plugins;
+
+    @Override
+    public List<PluginDeclaration> plugins() {
+        return plugins != null ? plugins : Collections.emptyList();
+    }
+
+    public void plugins(final List<PluginDeclaration> plugins) {
+        this.plugins = plugins;
+    }
+
+    private List<PluginDeclaration> pluginManagement;
+
+    @Override
+    public List<PluginDeclaration> pluginManagement() {
+        return pluginManagement != null ? pluginManagement : Collections.emptyList();
+    }
+
+    public void pluginManagement(final List<PluginDeclaration> pluginManagement) {
+        this.pluginManagement = pluginManagement;
+    }
 }

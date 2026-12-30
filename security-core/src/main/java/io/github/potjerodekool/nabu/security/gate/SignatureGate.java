@@ -70,6 +70,61 @@ public final class SignatureGate {
     }
 
     /**
+     * The states of the signatures of some artifacts of {@code nabu.lock} that must be signed whatever the policy asks for the other dependencies, such as the compiler
+     * plugins and their libraries, which run inside the compiler. They are checked as the gate checks dependencies: the pins of {@code nabu.lock} and of the policy, its
+     * signature exceptions, its keyring and its revoked keys, when there is a policy; without one the pins of {@code nabu.lock} only.
+     *
+     * @param repository the local repository the build fetched into (where the {@code .asc} files are kept)
+     * @param groups     the names of the groups of {@code nabu.lock} ({@code module <name>}) whose artifacts must be signed, such as {@code app:plugins}
+     * @return an entry for each artifact of those groups, in the order of the lock
+     * @throws IllegalStateException when the lock, the policy or the keyring cannot be read
+     */
+    public static List<SignatureCheck.Entry> required(final Path projectDirectory, final Path repository, final Path nabuHome, final Map<String, String> environment,
+                                                      final java.util.Set<String> groups, final Instant now) {
+        final var purls = new java.util.HashSet<String>();
+        try {
+            for (final var module : LockReader.read(projectDirectory.resolve("nabu.lock"))) {
+                if (groups.contains(module.name())) {
+                    module.artifacts().forEach(a -> purls.add(a.purl()));
+                }
+            }
+        } catch (final io.github.potjerodekool.nabu.security.sbom.SbomException e) {
+            throw new IllegalStateException("nabu.lock cannot be read: " + e.getMessage(), e);
+        }
+        if (purls.isEmpty()) {
+            return List.of();
+        }
+        final var layers = io.github.potjerodekool.nabu.security.policy.PolicyFiles.layers(projectDirectory, nabuHome, environment);
+        final EffectivePolicy policy = layers.isEmpty() ? null : io.github.potjerodekool.nabu.security.policy.PolicyResolver.resolve(layers);
+        final var today = now.atZone(ZoneOffset.UTC).toLocalDate();
+        List<SignatureExemption> exemptions = List.of();
+        byte[] keyring = null;
+        Integer maxKeyAge = null;
+        List<LockedPin> policyPins = List.of();
+        java.util.Set<String> revoked = java.util.Set.of();
+        try {
+            if (policy != null) {
+                exemptions = policy.signatureExemptions().stream().map(s -> s.exemption())
+                        .filter(e -> !e.expires().isAfter(today.plusDays(policy.maxExceptionDays()))).toList();
+                keyring = policy.dependencyKeyring() == null ? null : Files.readAllBytes(Path.of(policy.dependencyKeyring()));
+                maxKeyAge = policy.keyMaxAgeDays();
+                policyPins = pinsOf(policy);
+                revoked = policy.revokedDependencyKeys();
+                try {
+                    revoked = io.github.potjerodekool.nabu.security.supply.RevokedList.all(policy, nabuHome, now);
+                } catch (final RuntimeException e) {
+                    // a list that was not fetched: the keys that the policy names itself still count
+                }
+            }
+        } catch (final IOException e) {
+            throw new IllegalStateException("the keyring of the policy cannot be read: " + e.getMessage(), e);
+        }
+        return SignatureCheck.check(projectDirectory, repository, new KeyStore(nabuHome), keyring, exemptions, today, maxKeyAge, policyPins, revoked).stream()
+                .filter(e -> purls.contains(e.purl()))
+                .toList();
+    }
+
+    /**
      * The SBOM with, for every component that has a state, the properties {@code nabu:signature} (the state), {@code nabu:signing-key} (the full fingerprint of the key
      * that signed, for {@code VERIFIED}), {@code nabu:signature-excepted} (what was excepted, and {@code nabu:signature-exception-until}). Without entries the SBOM is as it was.
      */

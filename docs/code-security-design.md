@@ -1,7 +1,7 @@
 # Nabu Secure phase 4: analysis of code and executables (design)
 
-Status: **proposal** (epic #231), 2026-12-30. Nothing of this is built. It follows `docs/security-design.md`; merging it is the confirmation of the
-decisions marked *proposed*.
+Status: **accepted** by the maintainer on 2026-12-30 (epic #231), with the decisions below. Nothing of this is built. It follows
+`docs/security-design.md`.
 
 ## Goal
 
@@ -25,7 +25,7 @@ hardening. The goal of this design is the part that Nabu can do better than a to
 Two facts about the IR made from class files decide the design. It drops the line numbers (`BytecodeMethodLowering` skips `LineNumberNode`), and a call
 is named `owner_method` without its descriptor, so overloads cannot be told apart. A finding needs a line, and a rule needs the exact method.
 
-## Decision 1: analyse class files with ASM, not the compiler IR (*proposed*)
+## Decision 1: analyse class files with ASM, not the compiler IR
 
 `docs/security-design.md` ("Taint and dataflow") says: not before the compiler can give a usable IR. This proposal changes that.
 
@@ -40,13 +40,25 @@ further into Nabu's own languages, but it changes the native backend's input for
 
 Not covered by either: code that exists only after a framework generated it at run time, and calls by reflection. The report says so.
 
-## Decision 2: a second point for the gate (*proposed*)
+## Decision 2: a second point for the gate
 
 The build gate runs before compilation so that a blocked build leaves no output. A code analysis needs the compiled classes. It runs **after compilation
 and before packaging**, judged by the same `GateEngine` under `gates.build`. A blocked build then leaves class files in `target`, but no jar and no
 executable. Nothing of the existing dependency gate moves.
 
-## Decision 3: the first slice is one rule, measured (*proposed*, as decided in #230)
+## Decision 3: not in every build; a command for before a commit and for CI
+
+The analysis costs time on every compile and is most useful at the moments that code leaves a machine.
+
+- `analysis.code` is **off** by default: `nabu build`, `test`, `run` and `native` then do not analyse.
+- `nabu security analyze` compiles what is needed, runs the analysis whatever the setting says, and judges the findings by `gates.build`. It exits 1 on
+  FAIL and on INCOMPLETE. It is what a Git pre-commit hook and a CI job call.
+- `analysis.code = true` makes it part of the build gate as well (decision 2). An organization policy that sets it is a floor, as for every setting:
+  a project cannot switch it off.
+- A pre-commit hook can be skipped (`git commit --no-verify`) and is not shared by Git itself, so the CI job is the check that counts. The
+  documentation gets an example of both; Nabu installs no hook by itself.
+
+## Decision 4: the first slice is one rule, measured (as decided in #230)
 
 SQL built from request input.
 
@@ -58,7 +70,7 @@ SQL built from request input.
 - **Within one method** in the first step.
 - **Findings:** category `CODE`, severity HIGH, confidence at most MEDIUM, location of the sink, the source named in the description. The fingerprint is
   made of rule, class, method and descriptor, and sink, not of the line number, so that an exception survives an edit above it.
-- **Settings:** `analysis.code = true` (default off). No tool is involved.
+- **Settings:** `analysis.code` (decision 3). No tool is involved.
 - **INCOMPLETE** when a class cannot be read or analysed, never a silent skip. "No flow found" is never reported as "safe": the report names the rules,
   the number of methods analysed and that flows between methods are not followed.
 
@@ -87,20 +99,20 @@ and stack protectors. It reports what **is**; it does not change how Nabu links.
 
 What current executables have has not been measured; that is the first thing this step does.
 
-## Left out of phase 4 (*proposed*)
+## Left out of phase 4
 
 - **Clang analyses and sanitizers:** a Nabu project compiles no C or C++ of its own. For projects that do, they are tools for the catalog.
 - **Fuzzing:** long runs do not belong in a build gate. Testing Nabu's own compiler with random programs is #376.
 - **Binary scanning for known vulnerabilities:** the SBOM and OSV already cover what `nabu.lock` names; Syft was compared and not built (#389).
 
-## To decide
+## Decided (2026-12-30)
 
-1. ASM on class files (proposed), or complete the IR path first?
-2. Is `analysis.code` a setting of its own (proposed), or part of `analysis.sast`, which hands to tools?
-3. Is step 3 (hardening) wanted before step 2? It is smaller and independent.
-4. Should the first rule be SQL injection (proposed), or one that needs less flow between methods to be useful?
+1. ASM on class files, not first the IR path.
+2. `analysis.code` is a setting of its own, not part of `analysis.sast`.
+3. Summaries across methods come before the hardening check.
+4. SQL injection is the first rule.
 
 ## Order and issues
 
-Issues are made after this design is accepted: module and class reader; gate point and setting; the SQL rule with its test project; the petstore
-measurement; summaries across methods; the hardening check.
+One issue each: module and class reader; the command, setting and gate point; the SQL rule with its test project; the petstore measurement; summaries
+across methods; the hardening check.

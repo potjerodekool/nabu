@@ -45,6 +45,8 @@ public final class ReflectionDataGenerator {
 
     /** Bit in the modifiers of a constructor: its class is abstract (newInstance throws InstantiationException). */
     public static final int ABSTRACT_OWNER = 0x20000000;
+    /** Bit in the modifiers of a constructor: its class is an enum (newInstance throws IllegalArgumentException). */
+    public static final int ENUM_OWNER = 0x10000000;
 
     /**
      * The entries of a dispatcher are divided over methods by the hash code of their key: the code of a method of
@@ -589,6 +591,16 @@ public final class ReflectionDataGenerator {
                     "(Ljava/lang/Object;)Z", false));
             code.add(new JumpInsnNode(Opcodes.IFEQ, next));
             final Type[] params = Type.getArgumentTypes(method.desc());
+            if (method.isConstructor() && (method.modifiers() & ENUM_OWNER) != 0) {
+                code.add(new TypeInsnNode(Opcodes.NEW, "java/lang/IllegalArgumentException"));
+                code.add(new InsnNode(Opcodes.DUP));
+                code.add(new LdcInsnNode("Cannot reflectively create enum objects"));
+                code.add(new MethodInsnNode(Opcodes.INVOKESPECIAL, "java/lang/IllegalArgumentException", "<init>",
+                        "(Ljava/lang/String;)V", false));
+                code.add(new InsnNode(Opcodes.ATHROW));
+                code.add(next);
+                continue;
+            }
             if (method.isConstructor() && (method.modifiers() & ABSTRACT_OWNER) != 0) {
                 code.add(new TypeInsnNode(Opcodes.NEW, "java/lang/InstantiationException"));
                 code.add(new InsnNode(Opcodes.DUP));

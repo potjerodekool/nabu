@@ -25,7 +25,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * {@code allPublicFields}; static fields; generic types of fields and
  * methods; method and parameter annotations; declared exceptions;
  * constructors with arguments (and InstantiationException for an abstract
- * class).
+ * class, IllegalArgumentException for an enum). The static initializer of a
+ * class of a class file is not one of its declared methods.
  */
 class ReflectionMethodsE2eIT {
 
@@ -162,6 +163,16 @@ class ReflectionMethodsE2eIT {
                         } catch (InstantiationException e) {
                             System.out.println("abstract " + e.getMessage());
                         }
+                        try {
+                            Level.class.getDeclaredConstructors()[0].newInstance("MIDDLE", 2);
+                            System.out.println("enum made");
+                        } catch (IllegalArgumentException e) {
+                            System.out.println(e.getMessage());
+                        }
+                        Method[] units = java.util.concurrent.TimeUnit.class.getDeclaredMethods();
+                        int initializers = 0;
+                        for (Method m : units) if (m.getName().startsWith("<")) initializers++;
+                        System.out.println((units.length > 0) + " " + initializers);
                     }
                 }
                 """, StandardCharsets.UTF_8);
@@ -175,7 +186,9 @@ class ReflectionMethodsE2eIT {
                     "allDeclaredConstructors": true },
                   { "name": "app.Main$Base", "allPublicMethods": true },
                   { "name": "app.Main$Shape", "allDeclaredConstructors": true },
-                  { "name": "app.Main$Box", "allPublicFields": true, "allPublicConstructors": true }
+                  { "name": "app.Main$Box", "allPublicFields": true, "allPublicConstructors": true },
+                  { "name": "app.Main$Level", "allDeclaredConstructors": true },
+                  { "name": "java.util.concurrent.TimeUnit", "allDeclaredMethods": true }
                 ]
                 """);
 
@@ -235,6 +248,8 @@ class ReflectionMethodsE2eIT {
                 true true true
                 sorted Child sorted
                 abstract app.Main$Shape
+                Cannot reflectively create enum objects
+                true 0
                 """, output, "exit=" + exit);
         assertEquals(0, exit, output);
     }

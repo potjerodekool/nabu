@@ -42,21 +42,34 @@ Not covered by either: code that exists only after a framework generated it at r
 
 ## Decision 2: a second point for the gate
 
-The build gate runs before compilation so that a blocked build leaves no output. A code analysis needs the compiled classes. It runs **after compilation
-and before packaging**, judged by the same `GateEngine` under `gates.build`. A blocked build then leaves class files in `target`, but no jar and no
-executable. Nothing of the existing dependency gate moves.
+The build gate runs before compilation so that a blocked build leaves no output. A code analysis needs the compiled classes. Where it is part of a
+build (`gates.build.full`, decision 3) it runs **after compilation and before packaging**, judged by the same `GateEngine` under `gates.build`. A
+blocked build then leaves class files in `target`, but no jar and no executable. Nothing of the existing dependency gate moves.
 
-## Decision 3: not in every build; a command for before a commit and for CI
+## Decision 3: cheap checks in every build, expensive ones before a commit, in CI and at a release
 
-The analysis costs time on every compile and is most useful at the moments that code leaves a machine.
+`nabu build`, `test` and `run` are the commands of every day (there is no command that only compiles), so they have to stay fast. Today a build of a
+project with a policy runs the whole build gate, **including the external tools** that `tools.sast`, `tools.secrets`, `tools.license-scan` and
+`tools.dependency-scan` name. This changes that, for the tools as well as for the new code analysis.
 
-- `analysis.code` is **off** by default: `nabu build`, `test`, `run` and `native` then do not analyse.
-- `nabu security analyze` compiles what is needed, runs the analysis whatever the setting says, and judges the findings by `gates.build`. It exits 1 on
-  FAIL and on INCOMPLETE. It is what a Git pre-commit hook and a CI job call.
-- `analysis.code = true` makes it part of the build gate as well (decision 2). An organization policy that sets it is a floor, as for every setting:
-  a project cannot switch it off.
+| Check | `nabu build`, `test`, `run`, `native` | `nabu security analyze` (commit, CI) | release gate |
+| --- | --- | --- | --- |
+| Dependencies of `nabu.lock` (vulnerabilities, signatures) | yes | yes | yes |
+| External tools | no | yes | yes |
+| Code analysis | no | yes | yes |
+
+- **Dependencies stay in the build.** The check is local, and a vulnerable library is best heard of when it is added. Its time has not been measured.
+- `nabu security analyze` compiles what is needed, runs every analysis that the policy has on, and judges by `gates.build`. It exits 1 on FAIL and on
+  INCOMPLETE. It is what a Git pre-commit hook and a CI job call.
+- `gates.build.full = true` puts the expensive checks back in every build (default `false`). An organization policy that sets it is a floor: a lower
+  layer cannot switch it off.
+- **A build never looks more checked than it was:** when it leaves analyses out, it says which, and the report in `target/nabu/security` says so too.
+- `analysis.code` (default `true` in a project with a policy) switches the code analysis itself off, like the other `analysis.*` settings.
 - A pre-commit hook can be skipped (`git commit --no-verify`) and is not shared by Git itself, so the CI job is the check that counts. The
   documentation gets an example of both; Nabu installs no hook by itself.
+
+**This changes existing behaviour.** A project that relies on `nabu build` to stop on a finding of a tool needs `gates.build.full = true`, or
+`nabu security analyze` in CI. Nabu has had pre-releases only, so this is the time to do it.
 
 ## Decision 4: the first slice is one rule, measured (as decided in #230)
 
@@ -70,7 +83,7 @@ SQL built from request input.
 - **Within one method** in the first step.
 - **Findings:** category `CODE`, severity HIGH, confidence at most MEDIUM, location of the sink, the source named in the description. The fingerprint is
   made of rule, class, method and descriptor, and sink, not of the line number, so that an exception survives an edit above it.
-- **Settings:** `analysis.code` (decision 3). No tool is involved.
+- **Settings:** `analysis.code` and `gates.build.full` (decision 3). No tool is involved.
 - **INCOMPLETE** when a class cannot be read or analysed, never a silent skip. "No flow found" is never reported as "safe": the report names the rules,
   the number of methods analysed and that flows between methods are not followed.
 
@@ -111,8 +124,9 @@ What current executables have has not been measured; that is the first thing thi
 2. `analysis.code` is a setting of its own, not part of `analysis.sast`.
 3. Summaries across methods come before the hardening check.
 4. SQL injection is the first rule.
+5. External tools and the code analysis are not part of an ordinary build (decision 3).
 
 ## Order and issues
 
-One issue each: module and class reader; the command, setting and gate point; the SQL rule with its test project; the petstore measurement; summaries
+One issue each: the build gate without the expensive checks and `nabu security analyze`; module and class reader; the code analysis setting and gate point; the SQL rule with its test project; the petstore measurement; summaries
 across methods; the hardening check.

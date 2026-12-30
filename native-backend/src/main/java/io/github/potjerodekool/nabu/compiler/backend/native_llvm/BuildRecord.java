@@ -35,7 +35,7 @@ public final class BuildRecord {
     /** The system properties that change what is built. Only these are recorded: another property may hold anything. */
     private static final List<String> PROPERTIES = List.of("nabu.locales", "nabu.alignBranches", "nabu.atomicArrays", "nabu.clinit.ownSkip", "nabu.deadFields",
             "nabu.devirt", "nabu.framePointers", "nabu.gc.cardMarking", "nabu.gc.debugAlloc", "nabu.gc.nursery", "nabu.gc.vendored", "nabu.inlineInfo",
-            "nabu.interpreter", "nabu.itable.shareSlots", "nabu.link.lld", "nabu.link.pie", "nabu.link.static", "nabu.link.staticGc",
+            "nabu.interpreter", "nabu.itable.shareSlots", "nabu.link.bindNow", "nabu.link.lld", "nabu.link.pie", "nabu.link.static", "nabu.link.staticGc",
             "nabu.link.staticLibgcc", "nabu.llvm.codegenThreads", "nabu.llvm.discardNames", "nabu.llvm.partitions", "nabu.npeSites", "nabu.optimizeClosure",
             "nabu.pgo", "nabu.pgo.cold", "nabu.pgo.coldOptnone", "nabu.pgo.pipeline", "nabu.reflection.allSignatures", "nabu.runtime.opt",
             "nabu.safepointEveryCall", "nabu.tbaa");

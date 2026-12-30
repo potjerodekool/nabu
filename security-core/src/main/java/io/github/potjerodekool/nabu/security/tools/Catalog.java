@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
  * A catalog of tool definitions: a TOML file ({@code format = 1}, {@code [[tool]]}, {@code [[tool.version]]}, {@code
  * [[tool.version.artifact]]}). The file is read strictly: an unknown key, a missing hash or a command with something other than plain
  * arguments is an error, and a definition has <b>no script</b>: it names an executable that comes from the verified artifact and a list of
- * arguments in which {@code {input}} and {@code {output}} are the only placeholders ({@code {config}} too, for a tool that cannot run without a configuration file
+ * arguments in which {@code {input}} and {@code {output}} are the basic placeholders ({@code {config}} too, for a tool that cannot run without a configuration file
  * of the policy, like Semgrep without rules: it is then not in {@code config-args}, and a run without one is incomplete).
  *
  * <p><b>Trust comes from the signature of the catalog, not from what a definition says about itself.</b> A catalog whose signature
@@ -263,9 +263,13 @@ public final class Catalog {
                 dataPlaceholders++;
                 continue;
             }
-            final var stripped = argument.replace("{input}", "").replace("{output}", "").replace("{config}", "");
+            if (argument.equals(ProjectClasses.CLASSES) || argument.equals(ProjectClasses.SOURCES) || argument.equals(ProjectClasses.CLASSPATH)) {
+                continue;
+            }
+            final var stripped = argument.replace("{input}", "").replace("{output}", "").replace("{config}", "")
+                    .replaceAll("\\{resource:[a-z0-9-]{1,60}\\.txt}", "");
             if (stripped.contains("{") || stripped.contains("}") || argument.indexOf('\0') >= 0) {
-                throw new ToolException(file.getFileName() + ": " + where + ".command has " + argument + ": {input}, {output}, {config}, {files}, {artifacts} (or {artifacts:--flag}, or {artifacts-dir}) and {data} (the last three as a whole argument) are the only placeholders");
+                throw new ToolException(file.getFileName() + ": " + where + ".command has " + argument + ": {input}, {output}, {config}, {files}, {artifacts} (or {artifacts:--flag}, or {artifacts-dir}) and {data}, {classes}, {sources}, {classpath-file} (as whole arguments) and {resource:name.txt} are the only placeholders");
             }
         }
         final var fileTypes = strings(file, where + ".file-types", c.get("file-types"));
@@ -455,16 +459,22 @@ public final class Catalog {
                 throw new ToolException(file.getFileName() + ": " + where + " " + platform + " needs a sha256 of 64 hexadecimal characters; an artifact without a hash is not accepted");
             }
             final var kind = string(file, where + " kind", ac.getOrElse("kind", "file"), true);
-            if (!kind.equals("file") && !kind.equals("zip") && !kind.equals("tar.gz") && !kind.equals("wheel")) {
-                throw new ToolException(file.getFileName() + ": " + where + " " + platform + " kind must be file, zip, tar.gz or wheel");
+            if (!kind.equals("file") && !kind.equals("zip") && !kind.equals("tar.gz") && !kind.equals("wheel") && !kind.equals("add-on")) {
+                throw new ToolException(file.getFileName() + ": " + where + " " + platform + " kind must be file, zip, tar.gz, wheel or add-on");
             }
             final boolean wheel = kind.equals("wheel");
+            final boolean addOn = kind.equals("add-on");
             if (platform.equals(ToolDefinition.ANY) && kind.equals("file")) {
                 throw new ToolException(file.getFileName() + ": " + where + " the platform any is for a wheel or an archive (zip, tar.gz) with something that runs on every platform (a program that is one file is made for a platform)");
             }
             String executable = null;
             String into = null;
-            if (wheel) {
+            if (addOn) {
+                if (ac.get("executable") != null || ac.get("site-packages") != null) {
+                    throw new ToolException(file.getFileName() + ": " + where + " an add-on has no executable and no site-packages (it is a file next to the main artifact)");
+                }
+                into = relative(file, where + " into", string(file, where + " into", ac.get("into"), true));
+            } else if (wheel) {
                 if (ac.get("executable") != null) {
                     throw new ToolException(file.getFileName() + ": " + where + " a wheel has no executable (the executable is that of the main artifact)");
                 }
@@ -475,7 +485,7 @@ public final class Catalog {
                 }
             } else {
                 if (ac.get("into") != null) {
-                    throw new ToolException(file.getFileName() + ": " + where + " into is for wheels only");
+                    throw new ToolException(file.getFileName() + ": " + where + " into is for wheels and add-ons only");
                 }
                 executable = relative(file, where + " executable", string(file, where + " executable", ac.get("executable"), true));
             }
@@ -496,8 +506,8 @@ public final class Catalog {
         }
         final var mainPlatforms = new java.util.HashSet<String>();
         for (final var a : artifacts) {
-            if (!a.wheel() && !mainPlatforms.add(a.platform())) {
-                throw new ToolException(file.getFileName() + ": " + tool + " " + version + " has two main artifacts for " + a.platform() + " (a bundle has one: the rest are wheels)");
+            if (!a.extra() && !mainPlatforms.add(a.platform())) {
+                throw new ToolException(file.getFileName() + ": " + tool + " " + version + " has two main artifacts for " + a.platform() + " (a bundle has one: the rest are wheels and add-ons)");
             }
         }
         if (mainPlatforms.contains(ToolDefinition.ANY) && mainPlatforms.size() > 1) {
@@ -507,14 +517,14 @@ public final class Catalog {
         for (final var a : artifacts) {
             if (a.wheel() && a.into().contains(SITE)) {
                 for (final var main : artifacts) {
-                    if (!main.wheel() && (a.platform().equals(ToolDefinition.ANY) || a.platform().equals(main.platform())) && main.sitePackages() == null) {
+                    if (!main.extra() && (a.platform().equals(ToolDefinition.ANY) || a.platform().equals(main.platform())) && main.sitePackages() == null) {
                         throw new ToolException(file.getFileName() + ": " + tool + " " + version + " has a wheel with into = \"" + SITE + "\" and the main artifact for " + main.platform()
                                 + " has no site-packages");
                     }
                 }
             }
-            if (a.wheel() && !a.platform().equals(ToolDefinition.ANY) && !mainPlatforms.contains(a.platform())) {
-                throw new ToolException(file.getFileName() + ": " + tool + " " + version + " has a wheel for " + a.platform() + " and no main artifact for it");
+            if (a.extra() && !a.platform().equals(ToolDefinition.ANY) && !mainPlatforms.contains(a.platform())) {
+                throw new ToolException(file.getFileName() + ": " + tool + " " + version + " has a " + a.kind() + " for " + a.platform() + " and no main artifact for it");
             }
         }
         return new ToolDefinition.Version(version, List.copyOf(artifacts));

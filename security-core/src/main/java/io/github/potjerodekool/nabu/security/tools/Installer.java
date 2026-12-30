@@ -200,6 +200,17 @@ public final class Installer {
             unwheel(file, target.resolve(into).normalize(), target);
             return;
         }
+        if (artifact.kind().equals("add-on")) {
+            final var path = URI.create(artifact.url()).getPath();
+            final var name = path.substring(path.lastIndexOf('/') + 1);
+            final var out = target.resolve(artifact.into()).resolve(name).normalize();
+            if (name.isEmpty() || !out.startsWith(target) || Files.exists(out)) {
+                throw new ToolException("the add-on " + name + " does not have a place of its own inside the install directory");
+            }
+            Files.createDirectories(out.getParent());
+            Files.copy(file, out);
+            return;
+        }
         if (artifact.kind().equals("file")) {
             final var executable = target.resolve(artifact.executable()).normalize();
             if (!executable.startsWith(target)) {

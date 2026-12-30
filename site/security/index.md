@@ -113,7 +113,7 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
 <p><code>nabu build</code>, <code>test</code>, <code>run</code> and <code>native</code> check the dependencies of <code>nabu.lock</code> and do not run the external tools, so that they stay fast; the
     build says which it left out. <code>nabu security analyze</code> builds and then runs everything: call it from a Git pre-commit hook (<code>.git/hooks/pre-commit</code> with the line
     <code>exec nabu security analyze</code>) and as a step of your CI. A hook can be skipped, so CI is the check that counts. <code>gates.build.full = true</code> runs the tools
-    in every build again; an organization that sets it cannot be overruled by a project.</p>
+    in every build again, after compiling and before anything is done with the jars (a build that the gate blocks leaves no jar); an organization that sets it cannot be overruled by a project.</p>
 
 <h2>External tools</h2>
 <p>
@@ -125,6 +125,7 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
     <tr><td>Gitleaks</td><td>secrets in files</td><td>the result is redacted; SARIF</td></tr>
     <tr><td>OSV-Scanner</td><td>known vulnerabilities in lock files</td><td>needs the network (api.osv.dev), so a gate runs it only when <code>tools.offline = false</code>; with <code>tools.resolve-transitive = false</code> it checks only what a <code>pom.xml</code> names, which multi-module projects with unpublished modules need</td></tr>
     <tr><td>Semgrep</td><td>code problems by rules</td><td>needs a rules file from the policy (<code>tools.config.semgrep</code>); a Python bundle of 83 wheels</td></tr>
+    <tr><td>Find Security Bugs</td><td>security bugs in compiled classes, such as SQL injection</td><td>SpotBugs with the Find Security Bugs plugin; needs a Java on the machine and a built project; see below</td></tr>
     <tr><td>Trivy</td><td>secrets and misconfigurations</td><td>no vulnerability scan (that needs a database from the network)</td></tr>
     <tr><td>Hadolint</td><td>Dockerfile problems</td><td>reads the Dockerfiles of the project (<code>Dockerfile</code>, <code>Dockerfile.*</code>, <code>*.dockerfile</code>, <code>Containerfile</code>)</td></tr>
 </table>
@@ -150,6 +151,24 @@ nabu security tools update | uninstall &lt;id&gt; | catalog
     <b>The output of a tool is untrusted.</b> It is read by an adapter for its format (<code>sarif</code>, <code>nabu-findings</code>, <code>semgrep-json</code>, <code>trivy-json</code>, <code>hadolint-json</code>): texts are
     cleaned and limited, paths made relative, what a secret matched is not kept, and an output that cannot be read is incomplete, never a pass.
 </p>
+
+<h2>Find Security Bugs</h2>
+<pre>
+nabu security tools install findsecbugs
+
+[security.tools]                       # in project.toml
+sast = ["findsecbugs"]
+
+[security.gates.build]
+block-on = ["critical", "high", "medium"]
+</pre>
+<ul>
+    <li><b>Its SQL injection findings are MEDIUM</b>, and a gate blocks on critical and high unless the policy says otherwise (<code>block-on</code>). Without that line they are reported and block nothing.</li>
+    <li>It reports a query that is built from a string that is not constant, also when the string cannot hold input of a user. That finds a mistake across classes and layers, and it gives false reports: accept those with an exception.</li>
+    <li>It reads the classes of every module and the jars of <code>nabu.lock</code>. A module with sources and no classes, or a class that cannot be found, makes the run incomplete.</li>
+    <li>It reports medium and high priority. The plugin knows the queries of <code>javax.persistence</code>; Nabu adds those of <code>jakarta.persistence</code>. Other parts of the plugin have not been checked for <code>jakarta</code>.</li>
+    <li>It does not run in a container runtime.</li>
+</ul>
 
 <h2>Where a tool runs</h2>
 <p>

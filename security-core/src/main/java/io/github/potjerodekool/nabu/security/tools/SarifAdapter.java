@@ -58,6 +58,7 @@ public final class SarifAdapter {
             }
             final var runMap = JsonReader.object(run);
             final var rules = rules(runMap);
+            final var bases = bases(runMap);
             if (runMap.get("results") == null) {
                 continue;
             }
@@ -71,20 +72,21 @@ public final class SarifAdapter {
                 if (++index > MAX_RESULTS) {
                     throw new ToolException(tool + ": more than " + MAX_RESULTS + " results; the output is not used");
                 }
-                findings.add(finding(JsonReader.object(item), rules, tool, category, roots, index));
+                findings.add(finding(JsonReader.object(item), rules, bases, tool, category, roots, index));
             }
         }
         return findings;
     }
 
-    private static SecurityFinding finding(final Map<String, Object> r, final Map<String, Map<String, Object>> rules, final String tool,
+    private static SecurityFinding finding(final Map<String, Object> r, final Map<String, Map<String, Object>> rules,
+                                           final Map<String, String> bases, final String tool,
                                            final FindingCategory category, final List<Path> roots, final int index) {
         final var ruleId = r.get("ruleId") instanceof String s && !s.isBlank() ? clean(s, 200) : "unknown";
         final var rule = rules.getOrDefault(ruleId, Map.of());
         final var message = r.get("message") instanceof Map<?, ?> m && JsonReader.object(m).get("text") instanceof String t ? clean(t, MAX_TEXT) : ruleId;
         final var short_ = rule.get("shortDescription") instanceof Map<?, ?> m && JsonReader.object(m).get("text") instanceof String t ? clean(t, 200) : null;
         final var severity = severity(r, rule, category);
-        final var location = location(r, roots);
+        final var location = location(r, bases, roots);
         // a scanner of dependencies reports one rule (an advisory) for every package it is in: the package is in the message, and it belongs in the fingerprint,
         // so that an exception for the advisory in one package does not hide it in another
         final var fingerprint = Fingerprints.of(category, ruleId, tool, null, category == FindingCategory.VULNERABILITY ? message : null, location);
@@ -131,7 +133,7 @@ public final class SarifAdapter {
         return -1;
     }
 
-    private static Location location(final Map<String, Object> result, final List<Path> roots) {
+    private static Location location(final Map<String, Object> result, final Map<String, String> bases, final List<Path> roots) {
         if (!(result.get("locations") instanceof List<?> list) || list.isEmpty() || !(list.get(0) instanceof Map<?, ?> first)) {
             return null;
         }
@@ -148,7 +150,9 @@ public final class SarifAdapter {
         if (phys.get("region") instanceof Map<?, ?> rm && JsonReader.object(rm).get("startLine") instanceof Number n && n.longValue() > 0 && n.longValue() < 10_000_000) {
             line = n.intValue();
         }
-        return new Location(relative(uri, roots), line);
+        // a path below a base that the run names (SpotBugs: the source directory); a path that is absolute already stays as it is
+        final var base = JsonReader.object(am).get("uriBaseId") instanceof String id ? bases.get(id) : null;
+        return new Location(relative(base == null || uri.startsWith("/") || uri.startsWith("file:") ? uri : base + uri, roots), line);
     }
 
     /** A path that is relative to the project with {@code /}; what is absolute is cut to the part below the project or else to its name. */
@@ -189,6 +193,18 @@ public final class SarifAdapter {
             parts.add(part);
         }
         return parts.isEmpty() ? "unknown" : String.join("/", parts);
+    }
+
+    private static Map<String, String> bases(final Map<String, Object> run) {
+        final var result = new java.util.HashMap<String, String>();
+        if (run.get("originalUriBaseIds") instanceof Map<?, ?> ids) {
+            JsonReader.object(ids).forEach((id, value) -> {
+                if (value instanceof Map<?, ?> m && JsonReader.object(m).get("uri") instanceof String uri) {
+                    result.put(id, uri.endsWith("/") ? uri : uri + "/");
+                }
+            });
+        }
+        return result;
     }
 
     private static Map<String, Map<String, Object>> rules(final Map<String, Object> run) {

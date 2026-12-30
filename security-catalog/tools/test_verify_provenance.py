@@ -8,6 +8,7 @@ import tempfile
 import tomllib
 import types
 import unittest
+import urllib.error
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -98,6 +99,44 @@ class VerifyProvenanceTest(unittest.TestCase):
                             (catalog("pgp", fpr), files(BYTES, b"no key"))):
             self.assertTrue(v.verify(case, None, fetch, v.run)[0], case)
 
+    def bundle(self, publishers, attested=(), pypi_sha=SHA, sha=SHA, code=0, commands=None):
+        wheel = "https://files.pythonhosted.org/packages/x/Typing_Extensions-1.0-py3-none-any.whl"
+        tool = {"id": "t", "provenance": {"method": "pypi-attestation", "signer": SIGNER, "publishers": publishers},
+                "version": [{"version": "1", "artifact": [{"platform": "any", "url": wheel, "sha256": sha, "kind": "wheel"}]}]}
+
+        def fetch(url, target):
+            if url.endswith("/provenance"):
+                if "typing-extensions" not in attested:
+                    raise urllib.error.HTTPError(url, 404, "no", None, None)
+                target.write_text("{}")
+                return ""
+            if url.endswith("/json"):
+                target.write_text('{"urls": [{"filename": "Typing_Extensions-1.0-py3-none-any.whl", "digests": {"sha256": "%s"}}]}' % pypi_sha)
+                return ""
+            return fetch_file(url, target)
+        return v.verify({"tool": [tool]}, None, fetch, gh(code, commands))[0]
+
+    def test_a_wheel_with_a_publisher_is_verified_against_it(self):
+        seen = []
+        repo = "https://github.com/python/typing_extensions"
+        self.assertEqual([], self.bundle({"typing-extensions": repo}, attested=("typing-extensions",), commands=seen))
+        self.assertEqual(["pypi-attestations", "verify", "pypi", "--repository", repo], seen[0][:5])
+        seen.clear()
+        self.assertEqual([], self.bundle({"typing-extensions": "a@b.example"}, attested=("typing-extensions",), commands=seen))
+        self.assertEqual("--gcp-service-account", seen[0][3])
+
+    def test_a_wheel_without_attestation_has_the_hash_of_pypi(self):
+        self.assertEqual([], self.bundle({}))
+        self.assertTrue(self.bundle({}, pypi_sha="0" * 64))
+
+    def test_what_is_wrong_with_a_wheel(self):
+        repo = {"typing-extensions": "https://github.com/o/r"}
+        self.assertTrue(self.bundle(repo), "declared, but PyPI has none")
+        self.assertTrue(self.bundle({}, attested=("typing-extensions",)), "attested, but not declared")
+        self.assertTrue(self.bundle(repo, attested=("typing-extensions",), code=1), "does not verify")
+        self.assertTrue(self.bundle(repo, attested=("typing-extensions",), sha="0" * 64), "other bytes")
+        self.assertTrue(self.bundle({"other": "https://github.com/o/r"}), "publisher without a wheel")
+
     def test_checksums(self):
         url = "https://github.com/gitleaks/gitleaks/releases/download/v1/a.zip"
         self.assertEqual([], v.verify(catalog("checksums", url=url), lambda u: f"{SHA}  a.zip\n", None, None)[0])
@@ -109,7 +148,7 @@ class VerifyProvenanceTest(unittest.TestCase):
         for tool in tomllib.loads(path.read_text(encoding="utf-8"))["tool"]:
             declared = tool.get("provenance")
             if declared is not None:
-                self.assertIn(declared["method"], ("checksums", "digest", "github-attestation", "slsa", "pgp"), tool["id"])
+                self.assertIn(declared["method"], ("checksums", "digest", "github-attestation", "slsa", "pgp", "pypi-attestation"), tool["id"])
 
 
 if __name__ == "__main__":

@@ -169,6 +169,13 @@ jobs:
           distribution: 'temurin'
           java-version: '25'
 
+      # this job signs the catalog afterwards: only packages of which the hash is in the repository are installed, in a directory of their own
+      - name: Install pypi-attestations (every package pinned by hash)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/attestations"
+          "$RUNNER_TEMP/attestations/bin/pip" install --require-hashes -r security-catalog/tools/requirements-attestations.txt
+          echo "$RUNNER_TEMP/attestations/bin" >> "$GITHUB_PATH"
+
       # a catalog in which a declared provenance does not verify is not signed: the release fails and is run again
       - name: Verify the provenance of the tools in the catalog
         env:

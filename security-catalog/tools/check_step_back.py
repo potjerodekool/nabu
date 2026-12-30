@@ -8,6 +8,9 @@ checksums, then digest, then nothing), and a signed tool may not get another sig
 provenance-exceptions.txt, so that a reviewer sees it:
 
     <tool> <new method or none> <new signer or -> <reason>
+    <tool>:<package> <pypi-attestation or none> <new publisher or -> <reason>
+
+The second form is for the publisher of a package of a bundle (pypi-attestation): it may not go or change while the tool has a wheel of the package.
 
 A line that the previous list already had accepts nothing: it was for an earlier step. A tool that is new or gone is not compared.
 Exit code 0 if there is no step back that is not accepted.
@@ -17,7 +20,10 @@ import sys
 import tomllib
 from pathlib import Path
 
-RANK = {"slsa": 3, "github-attestation": 3, "pgp": 3, "checksums": 2, "digest": 1, "none": 0}
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I leaves the directory of the script out
+from verify_provenance import package_of  # noqa: E402
+
+RANK = {"slsa": 3, "github-attestation": 3, "pgp": 3, "pypi-attestation": 3, "checksums": 2, "digest": 1, "none": 0}
 SIGNED = 3
 
 
@@ -27,6 +33,19 @@ def declarations(catalog: dict) -> dict:
     for tool in catalog.get("tool", []):
         declared = tool.get("provenance") or {}
         found[tool.get("id")] = (declared.get("method") or "none", declared.get("signer") or "-")
+    return found
+
+
+def publishers(catalog: dict) -> dict:
+    """(tool id, package) -> the publisher that is declared for it, or '-', for every package of which the tool has a wheel."""
+    found = {}
+    for tool in catalog.get("tool", []):
+        declared = (tool.get("provenance") or {}).get("publishers", {})
+        for version in tool.get("version", []):
+            for a in version.get("artifact", []):
+                wheel = package_of(a.get("url", ""))
+                if wheel:
+                    found[tool.get("id"), wheel[0]] = declared.get(wheel[0], "-")
     return found
 
 
@@ -62,6 +81,12 @@ def check(previous: dict, catalog: dict, accepted: set) -> list:
             continue
         if (name, method, signer) not in accepted:
             problems.append(f"{name}: {what}. To accept this, add to provenance-exceptions.txt: {name} {method} {signer} <reason>")
+    old_publishers = publishers(previous)
+    for (name, package), publisher in sorted(publishers(catalog).items()):
+        old = old_publishers.get((name, package), "-")
+        key = (f"{name}:{package}", "pypi-attestation" if publisher != "-" else "none", publisher)
+        if old != "-" and publisher != old and key not in accepted:
+            problems.append(f"{name}: the publisher of {package} goes from {old} to {publisher}. To accept this, add to provenance-exceptions.txt: {' '.join(key)} <reason>")
     return problems
 
 

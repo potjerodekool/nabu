@@ -355,7 +355,8 @@ public final class Catalog {
                 strings(file, where + ".env", c.get("env")), List.copyOf(versions), data, provenance(file, where, c.get("provenance")));
     }
 
-    private static final Set<String> SIGNED = Set.of("slsa", "github-attestation", "pgp");
+    private static final Set<String> SIGNED = Set.of("slsa", "github-attestation", "pgp", "pypi-attestation");
+    private static final java.util.regex.Pattern PACKAGE = java.util.regex.Pattern.compile("[a-z0-9]+(-[a-z0-9]+)*");
     private static final Set<String> UNSIGNED = Set.of("checksums", "digest");
 
     private static ToolDefinition.Provenance provenance(final Path file, final String where, final Object value) {
@@ -364,17 +365,29 @@ public final class Catalog {
         }
         final var at = where + ".provenance";
         final var c = asConfig(file, at, value);
-        check(file, at, c, Set.of("method", "signer"));
+        check(file, at, c, Set.of("method", "signer", "publishers"));
         final var method = string(file, at + ".method", c.get("method"), true);
         final var signer = c.get("signer") == null ? null : string(file, at + ".signer", c.get("signer"), true);
         final boolean signed = SIGNED.contains(method);
         if (!signed && !UNSIGNED.contains(method)) {
-            throw new ToolException(file.getFileName() + ": " + at + ".method is checksums, digest, slsa, github-attestation or pgp, not " + method);
+            throw new ToolException(file.getFileName() + ": " + at + ".method is checksums, digest, slsa, github-attestation, pgp or pypi-attestation, not " + method);
         }
         if (signed == (signer == null || signer.isBlank())) {
             throw new ToolException(file.getFileName() + ": " + at + ".signer " + (signed ? "is required for " : "does not go with ") + method);
         }
-        return new ToolDefinition.Provenance(method, signed ? signer : null);
+        final var publishers = new java.util.TreeMap<String, String>();
+        if (c.get("publishers") != null) {
+            if (!method.equals("pypi-attestation")) {
+                throw new ToolException(file.getFileName() + ": " + at + ".publishers does not go with " + method);
+            }
+            for (final var e : asConfig(file, at + ".publishers", c.get("publishers")).valueMap().entrySet()) {
+                if (!PACKAGE.matcher(e.getKey()).matches()) {
+                    throw new ToolException(file.getFileName() + ": " + at + ".publishers has " + e.getKey() + ", which is not a normalized package name");
+                }
+                publishers.put(e.getKey(), string(file, at + ".publishers." + e.getKey(), e.getValue(), true));
+            }
+        }
+        return new ToolDefinition.Provenance(method, signed ? signer : null, publishers);
     }
 
     /**
@@ -570,13 +583,25 @@ public final class Catalog {
         return List.copyOf(result);
     }
 
+    /** For a bundle: of how many of its wheels the publisher is verified, so that the method does not say more than is checked. */
+    private static String signedWheels(final ToolDefinition t) {
+        if (!t.provenance().method().equals("pypi-attestation")) {
+            return "";
+        }
+        final var wheels = t.versions().stream().flatMap(v -> v.artifacts().stream()).filter(ToolDefinition.Artifact::wheel)
+                .map(a -> a.url().substring(a.url().lastIndexOf('/') + 1)).distinct().toList();
+        final long signed = wheels.stream()
+                .filter(f -> t.provenance().publishers().containsKey(f.split("-")[0].toLowerCase(Locale.ROOT).replaceAll("[_.]+", "-"))).count();
+        return " (" + signed + " of " + wheels.size() + " wheels signed, the others by hash)";
+    }
+
     /** For the commands: what a definition says, one line. */
     public static String describe(final ToolDefinition t, final Map<String, String> installed) {
         return t.id() + "  " + t.versions().stream().map(ToolDefinition.Version::version).toList() + "  " + t.trust().name().toLowerCase(Locale.ROOT)
                 + (t.trust() != t.declaredTrust() ? " (declared " + t.declaredTrust().name().toLowerCase(Locale.ROOT)
                 + (t.trust() == Trust.VERIFIED ? ", the catalog is signed by a publisher of the keyring: verified at most)" : ", the catalog is not signed by a trusted key)") : "")
                 + "  " + t.license() + "  " + (t.network() ? "needs network" : "no network") + "  " + t.name()
-                + "  provenance: " + (t.provenance() == null ? "not declared" : t.provenance().method())
+                + "  provenance: " + (t.provenance() == null ? "not declared" : t.provenance().method() + signedWheels(t))
                 + (installed.containsKey(t.id()) ? "  [installed " + installed.get(t.id()) + "]" : "");
     }
 }

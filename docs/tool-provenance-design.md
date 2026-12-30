@@ -1,8 +1,8 @@
 # Provenance of the tools in the catalog (design note, #228)
 
-Status: steps 1 and 2 are built (2026-12-28), proposal 4 and step 3, PGP (2026-12-30): `[tool.provenance]` in the catalog, shown by `tools list` and `search`; `verify_provenance.py` in CI (pull
-requests that change the catalog or the tools, and every Monday) and in the release before the catalog is signed. Not declared, so not verified:
-Semgrep and Checkov (mostly wheels, step 4). Not built: the wheels (step 4).
+Status: steps 1 and 2 are built (2026-12-28), proposal 4, step 3 (PGP) and step 4 (PyPI attestations) (2026-12-30): `[tool.provenance]` in the catalog, shown by `tools list` and `search`; `verify_provenance.py` in CI (pull
+requests that change the catalog or the tools, and every Monday) and in the release before the catalog is signed. Every tool of the catalog declares a method. The wheels
+without an attestation (about half of those of Semgrep and Checkov) have their hash only.
 
 ## What exists
 
@@ -77,6 +77,11 @@ version, so this affects only someone who copies a newer catalog to an older ins
    *As built:* `verify_provenance.py` uses `gpg`. The key is fetched from `keyserver.ubuntu.com` at every verification, so that a revocation or an expiry is
    seen; a key that has expired or is revoked fails the verification, also for a signature that was made before.
 4. PyPI attestations for the wheels that have them.
+   *As built:* method `pypi-attestation` for a bundle. `signer` is the workflow of the Python (GitHub attestation), `[tool.provenance.publishers]` the publisher per
+   package (not per wheel, so that it stays for a new version): a GitHub repository, or the e-mail of a Google service account. `pypi-attestations` is installed from
+   `requirements-attestations.txt` (every package by hash). A wheel of another package has the hash that PyPI gives, and an attestation that PyPI has and the catalog
+   does not declare is an error. The step back check also refuses a publisher that goes or changes. `tools list` says how many wheels are signed. The publisher of
+   Semgrep's own wheels is `semgrep/semgrep-proprietary`, not `semgrep/semgrep`.
 
 ## Open for the maintainer
 

@@ -112,7 +112,7 @@ public final class ArtifactFetcher {
             try {
                 Files.createDirectories(target.getParent());
                 part = Files.createTempFile(target.getParent(), ".part-", ".tmp");
-                if (!transport.download(uri, part)) {
+                if (!transport.download(uri, part, repository)) {
                     notes.add(repository.name() + ": not found (" + uri + ")");
                     continue;
                 }
@@ -150,7 +150,7 @@ public final class ArtifactFetcher {
         Path part = null;
         try {
             part = Files.createTempFile(target.getParent(), ".part-", ".tmp");
-            if (!transport.download(uriOf(repository, path + ".asc"), part)) {
+            if (!transport.download(uriOf(repository, path + ".asc"), part, repository)) {
                 Files.write(none, new byte[0]);
                 return;
             }
@@ -203,7 +203,7 @@ public final class ArtifactFetcher {
     private String readChecksum(final Repository repository, final String path) throws IOException {
         final Path temp = Files.createTempFile("nabu-checksum-", ".tmp");
         try {
-            if (!transport.download(uriOf(repository, path), temp)) {
+            if (!transport.download(uriOf(repository, path), temp, repository)) {
                 return null;
             }
             final String text = Files.readString(temp, StandardCharsets.US_ASCII).strip();
@@ -237,7 +237,7 @@ public final class ArtifactFetcher {
                     Files.createDirectories(cached.getParent());
                     final Path part = Files.createTempFile(cached.getParent(), ".part-", ".tmp");
                     try {
-                        if (transport.download(uriOf(repository, directory + "/maven-metadata.xml"), part)) {
+                        if (transport.download(uriOf(repository, directory + "/maven-metadata.xml"), part, repository)) {
                             parseVersions(part); // refuse something that is not metadata before it replaces the copy in the cache
                             Files.move(part, cached, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
                         } else {

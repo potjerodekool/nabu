@@ -1,8 +1,8 @@
 # Provenance of the tools in the catalog (design note, #228)
 
-Status: steps 1 and 2 are built (2026-12-28), and proposal 4 (2026-12-30): `[tool.provenance]` in the catalog, shown by `tools list` and `search`; `verify_provenance.py` in CI (pull
+Status: steps 1 and 2 are built (2026-12-28), proposal 4 and step 3, PGP (2026-12-30): `[tool.provenance]` in the catalog, shown by `tools list` and `search`; `verify_provenance.py` in CI (pull
 requests that change the catalog or the tools, and every Monday) and in the release before the catalog is signed. Not declared, so not verified:
-Semgrep and Checkov (mostly wheels, step 4). Not built: PGP (step 3) and the wheels (step 4).
+Semgrep and Checkov (mostly wheels, step 4). Not built: the wheels (step 4).
 
 ## What exists
 
@@ -32,7 +32,7 @@ was a signature verified as part of this measurement.
 | Hadolint | GitHub attestation | checksums file |
 | python-build-standalone (Semgrep) | GitHub attestation | checksums file |
 | Semgrep and its 82 other wheels | PyPI attestation for 42 of 83 wheels, none for 41 | not checked |
-| Dependency-Check | PGP signature (`.asc`) of the zip | the digest GitHub shows |
+| Dependency-Check | PGP signature (`.asc`) of the zip | PGP, since step 3 (2026-12-30) |
 
 `security-design.md` says that python-build-standalone publishes no attestation; that is no longer so.
 
@@ -74,6 +74,8 @@ version, so this affects only someone who copies a newer catalog to an older ins
 1. The fields in the catalog and the parser, shown by `tools list`.
 2. `verify_provenance.py` for the checksums, SLSA and GitHub attestation methods, in CI and in the release.
 3. PGP for Dependency-Check; the fingerprint is taken from the publisher's own documentation and reviewed in the pull request.
+   *As built:* `verify_provenance.py` uses `gpg`. The key is fetched from `keyserver.ubuntu.com` at every verification, so that a revocation or an expiry is
+   seen; a key that has expired or is revoked fails the verification, also for a signature that was made before.
 4. PyPI attestations for the wheels that have them.
 
 ## Open for the maintainer

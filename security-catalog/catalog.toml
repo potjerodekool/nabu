@@ -994,8 +994,10 @@ health-check = ["--version"]
 timeout-seconds = 3600
 
 # One zip for every platform (the script differs: .bat on Windows, .sh elsewhere), so the same url and hash are given four times, each with its own executable.
+# The fingerprint is the one that the publisher gives in cli/src/site/markdown/index.md.vm of dependency-check/DependencyCheck ("the GPG key used to sign all releases").
 [tool.provenance]
-method = "digest"
+method = "pgp"
+signer = "259A55407DD6C00299E6607EFFDE55BE73A2D1ED"
 
 [[tool.version]]
 version = "13.1.0"

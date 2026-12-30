@@ -353,11 +353,10 @@ final class RandomPrograms {
                     "new Pair(" + expression(Type.INT, 1) + ", " + expression(Type.LONG, 1) + ")",
                     "Integer.valueOf(" + expression(Type.INT, 1) + ")") + ";");
             case 10 -> {
-                // only between classes of the program: a native program does not yet check a cast to a class of the JDK (String, Integer),
-                // nor one of an object of such a class or of an array
-                line(in, "if (any == null || any instanceof Base || any instanceof Other || any instanceof Pair) {");
-                line(in + 1, pick(object() + " = (Child) any;", object() + " = (Base) any;", "shapes[0] = (Shape) any;"));
-                line(in, "}");
+                line(in, pick(object() + " = (Child) any;", object() + " = (Base) any;", "shapes[0] = (Shape) any;",
+                        "Main.fold(" + (statement++) + ", ((String) any).length());",
+                        "Main.fold(" + (statement++) + ", (Integer) any);",
+                        "Main.fold(" + (statement++) + ", ((int[]) any).length);"));
             }
             case 11 -> {
                 final var binding = "c" + (bindings++);
@@ -403,8 +402,7 @@ final class RandomPrograms {
                         + ".hashCode() * 2);");
             }
             default -> {
-                // an Object[]: a native program does not yet check what is stored into a String[] (ArrayStoreException)
-                line(in, "Object[] objects = new Object[2];");
+                line(in, "Object[] objects = " + pick("new Object[2]", "new String[2]", "new Base[2]", "new Shape[2]") + ";");
                 line(in, "objects[(" + expression(Type.INT, 1) + ") & 3] = any;");
                 line(in, "Main.fold(" + (statement++) + ", objects[0] == any ? 1 : 0);");
             }

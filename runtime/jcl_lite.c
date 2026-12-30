@@ -974,6 +974,21 @@ BIND(void, jcl_java_lang_System_arraycopy, "java.lang.System_arraycopy", (void *
      * een kopie van een byte[] (String/StringBuilder-buffers) tot 8x voorbij
      * het einde van de doel-array, dwars door de heap. */
     size_t es = jcl_arr_esize(src);
+    /* Between arrays of different types every element is checked; what comes before the first wrong one is copied. */
+    if (es == 8 && src != dst && ((const uint32_t *)src)[1] != ((const uint32_t *)dst)[1]) {
+        void *const *from = (void *const *)((const char *)src + 8) + srcPos;
+        for (int32_t i = 0; i < len; i++) {
+            if (!nabu_array_store_allowed(dst, from[i])) {
+                void *wrong = from[i];
+                if (i > 0) {
+                    memmove((char *)dst + 8 + (size_t)dstPos * es, from, (size_t)i * es);
+                    NABU_WRITE_BARRIER_RANGE((char *)dst + 8 + (size_t)dstPos * es, (size_t)i * es);
+                }
+                nabu_throw_array_store(wrong);
+                return;
+            }
+        }
+    }
     memmove((char *)dst + 8 + (size_t)dstPos * es, (const char *)src + 8 + (size_t)srcPos * es, (size_t)len * es);
     if (es == 8) NABU_WRITE_BARRIER_RANGE((char *)dst + 8 + (size_t)dstPos * es, (size_t)len * es);
 }
@@ -2173,6 +2188,16 @@ BIND(int32_t, jcl_FileDispatcherImpl_force0, JCL_FDI("force0"), (void *fdObj, ui
 #endif
     return 0;
 }
+#ifdef __APPLE__
+/* On macOS FileDispatcherImpl has a force0 of its own besides the one of its superclass: it asks the drive to write too. */
+BIND(int32_t, jcl_FileDispatcherImpl_macForce0, "sun.nio.ch.FileDispatcherImpl_force0", (void *fdObj, uint8_t metaData)) {
+    (void)metaData;
+    int fd = jcl_chan_fd(fdObj);
+    /* a file system that cannot do F_FULLFSYNC still takes fsync */
+    if (fd >= 0 && fcntl(fd, F_FULLFSYNC) == -1) fsync(fd);
+    return 0;
+}
+#endif
 BIND(int32_t, jcl_FileDispatcherImpl_truncate0, JCL_FDI("truncate0"), (void *fdObj, int64_t size)) {
     int fd = jcl_chan_fd(fdObj);
     if (fd < 0) { nabu_throw(jcl_throw("java/io/IOException", "java/lang/Exception", "Stream Closed")); return -1; }
@@ -3897,12 +3922,15 @@ BIND(int, jcl_java_lang_Class_isAssignableFrom, "java.lang.Class_isAssignableFro
     uint32_t before = __atomic_load_n(&e->seq, __ATOMIC_ACQUIRE);
     if (before != 0 && (before & 1) == 0 && e->target == self && e->from == o) {
         int answer = e->answer;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if (__atomic_load_n(&e->seq, __ATOMIC_ACQUIRE) == before) return answer;
     }
     int answer = jcl_class_isAssignableFrom_compute(self, o);
     if (jcl_class_state(self) != NULL && jcl_class_state(o) != NULL) {
         uint32_t cur = __atomic_load_n(&e->seq, __ATOMIC_RELAXED);
         if ((cur & 1) == 0 && __atomic_compare_exchange_n(&e->seq, &cur, cur + 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+            /* the odd number has to be seen before what is written under it */
+            __atomic_thread_fence(__ATOMIC_RELEASE);
             e->target = self; e->from = o; e->answer = answer;
             __atomic_store_n(&e->seq, cur + 2, __ATOMIC_RELEASE);
         }
@@ -4119,7 +4147,7 @@ BIND(void *, jcl_java_lang_reflect_Array_newInstance, "java.lang.reflect.Array_n
 /* Object.getClass() of an array (the backend calls this for an array-typed
  * receiver; an array has no object header). */
 void *nabu_array_class(void *a) {
-    if (a == NULL) { nabu_throw_npe("getClass"); return NULL; }
+    if (a == NULL) { nabu_throw_npe("getClass", "Cannot invoke \"Object.getClass()\""); return NULL; }
     const char *name = jcl_arr_type_name(a);
     return jcl_class(name != NULL ? name : "[Ljava/lang/Object;");
 }

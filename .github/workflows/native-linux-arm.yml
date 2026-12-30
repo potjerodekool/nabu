@@ -4,6 +4,9 @@ name: Native tests on Linux aarch64
 on:
   workflow_dispatch:
     inputs:
+      java:
+        description: 'JDK to build and run with (setup-java java-version)'
+        default: '25'
       tests:
         description: 'Failsafe test selection (-Dit.test)'
         default: 'ThreadsE2eIT'
@@ -31,7 +34,15 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Setup Java
+        if: inputs.java == '25'
         uses: ./.github/actions/setup-java
+
+      - name: Setup another Java
+        if: inputs.java != '25'
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: ${{ inputs.java }}
 
       - name: Maven cache
         id: mavencache

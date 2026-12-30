@@ -152,13 +152,22 @@ void *nabu_box_fn(int32_t kind);
 void nabu_throw(void *exception);
 
 /** Gooit java.lang.NullPointerException (aanroep op een null-ontvanger). */
-void nabu_throw_npe(const char *site);
+void nabu_throw_npe(const char *site, const char *message);
 
 /** A checked cast to a class: obj, or ClassCastException when it is an object of a compiled class that is no instance. */
 void *nabu_checkcast_class(void *obj, nabu_type_info *wanted);
 
 /** A checked cast to an interface or an array type, by name: obj, or ClassCastException when the runtime can tell it is no instance. */
 void *nabu_checkcast_name(void *obj, const char *wanted);
+
+/** Whether `value` may be stored in the reference array `array`; yes when the runtime cannot tell. */
+int nabu_array_store_allowed(void *array, void *value);
+
+/** ArrayStoreException when `value` may not be stored in `array`. */
+void nabu_check_array_store(void *array, void *value);
+
+/** ArrayStoreException with the class of `value`. */
+void nabu_throw_array_store(void *value);
 
 /** Whether obj is an array of the type (JVM name, "[B", "[Ljava/lang/String;"); arrays have no object header. */
 int nabu_instanceof_array(void *obj, const char *wanted);

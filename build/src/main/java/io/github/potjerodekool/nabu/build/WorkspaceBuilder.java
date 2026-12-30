@@ -4,6 +4,7 @@ import io.github.potjerodekool.nabu.build.resolve.ArtifactFetcher;
 import io.github.potjerodekool.nabu.build.resolve.DependencyResolver;
 import io.github.potjerodekool.nabu.build.resolve.MavenCoordinates;
 import io.github.potjerodekool.nabu.build.resolve.ResolveException;
+import io.github.potjerodekool.nabu.build.resolve.RepositoryCredentials;
 import io.github.potjerodekool.nabu.build.resolve.Transport;
 import io.github.potjerodekool.tools.Checks;
 import io.github.potjerodekool.tools.Plugins;
@@ -159,7 +160,7 @@ public final class WorkspaceBuilder {
     }
 
     public WorkspaceBuilder() {
-        this(ArtifactFetcher.defaultCache(), new Transport.Default());
+        this(ArtifactFetcher.defaultCache(), new Transport.Default(RepositoryCredentials.ofUser()));
     }
 
     /**

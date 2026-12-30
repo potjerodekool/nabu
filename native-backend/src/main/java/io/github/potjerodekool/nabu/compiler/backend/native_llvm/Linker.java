@@ -342,7 +342,7 @@ public class Linker {
         final List<Path> sources = runtimeSources(gc);
         final Path unpacked = unpackedRuntime(sources);
         if (unpacked != null) {
-            cmd.add(RuntimeObjects.pathMapping(unpacked));
+            cmd.addAll(RuntimeObjects.pathMapping(unpacked));
         }
         sources.forEach(src -> cmd.add(src.toString()));
     }

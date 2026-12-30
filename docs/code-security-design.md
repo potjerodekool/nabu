@@ -59,8 +59,8 @@ project with a policy runs the whole build gate, **including the external tools*
 | Code analysis | no | yes | yes |
 
 - **Dependencies stay in the build.** The check is local, and a vulnerable library is best heard of when it is added. Its time has not been measured.
-- `nabu security analyze` compiles what is needed, runs every analysis that the policy has on, and judges by `gates.build`. It exits 1 on FAIL and on
-  INCOMPLETE. It is what a Git pre-commit hook and a CI job call.
+- `nabu security analyze` compiles what is needed, runs every analysis that the policy has on, and judges by `gates.build`. It exits 1 when that gate
+  blocks (FAIL or INCOMPLETE of a mandatory gate). It is what a Git pre-commit hook and a CI job call.
 - `gates.build.full = true` puts the expensive checks back in every build (default `false`). An organization policy that sets it is a floor: a lower
   layer cannot switch it off.
 - **A build never looks more checked than it was:** when it leaves analyses out, it says which, and the report in `target/nabu/security` says so too.

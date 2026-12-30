@@ -90,10 +90,27 @@ public final class BuildGate {
                 io.github.potjerodekool.nabu.security.tools.ToolRuntimes.fromEnvironment(environment));
     }
 
+    /**
+     * The gate of an ordinary build ({@code nabu build}, {@code test}, {@code run}, {@code native}): the build gate without the expensive checks,
+     * the external tools of the policy, which {@code nabu security analyze}, {@code gate build} and the release gate run. With
+     * {@code gates.build.full = true} it is the whole gate. What is left out is said in the reasons, so that a pass is not read as more than it is.
+     */
+    public static Result runForBuild(final Path projectDirectory, final List<String> modules, final Path nabuHome,
+                                     final Map<String, String> environment, final Path dataOverride, final String toolVersion, final Instant now) {
+        return evaluate(projectDirectory, modules, GatePhase.BUILD, nabuHome, environment, dataOverride, toolVersion, now,
+                io.github.potjerodekool.nabu.security.tools.ToolRuntimes.fromEnvironment(environment), true);
+    }
+
     /** @param runtime where the external tools of the policy run */
     public static Result run(final Path projectDirectory, final List<String> modules, final GatePhase phase, final Path nabuHome,
                              final Map<String, String> environment, final Path dataOverride, final String toolVersion, final Instant now,
                              final ToolRuntime runtime) {
+        return evaluate(projectDirectory, modules, phase, nabuHome, environment, dataOverride, toolVersion, now, runtime, false);
+    }
+
+    private static Result evaluate(final Path projectDirectory, final List<String> modules, final GatePhase phase, final Path nabuHome,
+                                   final Map<String, String> environment, final Path dataOverride, final String toolVersion, final Instant now,
+                                   final ToolRuntime runtime, final boolean ordinaryBuild) {
         final var layers = PolicyFiles.layers(projectDirectory, nabuHome, environment);
         if (layers.isEmpty()) {
             return Result.inactive();
@@ -111,7 +128,13 @@ public final class BuildGate {
         final var warnings = new ArrayList<String>();
         SignatureGate.run(projectDirectory, nabuHome.resolve("repository"), nabuHome, policy, now, failures, incomplete, warnings, notes, data);
         final var toolFingerprints = new java.util.HashSet<String>();
-        externalTools(projectDirectory, phase, nabuHome, environment, policy, runtime, now, findings, incomplete, problems, notes, toolFingerprints);
+        final var leftOut = ordinaryBuild && !policy.buildFull() ? namedTools(policy) : List.<String>of();
+        if (leftOut.isEmpty()) {
+            externalTools(projectDirectory, phase, nabuHome, environment, policy, runtime, now, findings, incomplete, problems, notes, toolFingerprints);
+        } else {
+            notes.add("not run by this build: " + String.join(", ", leftOut)
+                    + "; nabu security analyze runs them (gates.build.full = true runs them in every build)");
+        }
         final var exploited = exploitedCatalog(VulnerabilityCommand.dataDirectory(nabuHome, environment, dataOverride), phase, policy, now,
                 incomplete, data);
         if (policy.enabled("dependency-scan")) {
@@ -143,7 +166,8 @@ public final class BuildGate {
             }
             // an exception is unused only if no module of this check has the finding
             for (final var entry : unusedByExemption.entrySet()) {
-                if (entry.getValue() == names.size() && !toolFingerprints.contains(unusedMessage.get(entry.getKey()).exemption().exemption().fingerprint())) {
+                // with tools left out, an exception may be for a finding of one of them: whether it is used cannot be said
+                if (leftOut.isEmpty() && entry.getValue() == names.size() && !toolFingerprints.contains(unusedMessage.get(entry.getKey()).exemption().exemption().fingerprint())) {
                     problems.add(unusedMessage.get(entry.getKey()));
                 }
             }
@@ -174,6 +198,16 @@ public final class BuildGate {
         return new Result(true, judgement, report, policy);
     }
 
+    /** The analyses that have their tools here. */
+    private static final List<String> TOOL_ANALYSES = List.of("sast", "secrets", "license-scan", "dependency-scan");
+
+    /** "tool (analysis)" for every tool that the gate would run. */
+    private static List<String> namedTools(final EffectivePolicy policy) {
+        return TOOL_ANALYSES.stream().filter(policy::enabled)
+                .flatMap(analysis -> new java.util.TreeSet<>(policy.toolsFor(analysis)).stream().map(id -> id + " (" + analysis + ")"))
+                .toList();
+    }
+
     /**
      * The analyses that the policy hands to installed tools ({@code tools.sast}, {@code tools.secrets}, {@code tools.license-scan}). An analysis
      * that is switched on and names tools runs each of them on the project; <b>a tool that is not installed, that cannot run here or that fails
@@ -195,7 +229,7 @@ public final class BuildGate {
         final var plugins = new io.github.potjerodekool.nabu.security.tools.SecurityPlugins(projectDirectory, nabuHome, environment);
         final var context = new AnalysisContext(projectDirectory, phase, policy.toolsOffline());
         final var all = new ArrayList<SecurityFinding>();
-        for (final var analysis : List.of("sast", "secrets", "license-scan", "dependency-scan")) {
+        for (final var analysis : TOOL_ANALYSES) {
             if (!policy.enabled(analysis)) {
                 continue;
             }

@@ -49,6 +49,7 @@ final class Settings {
             add("gates." + name + ".mandatory", Kind.BOOLEAN, phase != GatePhase.DEVELOPMENT);
             add("gates." + name + ".block-exploited", Kind.BOOLEAN, false);
         }
+        add("gates.build.full", Kind.BOOLEAN, false);
         add("tools.sast", Kind.TOOLS, Set.of());
         add("tools.secrets", Kind.TOOLS, Set.of());
         add("tools.dependency-scan", Kind.TOOLS, Set.of());

@@ -103,6 +103,7 @@
         <module>security-api</module>
         <module>security-core</module>
         <module>security-pgp</module>
+        <module>security-code</module>
     </modules>
 
     <repositories>

@@ -1,6 +1,6 @@
 # Nabu built by nabu itself; CI builds with Maven (docs/building-with-nabu.md).
 [workspace]
-members = ["compiler-api", "testing", "nabu-lang", "compiler", "maven-plugin", "nabu-daemon", "nabu-client", "java-backend", "native-backend", "native-image", "cli", "tools", "build", "security-api", "security-core", "security-pgp"]
+members = ["compiler-api", "testing", "nabu-lang", "compiler", "maven-plugin", "nabu-daemon", "nabu-client", "java-backend", "native-backend", "native-image", "cli", "tools", "build", "security-api", "security-core", "security-pgp", "security-code"]
 
 [java]
 min = 21

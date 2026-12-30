@@ -460,8 +460,13 @@ public class NativeLLVMBackend implements Backend {
             // size of a chunk in IR instructions (0 = off).
             final boolean singleModule = opts.optLevel() == CompileOptions.OptLevel.NONE
                     && System.getProperty("nabu.llvm.partitions") == null;
+            // -Dnabu.llvm.chunkOptimized=true: an optimized build is generated in chunks too, each optimized on its own
+            // thread (not with a profile: its names and counts belong to the whole module).
+            final boolean chunkOptimized = opts.optLevel() != CompileOptions.OptLevel.NONE
+                    && Boolean.getBoolean("nabu.llvm.chunkOptimized") && !pgoInstrument() && pgoProfile() == null;
             final long chunkSize = Long.getLong("nabu.llvm.chunkInstructions",
-                    partitioned && singleModule && modules.size() > 2000 ? 600_000L : 0L);
+                    partitioned && (singleModule || chunkOptimized) && modules.size() > 2000
+                            ? 600_000L : 0L);
             ChunkedCodegen chunker = null;
             ParallelEmission parallel = null;
             LLVMTargetMachineRef chunkMachine = null;
@@ -475,6 +480,11 @@ public class NativeLLVMBackend implements Backend {
                         LLVMCodeModelDefault);
                 objectFiles(outputObj, 1);
                 chunker = new ChunkedCodegen(llvmMod, chunkMachine, triple, outputObj);
+                if (chunkOptimized) {
+                    chunker.optimizeWith(effectivePipeline(opts.optLevel()), Integer.getInteger("nabu.llvm.chunkThreads",
+                            ChunkedCodegen.optimizingThreads(Runtime.getRuntime().availableProcessors(),
+                                    PartitionedCodegen.physicalMemory())));
+                }
                 emitter.setChunker(chunker, chunkSize);
             }
             String mainClass = null;
@@ -488,7 +498,8 @@ public class NativeLLVMBackend implements Backend {
             final List<IRModule> toEmit = modules.stream().map(NativeLLVMBackend::withoutReturnOnlyBridges).toList();
             // -Dnabu.llvm.emitWorkers=n: the bodies are emitted by n threads, each in a context of its own (only with
             // chunks, and not with debug information, which is per module).
-            final int emitWorkers = chunker != null && !opts.debugInfo() ? ParallelEmission.workers() : 1;
+            final int emitWorkers = chunker != null && !chunker.optimizes() && !opts.debugInfo()
+                    ? ParallelEmission.workers() : 1;
             if (emitWorkers > 1) {
                 parallel = new ParallelEmission(emitter, emitWorkers);
                 parallel.create(modules.getFirst().name, opts, discard != null ? Boolean.parseBoolean(discard)

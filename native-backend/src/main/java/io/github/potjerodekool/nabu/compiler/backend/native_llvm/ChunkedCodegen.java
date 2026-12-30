@@ -32,6 +32,10 @@ import static org.bytedeco.llvm.global.LLVM.*;
  * the emitter holds stay valid). {@link #finish} compiles what is left: the globals and the functions made last.
  * The object files link into the same program as the whole module would.</p>
  *
+ * <p>With {@link #optimizeWith} each chunk is also optimized before its code is generated. Calls between chunks are
+ * then only inlined when the function is small: those are compiled first ({@link #flushImports}) and linked into the
+ * chunks that call them.</p>
+ *
  * <ul>
  *   <li>Every private or internal symbol becomes external and hidden: another object file uses it.</li>
  *   <li>The initializers of the globals are taken away for the chunks (a global is a declaration there) and put back
@@ -63,6 +67,9 @@ final class ChunkedCodegen {
      */
     private static final int THREADS = Integer.getInteger("nabu.llvm.chunkThreads", 2);
     private ExecutorService pool;
+    private int threads = THREADS;
+    /** The pass pipeline that each chunk runs before its code is generated; null without optimization. */
+    private String pipeline;
     private Semaphore inFlight;
     private final List<Future<?>> pending = new ArrayList<>();
 
@@ -72,6 +79,122 @@ final class ChunkedCodegen {
         this.machine = machine;
         this.triple = triple;
         this.firstObject = firstObject;
+    }
+
+    /**
+     * Each chunk is optimized with {@code pipeline} on a thread of its own, {@code threads} at a time, and nothing is
+     * inlined or propagated from one chunk into another.
+     */
+    void optimizeWith(final String pipeline, final int threads) {
+        this.pipeline = pipeline;
+        this.threads = threads;
+    }
+
+    /** Bitcode of the small functions, as {@code available_externally}; every later chunk gets the ones it uses. */
+    private byte[] imports;
+
+    boolean optimizes() {
+        return pipeline != null;
+    }
+
+    /**
+     * Compiles the functions that have a body now, the small ones of the program, and keeps a copy of them that the
+     * later chunks link in before they are optimized, so that calls to them can still be inlined.
+     */
+    void flushImports() throws CompileException {
+        note();
+        internalize();
+        strip();
+        final List<LLVMValueRef> functions = new ArrayList<>();
+        final List<Integer> linkages = new ArrayList<>();
+        for (LLVMValueRef fn = LLVMGetFirstFunction(mod); fn != null && !fn.isNull(); fn = LLVMGetNextFunction(fn)) {
+            // a weak function can be replaced at link time: LLVM does not inline it
+            if (LLVMIsDeclaration(fn) == 0 && LLVMGetLinkage(fn) == LLVMExternalLinkage) {
+                functions.add(fn);
+                linkages.add(LLVMExternalLinkage);
+                LLVMSetLinkage(fn, LLVMAvailableExternallyLinkage);
+            }
+        }
+        final LLVMMemoryBufferRef all = LLVMWriteBitcodeToMemoryBuffer(mod);
+        for (int i = 0; i < functions.size(); i++) {
+            LLVMSetLinkage(functions.get(i), linkages.get(i));
+        }
+        // without the declarations that only the rest of the program uses: every chunk reads this
+        final LLVMContextRef context = LLVMContextCreate();
+        try {
+            final LLVMModuleRef copy = new LLVMModuleRef();
+            if (LLVMParseBitcodeInContext2(context, all, copy) != 0) {
+                throw new CompileException("Codegen failed: the small functions could not be read back");
+            }
+            deleteUnusedDeclarations(copy);
+            final LLVMMemoryBufferRef small = LLVMWriteBitcodeToMemoryBuffer(copy);
+            imports = new byte[(int) LLVMGetBufferSize(small)];
+            LLVMGetBufferStart(small).get(imports);
+            LLVMDisposeMemoryBuffer(small);
+        } finally {
+            LLVMDisposeMemoryBuffer(all);
+            LLVMContextDispose(context);
+        }
+        if (Boolean.getBoolean("nabu.llvm.phaseTiming")) {
+            System.err.println("[ChunkedCodegen] " + functions.size() + " small functions to import, "
+                    + imports.length / 1024 + " KB");
+        }
+        // One object file of all of them would keep one thread busy long after the others are done: each part defines
+        // its share and sees the rest the way the other chunks do.
+        final int parts = Math.max(1, Math.min(functions.size(), threads / 2));
+        for (int part = 0; part < parts; part++) {
+            for (int i = 0; i < functions.size(); i++) {
+                LLVMSetLinkage(functions.get(i), i * parts / functions.size() == part
+                        ? LLVMExternalLinkage : LLVMAvailableExternallyLinkage);
+            }
+            generateAsync(nextObject());
+        }
+        for (final LLVMValueRef function : functions) {
+            LLVMSetLinkage(function, LLVMExternalLinkage);
+        }
+        // weak functions, which are not imported, are defined in the next chunk
+        for (final LLVMValueRef function : functions) {
+            clearBody(function);
+        }
+    }
+
+    private static void deleteUnusedDeclarations(final LLVMModuleRef module) {
+        LLVMValueRef fn = LLVMGetFirstFunction(module);
+        while (fn != null && !fn.isNull()) {
+            final LLVMValueRef next = LLVMGetNextFunction(fn);
+            final var use = LLVMGetFirstUse(fn);
+            if (LLVMIsDeclaration(fn) != 0 && (use == null || use.isNull())) {
+                LLVMDeleteFunction(fn);
+            }
+            fn = next;
+        }
+    }
+
+    private void importSmallFunctions(final LLVMContextRef context, final LLVMModuleRef chunk,
+                                      final byte[] bitcode) throws CompileException {
+        deleteUnusedDeclarations(chunk);
+        final var bytes = new BytePointer(bitcode);
+        final LLVMMemoryBufferRef buffer = LLVMCreateMemoryBufferWithMemoryRange(bytes, bitcode.length,
+                new BytePointer("imports"), 0);
+        try {
+            final LLVMModuleRef source = new LLVMModuleRef();
+            if (LLVMParseBitcodeInContext2(context, buffer, source) != 0
+                    || LLVMLinkModules2(chunk, source) != 0) {
+                throw new CompileException("Codegen failed: the small functions could not be imported");
+            }
+        } finally {
+            LLVMDisposeMemoryBuffer(buffer);
+            bytes.deallocate();
+        }
+    }
+
+    /** Bytes of physical memory for each chunk that is optimized at the same time (the petstore: about 1 GB a chunk). */
+    private static final long MEMORY_PER_THREAD = 5L << 29;
+
+    /** Three quarters of the processors, at most 12, and no more than the memory of the machine allows. */
+    static int optimizingThreads(final int processors, final long physicalBytes) {
+        final long forMemory = physicalBytes > 0 ? physicalBytes / MEMORY_PER_THREAD : 4;
+        return (int) Math.max(1, Math.min(forMemory, Math.min(12, processors * 3L / 4)));
     }
 
     /** Set for a secondary worker of a parallel emission: what its bodies create gets this prefix, see {@link #uniquify}. */
@@ -197,7 +320,7 @@ final class ChunkedCodegen {
         strip();
         final long t1 = System.nanoTime();
         final Path output = nextObject();
-        if (THREADS > 0) {
+        if (threads > 0) {
             generateAsync(output);
         } else {
             generate(output);
@@ -241,7 +364,12 @@ final class ChunkedCodegen {
             LLVMSetLinkage(global, (Integer) each[2]);
         }
         stripped.clear();
-        generate(nextObject());
+        if (pipeline != null) {
+            // the globals are optimized like the chunks
+            generateAsync(nextObject());
+        } else {
+            generate(nextObject());
+        }
         await();
     }
 
@@ -301,16 +429,18 @@ final class ChunkedCodegen {
     }
 
     /**
-     * Writes the module as bitcode and compiles that on a thread of the pool. At most two chunks are being compiled or are waiting.
+     * Writes the module as bitcode and compiles that on a thread of the pool. At most one chunk for each thread is being
+     * compiled or is waiting, three when the chunks are optimized.
      */
     private void generateAsync(final Path output) throws CompileException {
         if (pool == null) {
-            pool = Executors.newFixedThreadPool(THREADS, r -> {
+            pool = Executors.newFixedThreadPool(threads, r -> {
                 final Thread t = new Thread(r, "chunk-codegen");
                 t.setDaemon(true);
                 return t;
             });
-            inFlight = new Semaphore(THREADS);
+            // the bitcode of a chunk is small next to what optimizing it takes: the emission does not wait for a thread
+            inFlight = new Semaphore(pipeline != null ? 3 * threads : threads);
         }
         inFlight.acquireUninterruptibly();
         final LLVMMemoryBufferRef buffer;
@@ -325,9 +455,10 @@ final class ChunkedCodegen {
             LLVMSetDataLayout(mod, new BytePointer(""));
             LLVMSetTarget(mod, new BytePointer(""));
         }
+        final byte[] small = imports;
         pending.add(pool.submit(() -> {
             try {
-                compileBitcode(buffer, output);
+                compileBitcode(buffer, output, small);
             } finally {
                 LLVMDisposeMemoryBuffer(buffer);
                 inFlight.release();
@@ -336,9 +467,11 @@ final class ChunkedCodegen {
         }));
     }
 
-    private void compileBitcode(final LLVMMemoryBufferRef buffer, final Path output) throws CompileException {
+    private void compileBitcode(final LLVMMemoryBufferRef buffer, final Path output, final byte[] small)
+            throws CompileException {
         final LLVMContextRef context = LLVMContextCreate();
         LLVMTargetMachineRef threadMachine = null;
+        final long t0 = System.nanoTime();
         try {
             final LLVMModuleRef copy = new LLVMModuleRef();
             if (LLVMParseBitcodeInContext2(context, buffer, copy) != 0) {
@@ -350,15 +483,29 @@ final class ChunkedCodegen {
                 throw new CompileException("Unknown target: " + err.getString());
             }
             threadMachine = LLVMCreateTargetMachine(target, new BytePointer(triple), new BytePointer("generic"),
-                    new BytePointer(""), LLVMCodeGenLevelNone, LLVMRelocPIC, LLVMCodeModelDefault);
+                    new BytePointer(""), pipeline != null ? LLVMCodeGenLevelDefault : LLVMCodeGenLevelNone,
+                    LLVMRelocPIC, LLVMCodeModelDefault);
+            // before the target is set: the two modules have none, and linking modules that differ is warned about
+            if (pipeline != null && small != null) {
+                importSmallFunctions(context, copy, small);
+            }
             // set here and not before the bitcode is written: with a target the writer also builds a symbol table
             LLVMSetTarget(copy, new BytePointer(triple));
             final var layout = LLVMCreateTargetDataLayout(threadMachine);
             LLVMSetModuleDataLayout(copy, layout);
             LLVMDisposeTargetData(layout);
+            if (pipeline != null) {
+                NativeLLVMBackend.runPasses(copy, threadMachine, pipeline);
+                NativeLLVMBackend.placeColdFunctions(context, copy, triple);
+            }
+            final long t1 = System.nanoTime();
             if (LLVMTargetMachineEmitToFile(threadMachine, copy, new BytePointer(output.toString()), LLVMObjectFile,
                     err) != 0) {
                 throw new CompileException("Codegen failed: " + err.getString());
+            }
+            if (Boolean.getBoolean("nabu.llvm.phaseTiming")) {
+                System.err.println("[ChunkedCodegen] " + output.getFileName() + ": optimize " + (t1 - t0) / 1_000_000
+                        + " ms, object code " + (System.nanoTime() - t1) / 1_000_000 + " ms");
             }
         } finally {
             if (threadMachine != null) {
@@ -385,37 +532,40 @@ final class ChunkedCodegen {
     /** Turns every function with a body into a declaration. */
     private void clearBodies() {
         for (LLVMValueRef fn = LLVMGetFirstFunction(mod); fn != null && !fn.isNull(); fn = LLVMGetNextFunction(fn)) {
-            if (LLVMIsDeclaration(fn) != 0) {
-                continue;
+            if (LLVMIsDeclaration(fn) == 0) {
+                clearBody(fn);
             }
-            final List<LLVMValueRef> instructions = new ArrayList<>();
-            final List<LLVMBasicBlockRef> blocks = new ArrayList<>();
-            for (LLVMBasicBlockRef bb = LLVMGetFirstBasicBlock(fn); bb != null && !bb.isNull();
-                 bb = LLVMGetNextBasicBlock(bb)) {
-                blocks.add(bb);
-                for (LLVMValueRef inst = LLVMGetFirstInstruction(bb); inst != null && !inst.isNull();
-                     inst = LLVMGetNextInstruction(inst)) {
-                    instructions.add(inst);
-                }
+        }
+    }
+
+    private void clearBody(final LLVMValueRef fn) {
+        final List<LLVMValueRef> instructions = new ArrayList<>();
+        final List<LLVMBasicBlockRef> blocks = new ArrayList<>();
+        for (LLVMBasicBlockRef bb = LLVMGetFirstBasicBlock(fn); bb != null && !bb.isNull();
+             bb = LLVMGetNextBasicBlock(bb)) {
+            blocks.add(bb);
+            for (LLVMValueRef inst = LLVMGetFirstInstruction(bb); inst != null && !inst.isNull();
+                 inst = LLVMGetNextInstruction(inst)) {
+                instructions.add(inst);
             }
-            // Uses first (a value can be used in a block that comes before it), then the instructions from the back.
-            for (final LLVMValueRef inst : instructions) {
-                final var type = LLVMTypeOf(inst);
-                if (LLVMGetTypeKind(type) != LLVMVoidTypeKind) {
-                    LLVMReplaceAllUsesWith(inst, LLVMGetUndef(type));
-                }
+        }
+        // Uses first (a value can be used in a block that comes before it), then the instructions from the back.
+        for (final LLVMValueRef inst : instructions) {
+            final var type = LLVMTypeOf(inst);
+            if (LLVMGetTypeKind(type) != LLVMVoidTypeKind) {
+                LLVMReplaceAllUsesWith(inst, LLVMGetUndef(type));
             }
-            for (int i = instructions.size() - 1; i >= 0; i--) {
-                LLVMInstructionEraseFromParent(instructions.get(i));
-            }
-            for (final LLVMBasicBlockRef bb : blocks) {
-                LLVMDeleteBasicBlock(bb);
-            }
-            LLVMSetSubprogram(fn, null);
-            // a declaration must not have a personality routine (the verifier refuses the module)
-            if (LLVMHasPersonalityFn(fn) != 0) {
-                LLVMSetPersonalityFn(fn, null);
-            }
+        }
+        for (int i = instructions.size() - 1; i >= 0; i--) {
+            LLVMInstructionEraseFromParent(instructions.get(i));
+        }
+        for (final LLVMBasicBlockRef bb : blocks) {
+            LLVMDeleteBasicBlock(bb);
+        }
+        LLVMSetSubprogram(fn, null);
+        // a declaration must not have a personality routine (the verifier refuses the module)
+        if (LLVMHasPersonalityFn(fn) != 0) {
+            LLVMSetPersonalityFn(fn, null);
         }
     }
 }

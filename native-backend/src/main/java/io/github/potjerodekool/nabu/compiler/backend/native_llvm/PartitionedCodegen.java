@@ -465,7 +465,7 @@ final class PartitionedCodegen {
     }
 
     /** The physical memory of the machine in bytes; 0 when this JVM cannot tell. */
-    private static long physicalMemory() {
+    static long physicalMemory() {
         try {
             if (java.lang.management.ManagementFactory.getOperatingSystemMXBean()
                     instanceof com.sun.management.OperatingSystemMXBean os) {

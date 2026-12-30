@@ -172,6 +172,10 @@ public final class SarifAdapter {
         } else if (path.startsWith("file:")) {
             path = path.substring(5);
         }
+        // /C:/dir, from file:/C:/dir as Java writes it: the drive letter is where the path starts
+        if (path.length() > 2 && path.charAt(0) == '/' && Character.isLetter(path.charAt(1)) && path.charAt(2) == ':') {
+            path = path.substring(1);
+        }
         for (final var r : roots) {
             final var root = r.toAbsolutePath().normalize().toString().replace('\\', '/');
             if (path.regionMatches(true, 0, root + "/", 0, root.length() + 1)) {
@@ -200,11 +204,25 @@ public final class SarifAdapter {
         if (run.get("originalUriBaseIds") instanceof Map<?, ?> ids) {
             JsonReader.object(ids).forEach((id, value) -> {
                 if (value instanceof Map<?, ?> m && JsonReader.object(m).get("uri") instanceof String uri) {
-                    result.put(id, uri.endsWith("/") ? uri : uri + "/");
+                    final var directory = directory(uri);
+                    result.put(id, directory.endsWith("/") ? directory : directory + "/");
                 }
             });
         }
         return result;
+    }
+
+    /** The path of a {@code file:} URI, with what is escaped in it (a space) as it is on disk; anything else unchanged. */
+    private static String directory(final String uri) {
+        if (!uri.startsWith("file:")) {
+            return uri;
+        }
+        try {
+            final var path = java.net.URI.create(uri).getPath();
+            return path == null ? uri : path;
+        } catch (final IllegalArgumentException e) {
+            return uri;
+        }
     }
 
     private static Map<String, Map<String, Object>> rules(final Map<String, Object> run) {

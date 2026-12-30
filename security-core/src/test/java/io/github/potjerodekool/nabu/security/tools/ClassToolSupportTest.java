@@ -46,12 +46,13 @@ class ClassToolSupportTest {
 
     @Test
     void aSarifPathBelowANamedBaseIsAPathOfTheProject() {
-        final var base = dir.resolve("src").toUri().toString();
+        // a space, escaped in the URI
+        final var base = dir.resolve("my src").toUri().toString();
         final var sarif = """
                 {"runs":[{"originalUriBaseIds":{"7":{"uri":"%s"}},"results":[{"ruleId":"R","message":{"text":"m"},
                 "locations":[{"physicalLocation":{"artifactLocation":{"uri":"p/A.java","uriBaseId":"7"},"region":{"startLine":3}}}]}]}]}
                 """.formatted(base);
         final var finding = SarifAdapter.parse(sarif, "t", FindingCategory.CODE, dir).getFirst();
-        assertEquals("src/p/A.java", finding.location().path());
+        assertEquals("my src/p/A.java", finding.location().path());
     }
 }

@@ -156,6 +156,9 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
 
 ## Gates (issue #225)
 
+*Decided on 2026-12-30, not built yet: an ordinary build keeps the check of the dependencies and leaves the external tools to `nabu security analyze`, CI and the
+release gate; see `docs/code-security-design.md`.*
+
 Four phases: **development** (fast feedback), **build** (full check of the software and its dependencies), **release**
 (evidence that the artifact can be trusted) and **deployment** (artifact and target environment). Only the build gate is
 in the first slice.
@@ -872,6 +875,8 @@ what is deliberately left out. The first slice (#223 to #227) did not need any o
 - **Signing proves origin and integrity, not that the tool is safe:** also official tools get the least privilege they need.
 
 ### Taint and dataflow (phase 4)
+
+*Changed on 2026-12-30: the analysis reads class files and does not wait for the IR; see `docs/code-security-design.md`.*
 
 - **Decision:** not before the compiler can give a usable IR to an analysis. What is fixed now is the **contract**: the analysis is an
   `AnalysisProvider` (#223) whose findings have `category = CODE`, a location and `confidence`; a flow found by the compiler's NHIR/SSA is

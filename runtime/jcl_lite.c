@@ -3140,17 +3140,25 @@ static void *jcl_ann_new(const nabu_annotation_entry *e) {
  * type Object are those of Object, and a set of annotations (JUnit collects repeatable ones in one) has to hold each
  * once. An entry that does not find a free slot gets an object of its own. */
 #define JCL_ANN_CACHE 8192
-static struct { const nabu_annotation_entry *e; void *obj; } jcl_ann_cache[JCL_ANN_CACHE];
+/* Threads run in parallel: a record is complete before it is published and never changes, and the first one to take a
+ * slot keeps it. */
+typedef struct { const nabu_annotation_entry *e; void *obj; } jcl_ann_rec;
+static jcl_ann_rec *volatile jcl_ann_cache[JCL_ANN_CACHE];
 static void *jcl_ann_obj(const nabu_annotation_entry *e) {
     size_t h = ((uintptr_t)e >> 4) % JCL_ANN_CACHE;
     for (size_t probe = 0; probe < 16; probe++) {
         size_t i = (h + probe) % JCL_ANN_CACHE;
-        if (jcl_ann_cache[i].e == e) return jcl_ann_cache[i].obj;
-        if (jcl_ann_cache[i].e == NULL) {
-            jcl_ann_cache[i].obj = jcl_ann_new(e);
-            jcl_ann_cache[i].e = e;
-            return jcl_ann_cache[i].obj;
+        jcl_ann_rec *rec = __atomic_load_n(&jcl_ann_cache[i], __ATOMIC_ACQUIRE);
+        if (rec == NULL) {
+            jcl_ann_rec *fresh = (jcl_ann_rec *) jcl_alloc(sizeof *fresh);
+            fresh->e = e;
+            fresh->obj = jcl_ann_new(e);
+            if (__atomic_compare_exchange_n(&jcl_ann_cache[i], &rec, fresh, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                return fresh->obj;
+            }
+            /* another thread took the slot: rec is its record */
         }
+        if (rec->e == e) return rec->obj;
     }
     return jcl_ann_new(e);
 }
@@ -3922,12 +3930,15 @@ BIND(int, jcl_java_lang_Class_isAssignableFrom, "java.lang.Class_isAssignableFro
     uint32_t before = __atomic_load_n(&e->seq, __ATOMIC_ACQUIRE);
     if (before != 0 && (before & 1) == 0 && e->target == self && e->from == o) {
         int answer = e->answer;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if (__atomic_load_n(&e->seq, __ATOMIC_ACQUIRE) == before) return answer;
     }
     int answer = jcl_class_isAssignableFrom_compute(self, o);
     if (jcl_class_state(self) != NULL && jcl_class_state(o) != NULL) {
         uint32_t cur = __atomic_load_n(&e->seq, __ATOMIC_RELAXED);
         if ((cur & 1) == 0 && __atomic_compare_exchange_n(&e->seq, &cur, cur + 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+            /* the odd number has to be seen before what is written under it */
+            __atomic_thread_fence(__ATOMIC_RELEASE);
             e->target = self; e->from = o; e->answer = answer;
             __atomic_store_n(&e->seq, cur + 2, __ATOMIC_RELEASE);
         }

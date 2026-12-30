@@ -2600,9 +2600,35 @@ const char *nabu_compiled_type_name(const void *p) {
 
 extern int nabu_class_is_annotation(const char *internal) __attribute__((weak));
 
+/* The caches below that need two words per entry: threads run in parallel and take no lock, so a sequence number guards
+ * the pair. It is odd while an entry is written; a reader that sees that, or another number than before it read, misses.
+ * A writer that finds another one busy leaves the entry to it. */
+typedef struct { uint32_t seq; uintptr_t first; uintptr_t second; } nabu_cache_pair;
+
+static int nabu_cache_holds(nabu_cache_pair *e, uintptr_t first, uintptr_t mask, uintptr_t second, uintptr_t *found) {
+    const uint32_t before = __atomic_load_n(&e->seq, __ATOMIC_ACQUIRE);
+    if ((before & 1) != 0) return 0;
+    const uintptr_t a = __atomic_load_n(&e->first, __ATOMIC_RELAXED);
+    const uintptr_t b = __atomic_load_n(&e->second, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&e->seq, __ATOMIC_RELAXED) != before || (a & mask) != first || b != second) return 0;
+    if (found != NULL) *found = a;
+    return 1;
+}
+
+static void nabu_cache_put(nabu_cache_pair *e, uintptr_t first, uintptr_t second) {
+    uint32_t seq = __atomic_load_n(&e->seq, __ATOMIC_RELAXED);
+    if ((seq & 1) != 0
+            || !__atomic_compare_exchange_n(&e->seq, &seq, seq + 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    __atomic_store_n(&e->first, first, __ATOMIC_RELAXED);
+    __atomic_store_n(&e->second, second, __ATOMIC_RELAXED);
+    __atomic_store_n(&e->seq, seq + 2, __ATOMIC_RELEASE);
+}
+
 #define NABU_INSTANCEOF_CACHE 2048
-typedef struct { uintptr_t type_answer; const char *wanted; } nabu_instanceof_entry;
-static nabu_instanceof_entry nabu_instanceof_cache[NABU_INSTANCEOF_CACHE];
+/* first: the type info of the class with the answer in its low bit; second: the name asked for, by its address */
+static nabu_cache_pair nabu_instanceof_cache[NABU_INSTANCEOF_CACHE];
 
 /* The answer of nabu_instanceof without its cache, or -1 for what has no object header. */
 static int nabu_instanceof_walk(void *obj, const char *type_name) {
@@ -2654,20 +2680,17 @@ int nabu_instanceof(void *obj, const char *type_name) {
      * Looked at before the check below that obj has a header: only a type info that passed that check is ever stored,
      * and the first word of an array (its length and element type) cannot equal the address of one. The names are
      * constants of the program or of the runtime, or the name of a Class object: they do not move. */
-    nabu_instanceof_entry *entry =
+    nabu_cache_pair *entry =
             &nabu_instanceof_cache[(((uintptr_t) current >> 4) ^ ((uintptr_t) type_name >> 3)) & (NABU_INSTANCEOF_CACHE - 1)];
-    const uintptr_t seen = __atomic_load_n(&entry->type_answer, __ATOMIC_ACQUIRE);
-    if (current != NULL && (seen & ~(uintptr_t) 1) == (uintptr_t) current
-            && __atomic_load_n(&entry->wanted, __ATOMIC_ACQUIRE) == type_name) {
+    uintptr_t seen;
+    if (current != NULL
+            && nabu_cache_holds(entry, (uintptr_t) current, ~(uintptr_t) 1, (uintptr_t) type_name, &seen)) {
         return (int) (seen & 1);
     }
 
     const int answer = nabu_instanceof_walk(obj, type_name);
     if (answer < 0) return 0;
-    /* two stores are not one: a reader that sees the new type with the old name just misses */
-    __atomic_store_n(&entry->wanted, (const char *) NULL, __ATOMIC_RELEASE);
-    __atomic_store_n(&entry->type_answer, (uintptr_t) header->type | (uintptr_t) answer, __ATOMIC_RELEASE);
-    __atomic_store_n(&entry->wanted, type_name, __ATOMIC_RELEASE);
+    nabu_cache_put(entry, (uintptr_t) header->type | (uintptr_t) answer, (uintptr_t) type_name);
     return answer;
 }
 
@@ -2743,25 +2766,20 @@ static void *nabu_checkcast_unnamed(void *obj, const char *wanted) {
 /* Casts to a class that succeeded, per (class of the object, wanted class), direct mapped: a hit skips the check that the
  * object is of a compiled class and the walk up the superclasses. An entry says "this class may be cast to that one",
  * which holds for every object of the class. */
-typedef struct { const void *type; const void *wanted; } nabu_class_cast_entry;
-static nabu_class_cast_entry nabu_class_cast_cache[1024];
+static nabu_cache_pair nabu_class_cast_cache[1024];
 
 void *nabu_checkcast_class(void *obj, nabu_type_info *wanted) {
     if (obj == NULL || wanted == NULL) return obj;
     /* the usual case, without any lookups: the object is of exactly the class that is asked */
     const nabu_type_info *own = ((const nabu_type_info *const *) obj)[0];
     if (own == wanted) return obj;
-    nabu_class_cast_entry *entry = &nabu_class_cast_cache[(((uintptr_t) own >> 4) ^ ((uintptr_t) wanted >> 3)) & 1023];
-    if (own != NULL && __atomic_load_n(&entry->type, __ATOMIC_ACQUIRE) == (const void *) own
-            && __atomic_load_n(&entry->wanted, __ATOMIC_ACQUIRE) == (const void *) wanted) return obj;
+    nabu_cache_pair *entry = &nabu_class_cast_cache[(((uintptr_t) own >> 4) ^ ((uintptr_t) wanted >> 3)) & 1023];
+    if (own != NULL && nabu_cache_holds(entry, (uintptr_t) own, ~(uintptr_t) 0, (uintptr_t) wanted, NULL)) return obj;
     const char *actual = nabu_compiled_type_name(obj);
     if (actual == NULL) return nabu_checkcast_unnamed(obj, wanted->name);
     for (const nabu_type_info *t = ((nabu_object *) obj)->type; t != NULL; t = t->super_type) {
         if (t == wanted) {
-            /* two stores are not one: a reader that sees the new type with the old wanted class just misses */
-            __atomic_store_n(&entry->wanted, (const void *) NULL, __ATOMIC_RELEASE);
-            __atomic_store_n(&entry->type, (const void *) own, __ATOMIC_RELEASE);
-            __atomic_store_n(&entry->wanted, (const void *) wanted, __ATOMIC_RELEASE);
+            nabu_cache_put(entry, (uintptr_t) own, (uintptr_t) wanted);
             return obj;
         }
     }
@@ -2772,16 +2790,15 @@ void *nabu_checkcast_class(void *obj, nabu_type_info *wanted) {
 /* A checked cast to an interface or an array type, by name ("java/lang/Runnable", "[Ljava/lang/String;"). It
  * only fails for what the runtime can judge: an object of a compiled class, or an array of a known type. */
 /* Answers of checkcast_name per (class, wanted name), direct mapped. A class and the name pointer decide the answer
- * for a compiled object, so a hit skips the type lookups and the strcmp chains. Threads run under the GIL. */
-typedef struct { uintptr_t type; const char *wanted; } nabu_cast_entry;
-static nabu_cast_entry nabu_cast_cache[1024];
+ * for a compiled object, so a hit skips the type lookups and the strcmp chains. */
+static nabu_cache_pair nabu_cast_cache[1024];
 
 void *nabu_checkcast_name(void *obj, const char *wanted) {
     if (obj == NULL || wanted == NULL) return obj;
     if (wanted[0] != '[') {
         const uintptr_t type = ((const uintptr_t *) obj)[0];
-        const nabu_cast_entry *e = &nabu_cast_cache[((type >> 4) ^ ((uintptr_t) wanted >> 3)) & 1023];
-        if (type != 0 && e->type == type && e->wanted == wanted) return obj;
+        nabu_cache_pair *e = &nabu_cast_cache[((type >> 4) ^ ((uintptr_t) wanted >> 3)) & 1023];
+        if (type != 0 && nabu_cache_holds(e, type, ~(uintptr_t) 0, (uintptr_t) wanted, NULL)) return obj;
     }
     const char *actual = nabu_compiled_type_name(obj);
     if (wanted[0] == '[') {
@@ -2796,9 +2813,7 @@ void *nabu_checkcast_name(void *obj, const char *wanted) {
     if (actual == NULL) return nabu_checkcast_unnamed(obj, wanted);
     if (nabu_instanceof(obj, wanted)) {
         const uintptr_t type = ((const uintptr_t *) obj)[0];
-        nabu_cast_entry *e = &nabu_cast_cache[((type >> 4) ^ ((uintptr_t) wanted >> 3)) & 1023];
-        e->type = type;
-        e->wanted = wanted;
+        nabu_cache_put(&nabu_cast_cache[((type >> 4) ^ ((uintptr_t) wanted >> 3)) & 1023], type, (uintptr_t) wanted);
         return obj;
     }
     nabu_throw_cce(actual, wanted);
@@ -2834,21 +2849,33 @@ int nabu_instanceof_array(void *obj, const char *wanted) {
 /* Arrays are covariant: what is declared an Object[] may be a String[], so a store has to look at the array itself. Only
  * what the runtime can judge is refused: an object of a compiled class or an array of a known type. */
 /* Per array type and class of the value, the last answers that were yes, direct mapped. The compiled code looks here
- * before it calls (see InstructionEmitter.emitArrayStoreCheck): the layout and the index are known there. An empty
- * entry matches nothing, as the first word of a value is not zero. Threads run under the GIL. */
-typedef struct { uintptr_t type; uint32_t word; uint32_t unused; } nabu_array_store_entry;
-nabu_array_store_entry nabu_array_store_cache[256];
+ * before it calls (see InstructionEmitter.emitArrayStoreCheck): the key and the index are known there. Threads run in
+ * parallel and take no lock, so an entry is one word, written and read at once: the type address without its three
+ * zero bits (44 bits) and the array type id above it (20 bits). An empty entry matches nothing that the check could
+ * refuse, as that has an array type id. */
+uint64_t nabu_array_store_cache[256];
+
+/* The entry for this pair, or 0 when it does not fit one. */
+static uint64_t nabu_array_store_key(uintptr_t type, uint32_t word) {
+    const uint32_t id = word >> 8;
+    if ((type & 7) != 0 || ((uint64_t) type >> 47) != 0 || id >= (1u << 20)) return 0;
+    return ((uint64_t) type >> 3) ^ ((uint64_t) id << 44);
+}
 
 int nabu_array_store_allowed(void *array, void *value) {
     if (array == NULL || value == NULL) return 1;
     const uint32_t word = ((const uint32_t *) array)[1];
     const uintptr_t type = ((const uintptr_t *) value)[0];
-    nabu_array_store_entry *e = &nabu_array_store_cache[((type >> 4) ^ word) & 255];
-    if (e->type == type && e->word == word) return 1;
+    uint64_t *e = &nabu_array_store_cache[((type >> 4) ^ word) & 255];
+    const uint64_t key = nabu_array_store_key(type, word);
+    if (key != 0 && __atomic_load_n(e, __ATOMIC_RELAXED) == key) return 1;
     const char *name = nabu_array_type_name((int32_t) (word >> 8));
     if (name == NULL || name[0] != '[') return 1;
     const char *element = name + 1;
-    if (strcmp(element, "Ljava/lang/Object;") == 0) { e->type = type; e->word = word; return 1; }
+    if (strcmp(element, "Ljava/lang/Object;") == 0) {
+        if (key != 0) __atomic_store_n(e, key, __ATOMIC_RELAXED);
+        return 1;
+    }
     const char *actual = nabu_compiled_type_name(value);
     int allowed = 1;
     if (element[0] == '[') {
@@ -2877,7 +2904,7 @@ int nabu_array_store_allowed(void *array, void *value) {
         allowed = nabu_instanceof_walk(value, wanted) != 0;
     }
     /* the first word of an array is its length and element type, not a class: only a class is remembered */
-    if (allowed && (actual != NULL || nabu_jcl_is_object(value))) { e->type = type; e->word = word; }
+    if (allowed && key != 0 && (actual != NULL || nabu_jcl_is_object(value))) __atomic_store_n(e, key, __ATOMIC_RELAXED);
     return allowed;
 }
 

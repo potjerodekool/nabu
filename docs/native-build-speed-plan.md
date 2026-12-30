@@ -72,7 +72,7 @@ for an executable that is 10% larger (314 MB against 286 MB) and some 5 GB more 
 gain of the first trial came from the larger heap.
 
 Seen on the way: two `--opt NONE` builds of the petstore without `SOURCE_DATE_EPOCH` give different bytes, also with one
-worker.
+worker (see phase 3).
 
 ### Phase 2: the time of object code at `-O2` (investigated: no single cause)
 
@@ -85,21 +85,31 @@ It is the amount of code. What can help:
 - less code: 897,000 call instructions in one partition, `.rdata` 33 MB next to `.text` 26 MB;
 - `optnone` for the generated tables, worth a few percent.
 
-### Phase 3: one parallel pipeline for all optimization levels (large)
+### Phase 3: optimized chunks (built, off by default)
 
-Replace `PartitionedCodegen` by the chunking that `--opt NONE` already uses: the emission workers produce chunks of
-bitcode that hold only their own functions, and a pool of threads runs `default<O2>` and writes the object file of each.
+`-Dnabu.llvm.chunkOptimized=true` generates an optimized build in chunks, the way `--opt NONE` already does: each
+chunk runs `default<O2>` and writes its object file on a thread of its own. There is no bitcode of the whole program,
+no split step and no parsing of the whole program per thread. Functions of at most 24 IR instructions are compiled
+first and copied into the chunks that call them as `available_externally`, so calls to them can still be inlined. It is
+not used with PGO.
 
-- No bitcode of the whole program, no split step, no parsing of the whole program per thread.
-- Memory per thread is a chunk instead of half the program, so 8 threads or more fit.
-- Small functions that must inline across chunks are copied into each chunk as `available_externally`, as the
-  partitioner does now with 31,000 of them.
+| petstore `-O2`, Windows, one run each | 4 partitions (default) | optimized chunks |
+|---|---|---|
+| build | 409-418 s | **316-320 s** |
+| peak memory | 18.5 GB | 15.8-16.6 GB |
+| executable | 199 MB | 232 MB (+17%) |
+| requests per second (3 endpoints) | | within a few percent, within the noise |
 
-Estimate, not measured: the LLVM work of today is about 750 CPU seconds, so 100-130 s on 8 threads, and the whole build
-220-280 s. Phase 2 can lower this further.
+What it took to get the speed back: without imports the executable was 6-10% slower (268 s); with a limit of 8 or 16
+instructions some endpoints stayed up to 10% slower.
 
-Risk: less inlining across chunks makes the executable slower. Accept only with requests per second within 5% of today
-and peak memory under 12 GB. Keep the old route behind an option until then.
+It misses the targets set for it: 220-280 s and peak memory under 12 GB. The number of threads is limited by the memory
+of the machine (`ChunkedCodegen.optimizingThreads`). The old route stays the default.
+
+Found while testing it: the chunked route, also without optimization, gave different bytes in every build. The set of
+blocks that already had a branch was never emptied, and a new block at the address of a deleted one looked like the
+target of a jump back, so safepoint polls appeared at random places. This explains the difference between two
+`--opt NONE` builds noted above.
 
 ### Phase 4: the front half in parallel (large, modest gain)
 
@@ -116,13 +126,13 @@ program are not identical today. It would need a stable ABI without those optimi
 
 ## Targets
 
-| petstore | before | after phase 1 | after phase 3 |
+| petstore | before | after phase 1 | phase 3 (optional) |
 |---|---|---|---|
-| default (`-O2`) | 936 s | 418 s (measured) | 220-280 s (estimate) |
-| `--opt NONE` | 157 s | 144 s (measured) | about the same |
+| default (`-O2`) | 936 s | 418 s | 316 s |
+| `--opt NONE` | 157 s | 144 s | unchanged |
 
-GraalVM (166 s) stays ahead of the optimized build after these phases. Coming close needs less code, or phase 4.
+GraalVM (166 s) stays ahead of the optimized build. Coming close needs less code, or phase 4.
 
 ## Not measured
 
-Linux and macOS, and programs other than the petstore.
+Build times and memory on Linux and macOS, and programs other than the petstore.

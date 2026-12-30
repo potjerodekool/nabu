@@ -294,9 +294,16 @@ public void setReflectionRegistry(
         long tp = System.nanoTime();
         // 4. Bodies
         long sinceChunk = 0;
+        // Optimized chunks import the small functions of the whole program, so those come first.
+        final java.util.Set<IRFunction> small = chunker != null && chunker.optimizes()
+                ? emitSmallBodies(modules.subList(first, last))
+                : java.util.Set.of();
         for (int index = first; index < last; index++) {
             final IRModule module = modules.get(index);
             for (IRFunction fn : module.functions()) {
+                if (small.contains(fn)) {
+                    continue;
+                }
                 final long size = worker.emitBody(fn);
                 if (chunker != null) {
                     sinceChunk += size;
@@ -310,6 +317,30 @@ public void setReflectionRegistry(
 
         tp = lap(timing, "bodies", tp);
         worker.finishDebugInfo();
+    }
+
+    /** A function with at most this many IR instructions is copied into the chunks that call it. */
+    private static final int IMPORT_LIMIT = Integer.getInteger("nabu.llvm.importIrInstructions", 24);
+
+    private java.util.Set<IRFunction> emitSmallBodies(final List<IRModule> modules) {
+        final java.util.Set<IRFunction> small =
+                java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (final IRModule module : modules) {
+            for (final IRFunction fn : module.functions()) {
+                if (!fn.isExternal()
+                        && fn.blocks().stream().mapToInt(block -> block.instructions().size()).sum() <= IMPORT_LIMIT) {
+                    small.add(fn);
+                    worker.emitBody(fn);
+                }
+            }
+        }
+        worker.finishDebugInfo();
+        try {
+            chunker.flushImports();
+        } catch (final io.github.potjerodekool.nabu.util.CompileException e) {
+            throw new IllegalStateException(e.getMessage(), e);
+        }
+        return small;
     }
 
     /** What comes after the bodies: the array class table. Only the primary worker emits it. */

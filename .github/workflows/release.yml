@@ -176,6 +176,19 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 -I security-catalog/tools/verify_provenance.py
 
+      # nor is one that checks a tool less than the catalog of the release before it (also a change that no pull request has seen)
+      - name: No tool is checked less than in the release before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(gh release list --exclude-drafts --limit 20 --json tagName --jq "[.[].tagName | select(. != \"$GITHUB_REF_NAME\")][0] // empty")
+          if [ -z "$previous" ]; then echo "::notice::No release before this one to compare with"; exit 0; fi
+          git fetch --depth=1 origin "refs/tags/$previous"
+          if ! git cat-file -e FETCH_HEAD:security-catalog/catalog.toml; then echo "::notice::$previous has no catalog to compare with"; exit 0; fi
+          git show FETCH_HEAD:security-catalog/catalog.toml > "$RUNNER_TEMP/previous.toml"
+          git show FETCH_HEAD:security-catalog/provenance-exceptions.txt > "$RUNNER_TEMP/previous-exceptions.txt" || true
+          python3 -I security-catalog/tools/check_step_back.py "$RUNNER_TEMP/previous.toml" --previous-exceptions "$RUNNER_TEMP/previous-exceptions.txt"
+
       - name: Sign the catalog of tools
         env:
           NABU_RELEASE_SIGNING_KEY: ${{ secrets.NABU_RELEASE_SIGNING_KEY }}

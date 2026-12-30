@@ -1,8 +1,8 @@
 # Provenance of the tools in the catalog (design note, #228)
 
-Status: steps 1 and 2 are built (2026-12-28): `[tool.provenance]` in the catalog, shown by `tools list` and `search`; `verify_provenance.py` in CI (pull
+Status: steps 1 and 2 are built (2026-12-28), and proposal 4 (2026-12-30): `[tool.provenance]` in the catalog, shown by `tools list` and `search`; `verify_provenance.py` in CI (pull
 requests that change the catalog or the tools, and every Monday) and in the release before the catalog is signed. Not declared, so not verified:
-Semgrep and Checkov (mostly wheels, step 4). Not built: PGP (step 3), the wheels (step 4) and the refusal of a weaker method (proposal 4).
+Semgrep and Checkov (mostly wheels, step 4). Not built: PGP (step 3) and the wheels (step 4).
 
 ## What exists
 
@@ -58,6 +58,8 @@ answered. This changes if community catalogs are used by people who do not trust
    a catalog in which a declared method does not verify.
 4. **No silent step back.** A new version of a tool may not declare a weaker method, or another signer, than the version it replaces, unless the pull
    request changes a list of accepted exceptions, so that a reviewer sees it.
+   *As built:* `check_step_back.py` compares the declaration of every tool with that on `main` (pull requests) and in the release before (release). The
+   list is `security-catalog/provenance-exceptions.txt`; only a line that the change adds counts. A tool under another id is a new tool.
 5. **Users see it.** `nabu security tools list` and `search` show the method. Only a catalog whose signature is valid may be believed about it.
 
 A release then needs the services of the publishers to be reachable. When they are not, the release fails and is run again; it is not signed unverified.

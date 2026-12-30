@@ -8,7 +8,7 @@ name: Security tools (real binaries)
 # run (it happened on 3 of 4 pull requests). A pull request runs Linux x86-64, Linux arm64 and Windows; macOS runs by hand and every Monday, so a change that breaks only macOS is found within
 # a week. These tests are skipped in the other workflows, which have no binaries.
 # The job catalog-scripts runs on every pull request that touches the catalog or its scripts, and by hand and on Monday: the tests of the Python scripts of security-catalog/tools
-# (nothing is downloaded), and verify_provenance.py, which verifies every tool by the method that the catalog declares: the checksums files or digests of the publishers, and for the tools
+# (nothing is downloaded), for a pull request check_step_back.py (no tool declares a weaker provenance than on main), and verify_provenance.py, which verifies every tool by the method that the catalog declares: the checksums files or digests of the publishers, and for the tools
 # with an attestation or SLSA provenance the artifacts themselves (a few hundred MB from github.com) with gh. verify_cosign.py, a second check of Trivy, is run by hand.
 # The job dependency-check runs the real Dependency-Check (a zip of 30 MB and the database of the NVD, about 200 MB, kept in the cache per week) on Linux x86-64, macOS and Windows, by hand and every Monday;
 # it needs the secret NVD_API_KEY and fails with a message if it is missing.
@@ -343,6 +343,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
+        with:
+          # of a pull request: the merge commit and the commit of main that it is merged into
+          fetch-depth: 2
 
       - name: Setup Python
         uses: actions/setup-python@v6
@@ -358,6 +361,14 @@ jobs:
             echo "== $t"
             python -I "$t"
           done
+
+      - name: No tool is checked less than on main
+        if: github.event_name == 'pull_request'
+        run: |
+          git show HEAD^1:security-catalog/catalog.toml > "$RUNNER_TEMP/previous.toml"
+          # a list that main does not have yet is an empty list
+          git show HEAD^1:security-catalog/provenance-exceptions.txt > "$RUNNER_TEMP/previous-exceptions.txt" || true
+          python -I security-catalog/tools/check_step_back.py "$RUNNER_TEMP/previous.toml" --previous-exceptions "$RUNNER_TEMP/previous-exceptions.txt"
 
       - name: Verify every tool of the catalog by the provenance that it declares
         # the token is for gh (attestations) and for api.github.com (Dependency-Check has no checksums file). Downloads the artifacts that have an attestation.

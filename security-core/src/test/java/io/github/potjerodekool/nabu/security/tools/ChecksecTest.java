@@ -33,24 +33,25 @@ class ChecksecTest {
     @TempDir
     Path dir;
 
-    private static String json(final String pie, final String status) {
+    /** What checksec writes for the executable {@code app} in the temporary project, which is a path of this platform. */
+    private String json(final String pie, final String status) {
         return """
-                [{"name":"/p/app","checks":{"pie":{"value":"%s","status":"%s"},"relro":{"value":"Full RELRO","status":"green"},
+                [{"name":"%s","checks":{"pie":{"value":"%s","status":"%s"},"relro":{"value":"Full RELRO","status":"green"},
                 "nx":{"value":"NX enabled","status":"green"},"canary":{"value":"Canary Found","status":"green"},
                 "rpath":{"value":"No RPATH","status":"green"},"runpath":{"value":"No RUNPATH","status":"green"}}}]
-                """.formatted(pie, status);
+                """.formatted(dir.resolve("app").toString().replace("\\", "\\\\"), pie, status);
     }
 
     @Test
     void aPropertyThatIsMissingIsAFindingAndOneThatCannotBeDeterminedIsNoAnswer() {
-        final var findings = ChecksecJsonAdapter.parse(json("PIE Disabled", "red"), "checksec", Path.of("/p"));
+        final var findings = ChecksecJsonAdapter.parse(json("PIE Disabled", "red"), "checksec", dir);
         assertEquals(List.of("hardening.checked", "hardening.pie"), findings.stream().map(f -> f.ruleId()).toList());
         assertEquals("app", findings.get(1).location().path());
         // what checksec writes, with exit code 0, for a file that it cannot read
-        assertThrows(ToolException.class, () -> ChecksecJsonAdapter.parse(json("Error checking PIE", "red"), "checksec", Path.of("/p")));
-        assertThrows(ToolException.class, () -> ChecksecJsonAdapter.parse("[{\"name\":\"a\",\"checks\":{}}]", "checksec", Path.of("/p")));
-        assertThrows(ToolException.class, () -> ChecksecJsonAdapter.parse("[]", "checksec", Path.of("/p")));
-        assertThrows(ToolException.class, () -> ChecksecJsonAdapter.parse("File is not an ELF file: x", "checksec", Path.of("/p")));
+        assertThrows(ToolException.class, () -> ChecksecJsonAdapter.parse(json("Error checking PIE", "red"), "checksec", dir));
+        assertThrows(ToolException.class, () -> ChecksecJsonAdapter.parse("[{\"name\":\"a\",\"checks\":{}}]", "checksec", dir));
+        assertThrows(ToolException.class, () -> ChecksecJsonAdapter.parse("[]", "checksec", dir));
+        assertThrows(ToolException.class, () -> ChecksecJsonAdapter.parse("File is not an ELF file: x", "checksec", dir));
     }
 
     private void install() throws Exception {

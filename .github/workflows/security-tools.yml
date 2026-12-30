@@ -338,7 +338,7 @@ jobs:
 
   # ContainerRuntime against Docker without root (#228): the runner's own daemon is stopped and one of the user is started. The image is pulled here, the test pulls nothing.
   rootless-docker:
-    # not ubuntu-latest: the packages of 26.04 have no docker-ce-rootless-extras
+    # a fixed version: the step below adds the apt repository of Docker for it
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -358,6 +358,11 @@ jobs:
 
       - name: Start Docker without root
         run: |
+          # the runner has Docker but not its apt repository, which is where the rootless extras come from
+          sudo install -m 0755 -d /etc/apt/keyrings
+          sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+            | sudo tee /etc/apt/sources.list.d/docker.list
           sudo apt-get update
           sudo apt-get install -y uidmap docker-ce-rootless-extras
           sudo systemctl stop docker.socket docker.service

@@ -7,13 +7,16 @@ checksums           the hash of the catalog against the checksums file of the re
 digest              the same against the digest that GitHub shows for the asset
 github-attestation  every artifact is downloaded, compared with the catalog and verified with `gh attestation verify`: signed by the declared workflow, of the repository of the download
 slsa                the SLSA provenance file of the release (verify_slsa.py)
+pgp                 every artifact is downloaded, compared with the catalog and verified with gpg: its .asc next to it must be a good signature by the key with the declared
+                    fingerprint (or a subkey of it). The key is fetched from keyserver.ubuntu.com, so that a revocation or an expiry is seen
 
 A tool without a declaration is listed and not verified (the tools of which most files are Python wheels). A declared method that does not verify is an error. Needs gh on the PATH
-for github-attestation and slsa. Downloads are data: nothing in them is run. Exit code 0 if everything that is declared verifies.
+for github-attestation and slsa, and gpg for pgp. Downloads are data: nothing in them is run. Exit code 0 if everything that is declared verifies.
 """
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -28,6 +31,8 @@ import verify_slsa  # noqa: E402
 
 WORKFLOW_PREFIX = "https://github.com/"
 SLSA_FILE = "multiple.intoto.jsonl"
+KEYSERVER = "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x"
+FINGERPRINT = re.compile("[0-9A-F]{40}")
 
 
 def repository(url: str):
@@ -120,8 +125,56 @@ def verify_slsa_tool(tool: dict, signer: str, work: Path, fetch_file, gh) -> lis
     return verify_slsa.compare({"tool": [tool]}, found, tag)
 
 
+def signed_by(status: str, fingerprint: str) -> bool:
+    """Whether the status lines of gpg --verify say: every signature is good, and by the key with this primary fingerprint."""
+    lines = [line.split()[1:] for line in status.splitlines() if line.startswith("[GNUPG:] ")]
+    words = [line[0] for line in lines if line]
+    # EXPSIG, EXPKEYSIG and REVKEYSIG come with a VALIDSIG too, so it is not enough to look for that
+    if {"BADSIG", "ERRSIG", "EXPSIG", "EXPKEYSIG", "REVKEYSIG"} & set(words):
+        return False
+    valid = [line for line in lines if line and line[0] == "VALIDSIG"]
+    return bool(valid) and words.count("GOODSIG") == len(valid) and all(line[-1] == fingerprint for line in valid)
+
+
+def verify_pgp(tool: dict, signer: str, work: Path, fetch_file, gpg) -> list:
+    if not FINGERPRINT.fullmatch(signer):
+        return [f"{tool.get('id')}: signer must be the fingerprint of a key: 40 characters of 0-9 and A-F"]
+    home = work / "gnupg"
+    home.mkdir(mode=0o700)
+    command = ["gpg", "--batch", "--no-autostart", "--homedir", str(home)]
+    key = work / "key.asc"
+    try:
+        fetch_file(KEYSERVER + signer, key)
+        result = gpg(command + ["--import", str(key)])
+    except Exception as e:
+        return [f"{tool.get('id')}: cannot get the key {signer}: {e}"]
+    if result.returncode != 0:
+        return [f"{tool.get('id')}: the key {signer} cannot be imported: {result.stderr.strip()[-400:]}"]
+    problems = []
+    checked = {}  # one archive serves every platform: download it once
+    for a in artifacts(tool):
+        url = a.get("url", "")
+        label = f"{tool.get('id')} {a.get('platform')}"
+        if url not in checked:
+            file, signature = work / "artifact", work / "artifact.asc"
+            try:
+                actual = fetch_file(url, file)
+                fetch_file(url + ".asc", signature)
+                result = gpg(command + ["--status-fd", "1", "--verify", str(signature), str(file)])
+            except Exception as e:  # what cannot be fetched is not a pass
+                problems.append(f"{label}: cannot download or verify {url}: {e}")
+                continue
+            checked[url] = actual, result.returncode == 0 and signed_by(result.stdout, signer), result.stderr.strip()[-400:]
+        actual, good, message = checked[url]
+        if actual != str(a.get("sha256", "")).lower():
+            problems.append(f"{label}: the download has sha256 {actual}, the catalog {a.get('sha256')}")
+        elif not good:
+            problems.append(f"{label}: no good signature of {signer}: {message}")
+    return problems
+
+
 def verify(catalog: dict, fetch_text, fetch_file, gh):
-    """(problems, lines about what was verified or not)."""
+    """(problems, lines about what was verified or not). gh runs a command: gh, or gpg for pgp."""
     problems, lines = [], []
     for tool in catalog.get("tool", []):
         declared = tool.get("provenance")
@@ -137,6 +190,8 @@ def verify(catalog: dict, fetch_text, fetch_file, gh):
                 found = verify_attestation(tool, signer, Path(tmp), fetch_file, gh)
             elif method == "slsa":
                 found = verify_slsa_tool(tool, signer, Path(tmp), fetch_file, gh)
+            elif method == "pgp":
+                found = verify_pgp(tool, signer, Path(tmp), fetch_file, gh)
             else:
                 found = [f"{name}: unknown method {method}"]
         problems += found

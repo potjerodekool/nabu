@@ -51,14 +51,38 @@ public class Linker {
                              String     targetTriple,
                              CompileOptions.GcStrategy gcStrategy,
                              boolean    debugInfo) throws CompileException {
-        List<String> cmd = buildCommand(objectFiles, executable, targetTriple, gcStrategy,
-                cachedRuntime(targetTriple, gcStrategy, debugInfo), debugInfo);
-        if (targetTriple != null && targetTriple.contains("apple")) {
+        final boolean apple = targetTriple != null && targetTriple.contains("apple");
+        List<Path> runtimeObjects = cachedRuntime(targetTriple, gcStrategy, debugInfo);
+        if (apple && debugInfo && runtimeObjects != null && !objectFiles.isEmpty()) {
+            runtimeObjects = besideTheProgram(runtimeObjects, objectFiles.get(0).toAbsolutePath().getParent());
+        }
+        List<String> cmd = buildCommand(objectFiles, executable, targetTriple, gcStrategy, runtimeObjects, debugInfo);
+        if (apple) {
             linkWithLineTables(cmd, objectFiles, executable, debugInfo);
         } else {
             run(cmd);
         }
         return cmd;
+    }
+
+    /**
+     * Copies the cached objects of the runtime into {@code nabu-runtime} next to the objects of the program. The debug map of a macOS executable
+     * names every object file, and {@code -oso_prefix} leaves out one directory only: with the objects in the cache, the place of the cache was
+     * in the executable, and two builds with two caches differed.
+     */
+    static List<Path> besideTheProgram(final List<Path> runtimeObjects, final Path programDirectory) throws CompileException {
+        try {
+            final Path directory = java.nio.file.Files.createDirectories(programDirectory.resolve("nabu-runtime"));
+            final List<Path> copies = new ArrayList<>();
+            for (final Path object : runtimeObjects) {
+                final Path copy = directory.resolve(object.getFileName().toString());
+                java.nio.file.Files.copy(object, copy, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                copies.add(copy);
+            }
+            return copies;
+        } catch (IOException e) {
+            throw new CompileException("Could not copy the runtime objects next to the program: " + e.getMessage(), e);
+        }
     }
 
     /** macOS: links twice, to get the line tables into the executable ({@link MacLineTables}). */

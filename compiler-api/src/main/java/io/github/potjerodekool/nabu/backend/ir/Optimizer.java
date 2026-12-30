@@ -25,13 +25,14 @@ public class Optimizer {
         long mark = System.nanoTime();
         // Stap 0: TypeConsistency + PhiElimination op alle functies, zodat callees
         // Phi-vrij zijn en de inliner multi-blok callees kan handelen.
-        for (final IRModule m : modules) {
+        final var allModules = on("parallel") ? modules.parallelStream() : modules.stream();
+        allModules.forEach(m -> {
             for (final IRFunction f : m.functions()) {
                 if (f.isExternal()) continue;
                 io.github.potjerodekool.nabu.backend.ir.optimize.TypeConsistency.run(f);
                 io.github.potjerodekool.nabu.backend.ir.PhiElimination.run(f);
             }
-        }
+        });
 
         if (timing) { mark = phase("type consistency + phi elimination", mark); }
         // Globale callee-map.
@@ -255,14 +256,14 @@ public class Optimizer {
             }
         }
 
-        // Per-functie passes.
-        final List<IRModule> result = new ArrayList<>();
-        for (final IRModule m : stackModules) {
-            final var optFns = m.functions().stream()
-                    .map(f -> f.isExternal() ? f : Optimizer.optimize(f))
-                    .toList();
-            result.add(m.withFunctions(optFns));
-        }
+        // Per-functie passes. Each changes only its own function, so they run side by side; the order of the modules
+        // and of their functions stays. -Dnabu.opt.parallel=false runs them one after the other.
+        final var functionModules = on("parallel") ? stackModules.parallelStream() : stackModules.stream();
+        final List<IRModule> result = new ArrayList<>(functionModules
+                .map(m -> m.withFunctions(m.functions().stream()
+                        .map(f -> f.isExternal() ? f : Optimizer.optimize(f))
+                        .toList()))
+                .toList());
         if (timing) { phase("per-function passes", mark); }
         return result;
     }
@@ -383,7 +384,8 @@ public class Optimizer {
 
     /**
      * Switch per optimizer pass for bisecting a miscompilation: {@code -Dnabu.opt.<pass>=false} skips it
-     * (inline, branches, unreachable, fold, copyprop, gvn, dce).
+     * (inline, branches, unreachable, fold, copyprop, gvn, dce), and {@code parallel} runs the passes one function after
+     * the other.
      */
     private static boolean on(final String pass) {
         return !"false".equalsIgnoreCase(System.getProperty("nabu.opt." + pass));

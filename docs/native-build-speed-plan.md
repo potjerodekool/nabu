@@ -85,6 +85,11 @@ It is the amount of code. What can help:
 - less code: 897,000 call instructions in one partition, `.rdata` 33 MB next to `.text` 26 MB;
 - `optnone` for the generated tables, worth a few percent.
 
+Tried for "less code": compiling the 12 functions with more than 3500 IR instructions (the generated tables) with
+`optnone` gave 287 s in the partitions against 293-306 s, and about 4% less processor time. That is within the noise of
+one run each, so it was not adopted. The largest function has 7600 IR instructions. What one partition refers to most
+are the failing branch of null checks (84,000), safepoint polls (58,000) and allocations (36,000).
+
 ### Phase 3: optimized chunks (built, off by default)
 
 `-Dnabu.llvm.chunkOptimized=true` generates an optimized build in chunks, the way `--opt NONE` already does: each
@@ -111,12 +116,16 @@ blocks that already had a branch was never emptied, and a new block at the addre
 target of a jump back, so safepoint polls appeared at random places. This explains the difference between two
 `--opt NONE` builds noted above.
 
-### Phase 4: the front half in parallel (large, modest gain)
+### Phase 4: the front half in parallel (partly done)
 
-Lowering and the per-function passes of the optimizer are independent per method; the emitter prelude is repeated per
-worker today and should be shared or made cheaper. An earlier attempt ran two optimizer phases on 8 threads and gained
-only 6.5 s, so profile first. Also check whether `--opt NONE` needs the IR optimizer at all (23 s), and which parts are
-needed for correctness rather than speed (stack allocation, devirtualization).
+The first pass of the optimizer (type consistency and phi elimination) and its passes per function change one function
+at a time, so they now run side by side (`-Dnabu.opt.parallel=false` for one after the other). Petstore on Windows:
+2.3 s became 0.7 s, and 8.8 s became 2 s. Two builds give the same bytes, and the same as a build with the passes one
+after the other.
+
+What is left is mostly the closure and lowering (about 20 s), the emission of LLVM IR (60 s), and in the optimizer
+stack allocation and interprocedural nullness (7 s together), which depend on the order of the functions. Garbage
+collection is not where the time goes: 7.6 s of pauses in a 147 s build with `--opt NONE`.
 
 ### Phase 5: a cache between builds (very large, separate decision)
 

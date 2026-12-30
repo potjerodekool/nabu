@@ -1,0 +1,106 @@
+# Nabu Secure phase 4: analysis of code and executables (design)
+
+Status: **proposal** (epic #231), 2026-12-30. Nothing of this is built. It follows `docs/security-design.md`; merging it is the confirmation of the
+decisions marked *proposed*.
+
+## Goal
+
+Phase 4 of the source document is "native and compiler security": AST/IR analysis, dataflow and taint, Clang, sanitizers, fuzzing, binary scanning and
+hardening. The goal of this design is the part that Nabu can do better than a tool from the catalog, because it builds the program:
+
+1. find a flow from untrusted input to a dangerous call in the code of the project, as part of the build;
+2. say how a native executable that Nabu made is hardened, and let the release gate require it.
+
+## What exists
+
+| | State on `main` |
+| --- | --- |
+| Finding model | `SecurityFinding` with category `CODE`, a location (path, line), confidence and fingerprint; `AnalysisProvider`; SARIF. |
+| External analyzers | Semgrep, Trivy and others through `tools.sast` and `analysis.sast`. They read sources, not what Nabu compiles. |
+| Compiler IR | SSA, a dataflow engine (`backend/ir/dataflow`), nullness and interval analyses. Built from Nabu sources, and from class files for native builds. |
+| Java sources | Compiled by `javac` in `nabu build`, so they have no IR unless it is made from the class files. |
+| Build gate | Runs after dependency resolution and **before compilation**. |
+| Native link | Linux executables are not position independent (`-no-pie`, chosen for start time and memory). No hardening option is set or checked for the linker. |
+
+Two facts about the IR made from class files decide the design. It drops the line numbers (`BytecodeMethodLowering` skips `LineNumberNode`), and a call
+is named `owner_method` without its descriptor, so overloads cannot be told apart. A finding needs a line, and a rule needs the exact method.
+
+## Decision 1: analyse class files with ASM, not the compiler IR (*proposed*)
+
+`docs/security-design.md` ("Taint and dataflow") says: not before the compiler can give a usable IR. This proposal changes that.
+
+- The analysis reads the class files of a module with the ASM tree API and its `Analyzer`, with an interpreter of its own that tracks which values come
+  from a source. That keeps line numbers, exact owners, names and descriptors, and annotations of parameters.
+- It works for whatever produced the class files (`javac`, the Nabu compiler), and later for a Maven or Gradle project.
+- It lives in a new module `security-code` that depends on `security-api` and ASM only, so the core keeps no dependency on the compiler.
+
+The alternative is to complete the IR path (line numbers, descriptors, annotations) and analyse NHIR. It shares the dataflow engine and would reach
+further into Nabu's own languages, but it changes the native backend's input for the sake of a prototype. It can be taken later: the contract is the
+`AnalysisProvider`, not the representation.
+
+Not covered by either: code that exists only after a framework generated it at run time, and calls by reflection. The report says so.
+
+## Decision 2: a second point for the gate (*proposed*)
+
+The build gate runs before compilation so that a blocked build leaves no output. A code analysis needs the compiled classes. It runs **after compilation
+and before packaging**, judged by the same `GateEngine` under `gates.build`. A blocked build then leaves class files in `target`, but no jar and no
+executable. Nothing of the existing dependency gate moves.
+
+## Decision 3: the first slice is one rule, measured (*proposed*, as decided in #230)
+
+SQL built from request input.
+
+- **Sources:** parameters annotated `@RequestParam`, `@PathVariable`, `@RequestBody` or `@RequestHeader` (Spring), `@QueryParam` and `@PathParam`
+  (Jakarta REST); `HttpServletRequest.getParameter` and `getHeader`.
+- **Sinks:** the query string of `java.sql.Statement.execute*`, `Connection.prepareStatement`, `EntityManager.createQuery` and `createNativeQuery`, and
+  `JdbcTemplate`.
+- **Propagation:** local variables, fields of the same method, `String` concatenation (also the `invokedynamic` form), `StringBuilder`, `String.format`.
+- **Within one method** in the first step.
+- **Findings:** category `CODE`, severity HIGH, confidence at most MEDIUM, location of the sink, the source named in the description. The fingerprint is
+  made of rule, class, method and descriptor, and sink, not of the line number, so that an exception survives an edit above it.
+- **Settings:** `analysis.code = true` (default off). No tool is involved.
+- **INCOMPLETE** when a class cannot be read or analysed, never a silent skip. "No flow found" is never reported as "safe": the report names the rules,
+  the number of methods analysed and that flows between methods are not followed.
+
+**Expect few real findings from this step.** A typical Spring application passes input from a controller through a service to a repository, and an
+analysis of one method does not follow that. The step proves the plumbing (classes, lines, gate, report, exceptions) and the cost in time.
+
+Done when: a test project with vulnerable and safe variants gives the expected findings and no others; the petstore is analysed and every finding
+judged by hand; the added build time is measured.
+
+## Step 2: across methods
+
+Summaries per method (which parameters reach a sink or the return value), computed bottom-up over the call graph of the module, with calls through an
+interface resolved to the implementations in the module. This is what makes the rule useful, and its precision decides whether the confidence may rise
+and whether more rules are worth it (command execution, path traversal, redirect, deserialization). Libraries are not analysed; a list of methods that
+pass input through is data next to the rules.
+
+## Step 3: hardening of native executables
+
+A check that reads the executable (ELF first, then Mach-O and PE) and reports position independence, non-executable stack, RELRO and immediate binding,
+and stack protectors. It reports what **is**; it does not change how Nabu links.
+
+- Findings of category `CONFIGURATION`; in the release gate `gates.release.require-hardening = [...]` names what must be there.
+- A property that cannot be determined is INCOMPLETE.
+- Changing the link (RELRO, stack protector in generated code, PIE) is a separate decision with its own measurement of start time and size. `-no-pie`
+  on Linux was chosen on a measurement, and a policy that requires PIE has `-Dnabu.link.pie=true`.
+
+What current executables have has not been measured; that is the first thing this step does.
+
+## Left out of phase 4 (*proposed*)
+
+- **Clang analyses and sanitizers:** a Nabu project compiles no C or C++ of its own. For projects that do, they are tools for the catalog.
+- **Fuzzing:** long runs do not belong in a build gate. Testing Nabu's own compiler with random programs is #376.
+- **Binary scanning for known vulnerabilities:** the SBOM and OSV already cover what `nabu.lock` names; Syft was compared and not built (#389).
+
+## To decide
+
+1. ASM on class files (proposed), or complete the IR path first?
+2. Is `analysis.code` a setting of its own (proposed), or part of `analysis.sast`, which hands to tools?
+3. Is step 3 (hardening) wanted before step 2? It is smaller and independent.
+4. Should the first rule be SQL injection (proposed), or one that needs less flow between methods to be useful?
+
+## Order and issues
+
+Issues are made after this design is accepted: module and class reader; gate point and setting; the SQL rule with its test project; the petstore
+measurement; summaries across methods; the hardening check.

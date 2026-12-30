@@ -3026,6 +3026,11 @@ static void jcl_wire_reflect_type(void *obj, const char *type) {
     static const char *const field_interfaces[] = {
         "java/lang/reflect/Member", "java/lang/reflect/AnnotatedElement"
     };
+    /* The generic types: without these a TypeVariable is no Type, and storing it in a Type[] throws. */
+    static const char *const type_interfaces[] = { "java/lang/reflect/Type" };
+    static const char *const variable_interfaces[] = {
+        "java/lang/reflect/Type", "java/lang/reflect/AnnotatedElement"
+    };
     nabu_type_info *ti = (nabu_type_info *)((nabu_object *)obj)->type;
     if (ti == NULL || ti->interface_count != 0) return;
     char scratch[64];
@@ -3038,6 +3043,14 @@ static void jcl_wire_reflect_type(void *obj, const char *type) {
         nabu_init_object_ex(scratch, type, "java/lang/reflect/AccessibleObject");
         ti->interfaces = field_interfaces;
         ti->interface_count = 2;
+    } else if (strcmp(type, "java/lang/reflect/TypeVariable") == 0) {
+        ti->interfaces = variable_interfaces;
+        ti->interface_count = 2;
+    } else if (strcmp(type, "java/lang/reflect/ParameterizedType") == 0
+            || strcmp(type, "java/lang/reflect/WildcardType") == 0
+            || strcmp(type, "java/lang/reflect/GenericArrayType") == 0) {
+        ti->interfaces = type_interfaces;
+        ti->interface_count = 1;
     }
 }
 
@@ -5844,6 +5857,14 @@ static void *jcl_new_thread(const char *name, void *target) {
     /* Room behind the object for the fields the JDK reaches with Unsafe (see JCL_THREAD_FIELD). */
     void *obj = jcl_alloc(48 + 8 + 64);
     nabu_init_object(obj, "java/lang/Thread");
+    {
+        static const char *const thread_interfaces[] = { "java/lang/Runnable" };
+        nabu_type_info *thread_ti = (nabu_type_info *)((nabu_object *)obj)->type;
+        if (thread_ti != NULL && thread_ti->interface_count == 0) {
+            thread_ti->interfaces = thread_interfaces;
+            thread_ti->interface_count = 1;
+        }
+    }
     nabu_jcl_set_state(obj, st);
     return obj;
 }

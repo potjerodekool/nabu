@@ -174,7 +174,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 -I security-catalog/tools/verify_provenance.py
+        # compared with the catalog of the release before: nothing is verified more weakly or by another signer (the publishers of the wheels come from its tag)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/provenance"
+          "$RUNNER_TEMP/provenance/bin/pip" install pypi-attestations==0.0.32
+          export PATH="$RUNNER_TEMP/provenance/bin:$PATH"
+          previous=()
+          tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 10 --json tagName --jq "[.[].tagName | select(. != \"$GITHUB_REF_NAME\")][0] // empty")
+          if [ -n "$tag" ]; then
+            mkdir "$RUNNER_TEMP/previous"
+            if gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern catalog.toml --dir "$RUNNER_TEMP/previous"; then
+              git fetch --depth=1 origin "refs/tags/$tag"
+              git show FETCH_HEAD:security-catalog/wheel-publishers.toml > "$RUNNER_TEMP/previous/wheel-publishers.toml" || rm "$RUNNER_TEMP/previous/wheel-publishers.toml"
+              previous=(--previous "$RUNNER_TEMP/previous")
+            else
+              echo "::warning::the release $tag has no catalog: nothing to compare with"
+            fi
+          fi
+          python3 -I security-catalog/tools/verify_provenance.py "${previous[@]}"
 
       - name: Sign the catalog of tools
         env:

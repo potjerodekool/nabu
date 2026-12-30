@@ -1,0 +1,7 @@
+# A tool or Python package that may be verified more weakly, or by another signer, than the version it replaces (verify_provenance.py --previous, #228).
+# One entry per version, so that it does not stay in force for the next one:
+#
+# [[exception]]
+# id = "tool or package"
+# version = "the new version"
+# reason = "why this is accepted"

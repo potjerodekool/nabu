@@ -995,7 +995,9 @@ timeout-seconds = 3600
 
 # One zip for every platform (the script differs: .bat on Windows, .sh elsewhere), so the same url and hash are given four times, each with its own executable.
 [tool.provenance]
-method = "digest"
+method = "pgp"
+# the key that the documentation of Dependency-Check names for all its releases (dependency-check.github.io, page of the command line)
+signer = "259A55407DD6C00299E6607EFFDE55BE73A2D1ED"
 
 [[tool.version]]
 version = "13.1.0"

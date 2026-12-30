@@ -1,8 +1,11 @@
 # Provenance of the tools in the catalog (design note, #228)
 
 Status: steps 1 and 2 are built (2026-12-28): `[tool.provenance]` in the catalog, shown by `tools list` and `search`; `verify_provenance.py` in CI (pull
-requests that change the catalog or the tools, and every Monday) and in the release before the catalog is signed. Not declared, so not verified:
-Semgrep and Checkov (mostly wheels, step 4). Not built: PGP (step 3), the wheels (step 4) and the refusal of a weaker method (proposal 4).
+requests that change the catalog or the tools, and every Monday) and in the release before the catalog is signed. Steps 3 and 4 and proposal 4 are built
+(2026-12-30): `pgp` for Dependency-Check; the wheels of Semgrep and Checkov by `verify_wheels.py`, with their publishers in
+`security-catalog/wheel-publishers.toml` (a file of its own, not the catalog, so that an older Nabu still reads the catalog; `tools list` says
+"not declared" for these two tools); and `--previous`, which refuses a weaker method or another signer unless `provenance-exceptions.toml` accepts it.
+The wheels that have no attestation are compared with the digest of PyPI.
 
 ## What exists
 

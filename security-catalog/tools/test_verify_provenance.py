@@ -66,7 +66,39 @@ class VerifyProvenanceTest(unittest.TestCase):
         for tool in tomllib.loads(path.read_text(encoding="utf-8"))["tool"]:
             declared = tool.get("provenance")
             if declared is not None:
-                self.assertIn(declared["method"], ("checksums", "digest", "github-attestation", "slsa"), tool["id"])
+                self.assertIn(declared["method"], ("checksums", "digest", "github-attestation", "slsa", "pgp"), tool["id"])
+
+    def test_pgp_takes_only_a_signature_of_the_declared_key(self):
+        key = "A" * 40
+
+        def gpg(status, code=0):
+            def run(command):
+                return types.SimpleNamespace(returncode=code, stdout=status if "--verify" in command else "", stderr="no")
+            return run
+
+        good = f"[GNUPG:] GOODSIG x\n[GNUPG:] VALIDSIG {'B' * 40} 2026-01-01 0 0 4 0 1 8 00 {key}\n"
+        self.assertEqual([], v.verify(catalog("pgp", signer=key), None, fetch_file, gpg(good))[0])
+        for case, run in ((key, gpg(good.replace(key, "C" * 40))), (key, gpg(good + "[GNUPG:] REVKEYSIG x\n")), (key, gpg(good, 1)), ("short", gpg(good))):
+            self.assertTrue(v.verify(catalog("pgp", signer=case), None, fetch_file, run)[0], case)
+
+
+class StepBackTest(unittest.TestCase):
+
+    def test_a_weaker_method_or_another_signer_needs_an_exception(self):
+        before = catalog("slsa")
+        for now in (catalog("checksums"), catalog("slsa", signer=SIGNER + "x")):
+            self.assertTrue(v.step_back(before, now, {}, {}, []), now)
+            self.assertEqual([], v.step_back(before, now, {}, {}, [{"id": "t", "version": "1", "reason": "r"}]))
+            self.assertTrue(v.step_back(before, now, {}, {}, [{"id": "t", "version": "0", "reason": "r"}]))
+        self.assertEqual([], v.step_back(catalog("checksums"), catalog("pgp"), {}, {}, []))
+
+    def test_a_package_keeps_its_publisher(self):
+        wheel = {"url": "https://files.pythonhosted.org/packages/a/demo-2-py3-none-any.whl", "kind": "wheel"}
+        now = {"tool": [{"id": "t", "version": [{"version": "1", "artifact": [wheel]}]}]}
+        before = {"packages": {"demo": "https://github.com/o/r", "gone": "https://github.com/o/g"}}
+        self.assertEqual([], v.step_back(now, now, before, before, []))
+        self.assertEqual(1, len(v.step_back(now, now, before, {"packages": {"demo": "https://github.com/x/r"}}, [])))
+        self.assertEqual(1, len(v.step_back(now, now, before, {"packages": {}}, [])))
 
 
 if __name__ == "__main__":

@@ -107,6 +107,8 @@ public class InstructionEmitter {
         this.blockNonNull.clear();
         this.blockNonNullOwner = null;
         this.arrayLengths.clear();
+        // the blocks of an earlier function can be gone (chunks), and a new block can have the address of one
+        this.branchedBlocks.clear();
         this.inConstructor = false; // setConstructorFence decides (only constructors of a class with a final field)
         this.thisParameterName = fn != null && fn.isConstructor() && !fn.params.isEmpty()
                 ? nameOf(fn.params.get(0))

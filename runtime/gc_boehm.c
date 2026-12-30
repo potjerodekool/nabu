@@ -1311,6 +1311,15 @@ static int nabu_dr_walk(size_t used, int collect, unsigned long *objects, unsign
         }
         const nabu_gc_type_info *ti;
         const size_t ext = nabu_dr_extent(w, used - off, &ti);
+        /* an array whose header is half written: the length is stored first, then the element size and type (two stores) */
+        if (ext == 0 && collect && (uint64_t) w[0] >> 32 == 0 && w[1] == 0 && nabu_in_alloc_zone(nabu_nursery_base + off)) {
+            const size_t end = nabu_dr_hole_end(off, used), g = off >> 4;
+            nabu_dr_start[g >> 6] |= (uint64_t) 1 << (g & 63);
+            nabu_dr_opaque[g >> 6] |= (uint64_t) 1 << (g & 63);
+            (*objects)++;
+            off = end;
+            continue;
+        }
         if (ext == 0) {
             if ((*bad)++ == 0) *bad_at = off;
             if (collect) return 0;
@@ -1450,6 +1459,14 @@ static void nabu_nursery_dryrun(unsigned long gc_no) {
     nabu_dr_start = nabu_dr_mark = NULL;
 }
 
+/* Makes r the run that is handed out. With poison it is cleared here, as a whole, before any thread can claim space in it:
+ * claimed space has to read as zero until its header is written, or a collection that stops the thread in between cannot
+ * tell it from free space (all poison) or cannot read it (half cleared). */
+static void nabu_nursery_publish(nabu_run *r) {
+    if (nabu_poison_on && r != NULL) memset(r->start, 0, (size_t) (r->limit - r->start));
+    __atomic_store_n(&nabu_cur_run, r, __ATOMIC_RELEASE);
+}
+
 /* ---- the collection ---- */
 
 #ifdef NABU_VENDORED_GC
@@ -1559,8 +1576,11 @@ static int nabu_nursery_collect(void) {
         }
         runs = count;
         nabu_run_count[gen] = count;
+        /* a thread that was stopped while it claimed space in an old run must not get it: what was left of that run is free
+         * space now and part of a new one */
+        for (size_t i = 0; i < nabu_run_count[nabu_run_gen]; i++) nabu_runs[nabu_run_gen][i].cursor = nabu_runs[nabu_run_gen][i].limit;
         nabu_run_gen = gen;
-        nabu_cur_run = count > 0 ? &rs[0] : NULL;
+        nabu_nursery_publish(count > 0 ? &rs[0] : NULL);
         /* the remembered set: only the slots that still point at a live object of the nursery, each once */
         size_t kept = 0;
         for (size_t i = 0; i < nabu_remset_count; i++) {
@@ -1696,13 +1716,13 @@ static nabu_run *nabu_nursery_next_run(nabu_run *exhausted, size_t n) {
     nabu_run *r = nabu_cur_run;
     if (r != exhausted) { pthread_mutex_unlock(&nabu_nursery_mutex); return r; }   /* another thread moved on */
     for (r = exhausted->next; r != NULL; r = r->next) {
-        if ((size_t) (r->limit - r->start) >= n) { nabu_cur_run = r; pthread_mutex_unlock(&nabu_nursery_mutex); return r; }
+        if ((size_t) (r->limit - r->start) >= n) { if (r != nabu_cur_run) nabu_nursery_publish(r); pthread_mutex_unlock(&nabu_nursery_mutex); return r; }
     }
 #ifdef NABU_VENDORED_GC
     if (nabu_collect_on && !nabu_collect_disabled) {
         if (!nabu_nursery_collect()) nabu_collect_disabled = 1;
         for (r = nabu_cur_run; r != NULL; r = r->next) {
-            if ((size_t) (r->limit - r->start) >= n) { nabu_cur_run = r; pthread_mutex_unlock(&nabu_nursery_mutex); return r; }
+            if ((size_t) (r->limit - r->start) >= n) { if (r != nabu_cur_run) nabu_nursery_publish(r); pthread_mutex_unlock(&nabu_nursery_mutex); return r; }
         }
     }
 #endif
@@ -1719,7 +1739,7 @@ void *nabu_nursery_alloc(size_t n) {
         pthread_mutex_unlock(&nabu_nursery_mutex);
     }
     n = (n + 15) & ~(size_t) 15;
-    nabu_run *r = nabu_cur_run;
+    nabu_run *r = __atomic_load_n(&nabu_cur_run, __ATOMIC_ACQUIRE);
     while (r != NULL) {
         char *cur = __atomic_load_n(&r->cursor, __ATOMIC_RELAXED);
         int got = 0;
@@ -1728,7 +1748,6 @@ void *nabu_nursery_alloc(size_t n) {
         }
         if (got) {
             if (cur + n > nabu_nursery_registered && nabu_nursery_slow(cur, n) == NULL) break;
-            if (nabu_poison_on) memset(cur, 0, n);   /* the space of a collection is poisoned until it is handed out again */
             return cur;
         }
         r = nabu_nursery_next_run(r, n);

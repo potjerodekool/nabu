@@ -5,6 +5,7 @@ import io.github.potjerodekool.nabu.security.FindingStatus;
 import io.github.potjerodekool.nabu.security.GatePhase;
 import io.github.potjerodekool.nabu.security.SecurityFinding;
 import io.github.potjerodekool.nabu.security.SecurityReport;
+import io.github.potjerodekool.nabu.security.code.CodeAnalysis;
 import io.github.potjerodekool.nabu.security.osv.KevStore;
 import io.github.potjerodekool.nabu.security.osv.OsvStore;
 import io.github.potjerodekool.nabu.security.osv.VulnerabilityCommand;
@@ -91,9 +92,10 @@ public final class BuildGate {
     }
 
     /**
-     * The gate of an ordinary build ({@code nabu build}, {@code test}, {@code run}, {@code native}): the build gate without the expensive checks,
-     * the external tools of the policy, which {@code nabu security analyze}, {@code gate build} and the release gate run. With
-     * {@code gates.build.full = true} it is the whole gate. What is left out is said in the reasons, so that a pass is not read as more than it is.
+     * The gate of an ordinary build ({@code nabu build}, {@code test}, {@code run}, {@code native}), before anything is compiled: the build gate
+     * without the expensive checks, the external tools of the policy and the analysis of the code, which {@code nabu security analyze}, {@code gate
+     * build} and the release gate run. What is left out is said in the reasons, so that a pass is not read as more than it is. With
+     * {@code gates.build.full = true} the build runs the whole gate with {@link #run} once the classes are there, and nothing is said to be left out.
      */
     public static Result runForBuild(final Path projectDirectory, final List<String> modules, final Path nabuHome,
                                      final Map<String, String> environment, final Path dataOverride, final String toolVersion, final Instant now) {
@@ -128,12 +130,22 @@ public final class BuildGate {
         final var warnings = new ArrayList<String>();
         SignatureGate.run(projectDirectory, nabuHome.resolve("repository"), nabuHome, policy, now, failures, incomplete, warnings, notes, data);
         final var toolFingerprints = new java.util.HashSet<String>();
-        final var leftOut = ordinaryBuild && !policy.buildFull() ? namedTools(policy) : List.<String>of();
-        if (leftOut.isEmpty()) {
-            externalTools(projectDirectory, phase, nabuHome, environment, policy, runtime, now, findings, incomplete, problems, notes, toolFingerprints);
+        final var sources = modulesWithSources(projectDirectory, names);
+        final var leftOut = new ArrayList<String>();
+        if (ordinaryBuild) {
+            leftOut.addAll(namedTools(policy));
+            if (policy.enabled("code") && !sources.isEmpty()) {
+                leftOut.add("the analysis of the code");
+            }
+            if (!leftOut.isEmpty() && !policy.buildFull()) {
+                notes.add("not run by this build: " + String.join(", ", leftOut)
+                        + "; nabu security analyze runs them (gates.build.full = true runs them in every build)");
+            }
         } else {
-            notes.add("not run by this build: " + String.join(", ", leftOut)
-                    + "; nabu security analyze runs them (gates.build.full = true runs them in every build)");
+            externalTools(projectDirectory, phase, nabuHome, environment, policy, runtime, now, findings, incomplete, problems, notes, toolFingerprints);
+            if (policy.enabled("code")) {
+                codeAnalysis(projectDirectory, phase, sources, names.size() > 1, policy, now, findings, incomplete, problems, notes, toolFingerprints);
+            }
         }
         final var exploited = exploitedCatalog(VulnerabilityCommand.dataDirectory(nabuHome, environment, dataOverride), phase, policy, now,
                 incomplete, data);
@@ -196,6 +208,53 @@ public final class BuildGate {
             return new Result(true, GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes, failures, warnings), report, policy);
         }
         return new Result(true, judgement, report, policy);
+    }
+
+    /** The modules of {@code names} that have sources to compile; a module without has no code to analyse. */
+    private static List<io.github.potjerodekool.tools.model.Module> modulesWithSources(final Path projectDirectory, final List<String> names) {
+        final var projectFile = projectDirectory.resolve("project.toml");
+        if (!Files.isRegularFile(projectFile)) {
+            return List.of();
+        }
+        return Parser.parseProject(projectFile).modules().stream().filter(m -> names.contains(m.name()))
+                .filter(m -> m.sources().stream().anyMatch(root -> hasSources(m.directory().resolve(root)))).toList();
+    }
+
+    private static boolean hasSources(final Path root) {
+        if (!Files.isDirectory(root)) {
+            return false;
+        }
+        try (var files = Files.walk(root)) {
+            return files.map(f -> f.getFileName().toString()).anyMatch(n -> n.endsWith(".java") || n.endsWith(".nabu") || n.endsWith(".kt"));
+        } catch (final IOException | java.io.UncheckedIOException e) {
+            return true; // what cannot be looked at is analysed, and found incomplete there if it cannot be
+        }
+    }
+
+    /** Nabu's own analysis of the compiled classes of every module. */
+    private static void codeAnalysis(final Path projectDirectory, final GatePhase phase, final List<io.github.potjerodekool.tools.model.Module> modules,
+                                     final boolean prefix, final EffectivePolicy policy, final Instant now, final List<SecurityFinding> findings,
+                                     final java.util.Set<String> incomplete, final List<ExemptionEvaluation.Problem> problems,
+                                     final List<String> notes, final java.util.Set<String> fingerprints) {
+        for (final var module : modules) {
+            final var analysis = new CodeAnalysis(module.directory().resolve("target/nabu/classes"),
+                    module.sources().stream().map(root -> module.directory().resolve(root)).toList());
+            final var result = analysis.analyze(new AnalysisContext(projectDirectory, phase, true));
+            result.incomplete().forEach(reason -> incomplete.add(module.name() + ": " + reason));
+            final var evaluation = ExemptionEvaluation.evaluate(policy, result.findings(), "module:" + module.name(),
+                    now.atZone(ZoneOffset.UTC).toLocalDate());
+            for (final var finding : evaluation.findings()) {
+                findings.add(prefixed(finding, module.name(), prefix));
+            }
+            result.findings().forEach(f -> fingerprints.add(f.fingerprint()));
+            for (final var problem : evaluation.problems()) {
+                if (problem.kind() != ExemptionEvaluation.Kind.UNUSED
+                        && problems.stream().noneMatch(p -> p.exemption() == problem.exemption() && p.kind() == problem.kind())) {
+                    problems.add(problem);
+                }
+            }
+            notes.add(module.name() + ": " + analysis.note());
+        }
     }
 
     /** The analyses that have their tools here. */

@@ -31,6 +31,12 @@
             <artifactId>asm-tree</artifactId>
             <version>${asm.version}</version>
         </dependency>
+        <dependency>
+            <!-- the dataflow Analyzer that the code rules run on -->
+            <groupId>org.ow2.asm</groupId>
+            <artifactId>asm-analysis</artifactId>
+            <version>${asm.version}</version>
+        </dependency>
     </dependencies>
 
 </project>

@@ -585,7 +585,9 @@ class WorkspaceBuilderTest {
         final Path data = dir.resolve("secdata");
         new io.github.potjerodekool.nabu.security.osv.OsvStore(data).importOsv(record, "fixture", "", Instant.now());
         final var outcome = buildWithSecurity(data, WorkspaceBuilder.Options.defaults());
-        assertTrue(outcome.warnings().stream().noneMatch(w -> w.startsWith("security:")), outcome.warnings().toString());
+        // the only thing said is what an ordinary build leaves out
+        assertTrue(outcome.warnings().stream().filter(w -> w.startsWith("security:")).allMatch(w -> w.contains("not run by this build: ")),
+                outcome.warnings().toString());
     }
 
     @Test

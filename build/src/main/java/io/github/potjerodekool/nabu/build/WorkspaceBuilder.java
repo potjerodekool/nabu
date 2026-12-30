@@ -366,7 +366,7 @@ public final class WorkspaceBuilder {
 
         // the security gate: the lock is complete and checked here, and nothing is compiled or packed before the gate has judged. Every
         // command that builds (build, test, run, native) comes through this method, so there is no way round it except the policy.
-        securityGate(projectFile, order, warnings);
+        final boolean fullGate = securityGate(projectFile, order, warnings);
 
         // pass 2: compile the modules; modules that do not depend on each other at the same time
         final Map<String, Built> built = new ConcurrentHashMap<>();
@@ -377,6 +377,11 @@ public final class WorkspaceBuilder {
             final Compiled compiled = compiledOf.get(module.name());
             outcomes.add(compiled.outcome());
             runPaths.put(module.name(), List.copyOf(runtimeOf.get(module.name()).values()));
+        }
+
+        // gates.build.full: the whole gate, now that there are classes to analyse; a build that it blocks leaves no jar
+        if (fullGate) {
+            fullSecurityGate(projectFile, order, compiledOf.values().stream().map(c -> c.outcome().jar()).toList(), warnings);
         }
 
         // pass 3, one by one: the tests of the modules that were asked for
@@ -406,7 +411,45 @@ public final class WorkspaceBuilder {
         return new Outcome(List.copyOf(outcomes), List.copyOf(warnings), lockWritten, List.copyOf(tests), runPaths);
     }
 
-    private void securityGate(final Path projectFile, final List<Module> order, final Set<String> warnings) {
+    private void fullSecurityGate(final Path projectFile, final List<Module> order, final List<Path> jars, final Set<String> warnings) {
+        final io.github.potjerodekool.nabu.security.gate.BuildGate.Result result;
+        try {
+            result = io.github.potjerodekool.nabu.security.gate.BuildGate.run(projectFile.toAbsolutePath().getParent(),
+                    order.stream().map(Module::name).toList(), io.github.potjerodekool.nabu.security.GatePhase.BUILD, securityHome, securityEnvironment,
+                    securityData, "nabu", java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
+        } catch (final io.github.potjerodekool.nabu.security.policy.PolicyException | io.github.potjerodekool.nabu.security.sbom.SbomException
+                       | IllegalStateException e) {
+            deleteJars(jars);
+            throw new BuildException("security: " + e.getMessage(), e);
+        }
+        if (result.blocks()) {
+            deleteJars(jars);
+            throw blocked(result);
+        }
+        if (result.active()) {
+            result.judgement().gate().reasons().forEach(r -> warnings.add("security: " + result.judgement().gate().outcome() + ": " + r));
+        }
+    }
+
+    private static void deleteJars(final List<Path> jars) {
+        for (final Path jar : jars) {
+            try {
+                java.nio.file.Files.deleteIfExists(jar);
+            } catch (final java.io.IOException e) {
+                throw new BuildException("security: the gate blocks and " + jar + " cannot be removed: " + e.getMessage(), e);
+            }
+        }
+    }
+
+    private static BuildException blocked(final io.github.potjerodekool.nabu.security.gate.BuildGate.Result result) {
+        final var gate = result.judgement().gate();
+        return new BuildException("the security gate of the build blocks (" + gate.outcome() + "):\n  " + String.join("\n  ", gate.reasons())
+                + "\nThe policy decides what blocks (gates.build in [security]); an exception needs a reason, an owner and an expiry date. "
+                + "The result is in " + io.github.potjerodekool.nabu.security.gate.BuildGate.LAST_RESULT + " (nabu security status).");
+    }
+
+    /** The gate before anything is compiled. @return true if the policy asks for the whole gate after compiling */
+    private boolean securityGate(final Path projectFile, final List<Module> order, final Set<String> warnings) {
         final io.github.potjerodekool.nabu.security.gate.BuildGate.Result result;
         try {
             result = io.github.potjerodekool.nabu.security.gate.BuildGate.runForBuild(projectFile.toAbsolutePath().getParent(),
@@ -428,17 +471,16 @@ public final class WorkspaceBuilder {
             for (final String pin : io.github.potjerodekool.nabu.security.gate.BuildGate.pinWarnings(projectFile.toAbsolutePath().getParent(), securityHome)) {
                 warnings.add("security: " + pin);
             }
-            return;
+            return false;
         }
         final var gate = result.judgement().gate();
         if (result.blocks()) {
-            throw new BuildException("the security gate of the build blocks (" + gate.outcome() + "):\n  " + String.join("\n  ", gate.reasons())
-                    + "\nThe policy decides what blocks (gates.build in [security]); an exception needs a reason, an owner and an expiry date. "
-                    + "The result is in " + io.github.potjerodekool.nabu.security.gate.BuildGate.LAST_RESULT + " (nabu security status).");
+            throw blocked(result);
         }
         for (final String reason : gate.reasons()) {
             warnings.add("security: " + gate.outcome() + ": " + reason);
         }
+        return result.policy().buildFull();
     }
 
     /** What pass 1 found for a module: its locked artifacts, their files, its annotation processors and its compiler plugins. */

@@ -8,6 +8,7 @@ min = 21
 
 [dependencies]
 "module:nabu-security-api" = {}
+"module:nabu-security-code" = {}
 "module:tools" = {}
 "module:nabu-security-pgp" = {}
 "com.electronwill.night-config:toml" = { version = "3.9.0" }

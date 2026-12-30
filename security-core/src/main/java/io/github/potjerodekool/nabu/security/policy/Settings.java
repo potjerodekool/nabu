@@ -42,6 +42,7 @@ final class Settings {
         add("analysis.dependency-scan", Kind.BOOLEAN, true);
         add("analysis.license-scan", Kind.BOOLEAN, false);
         add("analysis.sbom", Kind.BOOLEAN, true);
+        add("analysis.code", Kind.BOOLEAN, true);
         for (final var phase : GatePhase.values()) {
             final var name = phase.name().toLowerCase(Locale.ROOT);
             add("gates." + name + ".block-on", Kind.SEVERITIES,

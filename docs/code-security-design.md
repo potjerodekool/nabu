@@ -1,6 +1,7 @@
 # Nabu Secure phase 4: analysis of code and executables (design)
 
-Status: **accepted** by the maintainer on 2026-12-30 (epic #231), with the decisions below. Nothing of this is built. It follows
+Status: **accepted** by the maintainer on 2026-12-30 (epic #231), with the decisions below. Built: the command and the fast build (#442), the module
+(#443), the gate point (#444) and the first rule (#445). It follows
 `docs/security-design.md`.
 
 ## Goal

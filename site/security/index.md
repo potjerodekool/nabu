@@ -110,10 +110,16 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
 </ul>
 
 <h2>What an ordinary build checks</h2>
-<p><code>nabu build</code>, <code>test</code>, <code>run</code> and <code>native</code> check the dependencies of <code>nabu.lock</code> and do not run the external tools, so that they stay fast; the
+<p><code>nabu build</code>, <code>test</code>, <code>run</code> and <code>native</code> check the dependencies of <code>nabu.lock</code> and do not run the external tools or the analysis of the code, so that they stay fast; the
     build says which it left out. <code>nabu security analyze</code> builds and then runs everything: call it from a Git pre-commit hook (<code>.git/hooks/pre-commit</code> with the line
     <code>exec nabu security analyze</code>) and as a step of your CI. A hook can be skipped, so CI is the check that counts. <code>gates.build.full = true</code> runs the tools
     in every build again; an organization that sets it cannot be overruled by a project.</p>
+
+<h2>Analysis of the code</h2>
+<p><code>nabu security analyze</code>, <code>gate build</code> and the release gate also look at the compiled classes of the project. There is one rule, <code>nabu.sql-injection</code>: request input
+    (a parameter with <code>@RequestParam</code>, <code>@PathVariable</code>, <code>@RequestBody</code>, <code>@RequestHeader</code>, <code>@QueryParam</code> or <code>@PathParam</code>, or
+    <code>HttpServletRequest.getParameter</code> and <code>getHeader</code>) that becomes the text of a query (JDBC, JPA, <code>JdbcTemplate</code>). It works <b>within one method</b>: input that goes
+    through another method, a lambda included, is not followed, so finding nothing does not mean that there is nothing. <code>analysis.code = false</code> switches it off.</p>
 
 <h2>External tools</h2>
 <p>

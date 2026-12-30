@@ -126,6 +126,7 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
     <tr><td>OSV-Scanner</td><td>known vulnerabilities in lock files</td><td>needs the network (api.osv.dev), so a gate runs it only when <code>tools.offline = false</code>; with <code>tools.resolve-transitive = false</code> it checks only what a <code>pom.xml</code> names, which multi-module projects with unpublished modules need</td></tr>
     <tr><td>Semgrep</td><td>code problems by rules</td><td>needs a rules file from the policy (<code>tools.config.semgrep</code>); a Python bundle of 83 wheels</td></tr>
     <tr><td>Find Security Bugs</td><td>security bugs in compiled classes, such as SQL injection</td><td>SpotBugs with the Find Security Bugs plugin; needs a Java on the machine and a built project; see below</td></tr>
+    <tr><td>checksec</td><td>how ELF executables are hardened</td><td>used by the release gate when the policy names <code>require-hardening</code>; see below</td></tr>
     <tr><td>Trivy</td><td>secrets and misconfigurations</td><td>no vulnerability scan (that needs a database from the network)</td></tr>
     <tr><td>Hadolint</td><td>Dockerfile problems</td><td>reads the Dockerfiles of the project (<code>Dockerfile</code>, <code>Dockerfile.*</code>, <code>*.dockerfile</code>, <code>Containerfile</code>)</td></tr>
 </table>
@@ -168,6 +169,21 @@ block-on = ["critical", "high", "medium"]
     <li>It reads the classes of every module and the jars of <code>nabu.lock</code>. A module with sources and no classes, or a class that cannot be found, makes the run incomplete.</li>
     <li>It reports medium and high priority. The plugin knows the queries of <code>javax.persistence</code>; Nabu adds those of <code>jakarta.persistence</code>. Other parts of the plugin have not been checked for <code>jakarta</code>.</li>
     <li>It does not run in a container runtime.</li>
+</ul>
+
+<h2>Hardening of native executables</h2>
+<pre>
+nabu security tools install checksec
+
+[security.gates.release]
+require-hardening = ["relro", "nx"]    # pie, relro (full), nx, canary, no-rpath
+</pre>
+<ul>
+    <li>The release gate runs checksec on <code>target/nabu/native/&lt;module&gt;</code> and fails when a property that is named is missing. A project cannot take out a property that the organization names.</li>
+    <li>It reads ELF only: for a Windows or macOS executable the gate is incomplete. It is also incomplete when a module with native settings has no executable, or when there is none at all.</li>
+    <li>It does not notice an executable that is older than its classes: run <code>nabu native</code> first.</li>
+    <li><code>canary</code> is met when any function is protected, which in a Nabu executable means the C runtime and not necessarily the compiled code.</li>
+    <li>A Nabu executable on Linux is <b>not</b> position independent by default (<code>-Dnabu.link.pie=true</code> links one that is).</li>
 </ul>
 
 <h2>Where a tool runs</h2>

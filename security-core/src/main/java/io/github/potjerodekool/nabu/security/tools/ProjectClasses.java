@@ -19,6 +19,19 @@ record ProjectClasses(List<Path> directories, List<Path> sources, List<String> m
     static final String CLASSES = "{classes}";
     static final String SOURCES = "{sources}";
     static final String CLASSPATH = "{classpath-file}";
+    /** A file that lists the native executables of the modules, one a line. */
+    static final String EXECUTABLES = "{executables-file}";
+
+    /** The native executables that are there: {@code target/nabu/native/<module>} of every module of the project. */
+    static List<Path> executables(final Path projectRoot, final String tool) {
+        final var projectFile = projectRoot.resolve("project.toml");
+        if (!Files.isRegularFile(projectFile)) {
+            throw new ToolException(tool + " needs the executables of the modules and there is no project.toml");
+        }
+        return Parser.parseProject(projectFile).modules().stream()
+                .flatMap(m -> java.util.stream.Stream.of(m.name(), m.name() + ".exe").map(n -> m.directory().resolve("target/nabu/native").resolve(n)))
+                .filter(Files::isRegularFile).map(p -> p.toAbsolutePath().normalize()).toList();
+    }
 
     static ProjectClasses find(final Path projectRoot, final String tool) {
         final var projectFile = projectRoot.resolve("project.toml");

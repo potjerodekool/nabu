@@ -263,13 +263,13 @@ public final class Catalog {
                 dataPlaceholders++;
                 continue;
             }
-            if (argument.equals(ProjectClasses.CLASSES) || argument.equals(ProjectClasses.SOURCES) || argument.equals(ProjectClasses.CLASSPATH)) {
+            if (argument.equals(ProjectClasses.CLASSES) || argument.equals(ProjectClasses.SOURCES) || argument.equals(ProjectClasses.CLASSPATH) || argument.equals(ProjectClasses.EXECUTABLES)) {
                 continue;
             }
             final var stripped = argument.replace("{input}", "").replace("{output}", "").replace("{config}", "")
                     .replaceAll("\\{resource:[a-z0-9-]{1,60}\\.txt}", "");
             if (stripped.contains("{") || stripped.contains("}") || argument.indexOf('\0') >= 0) {
-                throw new ToolException(file.getFileName() + ": " + where + ".command has " + argument + ": {input}, {output}, {config}, {files}, {artifacts} (or {artifacts:--flag}, or {artifacts-dir}) and {data}, {classes}, {sources}, {classpath-file} (as whole arguments) and {resource:name.txt} are the only placeholders");
+                throw new ToolException(file.getFileName() + ": " + where + ".command has " + argument + ": {input}, {output}, {config}, {files}, {artifacts} (or {artifacts:--flag}, or {artifacts-dir}) and {data}, {classes}, {sources}, {classpath-file}, {executables-file} (as whole arguments) and {resource:name.txt} are the only placeholders");
             }
         }
         final var fileTypes = strings(file, where + ".file-types", c.get("file-types"));

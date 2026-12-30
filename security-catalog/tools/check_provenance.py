@@ -32,7 +32,7 @@ CHECKSUMS = {
 }
 
 # publishers without a checksums file: the digest that GitHub shows for each asset of the release (the API address of the release is used instead of a file)
-GITHUB_DIGESTS = {"/dependency-check/DependencyCheck", "/spotbugs/spotbugs"}
+GITHUB_DIGESTS = {"/dependency-check/DependencyCheck", "/spotbugs/spotbugs", "/slimm609/checksec"}
 
 
 def parse_checksums(text: str) -> dict:

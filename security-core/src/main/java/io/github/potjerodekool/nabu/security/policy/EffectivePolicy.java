@@ -104,6 +104,12 @@ public final class EffectivePolicy {
     }
 
     /** True if the release gate needs a result of {@code nabu reproduce} that says the jar is reproducible. */
+    /** The hardening properties that the native executables of a release must have; empty if none. */
+    @SuppressWarnings("unchecked")
+    public Set<String> requireHardening() {
+        return (Set<String>) get("gates.release.require-hardening");
+    }
+
     public boolean requireReproducible() {
         return (Boolean) get("gates.release.require-reproducible");
     }

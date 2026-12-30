@@ -22,10 +22,13 @@ final class Settings {
     /** The version of the format that this code reads and writes. */
     static final int FORMAT = 1;
 
-    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, TOOLS, REVOCATIONS, KEY_FINGERPRINTS, FINGERPRINT, HTTPS_URL, CONFIG_FILE, CREDENTIAL, SIGNATURE_MODE, TEXT }
+    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, TOOLS, REVOCATIONS, KEY_FINGERPRINTS, FINGERPRINT, HTTPS_URL, CONFIG_FILE, CREDENTIAL, SIGNATURE_MODE, TEXT, HARDENING }
 
     record Setting(String key, Kind kind, Object defaultValue) {
     }
+
+    /** The hardening properties of an executable that a policy can require. */
+    private static final List<String> HARDENING = List.of("pie", "relro", "nx", "canary", "no-rpath");
 
     private static final Pattern CONFIG_TOOL = Pattern.compile("[a-z0-9][a-z0-9_-]*");
     private static final Pattern CREDENTIAL_NAME = Pattern.compile("[A-Za-z0-9_-]+");
@@ -65,6 +68,7 @@ final class Settings {
         add("gates.release.require-signature", Kind.BOOLEAN, false);
         add("gates.release.require-provenance", Kind.BOOLEAN, false);
         add("gates.release.require-reproducible", Kind.BOOLEAN, false);
+        add("gates.release.require-hardening", Kind.HARDENING, Set.of());
         add("dependencies.allowed-repositories", Kind.NAMES, Set.of());
         add("dependencies.require-signature", Kind.SIGNATURE_MODE, SignatureMode.OFF);
         add("dependencies.keyring", Kind.CONFIG_FILE, null);
@@ -178,6 +182,15 @@ final class Settings {
                 }
                 return Set.copyOf(roles);
             }
+            case HARDENING -> {
+                if (!(raw instanceof List<?> list) || !list.stream().allMatch(i -> i instanceof String p && HARDENING.contains(p))) {
+                    problem.add("must be a list of " + String.join(", ", HARDENING) + ", not " + show(raw));
+                    return null;
+                }
+                final var properties = new TreeSet<String>();
+                list.forEach(i -> properties.add((String) i));
+                return Set.copyOf(properties);
+            }
             case KEY_FINGERPRINTS -> {
                 if (!(raw instanceof List<?> list)) {
                     problem.add("must be a list of full fingerprints (40 hexadecimal characters), not " + show(raw));
@@ -260,7 +273,7 @@ final class Settings {
             case SIGNATURE_MODE -> ((SignatureMode) candidate).compareTo((SignatureMode) floor) >= 0;
             case SEVERITIES -> ((Set<Severity>) candidate).containsAll((Set<Severity>) floor);
             case DAYS -> (Integer) candidate <= (Integer) floor;
-            case TOOLS, REVOCATIONS, KEY_FINGERPRINTS -> ((Set<String>) candidate).containsAll((Set<String>) floor);
+            case TOOLS, REVOCATIONS, KEY_FINGERPRINTS, HARDENING -> ((Set<String>) candidate).containsAll((Set<String>) floor);
             case ROLES, NAMES -> {
                 final var higher = (Set<String>) floor;
                 final var lower = (Set<String>) candidate;

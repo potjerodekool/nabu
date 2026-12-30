@@ -65,3 +65,7 @@ python-signer = "https://github.com/astral-sh/python-build-standalone/.github/wo
 "wrapt" = "https://github.com/GrahamDumpleton/wrapt"
 "xmltodict" = "https://github.com/martinblech/xmltodict"
 "yarl" = "https://github.com/aio-libs/yarl"
+
+# versions of those packages that were published without an attestation
+[unattested]
+"packaging" = ["23.2"]

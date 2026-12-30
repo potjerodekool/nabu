@@ -99,6 +99,9 @@ class StepBackTest(unittest.TestCase):
         self.assertEqual([], v.step_back(now, now, before, before, []))
         self.assertEqual(1, len(v.step_back(now, now, before, {"packages": {"demo": "https://github.com/x/r"}}, [])))
         self.assertEqual(1, len(v.step_back(now, now, before, {"packages": {}}, [])))
+        lost = dict(before, unattested={"demo": ["2"]})
+        self.assertEqual(1, len(v.step_back(now, now, before, lost, [])))
+        self.assertEqual([], v.step_back(now, now, lost, lost, []))
 
 
 if __name__ == "__main__":

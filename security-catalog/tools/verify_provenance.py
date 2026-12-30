@@ -167,7 +167,7 @@ def verify_python(tool: dict, publishers: dict, work: Path, fetch_file, gh, whee
     distribution = {a.get("url"): a for a in artifacts(tool) if a.get("kind") != "wheel"}
     python = {"id": name, "version": [{"artifact": list(distribution.values())}]}
     problems = verify_attestation(python, publishers.get("python-signer", ""), work, fetch_file, gh)
-    found, attested, compared = verify_wheels.verify(tool, publishers.get("packages", {}), wheel_fetch, fetch_file, run_wheel, work)
+    found, attested, compared = verify_wheels.verify(tool, publishers.get("packages", {}), wheel_fetch, fetch_file, run_wheel, work, publishers.get("unattested", {}))
     problems += found
     return problems, (f"{name}: {'FAILED' if problems else 'verified'}: the Python by GitHub attestation, {attested} wheels by PyPI attestation, "
                       f"{compared} without one by the digest of PyPI")
@@ -198,11 +198,17 @@ def step_back(previous: dict, catalog: dict, previous_publishers: dict, publishe
         for a in verify_wheels.wheels(tool):
             parsed = verify_wheels.parse_wheel(a.get("url", ""))
             if parsed:
-                used[parsed[1]] = parsed[2]
+                used.setdefault(parsed[1], set()).add(parsed[2])
     for package, repository in previous_publishers.get("packages", {}).items():
         now = publishers.get("packages", {}).get(package)
-        if package in used and now != repository and (package, used[package]) not in accepted:
-            problems.append(f"{package}: attested by {now or 'nothing'}, before by {repository}")
+        for version in sorted(used.get(package, ())):
+            if (package, version) in accepted:
+                continue
+            if now != repository:
+                problems.append(f"{package} {version}: attested by {now or 'nothing'}, before by {repository}")
+            elif (version in publishers.get("unattested", {}).get(package, [])
+                  and version not in previous_publishers.get("unattested", {}).get(package, [])):
+                problems.append(f"{package} {version}: has no attestation, the package had one before")
     return problems
 
 

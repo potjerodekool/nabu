@@ -5,7 +5,8 @@
 
 wheel-publishers.toml names, per package that PyPI has a provenance attestation for, the repository that may have published it. A listed package is verified with pypi-attestations (PEP 740):
 the bytes that the catalog pins, the attestation, and the repository. A package that is not listed has no attestation: its hash is compared with the one PyPI shows. A package that has
-an attestation and is not listed is an error, so that nothing is skipped without anyone seeing it. The file is a proposal that a person reads in the diff, not trusted by being written.
+an attestation and is not listed is an error, so that nothing is skipped without anyone seeing it. A version of a listed package
+that was published without an attestation is named under [unattested], and is compared with the digest like the others. The file is a proposal that a person reads in the diff, not trusted by being written.
 Reads metadata from pypi.org and downloads the attested wheels; nothing in them is run.
 """
 import json
@@ -69,7 +70,7 @@ def pypi_digest(name: str, version: str, file: str, fetch):
     return None
 
 
-def verify(tool: dict, publishers: dict, fetch, fetch_file, run, work: Path):
+def verify(tool: dict, publishers: dict, fetch, fetch_file, run, work: Path, unattested: dict = None):
     """(problems, number verified by attestation, number compared with the digest of PyPI)."""
     problems, attested, compared, seen = [], 0, 0, set()
     for a in wheels(tool):
@@ -84,6 +85,8 @@ def verify(tool: dict, publishers: dict, fetch, fetch_file, run, work: Path):
         file, name, version = parsed
         label = f"{tool.get('id')} {name} {version}"
         repository = publishers.get(name)
+        if version in (unattested or {}).get(name, []):
+            repository = None
         try:
             provenance = provenance_of(name, version, file, fetch)
             if repository is None:
@@ -114,27 +117,35 @@ def verify(tool: dict, publishers: dict, fetch, fetch_file, run, work: Path):
     return problems, attested, compared
 
 
-def propose(catalog: dict, fetch) -> dict:
-    out = {}
+def propose(catalog: dict, fetch):
+    """(package to repository, package to the versions without an attestation) for the packages that have one for some version."""
+    found, without, seen = {}, {}, set()
     for tool in catalog.get("tool", []):
         for a in wheels(tool):
             parsed = parse_wheel(a.get("url", ""))
-            if parsed and parsed[1] not in out:
-                found = repositories(provenance_of(parsed[1], parsed[2], parsed[0], fetch))
-                if found:
-                    out[parsed[1]] = found[0]
-    return out
+            if parsed is None or parsed[1:] in seen:
+                continue
+            file, name, version = parsed
+            seen.add((name, version))
+            repository = repositories(provenance_of(name, version, file, fetch))
+            if repository:
+                found[name] = repository[0]
+            else:
+                without.setdefault(name, []).append(version)
+    return found, {name: sorted(versions) for name, versions in without.items() if name in found}
 
 
 def main() -> int:
     args = [a for a in sys.argv[1:] if a != "--write"]
     path = Path(args[0]) if args else Path(__file__).resolve().parents[1] / "catalog.toml"
-    found = propose(tomllib.loads(path.read_text(encoding="utf-8")), fetch_json)
+    found, without = propose(tomllib.loads(path.read_text(encoding="utf-8")), fetch_json)
     lines = ["# The repository that may have published each Python package of the catalog that PyPI has an attestation for (verify_wheels.py, #228).",
              "# Made by verify_wheels.py --write: check every line of a diff before it is merged.", "",
              "# who signs the attestation of the Python distribution (python-build-standalone)",
              'python-signer = "https://github.com/astral-sh/python-build-standalone/.github/workflows/release.yml"', "", "[packages]"]
     lines += [f'"{name}" = "{repository}"' for name, repository in sorted(found.items())]
+    lines += ["", "# versions of those packages that were published without an attestation", "[unattested]"]
+    lines += [f'"{name}" = {json.dumps(versions)}' for name, versions in sorted(without.items())]
     (path.parent / "wheel-publishers.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"{len(found)} packages with an attestation")
     return 0

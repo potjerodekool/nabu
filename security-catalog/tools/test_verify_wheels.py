@@ -61,7 +61,11 @@ class VerifyWheelsTest(unittest.TestCase):
         self.assertTrue(verify({}, fail)[0])
 
     def test_the_proposal_lists_what_is_attested(self):
-        self.assertEqual({"demo-pkg": REPOSITORY}, w.propose({"tool": [TOOL]}, answers(ATTESTED)))
+        self.assertEqual(({"demo-pkg": REPOSITORY}, {}), w.propose({"tool": [TOOL]}, answers(ATTESTED)))
+
+    def test_a_version_named_as_unattested_is_compared_with_pypi(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(([], 0, 1), w.verify(TOOL, {"demo-pkg": REPOSITORY}, answers(None), fetch_file, None, Path(tmp), {"demo-pkg": ["1.0"]}))
 
 
 if __name__ == "__main__":

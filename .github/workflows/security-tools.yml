@@ -338,7 +338,8 @@ jobs:
 
   # ContainerRuntime against Docker without root (#228): the runner's own daemon is stopped and one of the user is started. The image is pulled here, the test pulls nothing.
   rootless-docker:
-    runs-on: ubuntu-latest
+    # not ubuntu-latest: the packages of 26.04 have no docker-ce-rootless-extras
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
       run:

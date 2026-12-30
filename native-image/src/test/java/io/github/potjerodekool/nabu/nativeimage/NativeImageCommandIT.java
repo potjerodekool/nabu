@@ -336,7 +336,7 @@ class NativeImageCommandIT {
                     }
                     interface Initer { void init(); }
 
-                    public static void main(String[] args) {
+                    public static void main(String[] args) throws java.io.IOException {
                         Plain plain = new Plain();
                         plain.init();
                         plain.init(5);
@@ -354,6 +354,13 @@ class NativeImageCommandIT {
                         Initer reference = Static::init;
                         reference.init();
                         System.out.println(Static.n);
+                        // a file lock calls a static native method of the JDK that is called init
+                        java.nio.file.Path file = java.nio.file.Files.createTempFile("lock", null);
+                        try (var channel = java.nio.channels.FileChannel.open(file, java.nio.file.StandardOpenOption.WRITE);
+                             var lock = channel.tryLock()) {
+                            System.out.println(lock.isValid());
+                        }
+                        java.nio.file.Files.delete(file);
                     }
                 }
                 """), Map.of());
@@ -370,6 +377,7 @@ class NativeImageCommandIT {
                 base init
                 lambda
                 201
+                true
                 """, run(exe));
     }
 

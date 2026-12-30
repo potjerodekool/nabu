@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
 public final class RuntimeSymbols {
 
     private static final Pattern SYMBOL =
-            Pattern.compile("\"([A-Za-z_\\[][\\w.$\\[;]*\\.[\\w.$\\[;]*_[\\w$<>]+)\"");
+            Pattern.compile("\"([A-Za-z_\\[][\\w.$\\[;]*\\.[\\w.$\\[;]*_[\\w$<>]+(?:\\.m)?)\"");
 
     /**
      * {@code JCL_FS("name")} in jcl_lite.c: a file-system native, bound as

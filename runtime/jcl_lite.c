@@ -7777,6 +7777,10 @@ static void jcl_sock_set_blocking(jcl_sock s, int blocking) {
 }
 
 /* ---- java.net.InetAddress and friends: no IPv6, no interface list ---- */
+/* Two more static init() natives that have nothing to do here: there are no system proxies to read, and the key of a
+ * file is left empty. Without them a connection through a SOCKS check or a file lock stops the program. */
+BIND(uint8_t, jcl_DefaultProxySelector_init, "sun.net.spi.DefaultProxySelector_init.m", (void)) { return 0; }
+BIND(void, jcl_FileKey_init, "sun.nio.ch.FileKey_init.m", (void *fd, void *info)) { (void)fd; (void)info; }
 BIND(void, jcl_InetAddress_init, "java.net.InetAddress_init.m", (void)) { jcl_net_startup(); }
 BIND(void, jcl_Inet4Address_init, "java.net.Inet4Address_init.m", (void)) { }
 BIND(void, jcl_Inet6Address_init, "java.net.Inet6Address_init.m", (void)) { }

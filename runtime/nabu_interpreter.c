@@ -49,8 +49,8 @@
  * nabu_compiled_type_name reads the first word of whatever it gets. */
 static inline const char *interp_type_name(const void *p) {
     if ((uintptr_t)p == 0x570D007 || (uintptr_t)p == 0x570D008) return "java/io/PrintStream";   /* System.out, System.err */
-    /* the heap of a 64-bit process lies above 4 GB (also on Windows, outside a debugger) and below 2^47; an identity boxed int of a million or more is below */
-    if ((uintptr_t)p < 0x100000000ull || (uintptr_t)p >= 0x800000000000ull) return NULL;
+    /* the heap of a 64-bit process lies above 4 GB (also on Windows, outside a debugger) and below NABU_PTR_LIMIT; an identity boxed int of a million or more is below */
+    if ((uintptr_t)p < 0x100000000ull || (uintptr_t)p >= NABU_PTR_LIMIT) return NULL;
     return nabu_compiled_type_name(p);
 }
 
@@ -602,7 +602,7 @@ void nabu_interp_tag_array(void *arr, const char *desc) {
 /* The descriptor of the class of an array that carries a type id, else NULL (also for anything that is no array: the checks are the
  * ones the compiled runtime uses to tell an array from a String or an object). */
 const char *nabu_interp_array_desc(const void *p) {
-    if ((uintptr_t)p < 0x100000000ull || (uintptr_t)p >= 0x800000000000ull) return NULL;
+    if ((uintptr_t)p < 0x100000000ull || (uintptr_t)p >= NABU_PTR_LIMIT) return NULL;
     const int32_t *w = (const int32_t *)p;
     int32_t es = w[1] & 0xff;
     if (w[0] < 0 || !(es == 1 || es == 2 || es == 4 || es == 8) || !tagged_has(p)) return NULL;
@@ -2083,7 +2083,7 @@ static void *invoke_callback(nabu_interp_method_t *t, void **args, int nargs) {
 char *nabu_interp_object_to_string(void *av) {
     if (av == NULL) return strdup("null");
     if (nabu_box_kind(av)) { char bb[8]; return strdup(nabu_box_text(av, bb)); }
-    if ((uintptr_t)av < 0x100000000ull || (uintptr_t)av >= 0x800000000000ull) {   /* a boxed number is its value */
+    if ((uintptr_t)av < 0x100000000ull || (uintptr_t)av >= NABU_PTR_LIMIT) {   /* a boxed number is its value */
         char num[32];
         int64_t lv = (int64_t)(intptr_t)av;
         if (lv >= -2147483648L && lv <= 2147483647L) snprintf(num, sizeof num, "%d", (int)lv); else snprintf(num, sizeof num, "%lld", lv);
@@ -2131,7 +2131,7 @@ void nabu_interp_ensure_clinit(const char *cls) { ensure_clinit(cls); }
 /* hashCode() of any value of the interpreter: a String (a char *), a box, an object with its own hashCode(), else its address. */
 /* a.equals(b) for an object of the interpreter whose class has its own equals(); -1 when it has none (identity then). */
 int nabu_interp_call_equals(void *a, void *b) {
-    if (a == NULL || (uintptr_t)a < 0x100000000ull || (uintptr_t)a >= 0x800000000000ull) return -1;
+    if (a == NULL || (uintptr_t)a < 0x100000000ull || (uintptr_t)a >= NABU_PTR_LIMIT) return -1;
     const char *rt = interp_type_name(a);
     if (rt == NULL) return -1;
     nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy(rt, "equals", "(Ljava/lang/Object;)Z", 0);
@@ -2152,7 +2152,7 @@ int nabu_interp_hash_code(void *v) {
     if (nabu_box_kind(v) == 2) return (int)((uintptr_t)v & 0xffff);
     if (nabu_box_kind(v) >= 4) return (int)(intptr_t)nabu_unbox(v);   /* a Byte or Short hashes as its value */
     if (nabu_box_kind(v)) { char bb[8]; const char *t = nabu_box_text(v, bb); return strcmp(t, "true") == 0 ? 1231 : strcmp(t, "false") == 0 ? 1237 : (int)(intptr_t)v; }
-    if ((uintptr_t)v < 0x100000000ull || (uintptr_t)v >= 0x800000000000ull) return (int)(intptr_t)v;   /* an identity boxed int */
+    if ((uintptr_t)v < 0x100000000ull || (uintptr_t)v >= NABU_PTR_LIMIT) return (int)(intptr_t)v;   /* an identity boxed int */
     { char k; int64_t b; if (nabu_interp_heap_box(v, &k, &b)) return k == 'F' ? (int)b : (int)(b ^ ((uint64_t)b >> 32)); }
     if (nabu_interp_array_desc(v) != NULL) return (int)(((uintptr_t)v >> 4) & 0x7fffffff);   /* an array: its identity */
     const char *rt = interp_type_name(v);
@@ -3364,7 +3364,7 @@ int nabu_interp_take_exception(char *cls, int ccap, char *msg, int mcap) {
     int fi = nabu_interp_field_index("java/lang/Throwable", "detailMessage");
     if (fi >= 0 && fi < nabu_interp_field_count(cls)) {
         const char *m = (const char *)((void **)((char *)exc + sizeof(nabu_object)))[fi];
-        if ((uintptr_t)m >= 0x100000000ull && (uintptr_t)m < 0x800000000000ull) snprintf(msg, (size_t)mcap, "%s", m);
+        if ((uintptr_t)m >= 0x100000000ull && (uintptr_t)m < NABU_PTR_LIMIT) snprintf(msg, (size_t)mcap, "%s", m);
     }
     return 1;
 }
@@ -3680,7 +3680,7 @@ static nabu_interp_method_t *resolve_invoke_target(nabu_interp_frame_t *f, nabu_
         if (f->stack_top > pc) {
             void *recv = f->stack[f->stack_top - 1 - pc];
             /* a JDK receiver is only looked at when it can be a heap pointer */
-            const char *rt = (recv != NULL && (!jdk || (uintptr_t)recv == 0x570D007 || (uintptr_t)recv == 0x570D008 || ((uintptr_t)recv >= 0x100000000ull && (uintptr_t)recv < 0x800000000000ull)))
+            const char *rt = (recv != NULL && (!jdk || (uintptr_t)recv == 0x570D007 || (uintptr_t)recv == 0x570D008 || ((uintptr_t)recv >= 0x100000000ull && (uintptr_t)recv < NABU_PTR_LIMIT)))
                 ? interp_type_name(recv) : NULL;
             if (rt != NULL && (cur == NULL || cur->class_name == NULL || strcmp(rt, cur->class_name) != 0)) {
                 nabu_interp_method_t *t = nabu_interp_resolve_in_hierarchy(rt, mname, mdesc, 0);
@@ -3768,7 +3768,7 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
       static const char *trace_only = (const char *)1;   /* NABU_TRACE_ONLY=prefix: only the calls of the classes that start with it */
       if (trace_only == (const char *)1) trace_only = getenv("NABU_TRACE_ONLY");
       if (trace_calls && (trace_only == NULL || (m->class_name != NULL && strncmp(m->class_name, trace_only, strlen(trace_only)) == 0))) { fprintf(stderr, "call %s.%s%s", m->class_name ? m->class_name : "?", m->name ? m->name : "?", m->desc ? m->desc : "");
-          if (trace_calls == 1 && getenv("NABU_TRACE_ARGS") != NULL) { fprintf(stderr, " ["); for (int ai = 0; ai < nargs && ai < 4; ai++) { const char *tn = args[ai] != NULL && (uintptr_t)args[ai] > 0x100000000ull && (uintptr_t)args[ai] < 0x800000000000ull ? interp_type_name(args[ai]) : NULL; { const char *mem = tn != NULL ? nabu_trace_member(args[ai]) : NULL; fprintf(stderr, "%s%p%s%s%s%s", ai ? "," : "", args[ai], tn ? ":" : "", tn ? tn : "", mem ? "=" : "", mem ? mem : ""); } } fprintf(stderr, "]"); }
+          if (trace_calls == 1 && getenv("NABU_TRACE_ARGS") != NULL) { fprintf(stderr, " ["); for (int ai = 0; ai < nargs && ai < 4; ai++) { const char *tn = args[ai] != NULL && (uintptr_t)args[ai] > 0x100000000ull && (uintptr_t)args[ai] < NABU_PTR_LIMIT ? interp_type_name(args[ai]) : NULL; { const char *mem = tn != NULL ? nabu_trace_member(args[ai]) : NULL; fprintf(stderr, "%s%p%s%s%s%s", ai ? "," : "", args[ai], tn ? ":" : "", tn ? tn : "", mem ? "=" : "", mem ? mem : ""); } } fprintf(stderr, "]"); }
           fprintf(stderr, "\n"); } }
     if (!RLX_GET(m->clinit_ok) && m->class_name != NULL && m->name != NULL && strcmp(m->name, "<clinit>") != 0) {
         ensure_clinit(m->class_name);
@@ -3797,7 +3797,7 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
     }
     jit_done:;
     /* The natives of PrintStream are those of System.out and System.err; a stream the program made writes where it was told to */
-    if (m->is_native && nargs > 0 && (uintptr_t)args[0] >= 0x100000000ull && (uintptr_t)args[0] < 0x800000000000ull && strcmp(m->class_name, "java/io/PrintStream") == 0) {
+    if (m->is_native && nargs > 0 && (uintptr_t)args[0] >= 0x100000000ull && (uintptr_t)args[0] < NABU_PTR_LIMIT && strcmp(m->class_name, "java/io/PrintStream") == 0) {
         nabu_interp_method_t *own = nabu_interp_find_method(m->class_name, m->name, m->desc);
         if (own != NULL && own != m && own->code != NULL) return nabu_interp_invoke(own, args, nargs);
     }
@@ -5296,7 +5296,7 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
                     const char *cname = (m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) ? nabu_cp_class_name(m->const_pool, idx) : NULL;
                     const char *vt = cname != NULL && cname[0] != '[' ? interp_cast_source(obj) : NULL;
                     if (vt == NULL && cname != NULL && cname[0] != '[' && (uintptr_t)obj < 0x100000000ull && strcmp(cname, "java/lang/String") == 0) vt = "java/lang/Integer";   /* a raw number cast to String */
-                    if (vt == NULL && cname != NULL && strict_nulls(m) && interp_is_box_class(cname) && (uintptr_t)obj >= 0x100000000ull && (uintptr_t)obj < 0x800000000000ull /* not a negative raw number */ && !nabu_is_proxy(obj) && nabu_as_closure(obj) == NULL
+                    if (vt == NULL && cname != NULL && strict_nulls(m) && interp_is_box_class(cname) && (uintptr_t)obj >= 0x100000000ull && (uintptr_t)obj < NABU_PTR_LIMIT /* not a negative raw number */ && !nabu_is_proxy(obj) && nabu_as_closure(obj) == NULL
                             && interp_type_name(obj) == NULL && nabu_box_kind(obj) == 0) vt = "java/lang/String";   /* a plain C string */
                     if (vt != NULL && vt[0] == '[' && !interp_instanceof(obj, cname)) { interp_throw_cce(vt, cname); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
                     if (vt != NULL && vt[0] != '[' && strcmp(vt, "java/lang/String") == 0 && (strcmp(cname, "java/lang/CharSequence") == 0 || strcmp(cname, "java/lang/Comparable") == 0 || strcmp(cname, "java/io/Serializable") == 0

@@ -144,6 +144,47 @@ ok-exit-codes = [0]
 health-check = ["-s", "-m", "semgrep.console_scripts.pysemgrep", "--version"]
 timeout-seconds = 1800
 
+# pypi-attestation: the Python is verified by its GitHub attestation (signer), a wheel of a package below by its attestation of PyPI (verify_provenance.py). The other wheels
+# have no attestation: their hash is the one PyPI gives. The publishers are what PyPI said when the version was added: check the diff.
+[tool.provenance]
+method = "pypi-attestation"
+signer = "https://github.com/astral-sh/python-build-standalone/.github/workflows/release.yml"
+
+[tool.provenance.publishers]
+anyio = "https://github.com/agronholm/anyio"
+attrs = "https://github.com/python-attrs/attrs"
+bracex = "https://github.com/facelessuser/bracex"
+certifi = "https://github.com/certifi/python-certifi"
+charset-normalizer = "https://github.com/jawah/charset_normalizer"
+click = "https://github.com/pallets/click"
+click-option-group = "https://github.com/click-contrib/click-option-group"
+cryptography = "https://github.com/pyca/cryptography"
+face = "https://github.com/mahmoud/face"
+googleapis-common-protos = "google-cloud-sdk-py@oss-exit-gate-prod.iam.gserviceaccount.com"
+idna = "https://github.com/kjd/idna"
+jsonschema = "https://github.com/python-jsonschema/jsonschema"
+jsonschema-specifications = "https://github.com/python-jsonschema/jsonschema-specifications"
+markdown-it-py = "https://github.com/executablebooks/markdown-it-py"
+mcp = "https://github.com/modelcontextprotocol/python-sdk"
+packaging = "https://github.com/pypa/packaging"
+pydantic = "https://github.com/pydantic/pydantic"
+pydantic-settings = "https://github.com/pydantic/pydantic-settings"
+pyjwt = "https://github.com/jpadilla/pyjwt"
+python-dotenv = "https://github.com/theskumar/python-dotenv"
+python-multipart = "https://github.com/Kludex/python-multipart"
+referencing = "https://github.com/python-jsonschema/referencing"
+requests = "https://github.com/psf/requests"
+rpds-py = "https://github.com/crate-py/rpds"
+semgrep = "https://github.com/semgrep/semgrep-proprietary"
+sse-starlette = "https://github.com/sysid/sse-starlette"
+starlette = "https://github.com/Kludex/starlette"
+structlog = "https://github.com/hynek/structlog"
+typing-extensions = "https://github.com/python/typing_extensions"
+typing-inspection = "https://github.com/pydantic/typing-inspection"
+urllib3 = "https://github.com/urllib3/urllib3"
+uvicorn = "https://github.com/Kludex/uvicorn"
+wrapt = "https://github.com/GrahamDumpleton/wrapt"
+
 # semgrep 1.190.0 for Python 3.13.18 (python-build-standalone 20261215). Made by security-catalog/tools/python_bundle.py: check this diff, every URL and hash is in it.
 [[tool.version]]
 version = "1.190.0"
@@ -1155,6 +1196,57 @@ ok-exit-codes = [0]
 config-args = ["--config-file", "{config}"]
 health-check = ["-s", "-P", "-m", "checkov.main", "--version"]
 timeout-seconds = 1800
+
+# pypi-attestation: the Python is verified by its GitHub attestation (signer), a wheel of a package below by its attestation of PyPI (verify_provenance.py). The other wheels
+# have no attestation: their hash is the one PyPI gives. The publishers are what PyPI said when the version was added: check the diff.
+[tool.provenance]
+method = "pypi-attestation"
+signer = "https://github.com/astral-sh/python-build-standalone/.github/workflows/release.yml"
+
+[tool.provenance.publishers]
+aiodns = "https://github.com/aio-libs/aiodns"
+aiohappyeyeballs = "https://github.com/aio-libs/aiohappyeyeballs"
+aiohttp = "https://github.com/aio-libs/aiohttp"
+aiosignal = "https://github.com/aio-libs/aiosignal"
+argcomplete = "https://github.com/kislyuk/argcomplete"
+attrs = "https://github.com/python-attrs/attrs"
+bc-detect-secrets = "https://github.com/bridgecrewio/detect-secrets"
+bc-python-hcl2 = "https://github.com/bridgecrewio/python-hcl2"
+beartype = "https://github.com/beartype/beartype"
+certifi = "https://github.com/certifi/python-certifi"
+charset-normalizer = "https://github.com/jawah/charset_normalizer"
+checkov = "https://github.com/bridgecrewio/checkov"
+click = "https://github.com/pallets/click"
+click-option-group = "https://github.com/click-contrib/click-option-group"
+configargparse = "https://github.com/bw2/ConfigArgParse"
+cyclonedx-python-lib = "https://github.com/CycloneDX/cyclonedx-python-lib"
+frozenlist = "https://github.com/aio-libs/frozenlist"
+idna = "https://github.com/kjd/idna"
+jinja2 = "https://github.com/pallets/jinja"
+jsonschema = "https://github.com/python-jsonschema/jsonschema"
+jsonschema-specifications = "https://github.com/python-jsonschema/jsonschema-specifications"
+markupsafe = "https://github.com/pallets/markupsafe"
+multidict = "https://github.com/aio-libs/multidict"
+numpy = "https://github.com/numpy/numpy-release"
+orjson = "https://github.com/ijl/orjson"
+platformdirs = "https://github.com/tox-dev/platformdirs"
+prettytable = "https://github.com/prettytable/prettytable"
+propcache = "https://github.com/aio-libs/propcache"
+py-serializable = "https://github.com/madpah/serializable"
+pycep-parser = "https://github.com/gruebel/pycep"
+pydantic = "https://github.com/pydantic/pydantic"
+referencing = "https://github.com/python-jsonschema/referencing"
+requests = "https://github.com/psf/requests"
+rpds-py = "https://github.com/crate-py/rpds"
+rustworkx = "https://github.com/Qiskit/rustworkx"
+soupsieve = "https://github.com/facelessuser/soupsieve"
+tqdm = "https://github.com/tqdm/tqdm"
+typing-extensions = "https://github.com/python/typing_extensions"
+typing-inspection = "https://github.com/pydantic/typing-inspection"
+urllib3 = "https://github.com/urllib3/urllib3"
+wcwidth = "https://github.com/jquast/wcwidth"
+xmltodict = "https://github.com/martinblech/xmltodict"
+yarl = "https://github.com/aio-libs/yarl"
 
 # checkov 3.4.18 for Python 3.13.18 (python-build-standalone 20261215). Made by security-catalog/tools/python_bundle.py: check this diff, every URL and hash is in it.
 [[tool.version]]

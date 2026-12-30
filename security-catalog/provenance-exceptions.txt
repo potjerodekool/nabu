@@ -1,2 +1,3 @@
 # Accepted steps back in the provenance of a tool (tools/check_step_back.py). A line counts only for the change that adds it.
 # <tool> <new method or none> <new signer or -> <reason>
+# <tool>:<package> <pypi-attestation or none> <new publisher or -> <reason>

@@ -160,7 +160,7 @@ nabu security tools update | uninstall &lt;id&gt; | catalog
     skipped, more than 200 files is incomplete), and <code>{artifacts}</code>, a whole argument that becomes the jars that <code>nabu.lock</code> names (found in <code>~/.nabu/repository</code>; a jar that is missing or not the one
     of the lock makes the run incomplete) and <code>{data}</code>, the directory of the data that a tool keeps between runs (a vulnerability database): it is refreshed only by
     <code>nabu security tools update-data &lt;id&gt;</code>, the one step with the network, with a key taken from an environment variable that the catalog names; a run on missing or old data is incomplete. Every artifact has a <code>sha256</code>. <code>security-catalog/tools/</code> has scripts that compare the hashes with what the publisher published (<code>check_provenance.py</code>)
-    and verify the SLSA provenance of OSV-Scanner and the cosign signature of Trivy.
+    and verify by the method that a tool declares (<code>verify_provenance.py</code>: checksums, SLSA, GitHub attestation, PGP or the attestations of PyPI). Of a Python tool not every wheel has an attestation: <code>tools list</code> says how many are signed.
 </p>
 
 <h2>Not done</h2>

@@ -39,6 +39,19 @@ class CheckStepBackTest(unittest.TestCase):
         self.assertEqual([], c.check(catalog("slsa", A), catalog("checksums"), accepted))
         self.assertTrue(c.check(catalog("slsa", A), catalog("digest"), accepted))
 
+    def test_a_publisher_may_not_go_or_change(self):
+        def bundle(publisher=None, wheel="a_b"):
+            declared = {"method": "pypi-attestation", "signer": A, "publishers": {"a-b": publisher} if publisher else {}}
+            url = f"https://files.pythonhosted.org/packages/{wheel}-1-py3-none-any.whl"
+            return {"tool": [{"id": "t", "provenance": declared, "version": [{"artifact": [{"url": url}]}]}]}
+
+        for after in (bundle(), bundle(B)):
+            self.assertTrue(c.check(bundle(A), after, set()), after)
+        for after in (bundle(A), bundle(wheel="other")):
+            self.assertEqual([], c.check(bundle(A), after, set()), after)
+        self.assertEqual([], c.check(bundle(), bundle(A), set()))
+        self.assertEqual([], c.check(bundle(A), bundle(), c.exceptions("t:a-b none - no longer signed")))
+
     def test_an_exception_needs_a_reason(self):
         for line in ("t checksums -", "t magic - reason"):
             with self.assertRaises(ValueError):

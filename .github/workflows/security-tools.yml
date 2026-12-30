@@ -9,7 +9,7 @@ name: Security tools (real binaries)
 # a week. These tests are skipped in the other workflows, which have no binaries.
 # The job catalog-scripts runs on every pull request that touches the catalog or its scripts, and by hand and on Monday: the tests of the Python scripts of security-catalog/tools
 # (nothing is downloaded), for a pull request check_step_back.py (no tool declares a weaker provenance than on main), and verify_provenance.py, which verifies every tool by the method that the catalog declares: the checksums files or digests of the publishers, and for the tools
-# with an attestation, SLSA provenance or a PGP signature the artifacts themselves (a few hundred MB from github.com) with gh or gpg (the PGP key from keyserver.ubuntu.com). verify_cosign.py, a second check of Trivy, is run by hand.
+# with an attestation, SLSA provenance or a PGP signature the artifacts themselves (a few hundred MB from github.com) with gh or gpg (the PGP key from keyserver.ubuntu.com), and the wheels that have an attestation with pypi-attestations. verify_cosign.py, a second check of Trivy, is run by hand.
 # The job dependency-check runs the real Dependency-Check (a zip of 30 MB and the database of the NVD, about 200 MB, kept in the cache per week) on Linux x86-64, macOS and Windows, by hand and every Monday;
 # it needs the secret NVD_API_KEY and fails with a message if it is missing.
 # The job trivy does the same with the real Trivy (one archive of about 50 MB per platform), and the job hadolint with the real Hadolint (one executable of 50 to 95 MB per platform; a pull request does not run either).
@@ -350,7 +350,8 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
-          python-version: '3.13'
+          # the version that requirements-attestations.txt is made with, and that the release has
+          python-version: '3.12'
 
       - name: Install packaging (python_bundle.py needs it; only the tests of the script use it)
         run: python -m pip install packaging==26.2
@@ -369,6 +370,12 @@ jobs:
           # a list that main does not have yet is an empty list
           git show HEAD^1:security-catalog/provenance-exceptions.txt > "$RUNNER_TEMP/previous-exceptions.txt" || true
           python -I security-catalog/tools/check_step_back.py "$RUNNER_TEMP/previous.toml" --previous-exceptions "$RUNNER_TEMP/previous-exceptions.txt"
+
+      - name: Install pypi-attestations (every package pinned by hash)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/attestations"
+          "$RUNNER_TEMP/attestations/bin/pip" install --require-hashes -r security-catalog/tools/requirements-attestations.txt
+          echo "$RUNNER_TEMP/attestations/bin" >> "$GITHUB_PATH"
 
       - name: Verify every tool of the catalog by the provenance that it declares
         # the token is for gh (attestations) and for api.github.com. Downloads the artifacts that have an attestation or a signature.

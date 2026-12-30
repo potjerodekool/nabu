@@ -1,6 +1,7 @@
 package io.github.potjerodekool.nabu.security.tools;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 
 /**
@@ -31,9 +32,13 @@ public record ToolDefinition(String id, String name, String description, Trust t
      * How the writer of the catalog verifies that the artifacts are those of the publisher (a declaration that is checked when the catalog is
      * written and released, not at installation).
      *
-     * @param signer the workflow that may have signed, for a signed method; null otherwise
+     * @param signer     the workflow that may have signed, for a signed method (for {@code pypi-attestation}: of the Python of the bundle); null otherwise
+     * @param publishers for {@code pypi-attestation}: the publisher of the attestation by package name; the wheels of other packages have their hash only. Empty otherwise
      */
-    public record Provenance(String method, String signer) {
+    public record Provenance(String method, String signer, Map<String, String> publishers) {
+        public Provenance {
+            publishers = publishers == null ? Map.of() : Map.copyOf(publishers);
+        }
     }
 
     public ToolDefinition {

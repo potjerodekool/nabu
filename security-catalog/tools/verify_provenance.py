@@ -9,9 +9,12 @@ github-attestation  every artifact is downloaded, compared with the catalog and 
 slsa                the SLSA provenance file of the release (verify_slsa.py)
 pgp                 every artifact is downloaded, compared with the catalog and verified with gpg: its .asc next to it must be a good signature by the key with the declared
                     fingerprint (or a subkey of it). The key is fetched from keyserver.ubuntu.com, so that a revocation or an expiry is seen
+pypi-attestation    a bundle of a Python and wheels. The Python: as github-attestation, by the declared signer. A wheel of a package that is in [tool.provenance.publishers]:
+                    downloaded and verified with pypi-attestations against that publisher (a GitHub repository, or the e-mail of a Google service account). A wheel of
+                    another package: the hash against the one PyPI gives, and PyPI must have no attestation for it
 
 A tool without a declaration is listed and not verified (the tools of which most files are Python wheels). A declared method that does not verify is an error. Needs gh on the PATH
-for github-attestation and slsa, and gpg for pgp. Downloads are data: nothing in them is run. Exit code 0 if everything that is declared verifies.
+for github-attestation and slsa, gpg for pgp, and pypi-attestations (requirements-attestations.txt) for pypi-attestation. Downloads are data: nothing in them is run. Exit code 0 if everything that is declared verifies.
 """
 import hashlib
 import json
@@ -20,7 +23,9 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -33,6 +38,9 @@ WORKFLOW_PREFIX = "https://github.com/"
 SLSA_FILE = "multiple.intoto.jsonl"
 KEYSERVER = "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x"
 FINGERPRINT = re.compile("[0-9A-F]{40}")
+PYPI = "https://pypi.org"
+PACKAGE = re.compile("[a-z0-9]+(-[a-z0-9]+)*")
+VERSION = re.compile("[A-Za-z0-9._+!-]+")  # nothing that could leave a directory or an address
 
 
 def repository(url: str):
@@ -48,8 +56,19 @@ def artifacts(tool: dict) -> list:
     return [a for v in tool.get("version", []) for a in v.get("artifact", [])]
 
 
-def download(url: str, target: Path, limit: int = 400_000_000) -> str:
-    """Writes url to target and returns its SHA-256."""
+def download(url: str, target: Path, limit: int = 400_000_000, attempts: int = 6) -> str:
+    """Writes url to target and returns its SHA-256. A busy server (429, 502, 503: PyPI does that) is asked again."""
+    for attempt in range(1, attempts):
+        try:
+            return download_once(url, target, limit)
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 502, 503):
+                raise
+            time.sleep(2 ** attempt)
+    return download_once(url, target, limit)
+
+
+def download_once(url: str, target: Path, limit: int) -> str:
     digest = hashlib.sha256()
     size = 0
     with urllib.request.urlopen(url, timeout=120) as response, target.open("wb") as out:
@@ -173,8 +192,79 @@ def verify_pgp(tool: dict, signer: str, work: Path, fetch_file, gpg) -> list:
     return problems
 
 
+def package_of(url: str):
+    """(normalized name, version, file name) of the wheel at url, or None if it is not a wheel of PyPI."""
+    p = urllib.parse.urlparse(url)
+    file = urllib.parse.unquote(p.path.rsplit("/", 1)[-1])
+    parts = file.split("-")
+    if p.scheme != "https" or p.netloc != "files.pythonhosted.org" or not file.endswith(".whl") or len(parts) < 5:
+        return None
+    name = re.sub(r"[-_.]+", "-", parts[0]).lower()
+    if not PACKAGE.fullmatch(name) or not VERSION.fullmatch(parts[1]) or not VERSION.fullmatch(file):
+        return None
+    return name, parts[1], file
+
+
+def verify_wheel(label: str, a: dict, wheel: tuple, publisher, work: Path, fetch_file, command) -> list:
+    name, version, file_name = wheel
+    url, expected = a.get("url", ""), str(a.get("sha256", "")).lower()
+    provenance = work / "provenance.json"
+    try:
+        fetch_file(f"{PYPI}/integrity/{name}/{version}/{urllib.parse.quote(file_name)}/provenance", provenance)
+        attested = True
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            return [f"{label}: cannot ask PyPI for the attestation: {e}"]
+        attested = False
+    except Exception as e:
+        return [f"{label}: cannot ask PyPI for the attestation: {e}"]
+    if publisher is None:
+        if attested:
+            return [f"{label}: PyPI has an attestation for {name}: declare its publisher in [tool.provenance.publishers]"]
+        try:
+            release = work / "release.json"
+            fetch_file(f"{PYPI}/pypi/{name}/{version}/json", release)
+            found = [f["digests"]["sha256"] for f in json.loads(release.read_text(encoding="utf-8"))["urls"] if f["filename"] == file_name]
+        except Exception as e:
+            return [f"{label}: cannot read the release of PyPI: {e}"]
+        return [] if found == [expected] else [f"{label}: PyPI gives the sha256 {found}, the catalog {a.get('sha256')}"]
+    if not attested:
+        return [f"{label}: the publisher {publisher} is declared for {name}, but PyPI has no attestation for this file"]
+    file = work / file_name
+    try:
+        actual = fetch_file(url, file)
+        if actual != expected:
+            return [f"{label}: the download has sha256 {actual}, the catalog {a.get('sha256')}"]
+        who = "--repository" if publisher.startswith(WORKFLOW_PREFIX) else "--gcp-service-account"
+        result = command(["pypi-attestations", "verify", "pypi", who, publisher, "--provenance-file", str(provenance), str(file)])
+    except Exception as e:
+        return [f"{label}: cannot download or verify {url}: {e}"]
+    finally:
+        file.unlink(missing_ok=True)
+    return [] if result.returncode == 0 else [f"{label}: the attestation is not verified: {result.stderr.strip()[-400:]}"]
+
+
+def verify_bundle(tool: dict, signer: str, publishers: dict, work: Path, fetch_file, command) -> list:
+    """A Python (main artifacts) with wheels."""
+    name = tool.get("id")
+    mains = [a for a in artifacts(tool) if a.get("kind") != "wheel"]
+    problems = verify_attestation({"id": name, "version": [{"artifact": mains}]}, signer, work, fetch_file, command)
+    seen = set()
+    for a in artifacts(tool):
+        if a.get("kind") != "wheel":
+            continue
+        wheel = package_of(a.get("url", ""))
+        if wheel is None:
+            problems.append(f"{name}: {a.get('url')} is not a wheel of files.pythonhosted.org")
+            continue
+        seen.add(wheel[0])
+        problems += verify_wheel(f"{name} {wheel[2]}", a, wheel, publishers.get(wheel[0]), work, fetch_file, command)
+    problems += [f"{name}: a publisher is declared for {p}, which no wheel of the tool is" for p in sorted(set(publishers) - seen)]
+    return problems
+
+
 def verify(catalog: dict, fetch_text, fetch_file, gh):
-    """(problems, lines about what was verified or not). gh runs a command: gh, or gpg for pgp."""
+    """(problems, lines about what was verified or not). gh runs a command: gh, gpg or pypi-attestations."""
     problems, lines = [], []
     for tool in catalog.get("tool", []):
         declared = tool.get("provenance")
@@ -192,6 +282,8 @@ def verify(catalog: dict, fetch_text, fetch_file, gh):
                 found = verify_slsa_tool(tool, signer, Path(tmp), fetch_file, gh)
             elif method == "pgp":
                 found = verify_pgp(tool, signer, Path(tmp), fetch_file, gh)
+            elif method == "pypi-attestation":
+                found = verify_bundle(tool, signer, declared.get("publishers", {}), Path(tmp), fetch_file, gh)
             else:
                 found = [f"{name}: unknown method {method}"]
         problems += found

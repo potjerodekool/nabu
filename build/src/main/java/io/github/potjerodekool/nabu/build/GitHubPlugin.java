@@ -85,7 +85,10 @@ final class GitHubPlugin {
                 if (budget < 0) {
                     throw new BuildException(plugin.id() + ": the zip is too large when unpacked");
                 }
-                final Path jar = target.resolve(entry.getName());
+                final Path jar = target.resolve(entry.getName()).normalize();
+                if (!jar.startsWith(target.normalize())) {
+                    throw new BuildException(plugin.id() + ": the zip holds a jar outside itself: " + entry.getName());
+                }
                 Files.createDirectories(jar.getParent());
                 Files.write(jar, content);
                 jars.add(jar);

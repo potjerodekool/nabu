@@ -224,6 +224,7 @@ class NativeImageCommandIT {
 
                 public class Main {
                     static class Box { int f; int[] a; String s; }
+                    static class Names<T> extends java.util.ArrayList<T> { }
 
                     static void thrown(Runnable action) {
                         try {
@@ -246,6 +247,15 @@ class NativeImageCommandIT {
                         thrown(() -> { Object[] o = new Number[1]; o[0] = id(1); });
                         thrown(() -> { Object[] o = new Comparable<?>[1]; o[0] = id("s"); });
                         thrown(() -> { Object[] o = new String[1]; o[0] = new int[1]; });
+                        // objects that the runtime makes itself: the generic types and the main thread
+                        thrown(() -> {
+                            java.lang.reflect.Type[] types = new java.lang.reflect.Type[2];
+                            types[0] = Names.class.getTypeParameters()[0];
+                            types[1] = Names.class.getGenericSuperclass();
+                            System.out.println(((java.lang.reflect.Type) id(types[0])) != null);
+                            System.out.println(((java.lang.reflect.ParameterizedType) id(types[1])) != null);
+                        });
+                        thrown(() -> { Runnable[] r = new Runnable[1]; r[0] = Thread.currentThread(); });
                         String[] target = new String[2];
                         thrown(() -> System.arraycopy(new Object[] {"a", 1}, 0, target, 0, 2));
                         System.out.println(target[0]);
@@ -273,6 +283,10 @@ class NativeImageCommandIT {
                 none
                 none
                 ArrayStoreException: [I
+                true
+                true
+                none
+                none
                 ArrayStoreException: java.lang.Integer
                 a
                 ClassCastException: class app.Main$Box cannot be cast to class [I

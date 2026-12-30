@@ -21,7 +21,8 @@ import java.util.regex.Pattern;
  *
  * <p><b>The image is named by digest</b> ({@code name@sha256:...}, in {@code NABU_TOOLS_IMAGE}): a tag can be moved, so Nabu refuses one. It is only a base for the tool (a Linux
  * with a libc that the tool runs on): the tool itself comes from the install directory and has been checked against its hashes. A tool that is built for another operating system than the
- * container's (a Windows program) does not start here. This runtime has been tested with a stand-in for the engine (the command line, the mounts, the exit code, the time limit) and, with
+ * container's (a Windows program) does not start here. <b>Docker without root</b> maps the user that runs it to root in the container, so there the tool runs as that root: it is the
+ * unprivileged user on the host, and the capabilities are dropped as everywhere. This runtime has been tested with a stand-in for the engine (the command line, the mounts, the exit code, the time limit) and, with
  * {@code ContainerRealEngineTest}, against Docker 29 and an Alpine image.
  */
 public final class ContainerRuntime implements ToolRuntime {
@@ -31,6 +32,7 @@ public final class ContainerRuntime implements ToolRuntime {
     private final String engine;
     private final String image;
     private final Map<String, String> environment;
+    private Boolean rootlessDocker;
 
     /** @param engine {@code docker} or {@code podman}, or the path of such a program */
     public ContainerRuntime(final String engine, final String image, final Map<String, String> environment) {
@@ -58,6 +60,11 @@ public final class ContainerRuntime implements ToolRuntime {
 
     /** The arguments of the engine for a run, and nothing is started. {@code containerName} names the container so that it can be stopped. */
     List<String> command(final RunRequest request, final String containerName) {
+        return command(request, containerName, false);
+    }
+
+    /** As {@link #command(RunRequest, String)}, for an engine that is Docker without root when {@code rootless}. */
+    List<String> command(final RunRequest request, final String containerName, final boolean rootless) {
         if (request.installDirectory() == null || !request.executable().normalize().startsWith(request.installDirectory().normalize())) {
             throw new ToolException("the container runtime needs the directory of the install and an executable inside it");
         }
@@ -105,7 +112,8 @@ public final class ContainerRuntime implements ToolRuntime {
         }
         final var uid = ownerOf(writable);
         // never root in the container: the owner of the writable directory where the file system tells, otherwise nobody (65534)
-        command.addAll(List.of("--user", uid != null ? uid : "65534:65534"));
+        // Docker without root has no keep-id: there the root of the container is the user that started it, and any other number is a stranger to the files of that user
+        command.addAll(List.of("--user", uid == null ? "65534:65534" : rootless ? "0:0" : uid));
         if (uid != null && isPodman()) {
             // rootless Podman maps the user that starts it to root in the container; with keep-id that user keeps its own number, so that files it owns (the tool, the output directory) are its own there too
             command.add("--userns=keep-id");
@@ -120,6 +128,46 @@ public final class ContainerRuntime implements ToolRuntime {
     private boolean isPodman() {
         final var name = Path.of(engine).getFileName().toString().toLowerCase(java.util.Locale.ROOT);
         return name.equals("podman") || name.equals("podman.exe");
+    }
+
+    /** Whether the engine is Docker and says that it runs without root; asked once. An engine that does not answer is taken to run as usual. */
+    private boolean isRootlessDocker() {
+        final var name = Path.of(engine).getFileName().toString().toLowerCase(java.util.Locale.ROOT);
+        if (!name.equals("docker") && !name.equals("docker.exe")) {
+            return false;
+        }
+        if (rootlessDocker == null) {
+            rootlessDocker = false;
+            try {
+                final var builder = new ProcessBuilder(engine, "info", "--format", "{{.SecurityOptions}}").redirectError(ProcessBuilder.Redirect.DISCARD);
+                engineEnvironment(builder, List.of());
+                final var process = builder.start();
+                if (process.waitFor(30, TimeUnit.SECONDS)) {
+                    rootlessDocker = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).contains("name=rootless");
+                } else {
+                    process.destroyForcibly();
+                }
+            } catch (final IOException e) {
+                // the engine cannot be started: the run says so
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        return rootlessDocker;
+    }
+
+    /** What the program of the engine itself gets of the environment, and the variables that are passed to the tool by name. */
+    private void engineEnvironment(final ProcessBuilder builder, final List<String> passed) {
+        final var kept = new HashMap<String, String>();
+        final var names = new ArrayList<>(List.of("PATH", "SystemRoot", "SYSTEMROOT", "ComSpec", "COMSPEC", "PATHEXT", "HOME", "USERPROFILE", "XDG_RUNTIME_DIR", "DOCKER_HOST", "CONTAINER_HOST"));
+        names.addAll(passed);
+        for (final var name : names) {
+            if (environment.get(name) != null) {
+                kept.put(name, environment.get(name));
+            }
+        }
+        builder.environment().clear();
+        builder.environment().putAll(kept);
     }
 
     /** The user and group of the writable directory (so that the tool can write there as the same user), where the file system tells; otherwise none. */
@@ -139,23 +187,10 @@ public final class ContainerRuntime implements ToolRuntime {
     @Override
     public RunResult run(final RunRequest request) {
         final var containerName = "nabu-tool-" + UUID.randomUUID().toString().substring(0, 12);
-        final var command = command(request, containerName);
+        final var command = command(request, containerName, isRootlessDocker());
         final var builder = new ProcessBuilder(command).redirectInput(ProcessBuilder.Redirect.from(new java.io.File(
                 System.getProperty("os.name", "").toLowerCase().contains("windows") ? "NUL" : "/dev/null")));
-        final var env = builder.environment();
-        final var kept = new HashMap<String, String>();
-        for (final var name : List.of("PATH", "SystemRoot", "SYSTEMROOT", "ComSpec", "COMSPEC", "PATHEXT", "HOME", "USERPROFILE", "XDG_RUNTIME_DIR", "DOCKER_HOST", "CONTAINER_HOST")) {
-            if (environment.get(name) != null) {
-                kept.put(name, environment.get(name));
-            }
-        }
-        for (final var name : request.passEnvironment()) {
-            if (environment.get(name) != null) {
-                kept.put(name, environment.get(name));
-            }
-        }
-        env.clear();
-        env.putAll(kept);
+        engineEnvironment(builder, request.passEnvironment());
         final Process process;
         try {
             process = builder.start();

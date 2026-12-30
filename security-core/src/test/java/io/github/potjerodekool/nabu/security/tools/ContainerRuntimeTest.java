@@ -85,6 +85,18 @@ class ContainerRuntimeTest {
         assertThrows(ToolException.class, () -> runtime.command(new ToolRuntime.RunRequest(dir.resolve("elsewhere"), List.of(), List.of(), 5, 100), "n"));
     }
 
+    @Test
+    void underDockerWithoutRootTheToolRunsAsTheRootOfTheContainer() throws Exception {
+        Assumptions.assumeFalse(WINDOWS, "the owner of a directory is a number only on a Unix file system");
+        final var runtime = new ContainerRuntime("docker", IMAGE, Map.of());
+        final var request = request(false, List.of());
+        final var usual = runtime.command(request, "n", false);
+        final var rootless = runtime.command(request, "n", true);
+        assertEquals("0:0", rootless.get(rootless.indexOf("--user") + 1));
+        org.junit.jupiter.api.Assertions.assertNotEquals("0:0", usual.get(usual.indexOf("--user") + 1));
+        assertTrue(rootless.contains("--cap-drop") && rootless.contains("no-new-privileges"), rootless.toString());
+    }
+
     /** A script that stands in for the engine: it writes its arguments to the output, exits with the code in {@code EXIT} and logs a {@code kill}. */
     private Path fakeEngine(final String body) throws Exception {
         final var script = dir.resolve("fake-engine");

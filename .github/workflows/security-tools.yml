@@ -384,7 +384,7 @@ jobs:
         run: >
           mvn -B test -pl security-api,security-core -am
           -Dtest='ContainerRealEngineTest' -Dsurefire.failIfNoSpecifiedTests=false
-          -Dnabu.container.image="$IMAGE"
+          -Dnabu.container.image="$IMAGE" -Dnabu.container.rootless=true
 
       - name: Check that the tests ran
         # one test needs a Semgrep installation and is skipped here

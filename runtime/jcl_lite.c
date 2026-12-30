@@ -3922,12 +3922,15 @@ BIND(int, jcl_java_lang_Class_isAssignableFrom, "java.lang.Class_isAssignableFro
     uint32_t before = __atomic_load_n(&e->seq, __ATOMIC_ACQUIRE);
     if (before != 0 && (before & 1) == 0 && e->target == self && e->from == o) {
         int answer = e->answer;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if (__atomic_load_n(&e->seq, __ATOMIC_ACQUIRE) == before) return answer;
     }
     int answer = jcl_class_isAssignableFrom_compute(self, o);
     if (jcl_class_state(self) != NULL && jcl_class_state(o) != NULL) {
         uint32_t cur = __atomic_load_n(&e->seq, __ATOMIC_RELAXED);
         if ((cur & 1) == 0 && __atomic_compare_exchange_n(&e->seq, &cur, cur + 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+            /* the odd number has to be seen before what is written under it */
+            __atomic_thread_fence(__ATOMIC_RELEASE);
             e->target = self; e->from = o; e->answer = answer;
             __atomic_store_n(&e->seq, cur + 2, __ATOMIC_RELEASE);
         }

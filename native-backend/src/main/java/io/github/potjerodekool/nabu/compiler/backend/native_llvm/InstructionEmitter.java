@@ -1018,21 +1018,25 @@ public class InstructionEmitter {
         final LLVMValueRef word = LLVMBuildLoad2(builder, i32, byteOffset(array, 4), "");
         final LLVMValueRef hash = LLVMBuildXor(builder, LLVMBuildLShr(builder, type, LLVMConstInt(i64, 4, 0), ""),
                 LLVMBuildZExt(builder, word, i64, ""), "");
-        // nabu_array_store_cache of the runtime: 256 entries of { i64 type, i32 word, i32 unused }
-        final LLVMValueRef offset = LLVMBuildMul(builder,
-                LLVMBuildAnd(builder, hash, LLVMConstInt(i64, 255, 0), ""), LLVMConstInt(i64, 16, 0), "");
+        // nabu_array_store_cache of the runtime: 256 words, each rotr(type, 3) ^ (array type id << 44)
+        final LLVMValueRef index = LLVMBuildAnd(builder, hash, LLVMConstInt(i64, 255, 0), "");
         LLVMValueRef cache = LLVMGetNamedGlobal(mod, "nabu_array_store_cache");
         if (cache == null || cache.isNull()) {
-            cache = LLVMAddGlobal(mod, LLVMArrayType(i8, 256 * 16), "nabu_array_store_cache");
+            cache = LLVMAddGlobal(mod, LLVMArrayType(i64, 256), "nabu_array_store_cache");
             LLVMSetLinkage(cache, LLVMExternalLinkage);
         }
         final PointerPointer<Pointer> indices = new PointerPointer<>(1);
-        indices.put(0, offset);
-        final LLVMValueRef entry = LLVMBuildGEP2(builder, i8, cache, indices, 1, "");
-        final LLVMValueRef sameType = LLVMBuildICmp(builder, LLVMIntEQ, LLVMBuildLoad2(builder, i64, entry, ""), type, "");
-        final LLVMValueRef sameWord = LLVMBuildICmp(builder, LLVMIntEQ,
-                LLVMBuildLoad2(builder, i32, byteOffset(entry, 8), ""), word, "");
-        LLVMBuildCondBr(builder, LLVMBuildAnd(builder, sameType, sameWord, ""), joinBB, slowBB);
+        indices.put(0, index);
+        final LLVMValueRef entry = LLVMBuildGEP2(builder, i64, cache, indices, 1, "");
+        final LLVMValueRef rotated = LLVMBuildOr(builder, LLVMBuildLShr(builder, type, LLVMConstInt(i64, 3, 0), ""),
+                LLVMBuildShl(builder, type, LLVMConstInt(i64, 61, 0), ""), "");
+        final LLVMValueRef id = LLVMBuildZExt(builder, LLVMBuildLShr(builder, word, LLVMConstInt(i32, 8, 0), ""), i64, "");
+        final LLVMValueRef key = LLVMBuildXor(builder, rotated, LLVMBuildShl(builder, id, LLVMConstInt(i64, 44, 0), ""), "");
+        // one word, so another thread cannot show half an entry
+        final LLVMValueRef seen = LLVMBuildLoad2(builder, i64, entry, "");
+        LLVMSetOrdering(seen, LLVMAtomicOrderingMonotonic);
+        LLVMSetAlignment(seen, 8);
+        LLVMBuildCondBr(builder, LLVMBuildICmp(builder, LLVMIntEQ, seen, key, ""), joinBB, slowBB);
 
         LLVMPositionBuilderAtEnd(builder, slowBB);
         final PointerPointer<Pointer> args = new PointerPointer<>(2);

@@ -9,6 +9,7 @@ min = 21
 [dependencies]
 "module:nabu-compiler" = {}
 "module:nabu-client" = {}
+"module:nabu-build" = {}
 "org.apache.maven:maven-plugin-api" = { version = "3.10.2", scope = "provided" }
 "org.apache.maven.plugin-tools:maven-plugin-annotations" = { version = "3.16.0", scope = "provided" }
 "org.apache.maven:maven-core" = { version = "3.10.2", scope = "provided" }

@@ -69,6 +69,31 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
     @Component
     private ArtifactHandlerManager artifactHandlerManager;
 
+    /**
+     * The compiler plugins: {@code groupId:artifactId:version}, or {@code id:version} for a plugin of the marketplace. They and their libraries
+     * run inside the compiler, so each must be signed by a key of {@code compilerPluginKeys} or of the security policy.
+     */
+    @Parameter
+    private List<String> compilerPlugins;
+
+    /**
+     * The keys that may sign compiler plugins: {@code groupId=fingerprint} (OpenPGP), or {@code pluginId=key} for a plugin of the marketplace
+     * that is a GitHub release.
+     */
+    @Parameter
+    private List<String> compilerPluginKeys;
+
+    /** Public OpenPGP keys, besides the ones in {@code ~/.nabu/keys}. */
+    @Parameter(property = "nabu.compilerPluginKeyring")
+    private File compilerPluginKeyring;
+
+    /** Artifacts of compiler plugins that are used without a signature: {@code groupId:artifactId:version=sha256}. */
+    @Parameter
+    private List<String> unverifiedCompilerPlugins;
+
+    @Parameter(defaultValue = "${session.executionRootDirectory}", readonly = true)
+    private String executionRootDirectory;
+
     @Parameter
     protected Map<String, Object> properties;
 
@@ -163,8 +188,12 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
 
         configureLogging();
 
+        final var pluginPath = new CompilerPlugins(repositorySystem, session.getRepositorySession(), remoteProjectRepositories, getLog())
+                .resolve(compilerPlugins, compilerPluginKeys, compilerPluginKeyring, unverifiedCompilerPlugins,
+                        Path.of(executionRootDirectory), session.isOffline());
+
         try {
-            final var compilerOptions = configureOptions(existingSourceDirs);
+            final var compilerOptions = configureOptions(existingSourceDirs, pluginPath);
             var resultCode = daemon ? compileWithDaemon(compilerOptions) : null;
 
             if (resultCode == null) {
@@ -223,7 +252,8 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
         return result.getArtifact().getFile().toPath();
     }
 
-    private CompilerOptions configureOptions(final List<File> existingSourceDirs) throws MojoExecutionException {
+    private CompilerOptions configureOptions(final List<File> existingSourceDirs,
+                                             final List<String> pluginPath) throws MojoExecutionException {
         final var compilerOptionsBuilder = new CompilerOptions.CompilerOptionsBuilder();
 
         final var outputDirectory = getOutputDirectory().getAbsolutePath();
@@ -232,6 +262,9 @@ public abstract class AbstractCompilerMojo extends AbstractMojo {
         configureSourceRoots(existingSourceDirs, compilerOptionsBuilder);
         configureAnnotationProcessorsPaths(compilerOptionsBuilder);
         configureBackend(compilerOptionsBuilder);
+        if (!pluginPath.isEmpty()) {
+            compilerOptionsBuilder.option(CompilerOption.PLUGIN_PATH, joinPath(pluginPath));
+        }
         // compilerArgs winnen over de expliciete mojo-parameter (voor als een
         // build zowel <backend> als -backend:... meegeeft).
         configureCompilerArguments(compilerOptionsBuilder);

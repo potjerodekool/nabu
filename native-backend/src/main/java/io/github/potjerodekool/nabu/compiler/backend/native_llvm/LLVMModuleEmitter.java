@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.backend.native_llvm;
 
+import io.github.potjerodekool.nabu.backend.ir.MethodSymbols;
 import io.github.potjerodekool.nabu.backend.ClosureInfo;
 import io.github.potjerodekool.nabu.backend.CompileOptions;
 import io.github.potjerodekool.nabu.compiler.backend.native_llvm.gc.GarbageCollector;
@@ -987,7 +988,7 @@ public void setReflectionRegistry(
             return;
         }
         final IRFunction init = bootstrap.functions().stream()
-                .filter(fn -> fn.name.equals("nabu.runtime.Bootstrap_init") && fn.params.isEmpty()
+                .filter(fn -> fn.name.equals("nabu.runtime.Bootstrap_" + MethodSymbols.INIT_METHOD) && fn.params.isEmpty()
                         && !fn.blocks().isEmpty())
                 .findFirst().orElse(null);
         final LLVMValueRef initFn = init != null ? this.classLayouts.functionValue(init) : null;

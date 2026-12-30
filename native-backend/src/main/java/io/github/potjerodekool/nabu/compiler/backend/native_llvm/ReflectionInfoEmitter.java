@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.backend.native_llvm;
 
+import io.github.potjerodekool.nabu.backend.ir.MethodSymbols;
 import io.github.potjerodekool.nabu.backend.ir.IRAnnotation;
 import io.github.potjerodekool.nabu.backend.ir.IRField;
 import io.github.potjerodekool.nabu.backend.ir.IRFunction;
@@ -441,7 +442,7 @@ public class ReflectionInfoEmitter {
             }
             // An overloaded function carries "$P<hash>..." after its name.
             final int overload = tail.indexOf("$P");
-            name = overload > 0 ? tail.substring(0, overload) : tail;
+            name = MethodSymbols.methodName(overload > 0 ? tail.substring(0, overload) : tail);
         }
         final var descriptor = new StringBuilder("(");
         final boolean hasReceiver = !Flags.hasFlag(fn.getFlags(), Flags.STATIC) && !fn.params.isEmpty();

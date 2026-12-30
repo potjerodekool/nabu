@@ -167,6 +167,9 @@ public final class StackTraceSupport {
         }
         if ("init".equals(method)) {
             method = "<init>";
+        } else if ("init.m".equals(method)) {
+            // A method that is itself called init (MethodSymbols.INIT_METHOD).
+            method = "init";
         } else if ("clinit".equals(method)) {
             method = "<clinit>";
         }

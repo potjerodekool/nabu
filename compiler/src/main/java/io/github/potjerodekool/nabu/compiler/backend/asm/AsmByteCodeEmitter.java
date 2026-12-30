@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.backend.asm;
 
+import io.github.potjerodekool.nabu.backend.ir.MethodSymbols;
 import io.github.potjerodekool.nabu.backend.CompileOptions;
 import io.github.potjerodekool.nabu.backend.ir.PhiElimination;
 import io.github.potjerodekool.nabu.backend.jvm.BytecodeHelper;
@@ -276,6 +277,8 @@ public class AsmByteCodeEmitter {
                 name = name.substring(separatorIndex + 1);
             }
         }
+
+        name = MethodSymbols.methodName(name);
 
         if (function.isConstructor()) {
             name = "<init>";

@@ -1278,7 +1278,7 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
     private void emitBridge(final ExecutableElement target,
                             final ExecutableElement superMethod,
                             final List<IRType> bridgeParamTypes) {
-        final String fnName = currentClassName + "_" + target.getSimpleName();
+        final String fnName = currentClassName + "_" + MethodSymbols.symbolName(target.getSimpleName());
         final var thisDescriptor = TypeMirrorToIRType.toJvmDescriptor(currentTypeElement.asType());
         final IRValue thisParam = new IRValue.Temp("%this", new IRType.Ptr(IRType.I8, thisDescriptor));
         final List<IRValue> params = new ArrayList<>();
@@ -1304,7 +1304,7 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
         }
         // Call-sites noemen de eigenaar gekwalificeerd (zoals visitMethodInvocation);
         // de definitie gebruikt de korte naam.
-        final String callName = qualifiedNameOf(currentTypeElement) + "_" + target.getSimpleName();
+        final String callName = qualifiedNameOf(currentTypeElement) + "_" + MethodSymbols.symbolName(target.getSimpleName());
         final IRValue result = builder.emitCall(CallKind.VIRTUAL, callName, targetReturn, targetParamTypes, args);
         builder.emitReturn(bridgeReturn == IRType.VOID ? null : result);
         builder.endFunction();
@@ -1377,7 +1377,7 @@ public class IrGeneratingVisitor extends AbstractTreeVisitor<IRValue, IRBuilder>
         }
 
         // Functienaam: klasse + methode (JVM-stijl intern)
-        String fnName = currentClassName + "_" + function.getSimpleName();
+        String fnName = currentClassName + "_" + MethodSymbols.symbolName(function.getSimpleName());
         if (methodSymbol.getKind() == ElementKind.CONSTRUCTOR) {
             fnName = currentClassName + "_init";
         }
@@ -3320,7 +3320,10 @@ if (argVal == null) continue;
         String ownerName = methodType.getOwner() != null
                 ? methodType.getOwner().getQualifiedName() + "_"
                 : "";
-        String fullName = ownerName + methodName;
+        // this(...) is named init here; that is the constructor, not a method that is called init.
+        final var symbol = invocation.getMethodType().getMethodSymbol();
+        final boolean constructorCall = symbol != null && symbol.getKind() == ElementKind.CONSTRUCTOR;
+        String fullName = ownerName + (constructorCall ? methodName : MethodSymbols.symbolName(methodName));
 
         final IRValue call = switch (callKind) {
             case STATIC, VIRTUAL, INTERFACE ->
@@ -6326,7 +6329,7 @@ if (argVal != null) args.add(argVal);
             }
         }
 
-        String qualifiedName = ownerName.replace('.', '_') + "_" + name;
+        String qualifiedName = ownerName.replace('.', '_') + "_" + MethodSymbols.symbolName(name);
 
         // Zoek het methodetype op
         TypeMirror refType = memberReference.getType();

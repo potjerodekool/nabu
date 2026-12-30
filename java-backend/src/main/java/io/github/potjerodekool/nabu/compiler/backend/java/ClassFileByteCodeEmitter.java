@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.backend.java;
 
+import io.github.potjerodekool.nabu.backend.ir.MethodSymbols;
 import io.github.potjerodekool.nabu.backend.CompileOptions;
 import io.github.potjerodekool.nabu.backend.ir.PhiElimination;
 import io.github.potjerodekool.nabu.backend.jvm.BytecodeHelper;
@@ -233,7 +234,7 @@ class ClassFileByteCodeEmitter {
         var name = function.name;
         final var separatorIndex = name.indexOf('_');
         if (separatorIndex > -1) {
-            name = name.substring(separatorIndex + 1);
+            name = MethodSymbols.methodName(name.substring(separatorIndex + 1));
         }
         if (function.isConstructor()) {
             name = "<init>";

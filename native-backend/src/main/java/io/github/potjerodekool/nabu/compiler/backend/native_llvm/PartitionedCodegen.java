@@ -697,12 +697,16 @@ final class PartitionedCodegen {
                 throw new CompileException("Partition " + partition + " still uses local symbol "
                         + name(local) + " of another partition (in " + describeUser(user) + ")");
             }
-            // Only dead constants (old initializers) still refer to it.
-            LLVMReplaceAllUsesWith(local, LLVMGetPoison(LLVMTypeOf(local)));
-            if (LLVMIsAFunction(local) != null) {
-                LLVMDeleteFunction(local);
-            } else {
+            if (name(local).startsWith("llvm.")) {
+                // llvm.global_ctors is only allowed with its entries: it goes.
+                LLVMReplaceAllUsesWith(local, LLVMGetPoison(LLVMTypeOf(local)));
                 LLVMDeleteGlobal(local);
+            } else {
+                // Only dead constants (old initializers) still refer to it, and a declaration that nothing uses is
+                // not in the object file. Deleting it is what is expensive: replacing its uses makes LLVM rebuild
+                // every large table it was in, again for each symbol (17 s of the split of a petstore partition).
+                // Default visibility: ELF writes a symbol for a hidden declaration, which the linker then misses.
+                LLVMSetLinkage(local, LLVMExternalLinkage);
             }
         }
         if (TIMING) {

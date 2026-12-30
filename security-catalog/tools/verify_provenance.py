@@ -5,6 +5,7 @@
 
 checksums           the hash of the catalog against the checksums file of the release (check_provenance.py)
 digest              the same against the digest that GitHub shows for the asset
+                    (for both: an add-on from Maven Central is downloaded, compared with the catalog and with the SHA-1 that Central publishes for it)
 github-attestation  every artifact is downloaded, compared with the catalog and verified with `gh attestation verify`: signed by the declared workflow, of the repository of the download
 slsa                the SLSA provenance file of the release (verify_slsa.py)
 pgp                 every artifact is downloaded, compared with the catalog and verified with gpg: its .asc next to it must be a good signature by the key with the declared
@@ -85,13 +86,40 @@ def run(command: list):
     return subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
 
 
-def verify_checksums(tool: dict, method: str, fetch) -> list:
-    found = [check_provenance.checksums_url(a.get("url", "")) for a in artifacts(tool)]
+MAVEN_CENTRAL = "https://repo.maven.apache.org/maven2/"
+
+
+def maven_add_on(a: dict) -> bool:
+    return a.get("kind") == "add-on" and a.get("url", "").startswith(MAVEN_CENTRAL)
+
+
+def verify_maven_add_on(a: dict, work: Path, fetch, fetch_file) -> list:
+    """An add-on from Maven Central (a plugin of a tool): its bytes are those of the catalog and have the SHA-1 that Central publishes. That is the word of the repository, not of the author."""
+    url = a["url"]
+    try:
+        target = work / "add-on"
+        if fetch_file(url, target) != str(a.get("sha256", "")).lower():
+            return [f"{url}: the download is not what the catalog pins"]
+        published = fetch(url + ".sha1").split()
+        if not published or published[0].lower() != hashlib.sha1(target.read_bytes()).hexdigest():
+            return [f"{url}: the download does not have the SHA-1 that Maven Central publishes"]
+    except Exception as e:  # what cannot be read is not a pass
+        return [f"{url}: cannot be checked: {e}"]
+    return []
+
+
+def verify_checksums(tool: dict, method: str, fetch, work: Path = None, fetch_file=None) -> list:
+    main = [a for a in artifacts(tool) if not maven_add_on(a)]
+    found = [check_provenance.checksums_url(a.get("url", "")) for a in main]
     wanted = "https://api.github.com/" if method == "digest" else "https://github.com/"
-    bad = [a.get("url") for a, f in zip(artifacts(tool), found) if f is None or not f[0].startswith(wanted)]
+    bad = [a.get("url") for a, f in zip(main, found) if f is None or not f[0].startswith(wanted)]
     if bad:
         return [f"{tool.get('id')}: method {method} is not possible for {url}" for url in bad]
-    return check_provenance.check({"tool": [tool]}, fetch)
+    problems = check_provenance.check({"tool": [tool]}, fetch)
+    for a in artifacts(tool):
+        if maven_add_on(a):
+            problems += verify_maven_add_on(a, work, fetch, fetch_file)
+    return problems
 
 
 def verify_attestation(tool: dict, signer: str, work: Path, fetch_file, gh) -> list:
@@ -275,7 +303,7 @@ def verify(catalog: dict, fetch_text, fetch_file, gh):
         method, signer = declared.get("method"), declared.get("signer", "")
         with tempfile.TemporaryDirectory() as tmp:
             if method in ("checksums", "digest"):
-                found = verify_checksums(tool, method, fetch_text)
+                found = verify_checksums(tool, method, fetch_text, Path(tmp), fetch_file)
             elif method == "github-attestation":
                 found = verify_attestation(tool, signer, Path(tmp), fetch_file, gh)
             elif method == "slsa":

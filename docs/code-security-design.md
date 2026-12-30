@@ -1,7 +1,22 @@
 # Nabu Secure phase 4: analysis of code and executables (design)
 
-Status: **accepted** by the maintainer on 2026-12-30 (epic #231), with the decisions below. Nothing of this is built. It follows
+Status: **accepted** by the maintainer on 2026-12-30 (epic #231), with the decisions below. It follows
 `docs/security-design.md`.
+
+**Changed on 2026-12-30: no rule of its own.** The SQL rule of decision 4 was built (#452) and compared with Find Security Bugs and Semgrep. It was
+precise within one method and found nothing when the query was built in another class, where the others did. Nabu therefore runs Find Security Bugs as
+a tool of the catalog (`tools.sast`). Decisions 1 and 4 and step 2 are dropped, the module `security-code` is removed, and there is no
+`analysis.code` setting: the tool falls under `analysis.sast`. Decisions 2 and 3 hold and are built. The text below is the design as it was accepted.
+
+The comparison (small, SQL injection only; the cases within one class were written for the rule of Nabu, which favours it):
+
+| | Own rule | Find Security Bugs 1.14.0 | Semgrep 1.190.0, all rules |
+| --- | --- | --- | --- |
+| Unsafe within one method (10) | 10 | 9 (10 with the `jakarta` sinks) | 10 |
+| Through another method of the class (1) | 0 | 1 | 1 |
+| Controller, service, repository, also through an interface (2) | 0 | 2 | 2 |
+| False reports on safe code in one class (7) | 0 | 4 | 5 |
+| False reports in the layers (1) | 0 | 1 | 1 |
 
 ## Goal
 

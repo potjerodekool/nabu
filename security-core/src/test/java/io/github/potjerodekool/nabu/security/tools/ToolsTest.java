@@ -1447,7 +1447,7 @@ class ToolsTest {
                 new String[]{good.replace(wheel, "kind = \"wheel\"\ninto = \"site\"\nexecutable = \"x\""), "a wheel has no executable"},
                 new String[]{good.replace(wheel, "kind = \"wheel\""), "into"},
                 new String[]{good.replace(wheel, "kind = \"wheel\"\ninto = \"../site\""), "without .."},
-                new String[]{good.replace("kind = \"tar.gz\"\nskip-links = true", "kind = \"tar.gz\"\ninto = \"x\""), "into is for wheels only"},
+                new String[]{good.replace("kind = \"tar.gz\"\nskip-links = true", "kind = \"tar.gz\"\ninto = \"x\""), "into is for wheels and add-ons only"},
                 new String[]{good.replace("kind = \"tar.gz\"\nskip-links = true", "kind = \"zip\"\nskip-links = true"), "skip-links"},
                 new String[]{good + "\n[[tool.version.artifact]]\nplatform = \"" + PLATFORM + "\"\nurl = \"https://tools.example.org/b.zip\"\nsha256 = \"" + "0".repeat(64)
                         + "\"\nkind = \"zip\"\nexecutable = \"b\"\n", "two main artifacts"},

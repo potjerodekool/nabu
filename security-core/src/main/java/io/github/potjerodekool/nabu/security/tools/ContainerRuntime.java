@@ -58,6 +58,9 @@ public final class ContainerRuntime implements ToolRuntime {
 
     /** The arguments of the engine for a run, and nothing is started. {@code containerName} names the container so that it can be stopped. */
     List<String> command(final RunRequest request, final String containerName) {
+        if (request.executable().toString().endsWith(".jar")) {
+            throw new ToolException("the container runtime cannot run a Java tool");
+        }
         if (request.installDirectory() == null || !request.executable().normalize().startsWith(request.installDirectory().normalize())) {
             throw new ToolException("the container runtime needs the directory of the install and an executable inside it");
         }

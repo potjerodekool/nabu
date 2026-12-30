@@ -104,10 +104,15 @@ class GateToolsTest {
     }
 
     @Test
-    void aFullBuildRunsTheTools() throws Exception {
+    void aFullBuildLeavesTheToolsToTheGateAfterCompilingAndThatRunsThem() throws Exception {
         install("fake", FINDING, Trust.OFFICIAL, false);
-        final var result = ordinaryBuild(project("[security]\nprofile = \"standard\"\n\n[security.gates.build]\nfull = true\n\n[security.tools]\nsecrets = [\"fake\"]\n"));
-        assertTrue(result.blocks() && String.join("\n", result.judgement().gate().reasons()).contains("aws-key"), result.judgement().gate().reasons().toString());
+        final var project = project("[security]\nprofile = \"standard\"\n\n[security.gates.build]\nfull = true\n\n[security.tools]\nsecrets = [\"fake\"]\n");
+        final var before = ordinaryBuild(project);
+        assertTrue(!before.blocks() && before.policy().buildFull(), before.judgement().gate().reasons().toString());
+        assertTrue(!String.join("\n", before.judgement().gate().reasons()).contains("not run by this build"), before.judgement().gate().reasons().toString());
+        final var after = gate(project);
+        assertEquals(1, after.code(), after.out());
+        assertTrue(after.out().contains("aws-key"), after.out());
     }
 
     @Test

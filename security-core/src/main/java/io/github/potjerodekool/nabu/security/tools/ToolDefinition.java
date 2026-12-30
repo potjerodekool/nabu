@@ -55,12 +55,12 @@ public record ToolDefinition(String id, String name, String description, Trust t
 
         /** The main artifact for the platform: the one with the executable (not a wheel), or the one for {@code any} platform; null if the version is not made for the platform. */
         public Artifact forPlatform(final String platform) {
-            return artifacts.stream().filter(a -> a.platform().equals(platform) && !a.wheel()).findFirst()
-                    .or(() -> artifacts.stream().filter(a -> a.platform().equals(ANY) && !a.wheel()).findFirst()).orElse(null);
+            return artifacts.stream().filter(a -> a.platform().equals(platform) && !a.extra()).findFirst()
+                    .or(() -> artifacts.stream().filter(a -> a.platform().equals(ANY) && !a.extra()).findFirst()).orElse(null);
         }
 
         /**
-         * Everything that is installed for the platform: the main artifact first, then the wheels for the platform and those for {@code any}, in the order of the catalog.
+         * Everything that is installed for the platform: the main artifact first, then the wheels and add-ons for the platform and those for {@code any}, in the order of the catalog.
          * A tool that is one file has a bundle of one.
          */
         public List<Artifact> bundle(final String platform) {
@@ -70,7 +70,7 @@ public record ToolDefinition(String id, String name, String description, Trust t
             }
             final var all = new java.util.ArrayList<Artifact>();
             all.add(main);
-            artifacts.stream().filter(a -> a.wheel() && (a.platform().equals(platform) || a.platform().equals(ANY))).forEach(all::add);
+            artifacts.stream().filter(a -> a.extra() && (a.platform().equals(platform) || a.platform().equals(ANY))).forEach(all::add);
             return List.copyOf(all);
         }
 
@@ -96,7 +96,8 @@ public record ToolDefinition(String id, String name, String description, Trust t
 
     /**
      * @param kind       {@code file} (the artifact is the executable), {@code zip} or {@code tar.gz} (the executable is inside), or {@code wheel} (a Python wheel, which is a zip: its
-     *                   files are unpacked into {@code into} of the install, and it has no executable of its own)
+     *                   files are unpacked into {@code into} of the install, and it has no executable of its own), or {@code add-on} (a file that is put as it is into
+     *                   the directory {@code into} of the install, under the name it has in its URL: a plugin of the tool)
      * @param executable the name of the executable, relative to the directory of the install; null for a wheel
      * @param into       for a wheel the directory of the install it is unpacked into (the {@code site-packages} of the Python of the tool); null otherwise
      * @param skipLinks  for a {@code tar.gz}: symbolic links in the archive are left out instead of refused (a Python distribution has them; they are not needed)
@@ -112,6 +113,11 @@ public record ToolDefinition(String id, String name, String description, Trust t
 
         public boolean wheel() {
             return kind.equals("wheel");
+        }
+
+        /** Something that comes with the main artifact and is not the program itself. */
+        public boolean extra() {
+            return wheel() || kind.equals("add-on");
         }
     }
 

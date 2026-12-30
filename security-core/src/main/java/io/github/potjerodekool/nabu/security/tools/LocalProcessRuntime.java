@@ -44,6 +44,27 @@ public final class LocalProcessRuntime implements ToolRuntime {
         return false;
     }
 
+    /**
+     * The executable and its arguments. A jar is run with the Java of the machine ({@code JAVA_HOME}, else {@code java} on the PATH): its leading
+     * {@code -D} and {@code -X} arguments are for the virtual machine. No shell script of the tool is involved, so nothing has to be quoted for one.
+     */
+    List<String> commandLine(final RunRequest request) {
+        final var command = new ArrayList<String>();
+        final var arguments = request.arguments();
+        int first = 0;
+        if (request.executable().toString().endsWith(".jar")) {
+            final var home = environment.get("JAVA_HOME");
+            command.add(home == null || home.isBlank() ? "java" : Path.of(home, "bin", "java").toString());
+            while (first < arguments.size() && (arguments.get(first).startsWith("-D") || arguments.get(first).startsWith("-X"))) {
+                command.add(arguments.get(first++));
+            }
+            command.add("-jar");
+        }
+        command.add(request.executable().toString());
+        command.addAll(arguments.subList(first, arguments.size()));
+        return command;
+    }
+
     @Override
     public RunResult run(final RunRequest request) {
         if ("root".equals(System.getProperty("user.name")) && !System.getProperty("os.name", "").toLowerCase().contains("windows")) {
@@ -57,8 +78,7 @@ public final class LocalProcessRuntime implements ToolRuntime {
         }
         try {
             final var command = new ArrayList<String>();
-            command.add(request.executable().toString());
-            command.addAll(request.arguments());
+            command.addAll(commandLine(request));
             final var builder = new ProcessBuilder(command).directory(work.toFile()).redirectInput(ProcessBuilder.Redirect.from(nullFile()));
             final var env = builder.environment();
             env.clear();

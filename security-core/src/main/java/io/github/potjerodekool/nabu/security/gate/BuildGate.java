@@ -91,9 +91,10 @@ public final class BuildGate {
     }
 
     /**
-     * The gate of an ordinary build ({@code nabu build}, {@code test}, {@code run}, {@code native}): the build gate without the expensive checks,
-     * the external tools of the policy, which {@code nabu security analyze}, {@code gate build} and the release gate run. With
-     * {@code gates.build.full = true} it is the whole gate. What is left out is said in the reasons, so that a pass is not read as more than it is.
+     * The gate of an ordinary build ({@code nabu build}, {@code test}, {@code run}, {@code native}), before anything is compiled: the build gate
+     * without the expensive checks, the external tools of the policy, which {@code nabu security analyze}, {@code gate build} and the release gate
+     * run. What is left out is said in the reasons, so that a pass is not read as more than it is. With {@code gates.build.full = true} the build
+     * runs the whole gate with {@link #run} once the classes are there, and nothing is said to be left out.
      */
     public static Result runForBuild(final Path projectDirectory, final List<String> modules, final Path nabuHome,
                                      final Map<String, String> environment, final Path dataOverride, final String toolVersion, final Instant now) {
@@ -128,10 +129,11 @@ public final class BuildGate {
         final var warnings = new ArrayList<String>();
         SignatureGate.run(projectDirectory, nabuHome.resolve("repository"), nabuHome, policy, now, failures, incomplete, warnings, notes, data);
         final var toolFingerprints = new java.util.HashSet<String>();
-        final var leftOut = ordinaryBuild && !policy.buildFull() ? namedTools(policy) : List.<String>of();
-        if (leftOut.isEmpty()) {
+        // an ordinary build runs no tool: with gates.build.full the whole gate runs once the classes are there
+        final var leftOut = ordinaryBuild ? namedTools(policy) : List.<String>of();
+        if (!ordinaryBuild) {
             externalTools(projectDirectory, phase, nabuHome, environment, policy, runtime, now, findings, incomplete, problems, notes, toolFingerprints);
-        } else {
+        } else if (!leftOut.isEmpty() && !policy.buildFull()) {
             notes.add("not run by this build: " + String.join(", ", leftOut)
                     + "; nabu security analyze runs them (gates.build.full = true runs them in every build)");
         }

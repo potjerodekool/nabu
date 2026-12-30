@@ -137,6 +137,20 @@ class VerifyProvenanceTest(unittest.TestCase):
         self.assertTrue(self.bundle(repo, attested=("typing-extensions",), sha="0" * 64), "other bytes")
         self.assertTrue(self.bundle({"other": "https://github.com/o/r"}), "publisher without a wheel")
 
+    def test_a_maven_add_on_is_compared_with_the_catalog_and_the_sha1_of_central(self):
+        url = v.MAVEN_CENTRAL + "g/a/1/a-1.jar"
+        sha, sha1 = hashlib.sha256(b"jar").hexdigest(), hashlib.sha1(b"jar").hexdigest()
+
+        def get(_, target):
+            target.write_bytes(b"jar")
+            return sha
+
+        with tempfile.TemporaryDirectory() as tmp:
+            good = {"url": url, "sha256": sha}
+            self.assertEqual([], v.verify_maven_add_on(good, Path(tmp), lambda u: sha1 + "\n", get))
+            self.assertIn("SHA-1", v.verify_maven_add_on(good, Path(tmp), lambda u: "0" * 40, get)[0])
+            self.assertIn("pins", v.verify_maven_add_on({"url": url, "sha256": "0" * 64}, Path(tmp), lambda u: sha1, get)[0])
+
     def test_checksums(self):
         url = "https://github.com/gitleaks/gitleaks/releases/download/v1/a.zip"
         self.assertEqual([], v.verify(catalog("checksums", url=url), lambda u: f"{SHA}  a.zip\n", None, None)[0])

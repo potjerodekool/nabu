@@ -73,15 +73,28 @@ jobs:
           echo "OSV=$osv" >> "$GITHUB_ENV"
           ls -l "$gitleaks" "$osv"
 
+      - name: Download SpotBugs and Find Security Bugs, and check them against the catalog
+        run: |
+          spotbugs=$(python -c 'import sys,tomllib,urllib.request,hashlib,pathlib
+          out=pathlib.Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
+          tool=next(t for t in tomllib.load(open("security-catalog/catalog.toml","rb"))["tool"] if t["id"]=="findsecbugs")
+          for a in {a["url"]: a for a in tool["version"][0]["artifact"]}.values():
+              f=out / a["url"].rsplit("/",1)[1]; urllib.request.urlretrieve(a["url"], f)
+              assert hashlib.sha256(f.read_bytes()).hexdigest()==a["sha256"], a["url"]
+          print(out.as_posix())' "$RUNNER_TEMP/findsecbugs")
+          echo "SPOTBUGS=$spotbugs/spotbugs-4.10.5.tgz" >> "$GITHUB_ENV"
+          echo "FINDSECBUGS=$spotbugs/findsecbugs-plugin-1.14.0.jar" >> "$GITHUB_ENV"
+
       - name: Run the tests of the tools
         run: >
           mvn -B test -pl security-api,security-core -am
-          -Dtest='GitleaksTest,OsvScannerTest' -Dsurefire.failIfNoSpecifiedTests=false
+          -Dtest='GitleaksTest,OsvScannerTest,FindSecBugsTest' -Dsurefire.failIfNoSpecifiedTests=false
           -Dnabu.gitleaks.archive="$GITLEAKS" -Dnabu.osvscanner.binary="$OSV"
+          -Dnabu.spotbugs.archive="$SPOTBUGS" -Dnabu.findsecbugs.plugin="$FINDSECBUGS"
 
       - name: Check that the tests ran and were not skipped
         run: |
-          for t in GitleaksTest OsvScannerTest; do
+          for t in GitleaksTest OsvScannerTest FindSecBugsTest; do
             report=$(ls security-core/target/surefire-reports/*"$t".txt)
             cat "$report"
             if grep -q "Skipped: [1-9]" "$report"; then echo "::error::$t skipped tests"; exit 1; fi

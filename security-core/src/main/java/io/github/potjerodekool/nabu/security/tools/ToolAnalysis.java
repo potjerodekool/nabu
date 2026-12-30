@@ -24,6 +24,7 @@ import java.util.Set;
 public final class ToolAnalysis implements AnalysisProvider {
 
     private static final int MAX_OUTPUT = 32 * 1024 * 1024;
+    private static final java.util.regex.Pattern RESOURCE = java.util.regex.Pattern.compile("\\{resource:([a-z0-9-]{1,60}\\.txt)}");
 
     private final String id;
     private final ToolStore store;
@@ -160,7 +161,32 @@ public final class ToolAnalysis implements AnalysisProvider {
                 staged = Files.createTempDirectory("nabu-tool-artifacts").toRealPath();
                 ArtifactFiles.stage(artifacts, repository, staged);
             }
+            final var classes = tool.command().contains(ProjectClasses.CLASSES) ? ProjectClasses.find(context.projectRoot(), id) : null;
+            if (classes != null) {
+                if (!classes.missing().isEmpty()) {
+                    return AnalysisResult.incomplete(id + ": there are no classes of " + String.join(", ", classes.missing()) + " (build the project first); it was not run");
+                }
+                if (classes.directories().isEmpty()) {
+                    return AnalysisResult.complete(List.of());
+                }
+            }
             for (final var a : tool.command()) {
+                if (a.equals(ProjectClasses.CLASSES)) {
+                    classes.directories().forEach(f -> arguments.add(f.toString()));
+                    continue;
+                }
+                if (a.equals(ProjectClasses.SOURCES)) {
+                    arguments.add(ProjectClasses.find(context.projectRoot(), id).sources().stream().map(java.nio.file.Path::toString)
+                            .collect(java.util.stream.Collectors.joining(java.io.File.pathSeparator)));
+                    continue;
+                }
+                if (a.equals(ProjectClasses.CLASSPATH)) {
+                    final var file = outDir.resolve("classpath.txt");
+                    Files.write(file, ArtifactFiles.find(context.projectRoot(), repository, id).stream()
+                            .filter(f -> f.toString().endsWith(".jar")).map(java.nio.file.Path::toString).toList());
+                    arguments.add(file.toString());
+                    continue;
+                }
                 if (a.equals(ArtifactFiles.DIRECTORY)) {
                     arguments.add(staged.toString());
                     continue;
@@ -183,7 +209,7 @@ public final class ToolAnalysis implements AnalysisProvider {
                     });
                     continue;
                 }
-                arguments.add(a.replace("{input}", context.projectRoot().toAbsolutePath().toString()).replace("{output}", outFile.toString())
+                arguments.add(resources(a, outDir).replace("{input}", context.projectRoot().toAbsolutePath().toString()).replace("{output}", outFile.toString())
                         .replace("{config}", configFile == null ? "" : configFile.toAbsolutePath().toString()));
             }
             if (!resolveTransitive) {
@@ -238,6 +264,22 @@ public final class ToolAnalysis implements AnalysisProvider {
                 ToolStore.deleteTree(staged);
             }
         }
+    }
+
+    /** {@code {resource:name}}: a file that comes with Nabu (not with the tool), written where the tool can read it. */
+    private static String resources(final String argument, final java.nio.file.Path directory) throws IOException {
+        final var m = RESOURCE.matcher(argument);
+        if (!m.find()) {
+            return argument;
+        }
+        final var file = directory.resolve(m.group(1));
+        try (var in = ToolAnalysis.class.getResourceAsStream(m.group(1))) {
+            if (in == null) {
+                throw new ToolException("Nabu has no file " + m.group(1) + " that the command of the tool asks for (the catalog is newer than this Nabu)");
+            }
+            Files.copy(in, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+        return argument.substring(0, m.start()) + file + argument.substring(m.end());
     }
 
     private static java.nio.file.Path outputDirectory() {

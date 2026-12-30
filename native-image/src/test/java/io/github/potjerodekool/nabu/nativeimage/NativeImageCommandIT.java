@@ -273,7 +273,8 @@ class NativeImageCommandIT {
                         System.out.println(joined.length() + " " + (int) joined.charAt(1));
                     }
                 }
-                """), Map.of());
+                """), Map.of("META-INF/native-image/test/reflect-config.json",
+                "[ { \"name\": \"app.Main$Names\", \"allDeclaredMethods\": true } ]"));
 
         final Path exe = build(0, "-d", temp.resolve("bin").toString(), "-jar", jar.toString());
 

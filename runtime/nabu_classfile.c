@@ -1593,7 +1593,7 @@ static void native_method_invoke(nabu_interp_frame_t *frame, void **args, int na
     nabu_interp_method_t *m = nabu_interp_find_method(info->cls, info->name, info->desc);
     if (isInstance && target != NULL && m != NULL && !nabu_is_proxy(target) && !(m->access & 0x0002) && strcmp(info->name, "<init>") != 0) {
         /* a virtual call: the class of the target decides (Executable.getAnnotatedReceiverType invoked on a Constructor is the override of Constructor) */
-        const char *rt = (uintptr_t)target >= 0x100000000ull && (uintptr_t)target < 0x800000000000ull ? nabu_compiled_type_name(target) : NULL;
+        const char *rt = (uintptr_t)target >= 0x100000000ull && (uintptr_t)target < NABU_PTR_LIMIT ? nabu_compiled_type_name(target) : NULL;
         if (rt != NULL && strcmp(rt, info->cls) != 0) {
             nabu_interp_method_t *vm = nabu_interp_resolve_in_hierarchy(rt, info->name, info->desc, 0);
             if (vm != NULL && (vm->code != NULL || vm->is_native)) m = vm;
@@ -1821,7 +1821,7 @@ static void native_osc_invokeReadResolve(nabu_interp_frame_t *frame, void **args
 static void **sb_slot(void *obj) {
     static const char *builder_name, *buffer_name;
     static int builder_idx = -1, buffer_idx = -1;
-    if (obj == NULL || (uintptr_t)obj < 0x100000000ull || (uintptr_t)obj >= 0x800000000000ull) return NULL;
+    if (obj == NULL || (uintptr_t)obj < 0x100000000ull || (uintptr_t)obj >= NABU_PTR_LIMIT) return NULL;
     const char *tn = nabu_compiled_type_name(obj);
     if (tn == NULL) return NULL;
     if (tn == builder_name) return &((void **)((char *)obj + sizeof(nabu_object)))[builder_idx];
@@ -1917,7 +1917,7 @@ static void native_object_toString(nabu_interp_frame_t *frame, void **args, int 
         return;
     }
     if ((uintptr_t)obj == 0x570D007 || (uintptr_t)obj == 0x570D008) { frame->result = (void *)strdup((uintptr_t)obj == 0x570D007 ? "true" : "false"); frame->has_result = 1; return; }
-    if ((uintptr_t)obj < 0x100000000ull || (uintptr_t)obj >= 0x800000000000ull) {   /* not a pointer: a raw number */
+    if ((uintptr_t)obj < 0x100000000ull || (uintptr_t)obj >= NABU_PTR_LIMIT) {   /* not a pointer: a raw number */
         char buf[64]; snprintf(buf, sizeof(buf), "%lld", (long long)(intptr_t)obj);
         frame->result = (void *)strdup(buf); frame->has_result = 1; return;
     }
@@ -3097,7 +3097,7 @@ static void native_object_equals(nabu_interp_frame_t *frame, void **args, int na
         int de = nabu_interp_call_equals(a, b);   /* an object with its own equals() decides */
         if (de >= 0) r = de;
         else if (numbers_equal(a, b)) r = 1;
-        else if ((uintptr_t)a >= 0x100000000ull && (uintptr_t)a < 0x800000000000ull && (uintptr_t)b >= 0x100000000ull && (uintptr_t)b < 0x800000000000ull
+        else if ((uintptr_t)a >= 0x100000000ull && (uintptr_t)a < NABU_PTR_LIMIT && (uintptr_t)b >= 0x100000000ull && (uintptr_t)b < NABU_PTR_LIMIT
                  && nabu_compiled_type_name(a) == NULL && nabu_compiled_type_name(b) == NULL) {
             r = strcmp((const char *)a, (const char *)b) == 0;   /* two Strings */
         }
@@ -3136,7 +3136,7 @@ static void native_system_identityHashCode(nabu_interp_frame_t *frame, void **ar
     (void)nargs;
     void *obj = (args != NULL) ? args[0] : NULL;
     uintptr_t u = (uintptr_t)obj;   /* for an object what Object.hashCode gives */
-    frame->result = (void *)(intptr_t)(u >= 0x100000000ull && u < 0x800000000000ull ? (int)((u >> 4) & 0x7fffffff) : (int)(intptr_t)obj);
+    frame->result = (void *)(intptr_t)(u >= 0x100000000ull && u < NABU_PTR_LIMIT ? (int)((u >> 4) & 0x7fffffff) : (int)(intptr_t)obj);
     frame->has_result = 1;
 }
 
@@ -4226,7 +4226,7 @@ static void native_sl_stream(nabu_interp_frame_t *frame, void **args, int nargs)
 static int sl_delegate(nabu_interp_frame_t *frame, void **args, int nargs, const char *name, const char *desc) {
     void *h = (args != NULL && nargs > 0) ? args[0] : NULL;
     if (h == NULL || sl_find(h) != NULL) return 0;
-    const char *rt = ((uintptr_t)h >= 0x100000000ull && (uintptr_t)h < 0x800000000000ull) ? nabu_compiled_type_name(h) : NULL;
+    const char *rt = ((uintptr_t)h >= 0x100000000ull && (uintptr_t)h < NABU_PTR_LIMIT) ? nabu_compiled_type_name(h) : NULL;
     nabu_interp_method_t *t = rt != NULL ? nabu_interp_resolve_in_hierarchy(rt, name, desc, 0) : NULL;
     if (t == NULL || t->code == NULL) return 0;
     frame->result = nabu_interp_invoke(t, args, nargs);
@@ -7207,7 +7207,7 @@ static void native_stringjoiner_length(nabu_interp_frame_t *frame, void **args, 
 /* CharSequence.toString/length/charAt: a String is a plain char *, anything else is an object that has these methods. */
 static int charseq_delegate(nabu_interp_frame_t *frame, void **args, int nargs, const char *name, const char *desc) {
     void *h = nargs > 0 ? args[0] : NULL;
-    if (h == NULL || (uintptr_t)h < 0x100000000ull || (uintptr_t)h >= 0x800000000000ull) return 0;
+    if (h == NULL || (uintptr_t)h < 0x100000000ull || (uintptr_t)h >= NABU_PTR_LIMIT) return 0;
     const char *sbt = nabu_interp_sb_text(h);
     if (sbt != NULL) return 0;   /* a StringBuilder of the natives: its text is its value */
     const char *rt = nabu_compiled_type_name(h);
@@ -7251,7 +7251,7 @@ static void native_charseq_charAt(nabu_interp_frame_t *frame, void **args, int n
 
 /* A method of an object of the interpreter, found from its class upwards (iterator(), hasNext(), next() ...). */
 static void *call_method_of(void *obj, const char *name, const char *desc) {
-    const char *rt = (obj != NULL && (uintptr_t)obj >= 0x100000000ull && (uintptr_t)obj < 0x800000000000ull) ? nabu_compiled_type_name(obj) : NULL;
+    const char *rt = (obj != NULL && (uintptr_t)obj >= 0x100000000ull && (uintptr_t)obj < NABU_PTR_LIMIT) ? nabu_compiled_type_name(obj) : NULL;
     nabu_interp_method_t *t = rt != NULL ? nabu_interp_resolve_in_hierarchy(rt, name, desc, 0) : NULL;
     if (t == NULL) return NULL;
     void *a[1] = { obj };
@@ -7306,7 +7306,7 @@ static void native_jla_getEnumConstantsShared(nabu_interp_frame_t *frame, void *
 
 /* Comparable.compareTo(Object) for what the interpreter has no class for: Strings (a char *), boxed numbers (the value itself),
  * tagged Boolean and Character boxes. An object with its own compareTo runs that method. */
-static int plain_value(void *v) { return (uintptr_t)v < 0x100000000ull || (uintptr_t)v >= 0x800000000000ull; }
+static int plain_value(void *v) { return (uintptr_t)v < 0x100000000ull || (uintptr_t)v >= NABU_PTR_LIMIT; }
 
 static int compare_numbers(void *a, void *b, int *result);
 static void native_comparable_compareTo(nabu_interp_frame_t *frame, void **args, int nargs) {
@@ -10083,7 +10083,7 @@ static const char *const synth_exc[][2] = {
 };
 static void thr_set(void *self, int slot, void *v) { if (self != NULL) ((void **)((char *)self + sizeof(nabu_object)))[slot] = v; }
 static void *thr_get(void *self, int slot) { return self != NULL ? ((void **)((char *)self + sizeof(nabu_object)))[slot] : NULL; }
-static int thr_text(const void *p) { return (uintptr_t)p >= 0x100000000ull && (uintptr_t)p < 0x800000000000ull; }
+static int thr_text(const void *p) { return (uintptr_t)p >= 0x100000000ull && (uintptr_t)p < NABU_PTR_LIMIT; }
 static void native_thr_init0(nabu_interp_frame_t *frame, void **args, int nargs) { if (nargs >= 1) nabu_interp_trace_capture(args[0]); frame->has_result = 0; }
 static void native_thr_init_s(nabu_interp_frame_t *frame, void **args, int nargs) {
     if (nargs >= 1) nabu_interp_trace_capture(args[0]);
@@ -10918,7 +10918,7 @@ static void bridge_from_interp(void *r, nabu_bridge_val *res) {
     if (bk >= 4) { res->boxed = 1; res->kind = 'I'; res->i = (int64_t)(intptr_t)nabu_unbox(r); return; }
     if (bk == 3) { res->boxed = 1; res->kind = ((uintptr_t)r & 3) == 1 ? 'D' : ((uintptr_t)r & 3) == 2 ? 'F' : 'I'; return; }
     if ((uintptr_t)r < 0x100000000ull) { res->kind = 'I'; res->boxed = 1; res->i = (int32_t)(intptr_t)r; return; }
-    if ((uintptr_t)r >= 0x800000000000ull) { res->kind = 'P'; res->p = r; return; }
+    if ((uintptr_t)r >= NABU_PTR_LIMIT) { res->kind = 'P'; res->p = r; return; }
     char k; int64_t bits;
     if (nabu_interp_heap_box(r, &k, &bits)) {
         res->boxed = 1; res->kind = k;

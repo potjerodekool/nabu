@@ -280,6 +280,9 @@ int nabu_interp_field_count(const char *class_name);
 int nabu_interp_method_count(void);
 void nabu_interp_register_field(const char *class_name, const char *field_name, int index);
 /* Same, with the field descriptor and access flags (for reflection). */
+/* A value below this can be a heap pointer, one at or above it cannot: user addresses have at most 48 bits. Linux on aarch64
+ * maps memory just below 2^48, so a limit of 2^47 took every String of such a process for a boxed number. */
+#define NABU_PTR_LIMIT 0x1000000000000ull
 /* A boxed Integer, Long, Short, Byte, Float or Double is its raw value in the interpreter. A boxed Boolean or Character
  * carries a tag in the upper 16 bits (not a canonical address, so never a pointer), which lets println(Object) and string
  * concatenation print "true" or 'x' instead of 1 or 120. */

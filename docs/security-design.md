@@ -873,6 +873,8 @@ what is deliberately left out. The first slice (#223 to #227) did not need any o
 
 ### Taint and dataflow (phase 4)
 
+*Changed on 2026-12-30: the analysis reads class files and does not wait for the IR; see `docs/code-security-design.md`.*
+
 - **Decision:** not before the compiler can give a usable IR to an analysis. What is fixed now is the **contract**: the analysis is an
   `AnalysisProvider` (#223) whose findings have `category = CODE`, a location and `confidence`; a flow found by the compiler's NHIR/SSA is
   at most MEDIUM until its precision is measured; **"no flow found" is never reported as "safe"**.

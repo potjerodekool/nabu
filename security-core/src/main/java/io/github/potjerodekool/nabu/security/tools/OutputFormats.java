@@ -21,6 +21,24 @@ public final class OutputFormats {
     private OutputFormats() {
     }
 
+    /** As {@link #parse(String, String, String, FindingCategory, Path, List)}, with the formats that plugins read; a built in one goes first. */
+    static List<SecurityFinding> parse(final String format, final String text, final String tool, final FindingCategory category, final Path projectRoot,
+                                       final List<Path> extraRoots, final SecurityPlugins plugins) {
+        if (format == null || known(format) || plugins == null) {
+            return parse(format, text, tool, category, projectRoot, extraRoots);
+        }
+        final var adapter = plugins.format(format);
+        if (adapter == null) {
+            return parse(format, text, tool, category, projectRoot, extraRoots);
+        }
+        try {
+            final var findings = adapter.parse(text, tool, category.name().toLowerCase(java.util.Locale.ROOT), projectRoot);
+            return List.copyOf(findings);
+        } catch (final RuntimeException | LinkageError e) {
+            throw new ToolException(tool + ": the plugin that reads " + format + " failed: " + SarifAdapter.clean(String.valueOf(e.getMessage()), 300));
+        }
+    }
+
     public static boolean known(final String format) {
         return NAMES.contains(format);
     }

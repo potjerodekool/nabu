@@ -184,7 +184,7 @@ public final class Catalog {
         final var tools = new ArrayList<ToolDefinition>();
         final var ids = new java.util.HashSet<String>();
         for (final var item : list(file, "tool", root.get("tool"))) {
-            final var tool = tool(file, asConfig(file, "tool", item), ceiling);
+            final var tool = tool(file, asConfig(file, "tool", item), ceiling, Set.of());
             if (!ids.add(tool.id())) {
                 throw new ToolException(file.getFileName() + ": the tool " + tool.id() + " is defined twice");
             }
@@ -193,7 +193,43 @@ public final class Catalog {
         return new Catalog(tools, signature, ceiling, issued, revocations);
     }
 
-    private static ToolDefinition tool(final Path file, final Config c, final Trust ceiling) {
+    /**
+     * The {@code [[tool]]} definitions that a plugin brings ({@code security-tool.toml}): the format of the catalog, without its signature
+     * (the jar is signed) and without revocations.
+     *
+     * @param label   the plugin, for the messages
+     * @param ceiling the most that its signature allows
+     * @param formats the output formats that plugins read, besides the built in ones
+     */
+    static List<ToolDefinition> fragment(final Path label, final String text, final Trust ceiling, final Set<String> formats) {
+        final Config root;
+        try {
+            root = Config.of(LinkedHashMap::new, TomlFormat.instance());
+            new TomlParser().parse(text, root, ParsingMode.REPLACE);
+        } catch (final RuntimeException e) {
+            throw new ToolException(label.getFileName() + ": not valid TOML: " + e.getMessage());
+        }
+        check(label, "", root, Set.of("format", "tool"));
+        final var tools = new ArrayList<ToolDefinition>();
+        for (final var item : list(label, "tool", root.get("tool"))) {
+            tools.add(tool(label, asConfig(label, "tool", item), ceiling, formats));
+        }
+        return tools;
+    }
+
+    /** This catalog with the tools of plugins added; a tool of the catalog keeps its place over one of a plugin with the same id. */
+    Catalog with(final List<ToolDefinition> more) {
+        final var all = new ArrayList<>(tools);
+        more.stream().filter(t -> all.stream().noneMatch(o -> o.id().equals(t.id()))).forEach(all::add);
+        return new Catalog(all, signature, ceiling, issued, revocations);
+    }
+
+    /** No catalog file: only what plugins bring. */
+    static Catalog empty() {
+        return new Catalog(List.of(), new Signatures.Result(Signatures.Status.MISSING, "there is no catalog", null), Trust.UNVERIFIED, null, List.of());
+    }
+
+    private static ToolDefinition tool(final Path file, final Config c, final Trust ceiling, final Set<String> formats) {
         check(file, "tool", c, TOOL);
         final var id = string(file, "tool.id", c.get("id"), true);
         if (!ID.matcher(id).matches()) {
@@ -280,7 +316,7 @@ public final class Catalog {
             throw new ToolException(file.getFileName() + ": " + where + ".output is file, so the command needs {output}");
         }
         final var format = string(file, where + ".output-format", c.getOrElse("output-format", "sarif"), true);
-        if (!OutputFormats.known(format)) {
+        if (!OutputFormats.known(format) && !formats.contains(format)) {
             throw new ToolException(file.getFileName() + ": " + where + ".output-format must be one of " + String.join(", ", OutputFormats.NAMES));
         }
         final var versions = new ArrayList<ToolDefinition.Version>();

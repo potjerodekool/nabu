@@ -59,7 +59,7 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
     Other settings: <code>analysis.license-scan</code> and <code>analysis.sbom</code>, <code>gates.&lt;phase&gt;.mandatory</code>, <code>gates.release.require-sbom</code> and
     <code>require-signature</code>, <code>vulnerability-data.max-age-days</code>, <code>exception-policy.{max-days,approver-roles}</code>, and for the tools <code>tools.offline</code>,
     <code>tools.dependency-scan</code>, <code>tools.sast</code>, <code>tools.secrets</code>, <code>tools.license-scan</code>, <code>tools.config.&lt;id&gt;</code>, <code>tools.require-pinned</code>,
-    <code>tools.require-signed-config</code>, <code>tools.resolve-transitive</code>, <code>tools.publisher-keys</code> and <code>tools.revocation-max-age-days</code>.
+    <code>tools.require-signed-config</code>, <code>tools.resolve-transitive</code>, <code>tools.publisher-keys</code>, <code>tools.adapter-keys</code> and <code>tools.revocation-max-age-days</code>.
     An unknown key is an error with its line number.
 </p>
 <p>
@@ -67,6 +67,35 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
     (<code>project</code> or <code>module:&lt;name&gt;</code>), an <code>expires</code> date and <code>approved-by</code>. An expired or too long exception is not applied and is reported, so the gate can fail on it.
     <b>Credentials</b> are never written in a file: a setting is a reference (<code>env:NAME</code> or <code>keychain:NAME</code>), and a literal secret is refused.
 </p>
+
+<h2>Tools and output readers from a plugin</h2>
+<p>A plugin of <code>[plugins]</code> in <code>project.toml</code> can bring Nabu Secure a tool, a reader for the output of a tool, or both:</p>
+<ul>
+    <li>A <b>tool</b>: a file <code>security-tool.toml</code> in the jar, with <code>[[tool]]</code> definitions in the format of the catalog. It is data only. A tool that
+        writes <code>sarif</code> or <code>nabu-findings</code> needs nothing else.</li>
+    <li>A <b>reader</b>: a class that implements <code>io.github.potjerodekool.nabu.security.OutputFormat</code> (module <code>nabu-security-api</code>), announced in
+        <code>plugin.xml</code> and named by a tool as its <code>output-format</code>. The built in formats cannot be replaced.</li>
+</ul>
+<pre>
+&lt;plugin&gt;
+    &lt;id&gt;com.acme.scanner&lt;/id&gt;
+    &lt;extensions&gt;
+        &lt;security-output-format name="acme-json" implementationClass="com.acme.AcmeReader"/&gt;
+    &lt;/extensions&gt;
+&lt;/plugin&gt;
+</pre>
+<p>Run <code>nabu build</code> first: it downloads the plugins and writes them to <code>nabu.lock</code>. Then the tools are listed and installed as those of the catalog
+    (<code>nabu security tools list</code>, <code>install &lt;id&gt;</code>), and the policy runs them when it names them (<code>tools.sast</code> and the others). A tool of the
+    catalog goes before a tool of a plugin with the same id.</p>
+<ul>
+    <li>A jar is used only when its signature holds, as for a compiler plugin.</li>
+    <li>A tool of a plugin is <b>unverified</b> (it needs isolation and <code>--accept-unverified</code>) unless the <b>policy</b> names the key that signed the plugin:
+        <code>[[security.dependencies.signature-keys]]</code> for a Maven plugin, <code>signing.trusted-keys</code> or <code>tools.publisher-keys</code> for a GitHub release.
+        Then it is verified. The key that <code>nabu.lock</code> trusted on first use is not enough for that.</li>
+    <li>A reader runs inside Nabu. <code>tools.adapter-keys</code> limits the keys (fingerprint or Nabu key) that may sign one; the libraries it uses must then be signed by one
+        of those keys too. A native <code>nabu</code> cannot load a reader.</li>
+    <li>A module whose plugins are only for Nabu Secure is compiled as without plugins.</li>
+</ul>
 
 <h2>SBOM, vulnerabilities and provenance</h2>
 <ul>

@@ -344,7 +344,7 @@ class WorkspaceBuilderTest {
         final String sha = "0".repeat(64);
         for (final String text : List.of(
                 "module a\ndeclared " + sha + "\n",                                        // no format line
-                "format 4\n",                                                              // another format
+                "format 5\n",                                                              // another format
                 "format 1\nmodule a\n",                                                    // no declared
                 "format 1\nmodule a\ndeclared nothex\n",
                 "format 1\nartifact g:a:1 compile " + sha + "\n",                          // before a module

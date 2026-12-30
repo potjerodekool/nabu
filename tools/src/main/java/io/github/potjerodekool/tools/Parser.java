@@ -22,6 +22,9 @@ import java.util.Set;
  */
 public final class Parser {
 
+    /** An id of the marketplace, as in the {@code <id>} of plugin.xml: no colon, and nothing that changes a path. */
+    private static final java.util.regex.Pattern MARKETPLACE_ID = java.util.regex.Pattern.compile("[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*");
+
     /** The prefix of a dependency key that names another module of the workspace instead of an artifact. */
     public static final String MODULE_PREFIX = "module:";
 
@@ -235,9 +238,10 @@ public final class Parser {
             final String key = entry.getKey();
             final String where = table + ".\"" + key + "\"";
             final var pluginConfig = table(path, where, entry.getValue());
-            final var groupAndArtifact = key.split(":");
-            if (groupAndArtifact.length != 2 || groupAndArtifact[0].isBlank() || groupAndArtifact[1].isBlank()) {
-                throw new ProjectException(path, where + ": expected \"groupId:artifactId\"");
+            final var groupAndArtifact = key.split(":", -1);
+            final boolean marketplace = groupAndArtifact.length == 1 && MARKETPLACE_ID.matcher(key).matches();
+            if (!marketplace && (groupAndArtifact.length != 2 || groupAndArtifact[0].isBlank() || groupAndArtifact[1].isBlank())) {
+                throw new ProjectException(path, where + ": expected \"groupId:artifactId\" or a marketplace id");
             }
             checkKeys(path, where, pluginConfig, management ? Set.of("version") : Set.of("version", "enabled"));
             final String version = optionalString(path, where + ".version", pluginConfig.get("version"));
@@ -248,7 +252,7 @@ public final class Parser {
             if (enabled != null && !(enabled instanceof Boolean)) {
                 throw new ProjectException(path, where + ".enabled: expected true or false");
             }
-            plugins.add(new PluginDeclaration(groupAndArtifact[0], groupAndArtifact[1], version, enabled == null || (Boolean) enabled));
+            plugins.add(new PluginDeclaration(marketplace ? null : groupAndArtifact[0], marketplace ? key : groupAndArtifact[1], version, enabled == null || (Boolean) enabled));
         }
         return List.copyOf(plugins);
     }

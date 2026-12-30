@@ -91,6 +91,19 @@ final class LockFile {
         }
     }
 
+    /**
+     * A plugin of a marketplace id: where it was found the first time, and the key that signed it (trust on first use). For a Maven source
+     * {@code location} is {@code groupId:artifactId}, {@code url} the repository and {@code key} the fingerprint of the OpenPGP key; for a GitHub
+     * release {@code location} is {@code owner/repo}, {@code url} the zip and {@code key} an {@code ed25519:} key. {@code sha256} is that of the
+     * plugin jar or of the zip.
+     */
+    record LockedPlugin(String id, String version, String source, String location, String url, String key, String sha256) {
+
+        String format() {
+            return "plugin " + id + " " + version + " " + source + " " + location + " " + url + " " + key + " " + sha256;
+        }
+    }
+
     static final String NAME = "nabu.lock";
     private static final Pattern SHA = Pattern.compile("[0-9a-f]{64}");
     private static final Pattern GROUP = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]*");
@@ -98,12 +111,18 @@ final class LockFile {
 
     private final List<ModuleLock> modules;
     private final List<Pin> pins;
+    private final List<LockedPlugin> plugins;
 
     LockFile(final List<ModuleLock> modules) {
         this(modules, List.of());
     }
 
     LockFile(final List<ModuleLock> modules, final java.util.Collection<Pin> pins) {
+        this(modules, pins, List.of());
+    }
+
+    private LockFile(final List<ModuleLock> modules, final java.util.Collection<Pin> pins, final java.util.Collection<LockedPlugin> plugins) {
+        this.plugins = plugins.stream().sorted(java.util.Comparator.comparing(LockedPlugin::id).thenComparing(LockedPlugin::version)).toList();
         this.modules = List.copyOf(modules);
         this.pins = List.copyOf(new java.util.TreeSet<>(pins));
     }
@@ -124,7 +143,25 @@ final class LockFile {
 
     /** A lock with these pins and nothing else changed (the pins that it had are replaced; the same pin twice is one). */
     LockFile withPins(final java.util.Collection<Pin> newPins) {
-        return new LockFile(modules, newPins);
+        return new LockFile(modules, newPins, plugins);
+    }
+
+    /** The marketplace plugins, sorted by id and version. */
+    List<LockedPlugin> plugins() {
+        return plugins;
+    }
+
+    LockedPlugin plugin(final String id, final String version) {
+        return plugins.stream().filter(p -> p.id().equals(id) && p.version().equals(version)).findFirst().orElse(null);
+    }
+
+    LockFile withPlugins(final java.util.Collection<LockedPlugin> newPlugins) {
+        return new LockFile(modules, pins, newPlugins);
+    }
+
+    /** A lock without these entries of modules. */
+    LockFile without(final java.util.function.Predicate<ModuleLock> drop) {
+        return new LockFile(modules.stream().filter(drop.negate()).toList(), pins, plugins);
     }
 
     List<ModuleLock> modules() {
@@ -150,10 +187,13 @@ final class LockFile {
         if (!replaced) {
             result.add(lock);
         }
-        return new LockFile(result, pins);
+        return new LockFile(result, pins, plugins);
     }
 
     private String formatVersion() {
+        if (!plugins.isEmpty()) {
+            return "4";
+        }
         if (modules.stream().flatMap(m -> m.artifacts().stream()).anyMatch(a -> !a.by().isEmpty() || !a.licenses().isEmpty() || a.supplier() != null)) {
             return "3";
         }
@@ -163,6 +203,7 @@ final class LockFile {
     String format() {
         final StringBuilder sb = new StringBuilder("# nabu.lock: written by nabu build. Commit it.\nformat ").append(formatVersion()).append('\n');
         pins.forEach(p -> sb.append(p.format()).append('\n'));
+        plugins.forEach(p -> sb.append(p.format()).append('\n'));
         for (final ModuleLock m : modules) {
             sb.append("\nmodule ").append(m.name()).append("\ndeclared ").append(m.declared()).append('\n');
             m.artifacts().forEach(a -> sb.append(a.format()).append('\n'));
@@ -182,6 +223,7 @@ final class LockFile {
         String declared = null;
         List<Artifact> artifacts = null;
         final java.util.TreeSet<Pin> pins = new java.util.TreeSet<>();
+        final List<LockedPlugin> plugins = new ArrayList<>();
         int formatVersion = 0;
         boolean format = false;
         int number = 0;
@@ -195,8 +237,8 @@ final class LockFile {
             final String[] p = line.split("\\s+");
             switch (p[0]) {
                 case "format" -> {
-                    if (p.length != 2 || !(p[1].equals("1") || p[1].equals("2") || p[1].equals("3"))) {
-                        throw new BuildException(where + "unknown format (this nabu reads format 1, 2 and 3): " + line);
+                    if (p.length != 2 || !(p[1].equals("1") || p[1].equals("2") || p[1].equals("3") || p[1].equals("4"))) {
+                        throw new BuildException(where + "unknown format (this nabu reads format 1 to 4): " + line);
                     }
                     format = true;
                     formatVersion = Integer.parseInt(p[1]);
@@ -211,6 +253,12 @@ final class LockFile {
                     if (!pins.add(new Pin(p[1], p[2]))) {
                         throw new BuildException(where + "this pin is there twice: " + line);
                     }
+                }
+                case "plugin" -> {
+                    if (formatVersion < 4 || name != null || p.length != 8 || !SHA.matcher(p[7]).matches()) {
+                        throw new BuildException(where + "expected, in format 4 and before the first module: plugin <id> <version> <maven|github> <location> <url> <key> <sha256>");
+                    }
+                    plugins.add(new LockedPlugin(p[1], p[2], p[3], p[4], p[5], p[6], p[7]));
                 }
                 case "module" -> {
                     finish(result, name, declared, artifacts, where);
@@ -234,7 +282,7 @@ final class LockFile {
                     artifacts.add(new Artifact(parseCoordinates(p[1], where), p[2], p[3]));
                 }
                 case "by" -> {
-                    if (formatVersion != 3 || artifacts == null || artifacts.isEmpty() || p.length != 2) {
+                    if (formatVersion < 3 || artifacts == null || artifacts.isEmpty() || p.length != 2) {
                         throw new BuildException(where + "expected: by <module|group:artifact:version> after an artifact line of format 3");
                     }
                     final Artifact last = artifacts.removeLast();
@@ -244,7 +292,7 @@ final class LockFile {
                 }
                 case "license" -> {
                     final String[] l = line.split("\\s+", 3);
-                    if (formatVersion != 3 || artifacts == null || artifacts.isEmpty() || l.length != 3) {
+                    if (formatVersion < 3 || artifacts == null || artifacts.isEmpty() || l.length != 3) {
                         throw new BuildException(where + "expected: license <url|-> <name|-> after an artifact line of format 3");
                     }
                     final Artifact last = artifacts.removeLast();
@@ -253,7 +301,7 @@ final class LockFile {
                     artifacts.add(new Artifact(last.coordinates(), last.scope(), last.sha256(), last.by(), List.copyOf(licenses), last.supplier()));
                 }
                 case "supplier" -> {
-                    if (formatVersion != 3 || artifacts == null || artifacts.isEmpty() || p.length < 2) {
+                    if (formatVersion < 3 || artifacts == null || artifacts.isEmpty() || p.length < 2) {
                         throw new BuildException(where + "expected: supplier <name> after an artifact line of format 3");
                     }
                     final Artifact last = artifacts.removeLast();
@@ -267,7 +315,7 @@ final class LockFile {
         if (!format) {
             throw new BuildException(file.getFileName() + ": the line \"format 1\" is missing");
         }
-        return new LockFile(result, pins);
+        return new LockFile(result, pins, plugins);
     }
 
     private static void finish(final List<ModuleLock> result, final String name, final String declared, final List<Artifact> artifacts,

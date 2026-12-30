@@ -46,6 +46,30 @@ from the repositories like dependencies:</p>
     <li>A <code>nabu</code> that is a native executable cannot load plugins.</li>
 </ul>
 
+<h2>Plugins from a marketplace</h2>
+<p>A key without a colon is an id of a marketplace, which says where the plugin is (a Maven repository or a GitHub release) and which key
+    signs it. The marketplace hosts no plugins. Its address is <code>NABU_MARKETPLACE_URL</code>, or in <code>~/.nabu/settings.toml</code>:</p>
+<pre><code>[marketplace]
+url = "https://marketplace.example"</code></pre>
+<pre><code>nabu plugins search jpa
+nabu plugins info io.github.potjerodekool.nabu.plugin.jpa
+nabu plugins add io.github.potjerodekool.nabu.plugin.jpa            # newest version, every module
+nabu plugins add com.acme.scanner@3.1 --module app
+nabu plugins update
+nabu plugins remove com.acme.scanner --module app
+nabu plugins list</code></pre>
+<ul>
+    <li><b>Trust on first use.</b> The first time, the key that the marketplace names is shown and written to <code>nabu.lock</code> in a
+        <code>plugin</code> line; for a Maven plugin it is also pinned for its group. A later version with another key stops until
+        <code>nabu plugins update &lt;id&gt; --accept-key &lt;key&gt;</code>. Libraries of another group still need their own pin.</li>
+    <li>The jar (or zip) must be the one that the marketplace checked (SHA-256), and have that <code>&lt;id&gt;</code> in its
+        <code>plugin.xml</code>.</li>
+    <li>With the line in <code>nabu.lock</code> the build does not ask the marketplace. <code>--locked</code> and <code>--offline</code>
+        never do; <code>--update</code> does.</li>
+    <li>The jars of a GitHub release are not listed as artifacts in <code>nabu.lock</code>: the signed zip is in its <code>plugin</code>
+        line, so the dependency reports of <code>nabu security</code> do not include them.</li>
+</ul>
+
 <h2>Extension points</h2>
 <table>
     <thead>

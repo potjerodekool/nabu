@@ -67,11 +67,22 @@ class PluginsTest {
 
     @Test
     void theParserRefusesWhatIsNotAPlugin() throws IOException {
-        assertRefused("[plugins]\n\"no-colon\" = { version = \"1\" }\n", "expected \"groupId:artifactId\"");
+        assertRefused("[plugins]\n\"a/path\" = { version = \"1\" }\n", "expected \"groupId:artifactId\" or a marketplace id");
+        assertRefused("[plugins]\n\"com.acme:\" = { version = \"1\" }\n", "or a marketplace id");
         assertRefused("[plugins]\n\"com.acme:a\" = { version = \"1\", enabled = \"no\" }\n", "expected true or false");
         assertRefused("[plugins]\n\"com.acme:a\" = { version = \"1\", scope = \"test\" }\n", "scope");
         assertRefused("[plugin-management]\n\"com.acme:a\" = {}\n", "a version is required");
         assertRefused("[plugin-management]\n\"com.acme:a\" = { version = \"1\", enabled = false }\n", "enabled");
+    }
+
+    @Test
+    void aKeyWithoutColonIsAMarketplaceId() throws IOException {
+        final var project = project("[plugins]\n\"com.acme.jpa\" = { version = \"1\" }\n", "one", "");
+
+        final var plugin = Plugins.of(project, module(project, "one")).getFirst();
+
+        assertTrue(plugin.marketplace());
+        assertEquals("com.acme.jpa", plugin.key());
     }
 
     private void assertRefused(final String toml, final String expected) throws IOException {

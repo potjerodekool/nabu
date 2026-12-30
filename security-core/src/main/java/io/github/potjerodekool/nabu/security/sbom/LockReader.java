@@ -60,8 +60,8 @@ public final class LockReader {
             final var p = line.split("\\s+");
             switch (p[0]) {
                 case "format" -> {
-                    if (p.length != 2 || !(p[1].equals("1") || p[1].equals("2") || p[1].equals("3"))) {
-                        throw new SbomException(where + "unknown format (this nabu reads format 1, 2 and 3): " + line);
+                    if (p.length != 2 || !(p[1].equals("1") || p[1].equals("2") || p[1].equals("3") || p[1].equals("4"))) {
+                        throw new SbomException(where + "unknown format (this nabu reads format 1 to 4): " + line);
                     }
                     format = true;
                     formatVersion = Integer.parseInt(p[1]);
@@ -75,6 +75,12 @@ public final class LockReader {
                     }
                     if (!pins.add(new LockedPin(p[1], p[2]))) {
                         throw new SbomException(where + "this pin is there twice: " + line);
+                    }
+                }
+                case "plugin" -> {
+                    // the marketplace plugins of the build (format 4); what they consist of is in the artifact lines of the modules
+                    if (formatVersion < 4 || name != null || p.length != 8 || !SHA.matcher(p[7]).matches()) {
+                        throw new SbomException(where + "expected, in format 4 and before the first module: plugin <id> <version> <maven|github> <location> <url> <key> <sha256>");
                     }
                 }
                 case "module" -> {
@@ -101,7 +107,7 @@ public final class LockReader {
                     artifacts.add(artifact(p[1], p[2], p[3], where));
                 }
                 case "by" -> {
-                    if (formatVersion != 3 || artifacts == null || artifacts.isEmpty() || p.length != 2) {
+                    if (formatVersion < 3 || artifacts == null || artifacts.isEmpty() || p.length != 2) {
                         throw new SbomException(where + "expected: by <module|group:artifact:version> after an artifact line of format 3");
                     }
                     final var last = artifacts.removeLast();
@@ -112,7 +118,7 @@ public final class LockReader {
                 }
                 case "license" -> {
                     final var l = line.split("\\s+", 3);
-                    if (formatVersion != 3 || artifacts == null || artifacts.isEmpty() || l.length != 3) {
+                    if (formatVersion < 3 || artifacts == null || artifacts.isEmpty() || l.length != 3) {
                         throw new SbomException(where + "expected: license <url|-> <name|-> after an artifact line of format 3");
                     }
                     final var last = artifacts.removeLast();
@@ -122,7 +128,7 @@ public final class LockReader {
                             last.scope(), last.sha256(), last.by(), licenses, last.supplier()));
                 }
                 case "supplier" -> {
-                    if (formatVersion != 3 || artifacts == null || artifacts.isEmpty() || p.length < 2) {
+                    if (formatVersion < 3 || artifacts == null || artifacts.isEmpty() || p.length < 2) {
                         throw new SbomException(where + "expected: supplier <name> after an artifact line of format 3");
                     }
                     final var last = artifacts.removeLast();

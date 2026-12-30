@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.backend.bytecode;
 
+import io.github.potjerodekool.nabu.backend.ir.MethodSymbols;
 import io.github.potjerodekool.nabu.backend.ir.CallKind;
 import io.github.potjerodekool.nabu.backend.ir.IRBasicBlock;
 import io.github.potjerodekool.nabu.backend.ir.IRBuilder;
@@ -190,7 +191,7 @@ public final class BytecodeMethodLowering {
 
         final long flags = AccessFlags.toNabuFlags(methodNode.access);
 
-        String fnName = ownerQualifiedName + "_" + methodNode.name;
+        String fnName = ownerQualifiedName + "_" + MethodSymbols.symbolName(methodNode.name);
         if (isConstructor) {
             fnName = ownerQualifiedName + "_init";
         } else if (isStaticInit) {
@@ -1246,7 +1247,7 @@ public final class BytecodeMethodLowering {
         }
 
         final String ownerName = insn.owner.replace('/', '.');
-        String fullName = ownerName + "_" + insn.name;
+        String fullName = ownerName + "_" + MethodSymbols.symbolName(insn.name);
         if ("<init>".equals(insn.name)) {
             fullName = ownerName + "_init";
         }

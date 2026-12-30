@@ -1911,7 +1911,7 @@ static void *jcl_byte_array(const char *s, size_t n) {
 }
 
 /* No optional capability (openat, futimes, ...): the JDK code then takes its plain paths. */
-BIND(int32_t, jcl_UnixNativeDispatcher_init, "sun.nio.fs.UnixNativeDispatcher_init", (void)) { return 0; }
+BIND(int32_t, jcl_UnixNativeDispatcher_init, "sun.nio.fs.UnixNativeDispatcher_init.m", (void)) { return 0; }
 
 BIND(void *, jcl_UnixNativeDispatcher_getcwd, "sun.nio.fs.UnixNativeDispatcher_getcwd", (void)) {
     char buf[4096];
@@ -2305,7 +2305,7 @@ BIND(void, jcl_FileDispatcherImpl_init0, "sun.nio.ch.FileDispatcherImpl_init0", 
 #ifndef _WIN32
 static int jcl_unix_preclose_fd = -1;
 #endif
-BIND(void, jcl_UnixDispatcher_init, "sun.nio.ch.UnixDispatcher_init", (void)) {
+BIND(void, jcl_UnixDispatcher_init, "sun.nio.ch.UnixDispatcher_init.m", (void)) {
 #ifndef _WIN32
     /* Create a socketpair; keep one end as the target for dup2 in preClose0 so that
      * blocked I/O on a channel gets interrupted when the channel is closed. */
@@ -2354,7 +2354,7 @@ BIND(void, jcl_UnixFileDispatcherImpl_closeIntFD, "sun.nio.ch.UnixFileDispatcher
 static int jcl_interrupt_signal = 0;
 static void jcl_interrupt_handler(int sig) { (void)sig; }
 #endif
-BIND(void, jcl_NativeThread_init, "sun.nio.ch.NativeThread_init", (void)) {
+BIND(void, jcl_NativeThread_init, "sun.nio.ch.NativeThread_init.m", (void)) {
 #ifndef _WIN32
 #ifdef SIGRTMAX
     jcl_interrupt_signal = SIGRTMAX - 2;
@@ -7371,7 +7371,7 @@ BIND(int32_t, jcl_CRC32_updateByteBuffer0, "java.util.zip.CRC32_updateByteBuffer
 
 #include "nabu_inflater.h"
 /* java.util.zip.Inflater natives: the state machine is in nabu_inflater.h */
-BIND(int64_t, jcl_Inflater_init, "java.util.zip.Inflater_init", (int32_t nowrap)) { return jcl_inf_init(JBOOL(nowrap)); }
+BIND(int64_t, jcl_Inflater_init, "java.util.zip.Inflater_init.m", (int32_t nowrap)) { return jcl_inf_init(JBOOL(nowrap)); }
 BIND(void, jcl_Inflater_reset, "java.util.zip.Inflater_reset$I64", (int64_t addr)) { jcl_inf_reset(addr); }
 /* The static native end(long) is called through InflaterSupport (RuntimeCalls redirect): its own symbol "Inflater_end"
  * is the one of the Java method end() too, and a C definition of it replaced that method. */
@@ -7777,9 +7777,9 @@ static void jcl_sock_set_blocking(jcl_sock s, int blocking) {
 }
 
 /* ---- java.net.InetAddress and friends: no IPv6, no interface list ---- */
-BIND(void, jcl_InetAddress_init, "java.net.InetAddress_init", (void)) { jcl_net_startup(); }
-BIND(void, jcl_Inet4Address_init, "java.net.Inet4Address_init", (void)) { }
-BIND(void, jcl_Inet6Address_init, "java.net.Inet6Address_init", (void)) { }
+BIND(void, jcl_InetAddress_init, "java.net.InetAddress_init.m", (void)) { jcl_net_startup(); }
+BIND(void, jcl_Inet4Address_init, "java.net.Inet4Address_init.m", (void)) { }
+BIND(void, jcl_Inet6Address_init, "java.net.Inet6Address_init.m", (void)) { }
 BIND(uint8_t, jcl_InetAddress_isIPv4Available, "java.net.InetAddress_isIPv4Available", (void)) { return 1; }
 BIND(uint8_t, jcl_InetAddress_isIPv6Supported, "java.net.InetAddress_isIPv6Supported", (void)) { return 0; }
 BIND(void *, jcl_Inet4AddressImpl_getLocalHostName, "java.net.Inet4AddressImpl_getLocalHostName", (void *self)) {
@@ -7800,7 +7800,7 @@ BIND(void *, jcl_Inet6AddressImpl_getLocalHostName, "java.net.Inet6AddressImpl_g
 BIND(void *, jcl_Inet6AddressImpl_getHostByAddr, "java.net.Inet6AddressImpl_getHostByAddr", (void *self, void *addr)) {
     return jcl_Inet4AddressImpl_getHostByAddr(self, addr);
 }
-BIND(void, jcl_NetworkInterface_init, "java.net.NetworkInterface_init", (void)) { }
+BIND(void, jcl_NetworkInterface_init, "java.net.NetworkInterface_init.m", (void)) { }
 BIND(void *, jcl_NetworkInterface_getAll, "java.net.NetworkInterface_getAll", (void)) {
     return jcl_arr_typed(0, "[Ljava/net/NetworkInterface;");
 }
@@ -8438,7 +8438,7 @@ BIND(void, jcl_WEPoll_close, "sun.nio.ch.WEPoll_close", (int64_t handle)) {
 }
 
 /* No Unix domain sockets: sun.nio.ch.PipeImpl then connects its two ends through TCP on the loopback. */
-BIND(uint8_t, jcl_UnixDomainSockets_init, "sun.nio.ch.UnixDomainSockets_init", (void)) { return 0; }
+BIND(uint8_t, jcl_UnixDomainSockets_init, "sun.nio.ch.UnixDomainSockets_init.m", (void)) { return 0; }
 
 /* ---- EPoll: Linux epoll used by EPollSelectorImpl/Tomcat NIO. Not used on Windows (WEPoll) or macOS (KQueue). ----
  * On Linux x86-64, struct epoll_event is packed: { uint32_t events; epoll_data_t data } with sizeof=12,

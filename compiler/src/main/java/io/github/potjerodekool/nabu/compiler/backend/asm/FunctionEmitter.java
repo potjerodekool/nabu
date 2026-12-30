@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.backend.asm;
 
+import io.github.potjerodekool.nabu.backend.ir.MethodSymbols;
 import io.github.potjerodekool.nabu.backend.jvm.BytecodeHelper;
 import io.github.potjerodekool.nabu.backend.jvm.SlotAllocator;
 import io.github.potjerodekool.nabu.debug.SourceLocation;
@@ -828,7 +829,7 @@ private void emitUnreachable() {
             } else {
                 owner = qualifyingOwner(BytecodeHelper.toInternalName(mangledOwner), call);
             }
-            functionName = methodName;
+            functionName = MethodSymbols.methodName(methodName);
         } else {
             // Geen 'Owner_method'-mangling: aanroep naar de eigen klasse.
             owner = ownerInternalName;

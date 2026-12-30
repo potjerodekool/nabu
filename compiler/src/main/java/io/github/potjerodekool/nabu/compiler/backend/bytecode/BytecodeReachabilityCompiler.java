@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.backend.bytecode;
 
+import io.github.potjerodekool.nabu.backend.ir.MethodSymbols;
 import io.github.potjerodekool.nabu.backend.ClosureInfo;
 import io.github.potjerodekool.nabu.backend.ir.CallKind;
 import io.github.potjerodekool.nabu.backend.ir.IRAnnotation;
@@ -263,7 +264,6 @@ public final class BytecodeReachabilityCompiler {
         FieldVarHandleRewriter.rewrite(classNode, loader);
         MethodHandleRewriter.rewrite(classNode);
         FieldUpdaterRewriter.rewrite(classNode, loader);
-        resolveSuperInit(classNode, loader);
         if ("org/springframework/boot/system/JavaVersion".equals(classNode.name)) {
             // Spring Boot finds out the Java version by looking for methods of JDK classes through reflection
             // (Console.isTerminal, ...); a native program has no reflection data for the JDK. The classes it runs are
@@ -843,32 +843,6 @@ public final class BytecodeReachabilityCompiler {
                     insns.add(new org.objectweb.asm.tree.InsnNode(Opcodes.ICONST_0));
                     insns.add(new org.objectweb.asm.tree.InsnNode(Opcodes.IRETURN));
                 });
-            }
-        }
-    }
-
-    /**
-     * {@code super.init(...)} of a method that is inherited from further up (an annotation processor under
-     * {@code AbstractProcessor}) names the direct superclass. A function called {@code init} is taken for a
-     * constructor, which is not inherited, so the call names the class that declares the method.
-     */
-    private static void resolveSuperInit(final ClassNode classNode,
-                                         final java.util.function.Function<String, ClassNode> loader) {
-        for (final MethodNode m : classNode.methods) {
-            for (final var insn : m.instructions.toArray()) {
-                if (insn instanceof org.objectweb.asm.tree.MethodInsnNode call
-                        && call.getOpcode() == Opcodes.INVOKESPECIAL && "init".equals(call.name)) {
-                    // The class itself is the one that is being substituted: loading it again would substitute it
-                    // again, and so on without end (a class whose method {@code init} calls a private {@code init}).
-                    for (ClassNode owner = call.owner.equals(classNode.name) ? classNode : loader.apply(call.owner); owner != null;
-                         owner = owner.superName == null ? null
-                                 : owner.superName.equals(classNode.name) ? classNode : loader.apply(owner.superName)) {
-                        if (owner.methods.stream().anyMatch(x -> x.name.equals(call.name) && x.desc.equals(call.desc))) {
-                            call.owner = owner.name;
-                            break;
-                        }
-                    }
-                }
             }
         }
     }
@@ -1687,14 +1661,11 @@ public final class BytecodeReachabilityCompiler {
                     name = "<init>";
                 } else if ("clinit".equals(name)) {
                     name = "<clinit>";
+                } else {
+                    name = MethodSymbols.methodName(name);
                 }
                 if (sourceQueued.add(owner + "#" + name)) {
                     queueMethod(new MethodRef(owner, name, null, entry.getValue()));
-                    if ("<init>".equals(name)) {
-                        // A constructor and a method called init share the function name
-                        // (Cipher.init, KeyGenerator.init, Mac.init).
-                        queueMethod(new MethodRef(owner, "init", null, entry.getValue()));
-                    }
                     // Source can also read the class's static fields, which
                     // this scan does not see; initialize it on any call.
                     queueInit(owner);
@@ -2286,7 +2257,7 @@ public final class BytecodeReachabilityCompiler {
 
     private static void noteMethod(final String owner, final String name, final ClosureInfo.Kind kind,
                                    final String node) {
-        final String member = "<init>".equals(name) ? "init" : "<clinit>".equals(name) ? "clinit" : name;
+        final String member = "<init>".equals(name) ? "init" : "<clinit>".equals(name) ? "clinit" : MethodSymbols.symbolName(name);
         ClosureInfo.add(owner.replace('/', '.') + "_" + member, kind, node);
     }
 

@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.backend.java;
 
+import io.github.potjerodekool.nabu.backend.ir.MethodSymbols;
 import io.github.potjerodekool.nabu.backend.jvm.BytecodeHelper;
 import io.github.potjerodekool.nabu.backend.jvm.SlotAllocator;
 import io.github.potjerodekool.nabu.debug.SourceLocation;
@@ -502,7 +503,7 @@ class JavaFunctionEmitter {
             } else {
                 owner = BytecodeHelper.toInternalName(mangledOwner);
             }
-            functionName = methodName;
+            functionName = MethodSymbols.methodName(methodName);
         } else {
             // Geen 'Owner_method'-mangling: aanroep naar de eigen klasse.
             owner = ownerInternalName;

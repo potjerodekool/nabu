@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.backend.bytecode;
 
+import io.github.potjerodekool.nabu.backend.ir.MethodSymbols;
 import io.github.potjerodekool.nabu.backend.ir.CallKind;
 import io.github.potjerodekool.nabu.backend.ir.IRModule;
 import io.github.potjerodekool.nabu.backend.ir.instructions.IRInstruction;
@@ -400,7 +401,7 @@ final class RuntimeCalls {
                         }
                         block.setInstruction(i, new IRInstruction.Call(CallKind.STATIC, call.returnType(),
                                 paramTypes, call.result(),
-                                redirect.targetClass().replace('/', '.') + "_" + redirect.target(),
+                                redirect.targetClass().replace('/', '.') + "_" + MethodSymbols.symbolName(redirect.target()),
                                 call.args(), call.location()));
                         changed = true;
                     }
@@ -450,7 +451,7 @@ final class RuntimeCalls {
             }
             final boolean isStatic = call.callKind() == CallKind.STATIC;
             if (isStatic == redirect.isStatic()
-                    && call.function().equals(redirect.owner().replace('/', '.') + "_" + redirect.name())
+                    && call.function().equals(redirect.owner().replace('/', '.') + "_" + MethodSymbols.symbolName(redirect.name()))
                     && sameParameterKinds(call.paramTypes(), Type.getArgumentTypes(redirect.desc()))) {
                 return redirect;
             }

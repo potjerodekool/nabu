@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.backend.bytecode;
 
+import io.github.potjerodekool.nabu.backend.ir.MethodSymbols;
 import io.github.potjerodekool.nabu.backend.ir.CallKind;
 import io.github.potjerodekool.nabu.backend.ir.IRBuilder;
 import io.github.potjerodekool.nabu.backend.ir.IRField;
@@ -204,7 +205,7 @@ final class LambdaClassSynthesizer {
             params.add(new IRValue.Temp("%s" + i, DescriptorMapper.mapType(samParamTypes[i])));
         }
 
-        builder.beginFunction(qualifiedName + "_" + samMethodName, samReturnIrType, params,
+        builder.beginFunction(qualifiedName + "_" + MethodSymbols.symbolName(samMethodName), samReturnIrType, params,
                 Flags.PUBLIC, false);
 
         final IRValue thisParam = params.get(0);
@@ -276,7 +277,7 @@ final class LambdaClassSynthesizer {
 
             final String fullImplName = "<init>".equals(implName)
                     ? implOwnerQualified + "_init"
-                    : implOwnerQualified + "_" + implName;
+                    : implOwnerQualified + "_" + MethodSymbols.symbolName(implName);
 
             final List<IRValue> callArgs;
             final List<IRType> callParamTypes = new ArrayList<>();

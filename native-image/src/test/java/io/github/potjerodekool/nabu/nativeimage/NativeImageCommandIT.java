@@ -304,6 +304,76 @@ class NativeImageCommandIT {
     }
 
     @Test
+    void aMethodCalledInitIsNotTheConstructor() throws Exception {
+        final Path jar = jar("app.Main", Map.of("app/Main.java", """
+                package app;
+
+                public class Main {
+                    interface Lifecycle {
+                        default void init() { System.out.println("default init"); }
+                        default void init(int n) { System.out.println("default init " + n); }
+                    }
+                    static class Plain implements Lifecycle { }
+                    static class WithConstructor implements Lifecycle {
+                        WithConstructor() { System.out.println("constructor"); }
+                    }
+                    static class Own {
+                        int x;
+                        Own() { x = 1; }
+                        void init() { x += 10; }
+                        void init(int n) { x += n; }
+                    }
+                    static class Sub extends Own { }
+                    static class Base { void init() { System.out.println("base init"); } }
+                    static class Middle extends Base { }
+                    static class Leaf extends Middle {
+                        @Override void init() { System.out.println("leaf init"); super.init(); }
+                    }
+                    static class Static {
+                        static int n;
+                        Static() { n += 1; }
+                        static void init() { n += 100; }
+                    }
+                    interface Initer { void init(); }
+
+                    public static void main(String[] args) {
+                        Plain plain = new Plain();
+                        plain.init();
+                        plain.init(5);
+                        WithConstructor built = new WithConstructor();
+                        built.init();
+                        Sub sub = new Sub();
+                        sub.init();
+                        sub.init(100);
+                        System.out.println(sub.x);
+                        new Leaf().init();
+                        new Static();
+                        Static.init();
+                        Initer lambda = () -> System.out.println("lambda");
+                        lambda.init();
+                        Initer reference = Static::init;
+                        reference.init();
+                        System.out.println(Static.n);
+                    }
+                }
+                """), Map.of());
+
+        final Path exe = build(0, "-d", temp.resolve("bin").toString(), "-jar", jar.toString());
+
+        assertEquals("""
+                default init
+                default init 5
+                constructor
+                default init
+                111
+                leaf init
+                base init
+                lambda
+                201
+                """, run(exe));
+    }
+
+    @Test
     void pgoTrainRunsTheWholeCycleAndTheProgramStillWorks() throws Exception {
         Assumptions.assumeTrue(NativeImage.findProfdata() != null, "needs llvm-profdata (PATH or NABU_LLVM_PROFDATA)");
         final Path jar = jar("app.Main", Map.of("app/Main.java", """

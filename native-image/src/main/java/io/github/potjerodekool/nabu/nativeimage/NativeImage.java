@@ -4,6 +4,7 @@ import io.github.potjerodekool.nabu.compiler.NabuCompiler;
 import io.github.potjerodekool.nabu.nativeimage.NativeImageArguments.UsageException;
 import io.github.potjerodekool.nabu.tools.CompilerOption;
 import io.github.potjerodekool.nabu.tools.CompilerOptions;
+import io.github.potjerodekool.nabu.util.BuildTimings;
 
 import java.io.IOException;
 import java.io.PrintStream;
@@ -109,6 +110,8 @@ public final class NativeImage {
                                              times the build time; needs llvm-profdata 22 (PATH or
                                              NABU_LLVM_PROFDATA). Typically 15-25 percent faster
                   --keep-work                keep the directory with the intermediate files
+                  --timings                  report the wall time, processor time and peak memory of each step of the
+                                             build, also as <name>.timings.json next to the executable
                   --doctor                   check the toolchain this command needs
                   --version                  print the version
                   -h, --help                 this text
@@ -315,11 +318,17 @@ public final class NativeImage {
             out.println("Building " + arguments.mainClass() + " ...");
             final long start = System.nanoTime();
             final int result;
+            if (arguments.timings()) {
+                BuildTimings.start("sources and class path");
+            }
             try {
                 result = compiler.compile(options);
             } catch (final RuntimeException e) {
                 err.println("nabu-native-image: the build failed: " + e.getMessage());
                 return 1;
+            } finally {
+                // also of a build that fails: what took the time until then
+                report(BuildTimings.stop(), outputDir.resolve(arguments.imageName() + ".timings.json"), out);
             }
             if (result != 0) {
                 err.println("nabu-native-image: the build failed"
@@ -382,6 +391,14 @@ public final class NativeImage {
         } catch (final IOException e) {
             err.println("nabu-native-image: " + describe(e));
             return 1;
+        }
+    }
+
+    private static void report(final List<BuildTimings.Step> steps, final Path file, final PrintStream out)
+            throws IOException {
+        if (!steps.isEmpty()) {
+            out.print(BuildTimings.table(steps));
+            Files.writeString(file, BuildTimings.json(steps));
         }
     }
 

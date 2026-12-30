@@ -37,4 +37,5 @@ module io.github.potjerodekool.compiler.api {
     exports io.github.potjerodekool.nabu.backend.nativeimage;
     requires org.antlr.antlr4.runtime;
     requires org.objectweb.asm;
+    requires static jdk.management;
 }

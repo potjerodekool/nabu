@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -86,6 +87,35 @@ class GateToolsTest {
         assertTrue(result.out().contains("build gate: FAIL (blocks)"), result.out());
         assertTrue(result.out().contains("aws-key at src/Main.java:3 (fake)"), result.out());
         assertTrue(result.out().contains("fake (secrets): 1 finding"), result.out());
+    }
+
+    private BuildGate.Result ordinaryBuild(final Path project) {
+        return BuildGate.runForBuild(project, null, dir.resolve("home"), Map.of(), null, "0.1.0", NOW);
+    }
+
+    @Test
+    void anOrdinaryBuildDoesNotRunTheToolsAndSaysSo() throws Exception {
+        install("fake", FINDING, Trust.OFFICIAL, false);
+        final var result = ordinaryBuild(project(POLICY));
+        final var reasons = String.join("\n", result.judgement().gate().reasons());
+        assertTrue(!result.blocks(), reasons);
+        assertTrue(reasons.contains("not run by this build: fake (secrets); nabu security analyze runs them"), reasons);
+        assertTrue(!reasons.contains("aws-key"), reasons);
+    }
+
+    @Test
+    void aFullBuildRunsTheTools() throws Exception {
+        install("fake", FINDING, Trust.OFFICIAL, false);
+        final var result = ordinaryBuild(project("[security]\nprofile = \"standard\"\n\n[security.gates.build]\nfull = true\n\n[security.tools]\nsecrets = [\"fake\"]\n"));
+        assertTrue(result.blocks() && String.join("\n", result.judgement().gate().reasons()).contains("aws-key"), result.judgement().gate().reasons().toString());
+    }
+
+    @Test
+    void aProjectCannotSwitchOffTheFullBuildOfTheOrganization() throws Exception {
+        Files.createDirectories(dir.resolve("home"));
+        Files.writeString(dir.resolve("home").resolve("org-policy.toml"), "[security]\nformat = 1\n[security.gates.build]\nfull = true\n");
+        final var project = project("[security]\n[security.gates.build]\nfull = false\n");
+        assertThrows(io.github.potjerodekool.nabu.security.policy.PolicyException.class, () -> ordinaryBuild(project));
     }
 
     @Test

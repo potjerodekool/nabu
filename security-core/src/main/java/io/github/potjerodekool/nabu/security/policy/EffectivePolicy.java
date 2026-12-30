@@ -126,6 +126,11 @@ public final class EffectivePolicy {
         return (Set<String>) get("signing.revoked-keys");
     }
 
+    /** Whether an ordinary build runs the expensive checks too (the external tools), not only {@code analyze}, {@code gate} and the release. */
+    public boolean buildFull() {
+        return (Boolean) get("gates.build.full");
+    }
+
     /** The ids of the installed tools that provide an analysis ({@code sast}, {@code secrets}, {@code license-scan}); a lower layer may add tools, never remove one. */
     @SuppressWarnings("unchecked")
     public Set<String> toolsFor(final String analysis) {

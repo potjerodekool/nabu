@@ -24,7 +24,8 @@ nabu security scan                      # match the components against that data
 nabu security scan --sbom release.json  # a stored SBOM, without the project
 nabu security vex                       # CycloneDX VEX from the statements in nabu.vex.toml
 nabu security sign app.jar --cosign ~/keys/cosign.key   # app.jar.sigstore.json, checked with cosign verify-blob; nothing is published
-nabu security gate build                # run the build gate on its own (nabu build does this itself)
+nabu security analyze                   # build, then run the whole build gate: for a commit and CI
+nabu security gate build                # run the build gate on its own, without building
 nabu security status                    # the result of the last gate
 </pre>
 
@@ -85,7 +86,7 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
 &lt;/plugin&gt;
 </pre>
 <p>Run <code>nabu build</code> first: it downloads the plugins and writes them to <code>nabu.lock</code>. Then the tools are listed and installed as those of the catalog
-    (<code>nabu security tools list</code>, <code>install &lt;id&gt;</code>), and the policy runs them when it names them (<code>tools.sast</code> and the others). A tool of the
+    (<code>nabu security tools list</code>, <code>install &lt;id&gt;</code>), and the policy runs them when it names them (<code>tools.sast</code> and the others), in <code>nabu security analyze</code> and the gates. A tool of the
     catalog goes before a tool of a plugin with the same id.</p>
 <ul>
     <li>A jar is used only when its signature holds, as for a compiler plugin.</li>
@@ -107,6 +108,12 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
     <li><code>nabu security provenance</code>: a provenance file for a module; <code>keygen</code>, <code>sign</code> and <code>verify</code> make and check Ed25519 signatures (<code>.nabu-sig</code>).
         The private key stays outside the project; a signing key is read from an environment variable or a key file, never from the policy.</li>
 </ul>
+
+<h2>What an ordinary build checks</h2>
+<p><code>nabu build</code>, <code>test</code>, <code>run</code> and <code>native</code> check the dependencies of <code>nabu.lock</code> and do not run the external tools, so that they stay fast; the
+    build says which it left out. <code>nabu security analyze</code> builds and then runs everything: call it from a Git pre-commit hook (<code>.git/hooks/pre-commit</code> with the line
+    <code>exec nabu security analyze</code>) and as a step of your CI. A hook can be skipped, so CI is the check that counts. <code>gates.build.full = true</code> runs the tools
+    in every build again; an organization that sets it cannot be overruled by a project.</p>
 
 <h2>External tools</h2>
 <p>

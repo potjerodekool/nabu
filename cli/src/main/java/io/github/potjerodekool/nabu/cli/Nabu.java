@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 
 /** The {@code nabu} command. */
@@ -44,7 +45,7 @@ public final class Nabu {
             case "self-update" -> selfUpdate(rest);
             case "native-image" -> nativeImage(rest);
             case "build", "test", "run", "native", "clean", "deps", "check", "reproduce", "plugins" -> System.getProperty("java.home") == null ? noJdk() : invokeBuild(args);
-            case "security" -> invokeSecurity(rest);
+            case "security" -> !rest.isEmpty() && rest.get(0).equals("analyze") ? analyze(rest.subList(1, rest.size())) : invokeSecurity(rest);
             default -> {
                 err.println("nabu: unknown command: " + args.get(0));
                 err.println(usage());
@@ -153,6 +154,51 @@ public final class Nabu {
 
     private int nativeImage(final List<String> args) {
         return invokeNativeImage(args);
+    }
+
+    /** The two commands that {@code nabu security analyze} is: the build, then the whole build gate. */
+    record Analyze(List<String> build, List<String> gate) {
+
+        /** @return null if the options are not those of analyze */
+        static Analyze of(final List<String> options) {
+            Path project = Path.of("");
+            final var build = new ArrayList<>(List.of("build"));
+            final var gate = new ArrayList<>(List.of("gate", "build"));
+            for (int i = 0; i < options.size(); i++) {
+                final String option = options.get(i);
+                if (option.equals("--offline")) {
+                    build.add(option);
+                } else if (i + 1 == options.size()) {
+                    return null;
+                } else if (option.equals("--project")) {
+                    project = Path.of(options.get(++i));
+                } else if (option.equals("--module")) {
+                    build.add(options.get(++i));
+                    gate.addAll(List.of(option, options.get(i)));
+                } else if (option.equals("--data")) {
+                    gate.addAll(List.of(option, options.get(++i)));
+                } else {
+                    return null;
+                }
+            }
+            // the build takes the file, the gate the directory
+            build.addAll(List.of("--project", project.resolve("project.toml").toString()));
+            gate.addAll(List.of("--project", project.toAbsolutePath().toString()));
+            return new Analyze(build, gate);
+        }
+    }
+
+    private int analyze(final List<String> options) {
+        final Analyze analyze = Analyze.of(options);
+        if (analyze == null) {
+            err.println("nabu security analyze [--project <dir>] [--module <name>] [--data <dir>] [--offline]");
+            return 2;
+        }
+        if (System.getProperty("java.home") == null) {
+            return noJdk();
+        }
+        final int built = invokeBuild(analyze.build());
+        return built != 0 ? built : invokeSecurity(analyze.gate());
     }
 
     /** The commands that build a project: {@code BuildCommand.run(List, PrintStream, PrintStream)}, the first argument is the command. */

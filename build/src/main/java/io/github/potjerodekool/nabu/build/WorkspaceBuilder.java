@@ -409,8 +409,8 @@ public final class WorkspaceBuilder {
     private void securityGate(final Path projectFile, final List<Module> order, final Set<String> warnings) {
         final io.github.potjerodekool.nabu.security.gate.BuildGate.Result result;
         try {
-            result = io.github.potjerodekool.nabu.security.gate.BuildGate.run(projectFile.toAbsolutePath().getParent(),
-                    order.stream().map(Module::name).toList(), io.github.potjerodekool.nabu.security.GatePhase.BUILD, securityHome, securityEnvironment,
+            result = io.github.potjerodekool.nabu.security.gate.BuildGate.runForBuild(projectFile.toAbsolutePath().getParent(),
+                    order.stream().map(Module::name).toList(), securityHome, securityEnvironment,
                     securityData, "nabu", java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS));
         } catch (final io.github.potjerodekool.nabu.security.policy.PolicyException | io.github.potjerodekool.nabu.security.sbom.SbomException
                        | IllegalStateException e) {

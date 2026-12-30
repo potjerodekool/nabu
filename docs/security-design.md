@@ -156,7 +156,7 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
 
 ## Gates (issue #225)
 
-*Decided on 2026-12-30, not built yet: an ordinary build keeps the check of the dependencies and leaves the external tools to `nabu security analyze`, CI and the
+*Decided and built on 2026-12-30 (#442): an ordinary build keeps the check of the dependencies and leaves the external tools to `nabu security analyze`, CI and the
 release gate; see `docs/code-security-design.md`.*
 
 Four phases: **development** (fast feedback), **build** (full check of the software and its dependencies), **release**

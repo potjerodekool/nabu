@@ -229,6 +229,8 @@ public final class SecurityCommand {
                 Usage: nabu security <command>
 
                   config effective [--project <dir>]   the settings that apply, each with the layer, file and line it comes from
+                  analyze [--project <dir>] [--module <name>] [--data <dir>] [--offline]
+                                                       builds, then runs the whole build gate, the external tools too: for a commit and CI
                   gate build|release [--project <dir>] [--module <name>] [--data <dir>]
                                                        runs a gate on its own; exit code 1 if it blocks (nabu build does this itself)
                   vex [module] [--project <dir>] [--statements <file>] [--output <file>]

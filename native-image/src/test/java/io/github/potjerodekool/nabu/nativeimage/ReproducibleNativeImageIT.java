@@ -124,8 +124,7 @@ class ReproducibleNativeImageIT {
     private byte[] build(final Path classes, final Path output, final String... options) throws IOException, InterruptedException {
         final List<String> command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "--enable-native-access=ALL-UNNAMED",
                 "-Djava.io.tmpdir=" + Files.createDirectories(dir.resolve(output.getFileName() + ".tmp")),
-                // a macOS executable with -g names its object files, those of the cache too: there the builds of one machine share the cache, as they do in use
-                "-Dnabu.cache.dir=" + dir.resolve(System.getProperty("os.name").startsWith("Mac") ? "cache" : output.getFileName() + ".cache"),
+                "-Dnabu.cache.dir=" + dir.resolve(output.getFileName() + ".cache"),
                 "-cp", System.getProperty("java.class.path"), NativeImage.class.getName(), "--class-path", classes.toString(), "-o", "program", "-d", output.toString()));
         command.addAll(List.of(options));
         command.add("Main");

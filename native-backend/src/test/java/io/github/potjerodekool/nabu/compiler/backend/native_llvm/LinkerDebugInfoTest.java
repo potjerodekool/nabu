@@ -2,10 +2,13 @@ package io.github.potjerodekool.nabu.compiler.backend.native_llvm;
 
 import io.github.potjerodekool.nabu.backend.CompileOptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -47,6 +50,16 @@ class LinkerDebugInfoTest {
         assertTrue(at > 0 && directory.equals(debug.get(at + 2)), debug.toString());
         assertFalse(command("arm64-apple-macosx", false).contains("-oso_prefix"));
         assertFalse(command("x86_64-pc-linux-gnu", true).contains("-oso_prefix"));
+    }
+
+    /** macOS: the objects of the runtime go under the output directory too, so that the place of the cache is not in the executable. */
+    @Test
+    void theRuntimeObjectsAreCopiedNextToTheProgram(@TempDir final Path directory) throws Exception {
+        final var cached = Files.writeString(Files.createDirectories(directory.resolve("cache")).resolve("rt.o"), "object");
+        final var program = Files.createDirectories(directory.resolve("out"));
+        final var copies = Linker.besideTheProgram(List.of(cached), program);
+        assertEquals(List.of(program.resolve("nabu-runtime").resolve("rt.o")), copies);
+        assertEquals("object", Files.readString(copies.get(0)));
     }
 
     @Test

@@ -4,8 +4,11 @@ import io.github.potjerodekool.nabu.build.resolve.ArtifactFetcher;
 import io.github.potjerodekool.nabu.build.resolve.DependencyResolver;
 import io.github.potjerodekool.nabu.build.resolve.MavenCoordinates;
 import io.github.potjerodekool.nabu.build.resolve.ResolveException;
+import io.github.potjerodekool.nabu.build.resolve.RepositoryCredentials;
 import io.github.potjerodekool.nabu.build.resolve.Transport;
 import io.github.potjerodekool.tools.Checks;
+import io.github.potjerodekool.tools.Plugins;
+import io.github.potjerodekool.tools.model.PluginDeclaration;
 import io.github.potjerodekool.tools.ProjectException;
 import io.github.potjerodekool.tools.Parser;
 import io.github.potjerodekool.tools.model.Module;
@@ -157,7 +160,7 @@ public final class WorkspaceBuilder {
     }
 
     public WorkspaceBuilder() {
-        this(ArtifactFetcher.defaultCache(), new Transport.Default());
+        this(ArtifactFetcher.defaultCache(), new Transport.Default(RepositoryCredentials.ofUser()));
     }
 
     /**
@@ -190,6 +193,7 @@ public final class WorkspaceBuilder {
 
         // pass 1, one by one: what every module depends on (resolving writes the lock, so this is not done at the same time)
         final Map<String, Resolved> resolvedOf = new LinkedHashMap<>();
+        final Set<String> pluginGroups = new LinkedHashSet<>();
         for (final Module module : order) {
             final List<Repository> repositories = repositories(module, project);
             final String declared = declared(module, project, repositories);
@@ -257,6 +261,70 @@ public final class WorkspaceBuilder {
                 lockWritten = box.written;
             }
 
+            // 1b'. the compiler plugins: resolved on their own like the processors, with the versions they ask for (no dependency management of
+            // the project: a plugin is a tool, as the ANTLR generator is). They run inside the compiler, so they must be signed: checked after this pass
+            final List<ClasspathEntry> plugins = new ArrayList<>();
+            final List<PluginDeclaration> declaredPlugins;
+            try {
+                declaredPlugins = Plugins.of(project, module);
+            } catch (final ProjectException e) {
+                throw new BuildException(e.getMessage(), e);
+            }
+            if (!declaredPlugins.isEmpty()) {
+                final LockBox box = new LockBox(lock, lockWritten, lockPath);
+                final StringBuilder text = new StringBuilder();
+                declaredPlugins.forEach(p -> text.append("plugin ").append(p.key()).append(':').append(p.version()).append('\n'));
+                text.append(declared);
+                final List<DependencyResolver.Root> pluginRoots = new ArrayList<>();
+                // the repositories of the project first: a repository of the marketplace only adds what they do not have
+                final List<Repository> pluginRepositories = new ArrayList<>(repositories);
+                final List<LockFile.LockedPlugin> mavenPlugins = new ArrayList<>();
+                final List<LockFile.LockedPlugin> githubPlugins = new ArrayList<>();
+                for (final PluginDeclaration p : declaredPlugins) {
+                    if (!p.marketplace()) {
+                        pluginRoots.add(new DependencyResolver.Root(p.groupId(), p.artifactId(), p.version(), "compile"));
+                        continue;
+                    }
+                    final LockFile.LockedPlugin found = marketplacePlugin(module, p, options, box, warnings);
+                    if (found.source().equals("maven")) {
+                        final MavenCoordinates c = MarketplaceLock.coordinates(found);
+                        pluginRoots.add(new DependencyResolver.Root(c.groupId(), c.artifactId(), c.version(), "compile"));
+                        // the name is that of no repository of a project, so no login of the user goes there
+                        pluginRepositories.add(new Repository("marketplace:" + found.id(), found.url()));
+                        mavenPlugins.add(found);
+                    } else {
+                        githubPlugins.add(found);
+                    }
+                }
+                if (!pluginRoots.isEmpty()) {
+                    final String group = module.name() + PLUGINS;
+                    for (final LockFile.Artifact a : lockedGroup(module, group, sha256(text.toString().getBytes(StandardCharsets.UTF_8)),
+                            pluginRoots, DependencyResolver.Management.NONE, "the compiler plugins", options, fetcher, pluginRepositories, box, files)) {
+                        plugins.add(new ClasspathEntry(key(a.coordinates()), files.get(a.coordinates().toString()), a.sha256()));
+                    }
+                    pluginGroups.add(group);
+                }
+                for (final LockFile.LockedPlugin p : mavenPlugins) {
+                    final LockFile.ModuleLock group = box.lock.module(module.name() + PLUGINS);
+                    final String wanted = MarketplaceLock.coordinates(p).toString();
+                    if (group.artifacts().stream().noneMatch(a -> a.coordinates().toString().equals(wanted) && a.sha256().equals(p.sha256()))) {
+                        throw new BuildException(module.name() + ": " + wanted + " is not the file that the marketplace checked for " + p.id()
+                                + " (sha256 " + p.sha256() + ")");
+                    }
+                    MarketplaceLock.checkId(p.id(), List.of(files.get(wanted)));
+                }
+                // the zip of a release is signed as a whole: its jars are not artifacts of the lock, the plugin line has their hash
+                for (final LockFile.LockedPlugin p : githubPlugins) {
+                    final List<Path> jars = GitHubPlugin.jars(p, cacheRoot, transport, options.offline());
+                    MarketplaceLock.checkId(p.id(), jars);
+                    for (final Path jar : jars) {
+                        plugins.add(new ClasspathEntry("plugin:" + p.id() + ":" + jar.getFileName(), jar, p.sha256()));
+                    }
+                }
+                lock = box.lock;
+                lockWritten = box.written;
+            }
+
             // 1c. the ANTLR generator: code that the build runs, so it is in the lock and seen by the security gate too
             final List<Path> antlrTool = new ArrayList<>();
             if (module.antlr() != null) {
@@ -288,8 +356,13 @@ public final class WorkspaceBuilder {
                 }
             }
 
-            resolvedOf.put(module.name(), new Resolved(artifacts, files, processors, antlrTool));
+            resolvedOf.put(module.name(), new Resolved(artifacts, files, processors, antlrTool,
+                    SecurityOnly.all(plugins.stream().map(ClasspathEntry::file).toList()) ? List.of() : plugins));
         }
+
+        // the compiler plugins and their libraries run inside the compiler: every one of them must be signed by a pinned key, whatever the policy asks of
+        // the other dependencies
+        pluginSignatures(projectFile, pluginGroups);
 
         // the security gate: the lock is complete and checked here, and nothing is compiled or packed before the gate has judged. Every
         // command that builds (build, test, run, native) comes through this method, so there is no way round it except the policy.
@@ -325,7 +398,7 @@ public final class WorkspaceBuilder {
                     runtimeOf.get(dependency).forEach(testModules::putIfAbsent);
                 }
                 tests.add(runTests(module, project, options, fetcher, repositories(module, project), box, resolved.artifacts(), resolved.files(),
-                        compiled.outcome().jar(), compiled.classpath(), testModules, resolved.processors(), warnings));
+                        compiled.outcome().jar(), compiled.classpath(), testModules, resolved.processors(), resolved.plugins(), warnings));
                 lock = box.lock;
                 lockWritten = box.written;
             }
@@ -368,8 +441,66 @@ public final class WorkspaceBuilder {
         }
     }
 
-    /** What pass 1 found for a module: its locked artifacts, their files and its annotation processors. */
-    private record Resolved(List<LockFile.Artifact> artifacts, Map<String, Path> files, List<ClasspathEntry> processors, List<Path> antlrTool) {
+    /** What pass 1 found for a module: its locked artifacts, their files, its annotation processors and its compiler plugins. */
+    private record Resolved(List<LockFile.Artifact> artifacts, Map<String, Path> files, List<ClasspathEntry> processors, List<Path> antlrTool,
+                            List<ClasspathEntry> plugins) {
+    }
+
+    /** The line of the lock for a plugin of the marketplace, asking the marketplace when there is none (or with --update). */
+    private LockFile.LockedPlugin marketplacePlugin(final Module module, final PluginDeclaration plugin, final Options options, final LockBox box,
+                                                    final Set<String> warnings) {
+        final LockFile.LockedPlugin locked = box.lock.plugin(plugin.key(), plugin.version());
+        if (locked != null && !options.update()) {
+            return locked;
+        }
+        if (options.locked() || options.offline()) {
+            if (locked != null && options.offline()) {
+                return locked;
+            }
+            throw new BuildException(module.name() + ": the plugin " + plugin.key() + " " + plugin.version() + " is not in " + LockFile.NAME
+                    + ", and " + (options.locked() ? "--locked" : "--offline") + " does not allow asking the marketplace");
+        }
+        final List<String> notices = new ArrayList<>();
+        box.lock = new MarketplaceLock(marketplace(), securityHome).record(box.lock, plugin.key(), plugin.version(), null, notices);
+        warnings.addAll(notices);
+        box.lock.write(box.path);
+        box.written = true;
+        return box.lock.plugin(plugin.key(), plugin.version());
+    }
+
+    private Marketplace marketplace() {
+        return Marketplace.of(securityHome.resolve("settings.toml"), securityEnvironment, transport);
+    }
+
+    /** The suffix of the group of {@code nabu.lock} with the compiler plugins of a module. */
+    static final String PLUGINS = ":plugins";
+
+    /**
+     * Fails the build unless every artifact of the compiler plugins is {@code VERIFIED} (signed by a key that {@code nabu.lock} or the policy pins for its group) or
+     * {@code EXCEPTED} (a signature exception of the policy).
+     */
+    private void pluginSignatures(final Path projectFile, final Set<String> groups) {
+        if (groups.isEmpty()) {
+            return;
+        }
+        final List<io.github.potjerodekool.nabu.security.supply.SignatureCheck.Entry> entries;
+        try {
+            entries = io.github.potjerodekool.nabu.security.gate.SignatureGate.required(projectFile.toAbsolutePath().getParent(), cacheRoot, securityHome,
+                    securityEnvironment, groups, java.time.Instant.now());
+        } catch (final RuntimeException e) {
+            throw new BuildException("the signatures of the compiler plugins cannot be checked: " + e.getMessage(), e);
+        }
+        final List<String> problems = entries.stream()
+                .filter(e -> e.state() != io.github.potjerodekool.nabu.security.supply.SignatureCheck.State.VERIFIED
+                        && e.state() != io.github.potjerodekool.nabu.security.supply.SignatureCheck.State.EXCEPTED)
+                .map(e -> e.purl() + ": " + e.state() + ": " + e.detail())
+                .toList();
+        if (!problems.isEmpty()) {
+            throw new BuildException("a compiler plugin runs inside the compiler, so it and every library of it must be signed by a key that nabu.lock pins for its group:\n  "
+                    + String.join("\n  ", problems)
+                    + "\nWhich key signed what: nabu security deps keys suggest. To trust a key: nabu security deps keys fetch <fingerprint>, then "
+                    + "nabu security deps keys pin <group> <fingerprint> --accept <fingerprint>. Without a signature only a signature exception of the policy lets it through.");
+        }
     }
 
     /** What compiling a module gave: the outcome and the class path it was compiled with. */
@@ -444,6 +575,7 @@ public final class WorkspaceBuilder {
         final List<LockFile.Artifact> artifacts = resolved.artifacts();
         final Map<String, Path> files = resolved.files();
         final List<ClasspathEntry> processors = resolved.processors();
+        final List<ClasspathEntry> plugins = resolved.plugins();
 
             // 2. the class path: its own dependencies, then the modules it depends on and what those offer
             final Map<String, ClasspathEntry> classpath = new LinkedHashMap<>();
@@ -482,7 +614,7 @@ public final class WorkspaceBuilder {
             final Path jar = module.directory().resolve("target").resolve("nabu").resolve(module.name() + "-" + module.version() + ".jar")
                     .toAbsolutePath().normalize();
             final Path state = jar.resolveSibling(".state");
-            final String fingerprint = fingerprint(module, classpath.values(), processors, release);
+            final String fingerprint = fingerprint(module, classpath.values(), processors, plugins, release);
 
             final ModuleOutcome outcome;
             if (Files.isRegularFile(jar) && fingerprint.equals(readState(state))) {
@@ -492,7 +624,8 @@ public final class WorkspaceBuilder {
                 final List<Path> generated = module.antlr() == null ? List.of() : List.of(AntlrGenerator.generate(module, resolved.antlrTool()));
                 final ModuleBuilder.Result result = new ModuleBuilder().build(module,
                         classpath.values().stream().map(ClasspathEntry::file).toList(),
-                        new ModuleBuilder.Options(release, processors.stream().map(ClasspathEntry::file).toList(), generated));
+                        new ModuleBuilder.Options(release, processors.stream().map(ClasspathEntry::file).toList(), generated,
+                                plugins.stream().map(ClasspathEntry::file).toList()));
                 writeState(state, fingerprint);
                 outcome = new ModuleOutcome(module.name(), Status.BUILT, result.jar(), result.messages());
             }
@@ -547,7 +680,7 @@ public final class WorkspaceBuilder {
                                  final List<Repository> repositories, final LockBox box, final List<LockFile.Artifact> artifacts,
                                  final Map<String, Path> files, final Path jar, final Iterable<ClasspathEntry> mainClasspath,
                                  final Map<String, Path> testModules,
-                                 final List<ClasspathEntry> processors, final Set<String> warnings) {
+                                 final List<ClasspathEntry> processors, final List<ClasspathEntry> plugins, final Set<String> warnings) {
         final Map<String, Path> testPath = new LinkedHashMap<>();
         testPath.put("module:" + module.name(), jar);
         for (final LockFile.Artifact a : artifacts) {
@@ -559,7 +692,8 @@ public final class WorkspaceBuilder {
         testModules.forEach(testPath::putIfAbsent);
         final int release = options.release() != null ? options.release()
                 : module.jdk() != null ? module.jdk().minimalVersion() : Runtime.version().feature();
-        final ModuleBuilder.Result compiled = new ModuleBuilder().buildTests(module, List.copyOf(testPath.values()), new ModuleBuilder.Options(release, processors.stream().map(ClasspathEntry::file).toList()));
+        final ModuleBuilder.Result compiled = new ModuleBuilder().buildTests(module, List.copyOf(testPath.values()), new ModuleBuilder.Options(release,
+                processors.stream().map(ClasspathEntry::file).toList(), List.of(), plugins.stream().map(ClasspathEntry::file).toList()));
         if (compiled == null) {
             return new TestOutcome(module.name(), "none");
         }
@@ -778,7 +912,7 @@ public final class WorkspaceBuilder {
 
     /** A hash of everything the build of the module depends on. */
     private static String fingerprint(final Module module, final Iterable<ClasspathEntry> classpath, final Iterable<ClasspathEntry> processors,
-                                      final int release) {
+                                      final Iterable<ClasspathEntry> plugins, final int release) {
         final MessageDigest digest = digest();
         add(digest, STATE_VERSION);
         add(digest, "java " + Runtime.version().feature() + " release " + release);
@@ -814,6 +948,13 @@ public final class WorkspaceBuilder {
         add(digest, "-- processors");
         for (final ClasspathEntry e : processors) {
             add(digest, e.key() + " " + e.sha256());
+        }
+        // only with plugins, so that the state of a module without plugins stays what it was (no rebuild)
+        if (plugins.iterator().hasNext()) {
+            add(digest, "-- plugins");
+            for (final ClasspathEntry e : plugins) {
+                add(digest, e.key() + " " + e.sha256());
+            }
         }
         return HexFormat.of().formatHex(digest.digest());
     }

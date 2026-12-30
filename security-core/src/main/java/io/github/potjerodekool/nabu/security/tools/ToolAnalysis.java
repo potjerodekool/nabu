@@ -31,6 +31,7 @@ public final class ToolAnalysis implements AnalysisProvider {
     private final java.nio.file.Path configFile;
     private final java.nio.file.Path repository;
     private boolean resolveTransitive = true;
+    private SecurityPlugins plugins;
 
     public ToolAnalysis(final String id, final ToolStore store, final ToolRuntime runtime) {
         this(id, store, runtime, null);
@@ -53,6 +54,12 @@ public final class ToolAnalysis implements AnalysisProvider {
     /** Runs a tool that has {@code no-resolve-args} with them ({@code tools.resolve-transitive = false}); another tool runs as always. */
     public ToolAnalysis withoutTransitiveResolution() {
         resolveTransitive = false;
+        return this;
+    }
+
+    /** The plugins that may read the output of the tool. */
+    public ToolAnalysis withPlugins(final SecurityPlugins securityPlugins) {
+        plugins = securityPlugins;
         return this;
     }
 
@@ -216,7 +223,7 @@ public final class ToolAnalysis implements AnalysisProvider {
                 text = result.stdout();
             }
             final var findings = OutputFormats.parse(tool.outputFormat(), text, id, category, context.projectRoot(),
-                    !wantsArtifacts ? List.of() : List.of(wantsDirectory ? staged : repository.toAbsolutePath().normalize()));
+                    !wantsArtifacts ? List.of() : List.of(wantsDirectory ? staged : repository.toAbsolutePath().normalize()), plugins);
             // an ok exit code is not enough for a tool that says itself that it did not look at everything: what it found stands, but the run is not complete
             final var gap = result.stderr().lines().filter(line -> tool.incompleteOutput().stream().anyMatch(line::contains)).findFirst();
             return gap.map(line -> new AnalysisResult(findings, List.of(id + " did not look at everything: " + SarifAdapter.clean(line.trim(), 300))))

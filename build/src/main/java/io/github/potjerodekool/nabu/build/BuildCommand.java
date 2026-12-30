@@ -1,6 +1,8 @@
 package io.github.potjerodekool.nabu.build;
 
 import io.github.potjerodekool.nabu.build.resolve.ArtifactFetcher;
+import io.github.potjerodekool.nabu.build.resolve.RepositoryCredentials;
+import io.github.potjerodekool.nabu.build.resolve.ResolveException;
 import io.github.potjerodekool.nabu.build.resolve.Transport;
 import io.github.potjerodekool.tools.Checks;
 import io.github.potjerodekool.tools.Parser;
@@ -34,6 +36,7 @@ public final class BuildCommand {
               nabu clean [options]               remove target/nabu of every module (not nabu.lock)
               nabu deps [module] [options]       show the dependencies a module resolves to, as a tree
               nabu check [options]               read project.toml and the module.toml files and report what is wrong, without building
+              nabu plugins <command>             find plugins in the marketplace and add, update or remove them (nabu plugins --help)
 
             Options:
               --project, -p <file>   the workspace file (default: project.toml in the current directory)
@@ -82,7 +85,15 @@ public final class BuildCommand {
 
     /** The front door for the {@code nabu} command. */
     public static int run(final List<String> args, final PrintStream out, final PrintStream err) {
-        return new BuildCommand(Path.of(System.getProperty("user.dir")), ArtifactFetcher.defaultCache(), new Transport.Default(), out, err)
+        final RepositoryCredentials credentials;
+        try {
+            credentials = RepositoryCredentials.ofUser();
+        } catch (final ResolveException e) {
+            err.println("nabu: " + e.getMessage());
+            return 1;
+        }
+        credentials.warnings().forEach(warning -> err.println("nabu: warning: " + warning));
+        return new BuildCommand(Path.of(System.getProperty("user.dir")), ArtifactFetcher.defaultCache(), new Transport.Default(credentials), out, err)
                 .execute(args);
     }
 
@@ -91,6 +102,9 @@ public final class BuildCommand {
     }
 
     int execute(final List<String> args) {
+        if (!args.isEmpty() && args.getFirst().equals("plugins")) {
+            return plugins(args.subList(1, args.size()));
+        }
         final Parsed parsed;
         try {
             parsed = parse(args);
@@ -118,6 +132,22 @@ public final class BuildCommand {
             };
         } catch (final BuildException e) {
             err.println("nabu " + parsed.command() + ": " + e.getMessage());
+            return 1;
+        }
+    }
+
+    private int plugins(final List<String> args) {
+        final Path home = securityHome != null ? securityHome : Path.of(System.getProperty("user.home"), ".nabu");
+        final java.util.Map<String, String> environment = securityEnvironment != null ? securityEnvironment : System.getenv();
+        try {
+            return new PluginsCommand(workingDirectory, home, environment, transport, out).execute(args);
+        } catch (final IllegalArgumentException e) {
+            err.println("nabu: " + e.getMessage());
+            err.println();
+            err.print(PluginsCommand.USAGE);
+            return 2;
+        } catch (final BuildException e) {
+            err.println("nabu plugins: " + e.getMessage());
             return 1;
         }
     }

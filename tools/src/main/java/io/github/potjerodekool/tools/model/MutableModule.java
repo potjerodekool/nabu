@@ -206,4 +206,15 @@ public class MutableModule implements Module {
     public void dependencyManagement(final DependencyManagement dependencyManagement) {
         this.dependencyManagement = dependencyManagement;
     }
+
+    private List<PluginDeclaration> plugins;
+
+    @Override
+    public List<PluginDeclaration> plugins() {
+        return plugins != null ? plugins : Collections.emptyList();
+    }
+
+    public void plugins(final List<PluginDeclaration> plugins) {
+        this.plugins = plugins;
+    }
 }

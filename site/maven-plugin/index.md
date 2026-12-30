@@ -27,6 +27,10 @@ The plugin is not published to Maven Central yet; build Nabu from source (`mvn i
 | `daemonPort` | `nabu.daemon.port` | `9876` | Port of the daemon (on the loopback address only) |
 | `daemonJar` | `nabu.daemon.jar` | `nabu-daemon` of the plugin version | The daemon jar |
 | `daemonJvmArgs` | `nabu.daemon.jvmArgs` | | Arguments for the JVM of the daemon, separated by spaces (for example `-Xmx2g`) |
+| `compilerPlugins` | | | Compiler plugins, see [Compiler plugins](#compiler-plugins) |
+| `compilerPluginKeys` | | | The keys that may sign them |
+| `compilerPluginKeyring` | `nabu.compilerPluginKeyring` | | A file with public OpenPGP keys, besides the ones in `~/.nabu/keys` |
+| `unverifiedCompilerPlugins` | | | Artifacts that are used without a signature, with their SHA-256 |
 
 The plugin compiles every source root of the project (`src/main/java` and any root added with `build-helper-maven-plugin`), both `.java` and `.nabu` files.
 
@@ -40,6 +44,42 @@ The compiler options for the LLVM backend (`--gc`, `--opt`, …) are described o
     </compilerArgs>
 </configuration>
 ```
+
+## Compiler plugins
+
+```xml
+<configuration>
+    <compilerPlugins>
+        <plugin>com.acme:internal-scanner:3.1</plugin>                   <!-- Maven coordinates -->
+        <plugin>io.github.potjerodekool.nabu.plugin.jpa:1.2.0</plugin>   <!-- id of a marketplace -->
+    </compilerPlugins>
+    <compilerPluginKeys>
+        <key>com.acme=0123456789abcdef0123456789abcdef01234567</key>
+    </compilerPluginKeys>
+    <compilerPluginKeyring>${project.basedir}/plugin-keys.asc</compilerPluginKeyring>
+</configuration>
+```
+
+Maven resolves the plugins and their libraries, so the repositories, mirrors, proxies and logins of `settings.xml` apply.
+
+A plugin runs inside the compiler, so every jar of it must be signed by a trusted key. There is no `nabu.lock` here and nothing is
+trusted on first use: name the key in `compilerPluginKeys`, as `<group id>=<fingerprint>`, or pin it in the security policy. The
+public key itself comes from `~/.nabu/keys` (`nabu security deps keys fetch`), from the keyring file, or, for a plugin of the
+marketplace, from the marketplace. Revoked keys of the security policy are refused; its signature exceptions and its
+maximum age of key data do not apply. An artifact without a signature can be listed by its hash:
+
+```xml
+<unverifiedCompilerPlugins>
+    <artifact>com.acme:helper:1.0=SHA-256 of the jar</artifact>
+</unverifiedCompilerPlugins>
+```
+
+An id of a marketplace needs the address of the marketplace (`NABU_MARKETPLACE_URL`, or `url` in `[marketplace]` of
+`~/.nabu/settings.toml`) and is looked up in every build, so it does not work with `mvn -o`; use coordinates for that. For a plugin
+that is a GitHub release the key is named by the id: `<key>the.plugin.id=its Nabu key</key>`.
+
+Plugins work on what the Nabu compiler compiles. With `javac` for the Java sources (the default setup below) that is the Nabu
+sources only; add `--compile-language-support` to let plugins see the Java sources too.
 
 ## Compiler daemon
 

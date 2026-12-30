@@ -151,7 +151,7 @@ public final class ToolsCommand {
                 return 0;
             }
             if (sub.equals("run")) {
-                return runTool(positional.get(0), project, store, runtime, out, err, environment);
+                return runTool(positional.get(0), project, nabuHome, store, runtime, out, err, environment);
             }
             if (sub.equals("update-data")) {
                 return updateData(positional.get(0), project, nabuHome, store, runtime, environment, now, out, err);
@@ -160,22 +160,33 @@ public final class ToolsCommand {
                 keys.addAll(policy.trustedKeys());
             }
             keys.addAll(officialKeys);
-            if (!Files.isRegularFile(catalogFile)) {
+            final var brought = new SecurityPlugins(project, nabuHome, environment).tools();
+            if (!Files.isRegularFile(catalogFile) && brought.isEmpty()) {
                 err.println("nabu security: there is no catalog at " + catalogFile + " (give one with --catalog)");
                 return 1;
             }
-            final var catalog = Catalog.load(catalogFile, keys, revoked, Keyring.keys(policy == null ? java.util.Set.of() : policy.publisherKeys()));
-            final var revocationNote = new Revocations(store.root()).record(catalog, now);
+            final var signed = Files.isRegularFile(catalogFile)
+                    ? Catalog.load(catalogFile, keys, revoked, Keyring.keys(policy == null ? java.util.Set.of() : policy.publisherKeys()))
+                    : Catalog.empty();
+            final var revocationNote = new Revocations(store.root()).record(signed, now);
             if (revocationNote != null) {
                 err.println("nabu security: note: " + revocationNote);
             }
+            final var catalog = signed.with(List.copyOf(brought.keySet()));
+            // where a tool that the catalog does not have came from
+            final var origins = new LinkedHashMap<String, String>();
+            brought.forEach((tool, plugin) -> {
+                if (signed.find(tool.id()) == null) {
+                    origins.put(tool.id(), SecurityPlugins.CATALOG_KEY + plugin);
+                }
+            });
             final var installed = new LinkedHashMap<String, String>();
             store.installed().forEach(i -> installed.put(i.id(), i.version()));
             return switch (sub) {
                 case "list" -> list(catalog, installed, store, ToolPins.read(project), out);
                 case "search" -> search(catalog, positional.get(0), installed, out);
-                case "install" -> install(catalog, positional.get(0), version, accept, store, fetcher, runtime, platform, now, ToolPins.read(project), out, err);
-                default -> update(catalog, positional.isEmpty() ? null : positional.get(0), store, fetcher, runtime, platform, now, ToolPins.read(project), out, err);
+                case "install" -> install(catalog, origins, positional.get(0), version, accept, store, fetcher, runtime, platform, now, ToolPins.read(project), out, err);
+                default -> update(catalog, origins, positional.isEmpty() ? null : positional.get(0), store, fetcher, runtime, platform, now, ToolPins.read(project), out, err);
             };
         } catch (final ToolException | PolicyException | SupplyException e) {
             err.println("nabu security: " + e.getMessage());
@@ -466,7 +477,7 @@ public final class ToolsCommand {
         return 0;
     }
 
-    private static int install(final Catalog catalog, final String id, final String version, final String accept, final ToolStore store, final Fetcher fetcher,
+    private static int install(final Catalog catalog, final Map<String, String> origins, final String id, final String version, final String accept, final ToolStore store, final Fetcher fetcher,
                                final ToolRuntime runtime, final String platform, final Instant now, final ToolPins pins, final PrintStream out, final PrintStream err) {
         final var tool = catalog.find(id);
         if (tool == null) {
@@ -482,7 +493,7 @@ public final class ToolsCommand {
                         + (bundleSha == null ? "has no such version for " + platform : "has other bytes (" + bundleSha + ")") + "; not installed");
             }
         }
-        final var installed = new Installer(store, fetcher, runtime, platform).install(tool, wanted, accept, catalogKey(catalog), now);
+        final var installed = new Installer(store, fetcher, runtime, platform).install(tool, wanted, accept, origins.getOrDefault(tool.id(), catalogKey(catalog)), now);
         if (pins.pinsTool(id) && !installed.version().equals(pins.version(id))) {
             out.println("nabu security: note: " + ToolPins.FILE + " pins " + id + " " + pins.version(id) + "; the gates will not run " + installed.version()
                     + " until you run nabu security tools pin " + id);
@@ -492,7 +503,7 @@ public final class ToolsCommand {
         return 0;
     }
 
-    private static int update(final Catalog catalog, final String only, final ToolStore store, final Fetcher fetcher, final ToolRuntime runtime,
+    private static int update(final Catalog catalog, final Map<String, String> origins, final String only, final ToolStore store, final Fetcher fetcher, final ToolRuntime runtime,
                               final String platform, final Instant now, final ToolPins pins, final PrintStream out, final PrintStream err) {
         int failed = 0;
         int updated = 0;
@@ -521,7 +532,7 @@ public final class ToolsCommand {
             final var bundleSha = tool.version(latest).bundleSha256(platform);
             try {
                 // consent was given for the bytes of the version in use; a new version of a tool that is not verified is another artifact
-                new Installer(store, fetcher, runtime, platform).install(tool, latest, tool.trust() == Trust.UNVERIFIED ? null : bundleSha, catalogKey(catalog), now);
+                new Installer(store, fetcher, runtime, platform).install(tool, latest, tool.trust() == Trust.UNVERIFIED ? null : bundleSha, origins.getOrDefault(tool.id(), catalogKey(catalog)), now);
                 out.println("nabu security: updated " + i.id() + " " + i.version() + " -> " + latest);
                 updated++;
             } catch (final ToolException e) {
@@ -537,9 +548,9 @@ public final class ToolsCommand {
         return failed == 0 ? 0 : 1;
     }
 
-    private static int runTool(final String id, final Path project, final ToolStore store, final ToolRuntime runtime, final PrintStream out, final PrintStream err,
+    private static int runTool(final String id, final Path project, final Path nabuHome, final ToolStore store, final ToolRuntime runtime, final PrintStream out, final PrintStream err,
                                final Map<String, String> environment) {
-        final var result = new ToolAnalysis(id, store, runtime).analyze(new AnalysisContext(project, GatePhase.DEVELOPMENT, false));
+        final var result = new ToolAnalysis(id, store, runtime).withPlugins(new SecurityPlugins(project, nabuHome, environment)).analyze(new AnalysisContext(project, GatePhase.DEVELOPMENT, false));
         for (final var f : result.findings()) {
             out.println("  " + f.severity() + " " + f.ruleId() + " " + (f.location() == null ? "" : f.location() + " ") + f.title());
         }

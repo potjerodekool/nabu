@@ -47,6 +47,13 @@ public final class Checks {
                 problems.add("module " + module.name() + ": " + problem);
             }
         }
+        for (final Module module : project.modules()) {
+            try {
+                Plugins.of(project, module);
+            } catch (final ProjectException e) {
+                problems.add(e.getMessage());
+            }
+        }
         if (project.modules().isEmpty() && project.jdk() != null) {
             final String problem = jdkProblem(project.jdk(), runningJdk);
             if (problem != null) {

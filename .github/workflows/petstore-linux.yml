@@ -1,6 +1,6 @@
-name: Petstore (Linux)
+name: Petstore (Linux and macOS)
 
-# Builds the petstore demo (the petstore-demo repository, Spring Boot + JPA + Tomcat, written in Nabu) with nabu-native-image on Linux x64,
+# Builds the petstore demo (the petstore-demo repository, Spring Boot + JPA + Tomcat, written in Nabu) with nabu-native-image on Linux (or macOS),
 # measures keep-alive requests per second per endpoint and, when perf works on the runner, profiles the run.
 # By hand (Actions, Run workflow); about 40 minutes.
 on:
@@ -22,12 +22,16 @@ on:
         description: 'Environment of the measured run, e.g. GC_INITIAL_HEAP_SIZE=512M GC_FREE_SPACE_DIVISOR=2'
         default: ''
       runner:
-        description: 'Machine: x86-64 or arm64'
+        description: 'Machine: Linux x86-64 or arm64, or macOS arm64 (for the reproducibility checks: switch plain off)'
         type: choice
-        options: [ ubuntu-latest, ubuntu-24.04-arm ]
+        options: [ ubuntu-latest, ubuntu-24.04-arm, macos ]
         default: ubuntu-latest
       reproduce:
         description: 'Build the petstore twice, into two directories, and fail if the two executables differ (switch plain off to do only this)'
+        type: boolean
+        default: false
+      reproducepgo:
+        description: 'Train one profile, build twice with it and fail if the two executables differ'
         type: boolean
         default: false
       plain:
@@ -48,7 +52,8 @@ permissions:
 
 jobs:
   petstore:
-    runs-on: ${{ inputs.runner }}
+    # the Mac of the project when the variable names one, as in the other macOS workflows
+    runs-on: ${{ inputs.runner == 'macos' && fromJSON(vars.MACOS_RUNNER || '"macos-latest"') || inputs.runner }}
     timeout-minutes: 240
 
     steps:
@@ -71,13 +76,32 @@ jobs:
       uses: ./.github/actions/maven-cache
 
     - name: Install native toolchain and LLVM 22
+      if: runner.os == 'Linux'
       run: |
         sudo apt-get update
         sudo apt-get install -y gcc libgc-dev unzip zip lsb-release wget gnupg
         wget -q https://apt.llvm.org/llvm.sh
         sudo bash llvm.sh 22
         sudo apt-get install -y llvm-22
+        echo "LLVM_BIN=/usr/lib/llvm-22/bin" >> "$GITHUB_ENV"
         free -m; nproc
+
+    # ci/build.sh of the demo uses GNU cp and stat: coreutils goes first on the PATH.
+    - name: Install native toolchain (macOS)
+      if: runner.os == 'macOS'
+      run: |
+        brew list --versions bdw-gc >/dev/null || brew install bdw-gc
+        brew list --versions llvm@22 >/dev/null || brew install llvm@22
+        brew list --versions coreutils >/dev/null || brew install coreutils
+        echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+        {
+          echo "LLVM_BIN=$(brew --prefix llvm@22)/bin"
+          echo "C_INCLUDE_PATH=$(brew --prefix)/include"
+          echo "LIBRARY_PATH=$(brew --prefix)/lib"
+          echo "MAVEN_ARGS=-Djavacpp.platform=macosx-arm64"
+          echo "NABU_XMX=6g"
+        } >> "$GITHUB_ENV"
+        sysctl -n hw.memsize hw.ncpu
 
     - name: Build and install nabu
       timeout-minutes: 25
@@ -97,19 +121,22 @@ jobs:
         bash ci/build.sh first ${{ inputs.jvmargs }}
         bash ci/build.sh second-directory ${{ inputs.jvmargs }}
         a=target/nabu-native/first/petstore; b=target/nabu-native/second-directory/petstore
-        sha256sum $a $b; ls -l $a $b
-        if cmp $a $b; then
-          echo "### The two petstore executables are equal ($(stat -c %s $a) bytes)" >> "$GITHUB_STEP_SUMMARY"
-        else
-          echo "bytes that differ: $(cmp -l $a $b | wc -l)"
-          for s in $(readelf -SW $a | sed -n 's/^ *\[ *[0-9]*\] \(\.[^ ]*\).*/\1/p'); do
-            objcopy --dump-section $s=/tmp/a.bin $a /dev/null 2>/dev/null || continue
-            objcopy --dump-section $s=/tmp/b.bin $b /dev/null 2>/dev/null || { echo "$s only in the first"; continue; }
-            cmp -s /tmp/a.bin /tmp/b.bin || echo "differs: $s ($(stat -c %s /tmp/a.bin) and $(stat -c %s /tmp/b.bin) bytes)"
-          done
-          echo "### The two petstore executables differ" >> "$GITHUB_STEP_SUMMARY"
-          exit 1
-        fi
+        bash ../.github/scripts/compare-executables.sh $a $b "petstore"
+
+    - name: Build the petstore twice with one profile and compare
+      if: inputs.reproducepgo
+      working-directory: petstore-demo
+      env:
+        NABU_OPT: ${{ inputs.opt }}
+        SOURCE_DATE_EPOCH: '1700000000'
+      run: |
+        NABU_PGO=instrument bash ci/build.sh instr ${{ inputs.jvmargs }}
+        python3 ci/train.py $PWD/target/nabu-native/instr/petstore target/nabu-native/instr $PWD/target/petstore.profraw 40
+        "$LLVM_BIN/llvm-profdata" merge target/petstore.profraw -o target/petstore.profdata
+        export NABU_PGO=$PWD/target/petstore.profdata
+        bash ci/build.sh pgo-first ${{ inputs.jvmargs }}
+        bash ci/build.sh pgo-second-directory ${{ inputs.jvmargs }}
+        bash ../.github/scripts/compare-executables.sh target/nabu-native/pgo-first/petstore target/nabu-native/pgo-second-directory/petstore "petstore with a profile"
 
     - name: Build the petstore
       if: inputs.plain
@@ -197,6 +224,16 @@ jobs:
         perf report -i target/perf.data --stdio --no-children --sort symbol -g none 2>/dev/null | head -150 > target/perf-flat.txt
         perf report -i target/perf.data --stdio --no-children --sort dso -g none 2>/dev/null | head -30 > target/perf-dso.txt
         { echo '### Profile (self time)'; echo '```'; head -60 target/perf-flat.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+    # build.sh shows the end of its logs with `tail -40 two files`, which the tail of coreutils (macOS) refuses.
+    - name: Show the end of the build logs
+      if: failure()
+      working-directory: petstore-demo
+      run: |
+        for f in target/nabu-native/*/build.log target/nabu-native/*/build.err; do
+          [ -f "$f" ] || continue
+          echo "=== $f"; tail -n 60 "$f"
+        done
 
     - name: Keep the logs
       if: always()

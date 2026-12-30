@@ -163,6 +163,12 @@ public final class EffectivePolicy {
         return (Integer) get("tools.revocation-max-age-days");
     }
 
+    /** The keys that a plugin whose code reads tool output must be signed with (OpenPGP fingerprint or Nabu key); empty: any key that is trusted for it. */
+    @SuppressWarnings("unchecked")
+    public Set<String> adapterKeys() {
+        return (Set<String>) get("tools.adapter-keys");
+    }
+
     /** Public keys ({@code ed25519:<base64>}) of publishers whose catalogs count as verified at most, besides those of the keyring that comes with Nabu; a lower layer may only narrow it. */
     @SuppressWarnings("unchecked")
     public Set<String> publisherKeys() {

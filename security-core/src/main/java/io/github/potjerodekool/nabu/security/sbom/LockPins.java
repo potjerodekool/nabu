@@ -28,13 +28,15 @@ public final class LockPins {
         final var lines = Files.readAllLines(lock, StandardCharsets.UTF_8);
         // a lock that records the graph stays format 3, with or without pins
         final var graph = lines.stream().anyMatch(l -> l.strip().startsWith("by "));
+        // and one with marketplace plugins stays format 4
+        final var plugins = lines.stream().anyMatch(l -> l.strip().startsWith("plugin "));
         for (final String raw : lines) {
             final var line = raw.strip();
             if (line.startsWith("pin ") || line.equals("pin")) {
                 continue;
             }
             if (line.startsWith("format ")) {
-                out.add("format " + (graph ? "3" : sorted.isEmpty() ? "1" : "2"));
+                out.add("format " + (plugins ? "4" : graph ? "3" : sorted.isEmpty() ? "1" : "2"));
                 sorted.forEach(p -> out.add("pin " + p.group() + " " + p.fingerprint()));
                 continue;
             }

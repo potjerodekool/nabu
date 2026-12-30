@@ -17,6 +17,7 @@ import io.github.potjerodekool.nabu.compiler.impl.LanguageLevelChecker;
 import io.github.potjerodekool.nabu.compiler.incremental.IncrementalBuildState;
 import io.github.potjerodekool.nabu.compiler.resolve.asm.AsmClassElementLoader;
 import io.github.potjerodekool.nabu.compiler.backend.bytecode.BytecodeReachabilityCompiler;
+import io.github.potjerodekool.nabu.util.BuildTimings;
 import io.github.potjerodekool.nabu.tools.*;
 import io.github.potjerodekool.nabu.compiler.impl.CompilerContextImpl;
 import io.github.potjerodekool.nabu.compiler.io.impl.NabuCFileManager;
@@ -200,6 +201,7 @@ public class NabuCompiler implements Compiler {
                     compilerOptions.getOption(CompilerOption.IMAGE_NAME).filter(s -> !s.isBlank()).orElse(null));
             final var allModules = new ArrayList<io.github.potjerodekool.nabu.backend.ir.IRModule>();
 
+            BuildTimings.step("IR of the sources");
             final long irGenStart = System.nanoTime();
             for (final var compilationUnit : compilationUnits) {
                 final String sourceName = producedBySource != null
@@ -241,6 +243,7 @@ public class NabuCompiler implements Compiler {
             if (codeBackend.compilesLibraryBytecode()) {
                 // The closure and everything it needs (class nodes, shapes) lives in this method only: its
                 // frame is gone before the backend runs, so the memory can be reclaimed for the code generation.
+                BuildTimings.step("closure and lowering of class files");
                 codeBackend.registerReflection(
                         addLibraryClosure(allModules, compileOptions, compilerOptions, compilerContext, classPath));
             }
@@ -387,6 +390,7 @@ public class NabuCompiler implements Compiler {
                 // Cross-module optimalisatie: globale inliner over alle modules (bron + closure),
                 // gevolgd door de per-functie passes. -Dnabu.optimizeClosure=false schakelt het uit.
                 if (!"false".equals(System.getProperty("nabu.optimizeClosure", "true"))) {
+                    BuildTimings.step("IR optimizer");
                     final var optimized = io.github.potjerodekool.nabu.backend.ir.Optimizer.optimizeAll(allModules);
                     allModules.clear();
                     allModules.addAll(optimized);

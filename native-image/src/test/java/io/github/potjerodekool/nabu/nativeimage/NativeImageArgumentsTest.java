@@ -14,6 +14,7 @@ import java.util.jar.Attributes;
 import java.util.jar.JarOutputStream;
 import java.util.jar.Manifest;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -160,6 +161,12 @@ class NativeImageArgumentsTest {
         final var arguments = NativeImageArguments.parse(List.of("-cp", temp.resolve("libs") + "/*", "a.Main"));
 
         assertEquals(List.of(temp.resolve("libs/a.jar"), temp.resolve("libs/b.jar")), arguments.classPath());
+    }
+
+    @Test
+    void timingsAreReportedOnlyWhenAsked() throws Exception {
+        assertTrue(NativeImageArguments.parse(List.of("--timings", "--help")).timings());
+        assertFalse(NativeImageArguments.parse(List.of("--help")).timings());
     }
 
     private static void writeJar(final Path jar, final String mainClass, final String classPath) throws IOException {

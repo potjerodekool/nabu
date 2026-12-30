@@ -27,6 +27,7 @@ import java.util.jar.JarFile;
  * @param acceptedDifferences an earlier differences report whose places are accepted, or null
  * @param strict    fail the build instead of producing a program that can fail on a missing JDK method
  * @param keepWork  keep the directory with the intermediate files
+ * @param timings   report the time and memory of each step of the build
  * @param staticLink link the runtime of the toolchain into the executable (Windows/MinGW; the default there)
  * @param strip     strip the symbol table from the executable afterwards (smaller, but stack traces lose function
  *                  names)
@@ -57,14 +58,16 @@ public record NativeImageArguments(List<Path> classPath,
                                    String pgo,
                                    String pgoTrain,
                                    boolean failOnDifferences,
-                                   Path acceptedDifferences) {
+                                   Path acceptedDifferences,
+                                   boolean timings) {
 
     public enum Action { BUILD, HELP, VERSION, DOCTOR }
 
     /** The same arguments with another output directory. */
     NativeImageArguments withOutputDir(final Path dir) {
         return new NativeImageArguments(classPath, mainClass, imageName, dir, gc, opt, debug, strict, keepWork,
-                staticLink, strip, action, warnings, excludes, locales, pgo, pgoTrain, failOnDifferences, acceptedDifferences);
+                staticLink, strip, action, warnings, excludes, locales, pgo, pgoTrain, failOnDifferences, acceptedDifferences,
+                timings);
     }
 
     /** A command line that cannot be used; the message is meant for the user. */
@@ -97,6 +100,7 @@ public record NativeImageArguments(List<Path> classPath,
         boolean debug = false;
         boolean strict = false;
         boolean keepWork = false;
+        boolean timings = false;
         boolean staticLink = windows;
         boolean strip = false;
         String pgo = null;
@@ -161,6 +165,8 @@ public record NativeImageArguments(List<Path> classPath,
                 addTags(locales, arg.substring("--include-locales=".length()));
             } else if (arg.equals("--keep-work")) {
                 keepWork = true;
+            } else if (arg.equals("--timings")) {
+                timings = true;
             } else if (arg.equals("--static")) {
                 staticLink = true;
             } else if (arg.equals("--dynamic")) {
@@ -191,7 +197,8 @@ public record NativeImageArguments(List<Path> classPath,
 
         if (action != Action.BUILD) {
             return new NativeImageArguments(classPath, null, imageName, outputDir, gc, opt, debug, strict, keepWork,
-                    staticLink, strip, action, warnings, List.copyOf(excludes), List.copyOf(locales), pgo, pgoTrain, failOnDifferences, acceptedDifferences);
+                    staticLink, strip, action, warnings, List.copyOf(excludes), List.copyOf(locales), pgo, pgoTrain, failOnDifferences, acceptedDifferences,
+                    timings);
         }
 
         String mainClass;
@@ -249,7 +256,7 @@ public record NativeImageArguments(List<Path> classPath,
         }
         return new NativeImageArguments(List.copyOf(classPath), mainClass, imageName,
                 outputDir != null ? outputDir : Path.of("."), gc, opt, debug, strict, keepWork, staticLink, strip,
-                action, List.copyOf(warnings), List.copyOf(excludes), List.copyOf(locales), pgo, pgoTrain, failOnDifferences, acceptedDifferences);
+                action, List.copyOf(warnings), List.copyOf(excludes), List.copyOf(locales), pgo, pgoTrain, failOnDifferences, acceptedDifferences, timings);
     }
 
     private static void addTags(final List<String> locales, final String tags) {

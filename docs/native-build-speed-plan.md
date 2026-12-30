@@ -47,10 +47,12 @@ the script ran out of Java heap in both builds.
 
 ## Plan
 
-### Phase 0: measure all the time (small)
+### Phase 0: measure all the time (done)
 
-A `--timings` report of `nabu-native-image` (the steps above, with wall time and memory), and a script that builds the
-petstore and measures requests per second. Every later step is accepted on both numbers.
+`nabu-native-image --timings` reports the wall time, processor time and peak memory of each step, also as
+`<name>.timings.json` next to the executable. The memory is that of the compiler's process, not of the linker.
+`measure-native.ps1` of the petstore demo builds with it and measures requests per second. Every later step is accepted
+on both numbers.
 
 ### Phase 1: use what is there (done)
 

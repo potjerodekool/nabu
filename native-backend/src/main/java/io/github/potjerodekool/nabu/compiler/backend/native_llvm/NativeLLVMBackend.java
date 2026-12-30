@@ -10,6 +10,7 @@ import io.github.potjerodekool.nabu.backend.ir.instructions.IRInstruction;
 import io.github.potjerodekool.nabu.backend.ir.types.IRType;
 import io.github.potjerodekool.nabu.backend.ir.values.IRValue;
 import io.github.potjerodekool.nabu.debug.SourceLocation;
+import io.github.potjerodekool.nabu.util.BuildTimings;
 import io.github.potjerodekool.nabu.util.CompileException;
 import org.bytedeco.javacpp.BytePointer;
 import org.bytedeco.javacpp.PointerScope;
@@ -187,6 +188,7 @@ public class NativeLLVMBackend implements Backend {
 
         Path exe = replaceExtension(outFile,
                 triple.contains("windows") ? ".exe" : "");
+        BuildTimings.step("link");
         final var linkCommand = Linker.link(objectFiles, exe, triple, opts.gcStrategy(), opts.debugInfo());
         copyRuntimeData(exe);
         BuildRecord.write(exe, triple, opts, linkCommand);
@@ -450,6 +452,7 @@ public class NativeLLVMBackend implements Backend {
         // deallocator each: tens of millions for a large program, gigabytes) until the end of the method, also during
         // the code generation. The garbage collector frees the few that own native memory.
         try {
+            BuildTimings.step("LLVM IR (with the object code of chunks)");
             long t0 = System.nanoTime();
             final int moduleCount = modules.size();
             LLVMModuleEmitter emitter = new LLVMModuleEmitter(ctx, llvmMod, builder, opts);
@@ -568,6 +571,7 @@ public class NativeLLVMBackend implements Backend {
 
             if (chunker != null) {
                 System.gc();
+                BuildTimings.step("object code that is left");
                 long tc = System.nanoTime();
                 chunker.finish();
                 System.err.println("[NativeLLVMBackend] last object file of " + chunker.objects().size() + ": "
@@ -598,6 +602,7 @@ public class NativeLLVMBackend implements Backend {
             // .ll eerst schrijven: ook als validatie faalt is de IR
             // beschikbaar voor inspectie.
             Path llPath = replaceExtension(outputObj, ".ll");
+            BuildTimings.step("write and validate the module");
             long t2 = System.nanoTime();
             // A large program has no value names (see above): its .ll is gigabytes nobody reads, and writing it takes
             // half a minute. -Dnabu.llvm.writeLl=true|false overrides.
@@ -622,6 +627,7 @@ public class NativeLLVMBackend implements Backend {
                     : 1;
             final List<Path> objectFiles = objectFiles(outputObj, partitions);
             if (partitions > 1) {
+                BuildTimings.step("optimize and object code, in partitions");
                 LLVMDisposeTargetMachine(machine);
                 PartitionedCodegen.compile(llvmMod, partitions, triple,
                         opts.optLevel() != CompileOptions.OptLevel.NONE ? effectivePipeline(opts.optLevel()) : null,
@@ -642,12 +648,14 @@ public class NativeLLVMBackend implements Backend {
             }
 
             if (opts.optLevel() != CompileOptions.OptLevel.NONE) {
+                BuildTimings.step("optimize");
                 optimize(llvmMod, machine, opts.optLevel());
             }
             long t5 = System.nanoTime();
             System.err.println("[NativeLLVMBackend] optimize (" + opts.optLevel() + "): "
                     + (t5 - t4) / 1_000_000L + " ms");
 
+            BuildTimings.step("object code");
             emitObjectFile(llvmMod, machine, outputObj, err);
             long t6 = System.nanoTime();
             System.err.println("[NativeLLVMBackend] emitObjectFile: " + (t6 - t5) / 1_000_000L + " ms");

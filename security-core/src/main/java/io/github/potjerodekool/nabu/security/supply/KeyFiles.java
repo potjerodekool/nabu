@@ -5,12 +5,17 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.security.AlgorithmParameters;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
 import java.security.PrivateKey;
+import java.security.Provider;
 import java.security.PublicKey;
+import java.security.interfaces.ECPublicKey;
+import java.security.spec.ECGenParameterSpec;
+import java.security.spec.ECParameterSpec;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
@@ -18,7 +23,8 @@ import java.util.HexFormat;
 import java.util.Map;
 
 /**
- * Ed25519 keys (the algorithm of the JDK, nothing to install). A private key is a text of three lines, {@code nabu-ed25519-private/1},
+ * Signing keys. Keys that Nabu makes are Ed25519 (the algorithm of the JDK, nothing to install); a key on a hardware token is ECDSA on the curve
+ * P-256 ({@link Pkcs11Keys}), because the PKCS#11 provider of the JDK has no Ed25519. A private key is a text of three lines, {@code nabu-ed25519-private/1},
  * the PKCS#8 key in base64 and the public key as {@code ed25519:<base64>}; a public key is the last line alone.
  *
  * <p><b>The private key is only ever read from a reference, and never from inside the project.</b> {@code env:NAME} is an environment
@@ -30,12 +36,47 @@ public final class KeyFiles {
 
     public static final String HEADER = "nabu-ed25519-private/1";
     public static final String PUBLIC_PREFIX = "ed25519:";
+    public static final String ECDSA_PREFIX = "ecdsa-p256:";
 
     private KeyFiles() {
     }
 
-    /** A private key together with its public key. */
-    public record Pair(PrivateKey privateKey, String publicKey) {
+    /** A private key together with its public key; {@code provider} is that of the token that holds the key, else null. */
+    public record Pair(PrivateKey privateKey, String publicKey, Provider provider) {
+
+        public Pair(final PrivateKey privateKey, final String publicKey) {
+            this(privateKey, publicKey, null);
+        }
+    }
+
+    /** The name of the algorithm of a public key, as a signature file says it. */
+    static String algorithm(final String publicText) {
+        return publicText.startsWith(ECDSA_PREFIX) ? "ECDSA-P256" : "Ed25519";
+    }
+
+    /** The name under which the JDK signs and verifies with a key of this kind. */
+    static String jcaAlgorithm(final String publicText) {
+        return publicText.startsWith(ECDSA_PREFIX) ? "SHA256withECDSA" : "Ed25519";
+    }
+
+    /** The public key text of an ECDSA key, refused when the key is on another curve than P-256. */
+    static String ecdsaText(final PublicKey key) {
+        requireP256(key);
+        return ECDSA_PREFIX + Base64.getEncoder().encodeToString(key.getEncoded());
+    }
+
+    private static void requireP256(final PublicKey key) {
+        try {
+            final var parameters = AlgorithmParameters.getInstance("EC");
+            parameters.init(new ECGenParameterSpec("secp256r1"));
+            final var p256 = parameters.getParameterSpec(ECParameterSpec.class);
+            if (!(key instanceof ECPublicKey ec) || !ec.getParams().getCurve().equals(p256.getCurve())
+                    || !ec.getParams().getGenerator().equals(p256.getGenerator()) || !ec.getParams().getOrder().equals(p256.getOrder())) {
+                throw new SupplyException("an ECDSA key has to be on the curve P-256 (secp256r1)");
+            }
+        } catch (final GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** Writes a new key pair: the private key to {@code privateFile} (readable by the owner only where the system has such rights). */
@@ -197,14 +238,14 @@ public final class KeyFiles {
         }
     }
 
-    /** A public key from {@code ed25519:<base64>}, or from the file that has that text. */
+    /** A public key from {@code ed25519:<base64>} or {@code ecdsa-p256:<base64>}, or from the file that has that text. */
     public static String readPublic(final String textOrFile) {
         var text = textOrFile.strip();
-        if (!text.startsWith(PUBLIC_PREFIX)) {
+        if (!text.startsWith(PUBLIC_PREFIX) && !text.startsWith(ECDSA_PREFIX)) {
             try {
                 text = Files.readString(Path.of(textOrFile), StandardCharsets.UTF_8).strip();
             } catch (final IOException | RuntimeException e) {
-                throw new SupplyException("not a public key (" + PUBLIC_PREFIX + "<base64>) and not a file with one: " + textOrFile);
+                throw new SupplyException("not a public key (" + PUBLIC_PREFIX + "<base64> or " + ECDSA_PREFIX + "<base64>) and not a file with one: " + textOrFile);
             }
         }
         parsePublic(text);
@@ -212,13 +253,19 @@ public final class KeyFiles {
     }
 
     public static PublicKey parsePublic(final String text) {
-        if (!text.startsWith(PUBLIC_PREFIX)) {
-            throw new SupplyException("a public key starts with " + PUBLIC_PREFIX);
+        final boolean ecdsa = text.startsWith(ECDSA_PREFIX);
+        if (!ecdsa && !text.startsWith(PUBLIC_PREFIX)) {
+            throw new SupplyException("a public key starts with " + PUBLIC_PREFIX + " or " + ECDSA_PREFIX);
         }
         try {
-            return KeyFactory.getInstance("Ed25519").generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(text.substring(PUBLIC_PREFIX.length()))));
+            final var encoded = Base64.getDecoder().decode(text.substring((ecdsa ? ECDSA_PREFIX : PUBLIC_PREFIX).length()));
+            final var key = KeyFactory.getInstance(ecdsa ? "EC" : "Ed25519").generatePublic(new X509EncodedKeySpec(encoded));
+            if (ecdsa) {
+                requireP256(key);
+            }
+            return key;
         } catch (final GeneralSecurityException | IllegalArgumentException e) {
-            throw new SupplyException("not an Ed25519 public key: " + text);
+            throw new SupplyException("not " + (ecdsa ? "an ECDSA" : "an Ed25519") + " public key: " + text);
         }
     }
 

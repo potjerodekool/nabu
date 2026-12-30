@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
+import java.security.ProviderException;
 import java.security.Signature;
 import java.time.Instant;
 import java.util.Base64;
@@ -19,7 +20,8 @@ import java.util.Set;
 
 /**
  * Detached signatures: {@code <file>.nabu-sig}, a JSON file with the SHA-256 of the file, the time, the public key that signed and the
- * Ed25519 signature over {@code nabu-signature/1}, the hash, the file name and the time. A signature says <i>which key signed these
+ * signature (Ed25519, or ECDSA P-256 for a key on a token; the {@code algorithm} of the file says which) over {@code nabu-signature/1}, the hash,
+ * the file name and the time. A signature says <i>which key signed these
  * bytes</i>; whether that key counts is decided by the trusted keys of the policy ({@code signing.trusted-keys}) or the keys given to
  * {@code verify}. A valid signature of a key that is not trusted is not a valid signature.
  */
@@ -49,12 +51,13 @@ public final class Signatures {
         try {
             final var sha = sha256(file);
             final var time = now.toString();
-            final var signer = Signature.getInstance("Ed25519");
+            final var jca = KeyFiles.jcaAlgorithm(key.publicKey());
+            final var signer = key.provider() == null ? Signature.getInstance(jca) : Signature.getInstance(jca, key.provider());
             signer.initSign(key.privateKey());
             signer.update(message(sha, file.getFileName().toString(), time));
             final var map = new LinkedHashMap<String, Object>();
             map.put("format", FORMAT);
-            map.put("algorithm", "Ed25519");
+            map.put("algorithm", KeyFiles.algorithm(key.publicKey()));
             map.put("file", file.getFileName().toString());
             map.put("sha256", sha);
             map.put("signedAt", time);
@@ -64,7 +67,7 @@ public final class Signatures {
             final var target = signatureFile(file);
             Files.writeString(target, Json.write(map), StandardCharsets.UTF_8);
             return target;
-        } catch (final GeneralSecurityException | IOException e) {
+        } catch (final GeneralSecurityException | IOException | ProviderException e) {
             throw new SupplyException("cannot sign " + file + ": " + e.getClass().getSimpleName());
         }
     }
@@ -95,8 +98,8 @@ public final class Signatures {
         final String signedAt;
         try {
             final var map = JsonReader.object(JsonReader.parse(Files.readString(sig, StandardCharsets.UTF_8)));
-            if (!FORMAT.equals(map.get("format")) || !"Ed25519".equals(map.get("algorithm"))) {
-                return new Result(Status.MALFORMED, sig.getFileName() + " is not a " + FORMAT + " signature with Ed25519", null);
+            if (!FORMAT.equals(map.get("format")) || !"Ed25519".equals(map.get("algorithm")) && !"ECDSA-P256".equals(map.get("algorithm"))) {
+                return new Result(Status.MALFORMED, sig.getFileName() + " is not a " + FORMAT + " signature with Ed25519 or ECDSA-P256", null);
             }
             keyText = (String) map.get("publicKey");
             signed = Base64.getDecoder().decode((String) map.get("signature"));
@@ -104,6 +107,9 @@ public final class Signatures {
             signedAt = (String) map.get("signedAt");
             if (keyText == null || recorded == null || signedAt == null || !recorded.matches("[0-9a-f]{64}")) {
                 return new Result(Status.MALFORMED, sig.getFileName() + " lacks a field", null);
+            }
+            if (!KeyFiles.algorithm(keyText).equals(map.get("algorithm"))) {
+                return new Result(Status.MALFORMED, sig.getFileName() + " names another algorithm than that of its key", null);
             }
         } catch (final IOException | RuntimeException e) {
             return new Result(Status.MALFORMED, sig.getFileName() + " cannot be read as a signature", null);
@@ -116,7 +122,7 @@ public final class Signatures {
             if (!recorded.equals(sha256(file))) {
                 return new Result(Status.CHANGED, file.getFileName() + " is not the file that was signed (its SHA-256 differs)", keyId);
             }
-            final var verifier = Signature.getInstance("Ed25519");
+            final var verifier = Signature.getInstance(KeyFiles.jcaAlgorithm(keyText));
             verifier.initVerify(KeyFiles.parsePublic(keyText));
             verifier.update(message(recorded, file.getFileName().toString(), signedAt));
             if (!verifier.verify(signed)) {

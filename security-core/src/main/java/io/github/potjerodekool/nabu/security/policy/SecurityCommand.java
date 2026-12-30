@@ -238,6 +238,8 @@ public final class SecurityCommand {
                   credential set keychain:NAME
                                        keeps a secret that a tool needs (asked for or piped in, never an argument) in the keychain of the system
                   sign <file> --key <env:NAME | keychain:NAME | key file>
+                  sign <file> --pkcs11 <provider configuration> --alias <name> --pin <env:NAME | keychain:NAME>
+                                                       the same with an ECDSA P-256 key on a hardware token (PKCS#11)
                   sign <file> --cosign <env:NAME | key file> [--cosign-password <env:NAME | keychain:NAME>]
                                                        <file>.sigstore.json by the installed cosign; nothing is published
                                        writes <file>.nabu-sig

@@ -1,6 +1,6 @@
 # Plugins from a marketplace: plan
 
-Status: proposal. Nothing of this is built yet.
+Status: the seven steps are built. The public marketplace is https://potjerodekool.ddns.net/marketplace-api.
 
 ## Goal
 

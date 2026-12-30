@@ -20,11 +20,13 @@ import java.util.Map;
  * The marketplace: a register that says where a plugin is and which key signs it. It hosts no plugins, and it is not trusted for more than
  * the first use: what it says is written to {@code nabu.lock}, and a later answer with another key is refused.
  * <p>
- * Its address is {@code NABU_MARKETPLACE_URL}, or {@code url} in {@code [marketplace]} of {@code ~/.nabu/settings.toml}.
+ * Its address is {@code NABU_MARKETPLACE_URL}, or {@code url} in {@code [marketplace]} of {@code ~/.nabu/settings.toml}, or else
+ * {@link #DEFAULT_URL}.
  */
 final class Marketplace {
 
     static final String ENVIRONMENT = "NABU_MARKETPLACE_URL";
+    static final String DEFAULT_URL = "https://potjerodekool.ddns.net/marketplace-api";
 
     /** A version that passed the check of the marketplace. */
     record Release(String version, String artifactUrl, String sha256) {
@@ -53,7 +55,7 @@ final class Marketplace {
         this.transport = transport;
     }
 
-    /** The marketplace of the user; its methods fail when no address is set. */
+    /** The marketplace of the user: the public one unless another address is set. */
     static Marketplace of(final Path settings, final Map<String, String> environment, final Transport transport) {
         String url = environment.get(ENVIRONMENT);
         if ((url == null || url.isBlank()) && settings != null && Files.isRegularFile(settings)) {
@@ -65,7 +67,7 @@ final class Marketplace {
                 throw new BuildException(settings + ": " + e.getMessage(), e);
             }
         }
-        return new Marketplace(url == null || url.isBlank() ? null : url.strip().replaceAll("/+$", ""), transport);
+        return new Marketplace(url == null || url.isBlank() ? DEFAULT_URL : url.strip().replaceAll("/+$", ""), transport);
     }
 
     Plugin plugin(final String id) {
@@ -108,9 +110,6 @@ final class Marketplace {
     }
 
     private Map<String, Object> get(final String path, final String missing) {
-        if (url == null) {
-            throw new BuildException("no marketplace is set: give its address in " + ENVIRONMENT + ", or as url in [marketplace] of ~/.nabu/settings.toml");
-        }
         final URI uri = URI.create(url + path);
         final String host = uri.getHost();
         if (!"https".equals(uri.getScheme()) && !"localhost".equals(host) && !"127.0.0.1".equals(host)) {

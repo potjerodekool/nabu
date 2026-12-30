@@ -37,7 +37,8 @@ final class PluginsCommand {
 
               --project <file>               the project.toml (default: the one of this directory or above)
 
-            The marketplace is NABU_MARKETPLACE_URL, or url in [marketplace] of ~/.nabu/settings.toml.
+            The marketplace is https://potjerodekool.ddns.net/marketplace-api. Another one: NABU_MARKETPLACE_URL,
+            or url in [marketplace] of ~/.nabu/settings.toml.
             """;
 
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*(:[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*)?");

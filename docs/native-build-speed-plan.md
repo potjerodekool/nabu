@@ -141,6 +141,14 @@ compiler, which picks the number by the memory of the machine, ran only **one pa
 Built with JDK 27 the petstore does not start on macOS
 (`jdk.internal.misc.Unsafe_knownObjectFieldOffset0` has no implementation).
 
+Implicit null checks with LLVM (`-enable-implicit-null-checks` and `!make.implicit`), tried on the petstore: not
+usable as it is. LLVM removes the compare and branch only; the failing branch with its message stays, so the upper bound
+of removing the checks is out of reach this way. On Windows code generation crashed twice (access violation in LLVM;
+there is no fault map section for COFF). On macOS the link failed (`pointer not aligned in '__LLVM_FaultMaps'`), and code
+generation was not faster (89 s against 85 s). Linux was not tried. Getting near the upper bound needs a mechanism of our
+own: no failing branch at all, a table from the faulting address to the message, and a signal or exception handler per
+platform.
+
 ### Phase 3: optimized chunks (built, off by default)
 
 `-Dnabu.llvm.chunkOptimized=true` generates an optimized build in chunks, the way `--opt NONE` already does: each

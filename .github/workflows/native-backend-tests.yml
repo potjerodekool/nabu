@@ -1,11 +1,16 @@
 name: Native Backend Tests
 
-# The native integration tests (failsafe, *IT) on Linux x64: every one builds a program to a native executable with
-# gcc and libgc and runs it. They take about an hour, so they run by hand (Actions, Run workflow), not on every
+# The native integration tests (failsafe, *IT) on Linux x64, or on Windows: every one builds a program to a native executable with
+# gcc (MinGW on Windows) and runs it. They take about an hour, so they run by hand (Actions, Run workflow), not on every
 # push. Linux arm64: native-linux-arm.yml, macOS: native-macos.yml.
 on:
   workflow_dispatch:
     inputs:
+      os:
+        description: 'Where to run'
+        type: choice
+        options: [ ubuntu-latest, windows-latest ]
+        default: ubuntu-latest
       tests:
         description: 'Failsafe test selection (-Dit.test); empty runs them all'
         default: ''
@@ -24,7 +29,10 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.os || 'ubuntu-latest' }}
+    defaults:
+      run:
+        shell: bash
 
     steps:
     - name: Checkout code
@@ -41,9 +49,23 @@ jobs:
       uses: ./.github/actions/maven-cache
 
     - name: Install native toolchain
+      if: runner.os == 'Linux'
       run: |
         sudo apt-get update
         sudo apt-get install -y gcc libgc-dev unzip
+
+    - name: Install native toolchain (Windows)
+      if: runner.os == 'Windows'
+      id: msys2
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: UCRT64
+        update: false
+        install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gc
+
+    - name: Put the MinGW tools on the PATH (Windows)
+      if: runner.os == 'Windows'
+      run: echo "${{ steps.msys2.outputs.msys2-location }}/ucrt64/bin" >> "$GITHUB_PATH"
 
     - name: Run the native tests
       timeout-minutes: 180

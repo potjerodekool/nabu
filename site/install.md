@@ -46,6 +46,17 @@ The second line of each pair also installs the native backend. The scripts downl
 | `--modify-path` | `-ModifyPath` | add the `bin` directory to your PATH without asking |
 | `--no-modify-path` | `-NoModifyPath` | never touch your PATH |
 
+### Verifying a release with Cosign
+
+A release made after `v0.1.0-rc8` also has `SHA256SUMS.sigstore.json`, a signature that the release workflow of Nabu made without a key of its own. With [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/), in the directory with the downloaded files:
+
+```
+cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "https://github.com/potjerodekool/nabu/.github/workflows/release.yml@refs/tags/v<version>" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+The first command checks who signed the list of checksums, the second that the zips are the ones on the list. The install scripts do not check the signature.
+
 ### "File is not digitally signed" (Windows)
 
 If you download `install.ps1` first and run it, PowerShell can refuse with *"cannot be loaded. The file is not digitally signed"*. A file from the internet is marked as such, and the execution policy of many machines (`RemoteSigned`, `AllSigned`) then asks for a signature. Nabu does not sign the script. You can:

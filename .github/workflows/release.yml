@@ -7,6 +7,11 @@ on:
   push:
     tags: [ 'v*' ]
   workflow_dispatch:
+    inputs:
+      cosign:
+        description: 'Also sign the checksums with Cosign in this dry run. Every signature goes into a public log and stays there.'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -132,8 +137,55 @@ jobs:
           key: ${{ steps.mavencache.outputs.key }}
           hit: ${{ steps.mavencache.outputs.hit }}
 
-  publish:
+  # Keyless signing of the checksums with Cosign (docs/cosign-and-syft.md): the signature says that this workflow of this repository, for this tag, signed the file. A job of
+  # its own, because only it may ask GitHub for an identity (id-token): the job publish has the release key and packages from PyPI. Signing writes an entry in the public
+  # log of Sigstore, so a dry run does it only when asked.
+  sign:
     needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Download the release files
+        uses: actions/download-artifact@v7
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd release
+          sha256sum nabu-*.zip > SHA256SUMS
+          cat SHA256SUMS
+          mkdir ../signed
+          cp SHA256SUMS ../signed/
+
+      - name: Sign the checksums, and verify them as a user would
+        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || inputs.cosign
+        run: |
+          # the Cosign of the catalog of tools, checked against its hash
+          cosign=$(python3 .github/scripts/fetch-catalog-artifact.py cosign 3.1.7 "$RUNNER_TEMP/cosign")
+          chmod +x "$cosign"
+          cd signed
+          "$cosign" sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          "$cosign" verify-blob --bundle SHA256SUMS.sigstore.json \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+
+      - name: Keep the checksums and their signature
+        uses: actions/upload-artifact@v6
+        with:
+          name: signed-checksums
+          path: signed/*
+          if-no-files-found: error
+
+  publish:
+    needs: [build, sign]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -154,11 +206,24 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; else version="0.0.0-dev"; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - name: Download the checksums and their signature
+        uses: actions/download-artifact@v7
+        with:
+          name: signed-checksums
+          path: signed
+
+      # what is published is what was signed: the sums of the files here must be the signed ones
       - name: Checksums
         run: |
           cd release
           sha256sum nabu-*.zip > SHA256SUMS
           cat SHA256SUMS
+          cmp SHA256SUMS ../signed/SHA256SUMS
+          if [ -f ../signed/SHA256SUMS.sigstore.json ]; then
+            cp ../signed/SHA256SUMS.sigstore.json .
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            echo "::error::a release without a signature of its checksums"; exit 1
+          fi
 
       # The catalog of tools (security-catalog/catalog.toml) is published with every release, signed with the release key: Nabu takes a catalog only if its
       # signature is valid for a key in official-keys.txt (nabu security tools catalog). The private key is the secret NABU_RELEASE_SIGNING_KEY (the three

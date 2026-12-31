@@ -34,7 +34,22 @@ cosign verify-blob --key cosign.pub --bundle sbom.sigstore.json --rekor-threshol
 
 Decided: **a key**. `nabu security sign <file> --cosign <env:NAME | key file> [--cosign-password <env:NAME | keychain:NAME>]` writes
 `<file>.sigstore.json` with the installed Cosign (checked like a scanner: not revoked, unchanged, verified, the pinned version). With `--key` as well, both
-signatures are made. Nothing is published, and there is no option to log yet. Not built: attestations, keyless, and signing the releases of Nabu itself.
+signatures are made. Nothing is published, and there is no option to log yet. Not built: attestations, and keyless signing of files of users.
+
+### The releases of Nabu itself (#440)
+
+**Decided on 2026-12-31: keyless.** There is no key to leak or to lose, and a public log is no objection for a public project. The release workflow signs
+`SHA256SUMS` in a job of its own and publishes `SHA256SUMS.sigstore.json` next to it. It covers the zips; `install.sh` and `install.ps1` are not covered,
+and the catalog of tools has its own signature (`catalog.toml.nabu-sig`). To verify a release with `cosign` alone:
+
+```bash
+cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity "https://github.com/potjerodekool/nabu/.github/workflows/release.yml@refs/tags/v<version>" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+The install scripts and `nabu self update` do not check this signature. Releases before this change have none.
 
 ### Was to decide
 

@@ -92,6 +92,19 @@ Tried for "less code": compiling the 12 functions with more than 3500 IR instruc
 one run each, so it was not adopted. The largest function has 7600 IR instructions. What one partition refers to most
 are the failing branch of null checks (84,000), safepoint polls (58,000) and allocations (36,000).
 
+Null checks, measured on the petstore on Windows:
+
+| failing branch of a null check | build | peak memory | executable |
+|---|---|---|---|
+| no null checks at all (upper bound, the program crashes) | 399 s became 352 s | 18.3 became 16.9 GB | 190 became 175 MB |
+| one call without arguments, to one shared function (not a usable form) | processor time in the partitions 919 became 876 s | about the same | 190 became 178 MB |
+| one function per message that throws it (built and measured) | 938 s, no gain | about the same | 190 became **199 MB** |
+
+The last one fails on the numbers: the petstore has about 114,000 different messages, some three null checks each, and a
+function with its symbol and unwind data costs more than it saves at its call sites. Getting near the upper bound needs
+implicit null checks (let the access fault and turn the fault into the exception), a large change to code generation
+and the runtime on every platform.
+
 ### Phase 3: optimized chunks (built, off by default)
 
 `-Dnabu.llvm.chunkOptimized=true` generates an optimized build in chunks, the way `--opt NONE` already does: each

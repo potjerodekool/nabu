@@ -52,6 +52,9 @@ class LockFileScanTest {
     void data() throws IOException {
         load("npm", record("N-1", "npm", "@scope/pkg", "0", "2.0.0"), record("N-2", "npm", "pre", "0", "1.0.0"),
                 record("MAL-1", "npm", "evil", "0", "9.9.9"), record("N-3", "npm", "alias-target", "1.0.0", "1.5.0"));
+        load("pypi", record("P-1", "PyPI", "Py_Yaml", "0", "5.4"), record("P-2", "PyPI", "rc", "0", "2.0"));
+        load("go", record("G-1", "Go", "github.com/Acme/lib", "0", "1.2.3"));
+        load("maven", record("M-1", "Maven", "com.acme:lib", "0", "2.0"));
         load("crates.io", record("R-1", "crates.io", "smallvec", "1.0.0", "1.6.1"));
     }
 
@@ -134,6 +137,84 @@ class LockFileScanTest {
         assertEquals(0, result.code(), result.err());
         assertTrue(result.out().contains("N-1 in @scope/pkg 1.0.0") && result.out().contains("R-1 in smallvec 1.6.0"), result.out());
         assertTrue(result.err().contains("2 findings, complete"), result.err());
+    }
+
+    private Out scan(final String name, final String content) throws IOException {
+        final var result = run("scan", "--lock", Files.writeString(dir.resolve(name), content).toString());
+        assertEquals(0, result.code(), result.err());
+        return result;
+    }
+
+    @Test
+    void theLockFilesOfGradle() throws IOException {
+        final var result = scan("gradle.lockfile", "# comment\ncom.acme:lib:1.0=compileClasspath\nempty=annotationProcessor\n");
+        assertTrue(result.out().contains("M-1 in com.acme:lib 1.0"), result.out());
+        assertTrue(result.err().contains("1 findings, complete"), result.err());
+    }
+
+    @Test
+    void aPomIsNeverCompleteAndTakesVersionsFromItsProperties() throws IOException {
+        final var result = scan("pom.xml", """
+                <project><version>1</version><properties><v>1.5</v></properties>
+                  <dependencyManagement><dependencies><dependency><groupId>com.acme</groupId><artifactId>lib</artifactId><version>${v}</version></dependency></dependencies></dependencyManagement>
+                  <dependencies>
+                    <dependency><groupId>com.acme</groupId><artifactId>lib</artifactId></dependency>
+                    <dependency><groupId>com.acme</groupId><artifactId>fromparent</artifactId></dependency>
+                  </dependencies>
+                </project>
+                """);
+        assertTrue(result.out().contains("M-1 in com.acme:lib 1.5"), result.out());
+        assertTrue(result.err().contains("INCOMPLETE") && result.err().contains("fromparent") && result.err().contains("declared"), result.err());
+        final var entity = run("scan", "--lock", Files.writeString(dir.resolve("pom.xml"),
+                "<!DOCTYPE project [<!ENTITY x SYSTEM \"file:///etc/hostname\">]><project>&x;</project>").toString());
+        assertEquals(1, entity.code(), "a DTD is refused: " + entity.out());
+    }
+
+    @Test
+    void aGoModWithAReplacement() throws IOException {
+        final var result = scan("go.mod", """
+                module example.com/app
+                go 1.22
+                require (
+                \tgithub.com/Acme/lib v1.0.0 // indirect
+                \texample.com/local v1.0.0
+                )
+                replace example.com/local => ../local
+                """);
+        assertTrue(result.out().contains("G-1 in github.com/Acme/lib 1.0.0"), result.out());
+        assertTrue(result.err().contains("INCOMPLETE") && result.err().contains("example.com/local"), result.err());
+    }
+
+    @Test
+    void thePythonFiles() throws IOException {
+        final var poetry = scan("poetry.lock", "[[package]]\nname = \"py.yaml\"\nversion = \"5.3.1\"\n");
+        assertTrue(poetry.out().contains("P-1 in py-yaml 5.3.1") && poetry.err().contains("1 findings, complete"), poetry.out() + poetry.err());
+        final var uv = scan("uv.lock", """
+                [[package]]
+                name = "app"
+                version = "1"
+                source = { virtual = "." }
+
+                [[package]]
+                name = "rc"
+                version = "2.0rc1"
+                source = { registry = "https://pypi.org/simple" }
+                """);
+        assertTrue(uv.out().contains("P-2 in rc 2.0rc1") && uv.err().contains("1 findings, complete"), uv.out() + uv.err());
+        final var hashed = scan("requirements.txt", "PY_YAML==5.3.1 \\\n    --hash=sha256:00\n");
+        assertTrue(hashed.out().contains("P-1 in py-yaml 5.3.1") && hashed.err().contains("1 findings, complete"), hashed.out() + hashed.err());
+        final var loose = scan("requirements-dev.txt", "-r other.txt\npy-yaml==5.4 ; python_version > '3'\nflask>=2\n");
+        assertTrue(loose.err().contains("0 findings, INCOMPLETE") && loose.err().contains("other.txt") && loose.err().contains("flask"), loose.err());
+    }
+
+    @Test
+    void theOrderOfPython() {
+        final var ascending = List.of("0", "1.0.dev1", "1.0a1", "1.0b2.post1.dev1", "1.0b2.post1", "1.0rc1", "1.0", "1.0+local", "1.0.post1", "1.1.dev1", "1!0.1");
+        for (int i = 1; i < ascending.size(); i++) {
+            assertTrue(Pep440.compare(ascending.get(i - 1), ascending.get(i)) < 0, ascending.get(i - 1) + " < " + ascending.get(i));
+        }
+        assertEquals(0, Pep440.compare("1.0", "1.0.0"));
+        assertEquals(0, Pep440.compare("1.0alpha1", "1.0.a.1"));
     }
 
     @Test

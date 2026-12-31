@@ -816,11 +816,16 @@ what is deliberately left out. The first slice (#223 to #227) did not need any o
 - **Why:** the value is the policy, the gate and the data, not a second resolver for every ecosystem.
 - **Asks of the code:** the matcher knows Maven only; it needs the OSV ecosystems (npm, crates.io, PyPI, Go) and, for each, the
   version order (SEMVER for npm and crates.io, PEP 440 for PyPI), and the update step needs to fetch their archives.
-- **As built, so far:** `scan --lock` for `package-lock.json` / `npm-shrinkwrap.json` (versions 1 to 3) and `Cargo.lock`, and `--sbom` matches `pkg:npm` and
-  `pkg:cargo` too. `update --ecosystem npm|crates.io` keeps each in a directory of its own, so that the build neither reads it nor counts its
-  age; a plain `update` refreshes the ones that are there. A scan reads only the advisories of the packages it has. Records about malicious
-  packages (`MAL-`) without a severity count as critical. A vulnerability that both GitHub and RustSec describe is listed once for each, as with every source.
-  Not yet: `gradle.lockfile`, `pom.xml`, PyPI, Go, and a gate over a lock file.
+- **As built:** `scan --lock` for `package-lock.json` / `npm-shrinkwrap.json` (versions 1 to 3), `Cargo.lock`, `gradle.lockfile`, `pom.xml`,
+  `go.mod`, `poetry.lock`, `uv.lock` and `requirements*.txt`; `--sbom` matches the package URLs of npm, Cargo, PyPI and Go too. `update
+  --ecosystem` keeps each ecosystem in a directory of its own, so that the build neither reads it nor counts its age (Maven data is where it
+  was); a plain `update` refreshes the ones that are there. A scan reads only the advisories of the packages it has. npm, Cargo and Go are
+  ordered by SemVer, PyPI by PEP 440 with names normalized as PEP 503 says. INCOMPLETE: a package that is not from the public registry; a
+  `pom.xml` (declared dependencies only, versions from its own properties and `dependencyManagement`; no DTD is accepted); a
+  `requirements.txt` with a requirement without `--hash` (hash mode is what makes pip require the whole tree); a `go.mod` before Go 1.17.
+  A `replace` in `go.mod` is followed. Records about malicious packages (`MAL-`) without a severity count as critical. A vulnerability that two
+  databases describe is listed once for each. Not checked: the Go standard library (`go.mod` names a minimum version, not the one used).
+  Not yet: a gate over a lock file.
 - **Left out:** running `npm`, `mvn` or `gradle`; an inventory of C/C++ sources.
 
 ### Policy distribution (needed by the policy work, which is done in its first form)

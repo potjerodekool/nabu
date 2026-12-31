@@ -2126,6 +2126,30 @@ void nabu_set_shutdown_fn(void *fn) {
     }
 }
 
+static int32_t nabu_exit_status = 0;
+static int nabu_exit_status_set = 0;
+
+void nabu_set_exit_status(int32_t status) {
+    nabu_exit_status = status;
+    nabu_exit_status_set = 1;
+}
+
+#ifdef _WIN32
+/* winpthreads (seen in 14.0.0 of MSYS2) registers an exit handler of its own, which frees its thread-local index. A thread
+ * that still runs then (a daemon) calls abort() at its next pthread call, and the process ends with 0xC0000409 instead of
+ * its exit code. This handler is registered before all others of the runtime, so it runs after them and before that of
+ * winpthreads, and ends the process there. Only when the exit code is known: another way out is left as it is. */
+static void nabu_end_before_winpthreads(void) {
+    if (!nabu_threads_active || !nabu_exit_status_set) return;
+    fflush(NULL);
+    _exit(nabu_exit_status);
+}
+
+__attribute__((constructor(101))) static void nabu_end_before_winpthreads_register(void) {
+    atexit(nabu_end_before_winpthreads);
+}
+#endif
+
 /* Throwable.printStackTrace() van het programma; voor een onbehandelde exception. */
 static void (*nabu_throwable_print_fn)(void *) = NULL;
 
@@ -2159,6 +2183,7 @@ void nabu_throw(void *exception) {
         fflush(stderr);
         nabu_throwable_print_fn(exception);
         fflush(stderr);
+        nabu_set_exit_status(1);
         exit(1);
     }
     fprintf(stderr, "nabu: unhandled exception\n");

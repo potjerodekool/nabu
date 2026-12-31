@@ -1202,8 +1202,10 @@ public void setReflectionRegistry(
         LLVMSetLinkage(argsFromArgvFn, LLVMExternalLinkage);
         globalValueMap.put("@nabu_args_from_argv", argsFromArgvFn);
 
-        // void nabu_main_returned(): the main()-bridge calls it after the entry method returned (jcl_lite.c)
-        final LLVMTypeRef mainReturnedFnType = LLVMFunctionType(LLVMVoidTypeInContext(ctx), (PointerPointer<?>) null, 0, 0);
+        // void nabu_main_returned(int status): the main()-bridge calls it after the entry method returned (jcl_lite.c)
+        final PointerPointer<LLVMTypeRef> mainReturnedParams = new PointerPointer<>(1);
+        mainReturnedParams.put(0, LLVMInt32TypeInContext(ctx));
+        final LLVMTypeRef mainReturnedFnType = LLVMFunctionType(LLVMVoidTypeInContext(ctx), mainReturnedParams, 1, 0);
         final LLVMValueRef mainReturnedFn = LLVMAddFunction(mod, new BytePointer("nabu_main_returned"), mainReturnedFnType);
         LLVMSetLinkage(mainReturnedFn, LLVMExternalLinkage);
         globalValueMap.put("@nabu_main_returned", mainReturnedFn);

@@ -1,6 +1,7 @@
 name: Native Backend Unit Tests
 
-# The unit tests of the native backend (the integration tests, which build executables, are the manual "Native Backend Tests").
+# The unit tests of the native backend (the integration tests, which build executables, are the manual "Native Backend Tests"),
+# and the one integration test that is fast enough for every pull request: random programs, the JVM against the executable.
 on:
   pull_request:
     paths:
@@ -8,6 +9,8 @@ on:
       - 'runtime/**'
       - 'compiler/**'
       - 'compiler-api/**'
+      - 'native-image/**'
+      - 'nabu-lang/**'
       - '.github/workflows/native-backend-unit.yml'
   workflow_dispatch:
 
@@ -56,3 +59,31 @@ jobs:
       with:
         key: ${{ steps.mavencache.outputs.key }}
         hit: ${{ steps.mavencache.outputs.hit }}
+
+  random-programs:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v5
+
+    - name: Setup Java
+      uses: ./.github/actions/setup-java
+
+    - name: Maven cache
+      id: mavencache
+      uses: ./.github/actions/maven-cache
+
+    - name: Install native toolchain
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y gcc libgc-dev unzip
+
+    - name: Compare random programs on the JVM and as native executables
+      timeout-minutes: 30
+      run: >
+        mvn -B verify -pl native-image -am
+        -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
+        -Dit.test=RandomProgramsIT -Dfailsafe.failIfNoSpecifiedTests=false -Dmaven.javadoc.skip=true
+        -Djavacpp.platform=linux-x86_64
+

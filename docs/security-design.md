@@ -196,10 +196,15 @@ others are named, not built.
   `nabu security status`. `nabu security gate build|release [--project] [--module] [--data]` runs a gate without building (exit 1 if it
   blocks). The release gate also writes the SBOM of every module to `target/nabu/security/<module>.cdx.json` when `gates.release.require-sbom`
   is true. With `gates.release.require-signature` it checks the signatures of the jar, the SBOM and the provenance (see "As built (#229)").
+- **The deployment gate** (built later): `gate deployment --artifacts <dir>` judges the files that are rolled out, without the project:
+  signatures of every file (`gates.deployment.require-signature`, default true), an SBOM that describes every file and is matched against
+  today's data (`require-sbom`, true), and the hashes of the provenance (`require-provenance`, false). The defaults are strict: without a
+  trusted key nothing is accepted. As the release gate, it leaves out the parts linked into a native executable and says so. **Not done:**
+  the environment that is deployed to (container, Kubernetes), and signatures of Cosign.
 - **Native parts.** The build gate leaves out the parts of a native executable that are not in the lock and says so; the check of an
   executable belongs to the release gate.
 - **Not done:** the cache of analyses (every build matches again; it is a lookup in memory, not an analysis that costs time); the
-  phases development and deployment (`gate` accepts build and release only); the other hooks (source analysis, secrets, licenses,
+  phase development (`gate` accepts build, release and deployment); the other hooks (source analysis, secrets, licenses,
   artifact analysis), which have no code behind them yet; the daemon and the Maven plugin (they do not go through
   `WorkspaceBuilder`; the Maven plugin builds with Maven).
 

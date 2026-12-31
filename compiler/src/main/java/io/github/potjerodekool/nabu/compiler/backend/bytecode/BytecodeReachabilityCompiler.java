@@ -2550,6 +2550,7 @@ public final class BytecodeReachabilityCompiler {
                           final MethodNode methodNode) {
         final Set<String> typeRefs = new HashSet<>();
         final Set<MethodRef> methodRefs = new HashSet<>();
+        nameDeclaringClasses(methodNode);
         final var lowering = new BytecodeMethodLowering(
                 builder, qualifiedName, classNode, methodNode, typeRefs, methodRefs, lambdaNumbers);
         final int functionsBefore = builder.build().functions().size();
@@ -2642,6 +2643,43 @@ public final class BytecodeReachabilityCompiler {
             }
         }
         return node.superName != null ? declaringClassOfField(node.superName, name) : null;
+    }
+
+    /**
+     * Makes every static field access and static method call name the class that declares the member. A subclass can
+     * name a member it inherits ({@code Heir.made}), and that initializes only the declaring class (JLS 12.4.1), not
+     * the subclass: the lowered code initializes the class that the instruction names.
+     */
+    private void nameDeclaringClasses(final MethodNode methodNode) {
+        for (final var insn : methodNode.instructions) {
+            if (insn instanceof org.objectweb.asm.tree.FieldInsnNode field
+                    && (field.getOpcode() == Opcodes.GETSTATIC || field.getOpcode() == Opcodes.PUTSTATIC)) {
+                final String declaring = declaringClassOfField(field.owner, field.name);
+                if (declaring != null) {
+                    field.owner = declaring;
+                }
+            } else if (insn instanceof org.objectweb.asm.tree.MethodInsnNode call
+                    && call.getOpcode() == Opcodes.INVOKESTATIC && !call.itf && !call.owner.startsWith("[")) {
+                final String declaring = declaringClassOfStaticMethod(call.owner, call.name, call.desc);
+                if (declaring != null) {
+                    call.owner = declaring;
+                }
+            }
+        }
+    }
+
+    /** The class that declares the static method: the class itself or one of its superclasses; null when unknown. */
+    private String declaringClassOfStaticMethod(final String internalName, final String name, final String desc) {
+        ClassNode node = loadClassNode(internalName);
+        while (node != null) {
+            for (final MethodNode method : node.methods) {
+                if (method.name.equals(name) && method.desc.equals(desc)) {
+                    return node.name;
+                }
+            }
+            node = node.superName != null ? loadClassNode(node.superName) : null;
+        }
+        return null;
     }
 
     /** Instantiations and initializations (JLS 12.4.1) in a lowered method. */

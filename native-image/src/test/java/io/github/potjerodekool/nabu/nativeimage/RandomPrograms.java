@@ -6,8 +6,8 @@ import java.util.Map;
 import java.util.Random;
 
 /**
- * Random Java programs that compute with every primitive type, and with arrays, objects, references, calls and exceptions: the same seed
- * gives the same sources. Each program folds every value that it assigns into its result, so one wrong intermediate value shows. All of them are in one jar, with a main class that runs them.
+ * Random Java programs that compute with every primitive type, and with arrays, objects, references, calls, exceptions, static
+ * initializers, strings, generics, collections and lambdas: the same seed gives the same sources. Each program folds every value that it assigns into its result, so one wrong intermediate value shows. All of them are in one jar, with a main class that runs them.
  *
  * <pre>
  * java app.Main             prints "&lt;number&gt; &lt;result&gt;" of every program
@@ -96,6 +96,86 @@ final class RandomPrograms {
                 static long sum(int n, long acc) {
                     return n <= 0 ? acc : sum(n - 1, acc * 31 + n);
                 }
+
+                /* A class is initialized at its first use: the folds of the initializers show when. */
+                static class First {
+                    static long value;
+
+                    static {
+                        Main.fold(-2, 1);
+                        value = Second.value * 31 + 7;
+                    }
+                }
+
+                static class Second {
+                    static long value = 5;
+
+                    static {
+                        Main.fold(-2, 2);
+                        value += Base.counter;
+                    }
+                }
+
+                /* Two initializers that need each other: one of them sees the other before it is done. */
+                static class Egg {
+                    static int size = Hen.size + 1;
+                }
+
+                static class Hen {
+                    static int size = Egg.size + 10;
+                }
+
+                static class Parent {
+                    static int made;
+
+                    static {
+                        Main.fold(-2, 3);
+                    }
+
+                    static int next() {
+                        return ++made;
+                    }
+                }
+
+                static final class Heir extends Parent {
+                    static final String CONSTANT = "constant";
+                    static long own = next() * 100L;
+
+                    static {
+                        Main.fold(-2, 4);
+                    }
+                }
+
+                interface Limits {
+                    long LOW = Second.value - 100;
+                    int[] TABLE = {3, 1, 4, 1, 5};
+                }
+
+                enum Color {
+                    RED, GREEN, BLUE;
+
+                    static final int[] WEIGHTS = {2, 3, 5};
+
+                    int weight() {
+                        return WEIGHTS[ordinal()];
+                    }
+                }
+
+                record Box<T>(T value) {
+                    <R> Box<R> map(java.util.function.Function<? super T, ? extends R> f) {
+                        return new Box<>(f.apply(value));
+                    }
+                }
+
+                static <T extends Comparable<? super T>> T largest(java.util.List<T> list) {
+                    T result = null;
+                    for (T item : list) {
+                        if (result == null || item.compareTo(result) > 0) {
+                            result = item;
+                        }
+                    }
+                    return result;
+                }
             """;
 
     private static final int LENGTH = 3;
@@ -159,6 +239,14 @@ final class RandomPrograms {
         line(2, "Base ob2 = null;");
         line(2, "Shape[] shapes = {new Other(), null, new Child()};");
         line(2, "Object any = \"text\";");
+        for (int i = 0; i < VARIABLES; i++) {
+            line(2, "String s" + i + " = " + stringLiteral() + ";");
+        }
+        line(2, "java.util.List<Integer> list = new java.util.ArrayList<>();");
+        line(2, "java.util.Map<String, Integer> map = new java.util.HashMap<>();");
+        line(2, "StringBuilder sb = new StringBuilder();");
+        line(2, "java.util.function.IntBinaryOperator op = Math::max;");
+        line(2, "java.util.function.Function<Integer, Integer> fun = java.util.function.Function.identity();");
         for (int i = 0; i < STATEMENTS; i++) {
             statement(2, 0);
         }
@@ -219,9 +307,25 @@ final class RandomPrograms {
     }
 
     private void statement(final int indent, final int nesting) {
-        if (random.nextInt(5) < 2) {
-            heap(indent);
-            return;
+        switch (random.nextInt(10)) {
+            case 0, 1, 2 -> {
+                heap(indent);
+                return;
+            }
+            case 3 -> {
+                strings(indent);
+                return;
+            }
+            case 4 -> {
+                library(indent);
+                return;
+            }
+            case 5 -> {
+                statics(indent);
+                return;
+            }
+            default -> {
+            }
         }
         final var type = type();
         final var target = variable(type);
@@ -410,6 +514,184 @@ final class RandomPrograms {
         line(indent, "} catch (RuntimeException e) {");
         line(indent + 1, "Main.fold(" + (statement++) + ", e.getClass().getName().hashCode());");
         line(indent, "}");
+    }
+
+    private String string() {
+        return "s" + random.nextInt(VARIABLES);
+    }
+
+    private String stringLiteral() {
+        return "\"" + pick("", "a", "Ab c", "  pad ", "42", "-17", "2147483648", "x,y,,z", "\\u00e9t\\u00e9", "stra\\u00dfe", "\\u0130",
+                "\\ud83d\\ude00!", "Aa", "BB", "true", "1.5", "\\n\\t") + "\"";
+    }
+
+    private void fold(final int indent, final String value) {
+        line(indent, "Main.fold(" + (statement++) + ", " + value + ");");
+    }
+
+    /** A statement on strings. */
+    private void strings(final int indent) {
+        final var target = string();
+        final var source = string();
+        final var other = string();
+        line(indent, "try {");
+        final int in = indent + 1;
+        switch (random.nextInt(14)) {
+            case 0 -> line(in, target + " = " + source + " + " + pick(other, stringLiteral(), variable(type()), "any.getClass().getSimpleName()") + ";");
+            case 1 -> line(in, target + " = " + source + ".substring((" + expression(Type.INT, 1) + ") & 3, " + source + ".length() - (("
+                    + expression(Type.INT, 1) + ") & 1));");
+            case 2 -> fold(in, source + ".indexOf(" + other + ") * 961 + " + source + ".lastIndexOf('a') * 31 + " + source + ".charAt("
+                    + index() + ")");
+            case 3 -> fold(in, "Integer.signum(" + source + ".compareTo(" + other + ")) * 100 + " + source + ".compareToIgnoreCase(" + other
+                    + ") * 10 + (" + source + ".equalsIgnoreCase(" + other + ") ? 1 : 0) + (" + source + ".equals(" + other + ") ? 2 : 0)");
+            case 4 -> line(in, target + " = " + source + "." + pick("toUpperCase()", "toLowerCase()", "trim()", "strip()", "intern()",
+                    "replace('a', 'b')", "replace(\"a\", \"long\")", "repeat(2)") + ";");
+            case 5 -> {
+                final var parts = "w" + (bindings++);
+                line(in, "String[] " + parts + " = " + source + ".split(" + pick("\",\"", "\" \"", "\"\"", "\"[,a]+\"") + ");");
+                fold(in, parts + ".length");
+                line(in, target + " = String.join(\"|\", " + parts + ");");
+            }
+            case 6 -> fold(in, pick("Integer.parseInt(" + source + ")", "Long.parseLong(" + source + ")",
+                    "Double.doubleToLongBits(Double.parseDouble(" + source + "))", "Boolean.parseBoolean(" + source + ") ? 1 : 0",
+                    "Integer.toHexString(" + expression(Type.INT, 2) + ").hashCode()",
+                    "Long.toString(" + expression(Type.LONG, 2) + ", 7).hashCode()"));
+            case 7 -> {
+                line(in, "sb.append(" + pick(source, variable(type()), "'c'", stringLiteral()) + ");");
+                line(in, pick("sb.reverse();", "sb.insert(sb.length() / 2, " + source + ");", "sb.deleteCharAt((" + expression(Type.INT, 1)
+                        + ") & 7);", "sb.setLength((" + expression(Type.INT, 1) + ") & 15);", "sb.setCharAt(0, 'z');"));
+                line(in, target + " = sb.toString();");
+            }
+            case 8 -> {
+                line(in, "switch (" + pick(source, "new String(\"Aa\")", "\"BB\"") + ") {");
+                for (final var label : List.of("case \"\", \"a\" ->", "case \"Aa\" ->", "case \"BB\" ->", "case \"42\", \"true\" ->", "default ->")) {
+                    line(in + 1, label + " {");
+                    statement(in + 2, 2);
+                    line(in + 1, "}");
+                }
+                line(in, "}");
+            }
+            case 9 -> {
+                final var color = "col" + (bindings++);
+                line(in, "Color " + color + " = Color.valueOf(" + pick("\"RED\"", "\"BLUE\"", "\"PINK\"", source,
+                        "Color.values()[" + index() + "].name()") + ");");
+                fold(in, "switch (" + color + ") {");
+                body.setLength(body.length() - 3);
+                body.append('\n');
+                line(in + 1, "case RED -> " + color + ".weight();");
+                line(in + 1, "case GREEN -> " + color + ".toString().hashCode();");
+                line(in + 1, "default -> " + color + ".compareTo(Color.RED) * 7;");
+                line(in, "});");
+            }
+            case 10 -> fold(in, "(" + source + ".startsWith(" + other + ") ? 1 : 0) + (" + source + ".endsWith(" + other + ") ? 2 : 0) + ("
+                    + source + ".contains(" + other + ") ? 4 : 0) + (" + source + ".isBlank() ? 8 : 0)");
+            case 11 -> line(in, target + " = String.format(\"%d|%5s|%-4x|%c|%b\", " + expression(Type.INT, 1) + ", " + source + ", "
+                    + expression(Type.LONG, 1) + ", 'k', " + expression(Type.BOOLEAN, 1) + ");");
+            case 12 -> fold(in, source + ".codePointCount(0, " + source + ".length()) + new String(" + source
+                    + ".toCharArray()).hashCode() * 31 + java.util.Arrays.hashCode(" + source
+                    + ".getBytes(java.nio.charset.StandardCharsets.UTF_8))");
+            default -> fold(in, source + ".hashCode()");
+        }
+        // a string that only grows would take all the memory
+        line(in, "if (" + target + ".length() > 60) " + target + " = " + target + ".substring(0, 40);");
+        line(in, "if (sb.length() > 60) sb.setLength(40);");
+        fold(in, target + ".hashCode() * 31 + " + target + ".length()");
+        line(indent, "} catch (RuntimeException e) {");
+        fold(indent + 1, "e.getClass().getName().hashCode()");
+        line(indent, "}");
+    }
+
+    /** A statement with generics, collections or lambdas. */
+    private void library(final int indent) {
+        final var result = variable(Type.INT);
+        final var captured = "k" + (bindings++);
+        line(indent, "try {");
+        final int in = indent + 1;
+        switch (random.nextInt(12)) {
+            case 0 -> line(in, "list." + pick("add(" + expression(Type.INT, 2) + ")", "add(" + expression(Type.INT, 2) + ")",
+                    "add((" + expression(Type.INT, 1) + ") & 7, 9)", "set((" + expression(Type.INT, 1) + ") & 3, 8)",
+                    "remove((" + expression(Type.INT, 1) + ") & 3)", "remove(Integer.valueOf(1))", "clear()") + ";");
+            case 1 -> {
+                line(in, pick("java.util.Collections.sort(list);", "java.util.Collections.reverse(list);",
+                        "list.sort(java.util.Comparator.reverseOrder());",
+                        "list.sort(java.util.Comparator.<Integer, Integer>comparing(x -> x & 15).thenComparing(x -> x));",
+                        "list.removeIf(x -> (x & 1) == 0);", "list.replaceAll(x -> x * 3);"));
+                fold(in, "list.toString().hashCode()");
+            }
+            case 2 -> {
+                line(in, "map." + pick("put(" + string() + ", " + expression(Type.INT, 2) + ")", "merge(" + string() + ", 1, Integer::sum)",
+                        "computeIfAbsent(" + string() + ", String::length)", "remove(" + string() + ")", "putIfAbsent(\"a\", 3)") + ";");
+                fold(in, "map.toString().hashCode() * 31 + map.getOrDefault(" + string() + ", -1)");
+            }
+            case 3 -> {
+                line(in, "int " + captured + " = " + expression(Type.INT, 2) + ";");
+                line(in, "op = " + pick("(x, y) -> x * 31 + y + " + captured, "(x, y) -> x - y * " + captured, "Math::min", "Integer::sum",
+                        "Math::floorMod", "Integer::compare") + ";");
+                line(in, result + " = op.applyAsInt(" + expression(Type.INT, 2) + ", " + expression(Type.INT, 1) + ");");
+                fold(in, result);
+            }
+            case 4 -> {
+                line(in, "int " + captured + " = " + expression(Type.INT, 2) + ";");
+                line(in, "fun = " + pick("fun.andThen(x -> x + " + captured + ")", "fun.compose(x -> x ^ " + captured + ")",
+                        "x -> x * " + captured, "Math::abs", "Integer::reverse", "java.util.function.Function.identity()") + ";");
+                line(in, result + " = fun.apply(" + expression(Type.INT, 2) + ");");
+                fold(in, result);
+            }
+            case 5 -> fold(in, "list.stream()." + pick("mapToInt(x -> x).sum()", "filter(x -> x > 0).count()",
+                    "map(String::valueOf).collect(java.util.stream.Collectors.joining(\"-\")).hashCode()",
+                    "sorted().distinct().toList().hashCode()", "reduce(1, (x, y) -> x * 31 + y)",
+                    "collect(java.util.stream.Collectors.groupingBy(x -> x & 3)).toString().hashCode()"));
+            case 6 -> fold(in, "java.util.stream.IntStream.range(0, (" + expression(Type.INT, 1) + ") & 15)."
+                    + pick("map(x -> x * x).sum()", "boxed().map(Object::toString).reduce(\"\", String::concat).hashCode()",
+                    "filter(x -> x % 3 == 0).asLongStream().sum()"));
+            case 7 -> {
+                final var box = "bx" + (bindings++);
+                line(in, "Box<String> " + box + " = new Box<>(" + expression(Type.INT, 2) + ").map(x -> \"n\" + x);");
+                fold(in, box + ".map(String::length).value() * 31 + " + box + ".toString().hashCode() + (" + box + ".equals(new Box<>("
+                        + string() + ")) ? 1 : 0)");
+            }
+            case 8 -> fold(in, pick("largest(list)", "largest(java.util.List.of(" + string() + ", " + string() + ")).hashCode()",
+                    "largest(java.util.Arrays.asList(Color.values())).weight()", "java.util.Collections.min(list)"));
+            case 9 -> {
+                final var total = "t" + (bindings++);
+                line(in, "int[] " + total + " = {0};");
+                line(in, "Runnable run" + total + " = () -> " + total + "[0] += " + literal(Type.INT) + " + 1;");
+                line(in, "run" + total + ".run();");
+                line(in, "list.forEach(x -> " + total + "[0] = " + total + "[0] * 31 + x);");
+                fold(in, total + "[0]");
+            }
+            case 10 -> {
+                line(in, "for (Integer " + captured + " : list) {");
+                line(in + 1, "if (" + captured + " > 2) list." + pick("add(1)", "remove(0)", "size()") + ";");
+                line(in, "}");
+            }
+            default -> {
+                line(in, "java.util.function.Supplier<String> " + captured + " = " + string() + pick("::toUpperCase", "::toString",
+                        "::trim") + ";");
+                fold(in, captured + ".get().hashCode()");
+            }
+        }
+        line(in, "if (list.size() > 12) list.subList(0, 8).clear();");
+        fold(in, "list.hashCode() * 31 + list.size()");
+        line(indent, "} catch (RuntimeException e) {");
+        fold(indent + 1, "e.getClass().getName().hashCode()");
+        line(indent, "}");
+    }
+
+    /** A statement that reads or writes static fields of classes that are initialized when first used. */
+    private void statics(final int indent) {
+        final var whole = variable(Type.LONG);
+        switch (random.nextInt(8)) {
+            case 0 -> line(indent, whole + " = First.value;");
+            case 1 -> line(indent, whole + " = (Second.value += " + expression(Type.INT, 2) + ");");
+            case 2 -> line(indent, whole + " = " + pick("Egg.size * 1000L + Hen.size", "Hen.size * 1000L + Egg.size") + ";");
+            case 3 -> line(indent, whole + " = Heir.CONSTANT.length();");
+            case 4 -> line(indent, whole + " = " + pick("Heir.made", "Heir.own", "Parent.next()", "Heir.next()") + ";");
+            case 5 -> line(indent, whole + " = Limits.LOW + Limits.TABLE[" + random.nextInt(5) + "];");
+            case 6 -> line(indent, whole + " = Limits.TABLE[" + random.nextInt(5) + "] += " + expression(Type.INT, 1) + ";");
+            default -> line(indent, whole + " = (First.value += Color.values()[(" + expression(Type.INT, 1) + ") & 1].weight());");
+        }
+        fold(indent, Type.LONG, whole);
     }
 
     private Type integral() {

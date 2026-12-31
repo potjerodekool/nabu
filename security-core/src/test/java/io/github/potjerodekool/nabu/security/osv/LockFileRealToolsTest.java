@@ -77,7 +77,12 @@ class LockFileRealToolsTest {
         return Files.createDirectories(dir.resolve(name));
     }
 
-    private static void tool(final Path directory, final String... command) throws Exception {
+    private static void tool(final Path directory, final String... arguments) throws Exception {
+        final var command = new ArrayList<>(List.of(arguments));
+        // npm and Gradle are .cmd and .bat files on Windows, which only a command shell starts
+        if (System.getProperty("os.name", "").startsWith("Windows")) {
+            command.addAll(0, List.of("cmd", "/c"));
+        }
         final var log = Files.createTempFile("tool", ".log");
         final var process = new ProcessBuilder(command).directory(directory.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
         process.getOutputStream().close();

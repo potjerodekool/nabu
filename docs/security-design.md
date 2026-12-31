@@ -742,7 +742,8 @@ asked for with a system property of its own) and a job in `security-tools.yml`.
   rootless Docker on Ubuntu 24.04, Podman 5.8 on an Intel macOS (the last version with an installer for Intel) and Podman 6.2 on Windows. Two things had to change. Rootless Docker maps the
   user that starts it to user 0 of the container, so a tool that ran under that user's own number could not start its files ("permission denied"): when `docker info` says `name=rootless` the
   run is `--user 0:0`, which is that user on the machine, still without capabilities. Podman on Windows keeps the connection to its machine in `APPDATA`, which the runtime did not pass to the
-  engine. Not tested: the real Semgrep with these three engines, Podman on macOS on Apple silicon, and a tool for another platform than the machine (a Windows tool does not start in a Linux container).
+  engine. The real Semgrep also runs in
+  rootless Docker (same workflow, in a Debian based image). Not tested: the real Semgrep with Podman on macOS and Windows, Podman on macOS on Apple silicon, and a tool for another platform than the machine (a Windows tool does not start in a Linux container).
 - **OWASP Dependency-Check as the sixth real tool.** Dependency-Check 13.1.0 (Apache-2.0; one zip of 30 MB for every platform, given in the catalog once per platform because the script differs: `.bat` on
   Windows, `.sh` elsewhere) matches the jars of `nabu.lock` against the NVD. Its entry uses `--scan {artifacts-dir}` (one directory: with a `--scan` per file, which it used first, the
   `.bat` of Windows failed with "The command line is too long" on the 130 jars of the petstore; `--scan a b c` silently looks at the first file only), `{data}` with `data-update = ["--updateonly", "--data", "{data}", "--nvdApiKey", "{key}", ...]` and the key from
@@ -832,7 +833,7 @@ what is deliberately left out. The first slice (#223 to #227) did not need any o
   checks are about a Nabu project and are said to be left out. Unlike for a Nabu project, the gate also runs without any policy, with the
   defaults: it was asked for, and passing without having looked would be worse.
   **Checked against the real tools** by `LockFileRealToolsTest` (`lock-files.yml`, weekly and when the readers change): npm, Cargo, Go,
-  Poetry, uv, pip-compile and Gradle write their own file and Syft an SBOM.
+  Poetry, uv, pip-compile and Gradle write their own file and Syft an SBOM, on Linux, Windows and macOS.
 - **Left out:** running `npm`, `mvn` or `gradle`; an inventory of C/C++ sources.
 
 ### Policy distribution (needed by the policy work, which is done in its first form)

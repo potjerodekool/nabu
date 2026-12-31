@@ -156,13 +156,14 @@ public final class SignatureGate {
         return new io.github.potjerodekool.nabu.security.sbom.Bom(bom.subject(), components, bom.dependsOn(), bom.toolName(), bom.toolVersion(), bom.timestamp(), bom.properties());
     }
 
-    static void run(final Path projectDirectory, final Path repository, final Path nabuHome, final EffectivePolicy policy, final Instant now,
+    /** @return the artifacts of which the signature passed because of an exception */
+    static List<SignatureCheck.Entry> run(final Path projectDirectory, final Path repository, final Path nabuHome, final EffectivePolicy policy, final Instant now,
                     final List<String> failures, final java.util.Set<String> incomplete, final List<String> warnings, final List<String> notes,
                     final Map<String, String> data) {
         final var mode = policy.requireDependencySignature();
         if (mode == SignatureMode.OFF) {
             listBroken(broken(projectDirectory, repository, nabuHome, policy, now), failures);
-            return;
+            return List.of();
         }
         final var today = now.atZone(ZoneOffset.UTC).toLocalDate();
         final var exemptions = new ArrayList<SignatureExemption>();
@@ -194,10 +195,10 @@ public final class SignatureGate {
             entries = SignatureCheck.check(projectDirectory, repository, new KeyStore(nabuHome), keyring, exemptions, today, policy.keyMaxAgeDays(), pinsOf(policy), revoked);
         } catch (final RuntimeException e) {
             incomplete.add("the signatures of the dependencies could not be checked: " + e.getMessage());
-            return;
+            return List.of();
         }
         if (entries.isEmpty()) {
-            return;
+            return List.of();
         }
         int verified = 0;
         int excepted = 0;
@@ -235,6 +236,7 @@ public final class SignatureGate {
                 incomplete.add("signatures cannot be checked, " + describe(state.getKey(), items));
             }
         }
+        return exceptedEntries;
     }
 
     /** A signature that does not hold is a failure of its own, so each is named (up to a number); the rest is in the command. */

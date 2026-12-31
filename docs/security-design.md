@@ -901,6 +901,11 @@ what is deliberately left out. The first slice (#223 to #227) did not need any o
 - **Limit:** the user who owns the file can delete all of it; a chain makes changes visible, it does not prevent them. For a stronger
   guarantee the lines go to a place the user cannot change (a log service of the organization): later, as a sink.
 - **Not in it:** secrets, file contents, source code.
+- **As built** (package `security/audit`): the events are `gate`, `exception`, `signature-exception`, `policy-file`, `tool-install`,
+  `tool-update` and `signature`; a line also has its number and the time. A gate run that cannot be written is INCOMPLETE; after an
+  install or a signature that cannot be written there is a warning, as the thing is done by then. `audit verify` also prints the hash of
+  the last line: lines cut off at the end are only seen by comparing that with a copy that is kept elsewhere. Not done: a sink outside the
+  machine, and limiting the size of the file (every append reads it).
 
 ### Telemetry
 

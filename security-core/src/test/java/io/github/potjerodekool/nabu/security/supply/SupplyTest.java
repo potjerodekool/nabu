@@ -130,6 +130,9 @@ class SupplyTest {
             assertEquals(0, verified.code(), verified.err());
             assertTrue(verified.out().contains("VALID"), verified.out());
         }
+        final var audit = Files.readAllLines(new io.github.potjerodekool.nabu.security.audit.AuditLog(dir.resolve("home")).file());
+        assertEquals(2, audit.size(), audit.toString());
+        assertTrue(audit.getFirst().contains("\"signature\"") && audit.getFirst().contains("\"core.jar\""), audit.getFirst());
     }
 
     @Test

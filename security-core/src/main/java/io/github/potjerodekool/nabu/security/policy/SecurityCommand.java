@@ -87,12 +87,13 @@ public final class SecurityCommand {
         return 2;
     }
 
-    /** {@code nabu security sbom [module] [--project <dir>] [--native] [--output <file>]}. */
+    /** {@code nabu security sbom [module] [--project <dir>] [--native] [--format cyclonedx|spdx] [--output <file>]}. */
     private static int sbom(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome, final Map<String, String> environment) {
         Path project = Path.of("").toAbsolutePath();
         Path output = null;
         String module = null;
         boolean nativeExecutable = false;
+        boolean spdx = false;
         for (int i = 0; i < args.size(); i++) {
             final var arg = args.get(i);
             if (arg.equals("--project") && i + 1 < args.size()) {
@@ -101,6 +102,8 @@ public final class SecurityCommand {
                 output = Path.of(args.get(++i)).toAbsolutePath();
             } else if (arg.equals("--native")) {
                 nativeExecutable = true;
+            } else if (arg.equals("--format") && i + 1 < args.size() && (args.get(i + 1).equals("cyclonedx") || args.get(i + 1).equals("spdx"))) {
+                spdx = args.get(++i).equals("spdx");
             } else if (!arg.startsWith("-") && module == null) {
                 module = arg;
             } else {
@@ -133,7 +136,7 @@ public final class SecurityCommand {
                 }
             }
             final var bom = annotated;
-            final var json = io.github.potjerodekool.nabu.security.sbom.CycloneDx.write(bom);
+            final var json = spdx ? io.github.potjerodekool.nabu.security.sbom.Spdx.write(bom) : io.github.potjerodekool.nabu.security.sbom.CycloneDx.write(bom);
             if (output == null) {
                 out.print(json);
             } else {
@@ -265,7 +268,7 @@ public final class SecurityCommand {
                   scan [module] [--project <dir>] [--data <dir>] [--native] [--format json|sarif] [--output <file>]
                                                        matches the components of the lock against the data, offline; says if the data is
                                                        missing or too old (then the result is INCOMPLETE, not a pass)
-                  sbom [module] [--project <dir>] [--native] [--output <file>]
+                  sbom [module] [--project <dir>] [--native] [--format cyclonedx|spdx] [--output <file>]
                                                        the CycloneDX SBOM of a module, made from nabu.lock; --native adds what is linked
                                                        into an executable (also when module.toml has [native]); SOURCE_DATE_EPOCH sets the time
                 """;

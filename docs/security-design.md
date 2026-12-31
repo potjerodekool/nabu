@@ -213,7 +213,7 @@ left out. SPDX comes after CycloneDX.
 
 ### As built (#226, module `security-core`)
 
-`nabu security sbom [module] [--project <dir>] [--native] [--output <file>]` writes CycloneDX **1.5 JSON** for one module (the module
+`nabu security sbom [module] [--project <dir>] [--native] [--format cyclonedx|spdx] [--output <file>]` writes CycloneDX **1.5 JSON** for one module (the module
 may be left out when the project has one). Checked on the lock of the petstore demo: 130 components.
 
 - **From the lock.** Every artifact of the module's entry in `nabu.lock` is a component with its SHA-256, a package URL
@@ -237,9 +237,10 @@ may be left out when the project has one). Checked on the lock of the petstore d
   inputs give the same document.
 - **The reader of the lock is Nabu Secure's own** (it may not depend on the build); `LockFormatCrossCheckTest` in the build module
   writes a lock with the build's class and reads it with this reader.
-- **Not done:** SPDX; the SBOM is not checked against the module's *current* `module.toml` (a lock that is out of date gives an SBOM of
+- **SPDX:** `nabu security sbom --format spdx` writes the same inventory as SPDX 2.3 JSON, for who asks for that format. The gates, the scan and the signatures keep to CycloneDX.
+- **Not done:** the SBOM is not checked against the module's *current* `module.toml` (a lock that is out of date gives an SBOM of
   the old lock: run `nabu build` first); the per-jar contents of a native image (which classes of which jar are reachable); resources and
-  shaded code inside a module's own jar; licenses of the locked components (the lock has none).
+  shaded code inside a module's own jar.
 
 ## Vulnerability intelligence (issue #227)
 

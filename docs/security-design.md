@@ -376,7 +376,7 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   **On macOS arm64** (2026-12-29, the petstore without `-g`) two builds into two directories gave the same 181,030,264 bytes, and **with one profile (PGO)** two builds gave the same bytes on macOS
   arm64 (175,828,072) and on Linux x86-64 (200,800,376): `reproducepgo` of the same workflow.
   **JDK 21** (2026-12-29, all native integration tests, 167): on Linux arm64 one failed (`OpenWorldInterpreterE2eIT`, a crash that also happens with JDK 25 and on `main`, so it is not of
-  JDK 21); on macOS arm64 one failed to link (`FileDispatcherImpl.force0` was missing), which is fixed and that test passed again. The five tests on Windows were not tried again.
+  JDK 21); on macOS arm64 one failed to link (`FileDispatcherImpl.force0` was missing), which is fixed and that test passed again. On Windows they were run later, with all the others (#439, #464).
   On macOS a build with `-g` only says in the executable where the debug information is (the object files, with their path and time): the linker leaves the output
   directory out of those paths and writes no times, so a debugger must be started from the output directory.
   The result of `--native` is kept in `target/nabu/security/<module>.native-reproducibility.json` with the SHA-256 of the executable; the provenance of a module
@@ -463,8 +463,7 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
 - **The key command (#289, part 2c).** `nabu security deps keys list | fetch <fingerprint> [--keyserver <https url>] [--from <file>] | pin <group> <fingerprint> [--accept <fingerprint>] |
   unpin <group> | refresh`. Keys are kept in `~/.nabu/keys/<fingerprint>.asc` (the module `security-pgp` reads them), only if the answer holds a key with exactly the fingerprint asked and
   that key has a self-signature that verifies; a pin is written to `nabu.lock` only with `--accept` and the full fingerprint again. Only `fetch` and `refresh` use the network.
-- **Not done:** keyless Sigstore and a KMS for the signatures of a user (see below); the result of `reproduce --native` in the provenance or the release gate; recording the parameters of a native build (toolchain
-  versions, partitions) beyond `SOURCE_DATE_EPOCH`.
+- **Not done:** keyless Sigstore and a KMS for the signatures of a user (see below); the result of `reproduce --native` in the release gate (it is in the provenance).
 - **A key on a hardware token (#289, part 4).** `nabu security sign <file> --pkcs11 <provider configuration> --alias <name> --pin <env:NAME |
   keychain:NAME>` signs through the SunPKCS11 provider of the JDK. The provider of JDK 25 (and of 27) has **no Ed25519**, so such a key is ECDSA on
   P-256: the signature file says `"algorithm": "ECDSA-P256"` and the public key is `ecdsa-p256:<base64>`, which `signing.trusted-keys`, `verify --key`
@@ -643,8 +642,7 @@ asked for with a system property of its own) and a job in `security-tools.yml`.
   pull request that names the review of #230: repository, build, permissions, license) plus `tools.publisher-keys` of a policy (NAMES: a lower layer may only narrow it). A revoked key
   counts for neither list, and a changed or unsigned catalog is unverified as before. A VERIFIED tool installs without `--accept-unverified`, is health checked, can be pinned and **runs in the local runtime**
   (only UNVERIFIED needs isolation). `nabu security tools keyring` shows which keys count for what (official, publishers, revoked), and `list` says when a catalog counts as verified at most.
-  **Not done:** the review process itself and a first publisher, and the revocation list inside a catalog (decision of #230: a signed list that is checked at install and at start, with an age
-  limit); a revocation reaches users as in "Revoking keys".
+  **Not done:** the review process itself and a first publisher. The revocation list inside a catalog is built (next point).
 - **The list of revoked tools in a catalog.** A catalog can have `issued = "<time>"` (the release stamps it into the file it signs) and `[[revoked]]` entries (`id`, optional `version` and
   `sha256`, `reason`, `date`; strict like the rest). `Revocations` (`revocations.json` in the store of the tools) keeps the last list of every signing key, **only from a signed catalog**
   (a catalog that is not signed has no say, and `list` says that its revocations are not used), and **never an older one in place of a newer one** (reading an old copy of the catalog does not
@@ -723,7 +721,7 @@ asked for with a system property of its own) and a job in `security-tools.yml`.
   `gh attestation verify` cannot read: `security-catalog/tools/verify_cosign.py` runs cosign (v3.1.7, whose hash was checked against the checksums file of its release) to verify the signature of
   the **checksums file** of the release against the identity `https://github.com/aquasecurity/trivy/.github/workflows/reusable-release.yaml@refs/tags/<tag>` (GitHub Actions), and then requires that
   every Trivy artifact of the catalog is in it with the same hash: one small file is verified instead of four archives (run on v0.77.0: verified, 22 files, 0 problems; also the zip of Windows was
-  verified on its own). The tests of all the scripts of `security-catalog/tools` run in the job `catalog-scripts` of `security-tools.yml` on every pull request that touches the catalog, and `check_provenance.py` runs there too on a run by hand and every Monday; `verify_slsa.py` and `verify_cosign.py` are not in CI (they need an artifact and `gh`, or cosign).
+  verified on its own). The tests of all the scripts of `security-catalog/tools` run in the job `catalog-scripts` of `security-tools.yml` on every pull request that touches the catalog, and `check_provenance.py` runs there too on a run by hand and every Monday; `verify_slsa.py` runs there as part of `verify_provenance.py`; `verify_cosign.py` is run by hand.
 - **The container runtime against a real engine.** `ContainerRealEngineTest` (with `-Dnabu.container.image=<name@sha256:...>`, an image that is already on the machine) was run against Docker 29.1
   (Docker Desktop on Windows) and the Alpine image: the arguments are translated to `/in/<n>` and `/out`, the tool sees `HOME=/work` and no variable of the host that the definition does not name,
   `/tool`, the inputs and the root file system are read-only, `/work` and `/out` are writable and what was written to `/out` is on the host, **there is no network** (no interface but the loopback; with
@@ -770,7 +768,7 @@ asked for with a system property of its own) and a job in `security-tools.yml`.
   `.checkov.yaml` of the project, which can skip any check and, with `external-checks-dir`, have Python of the project run. A configuration of the policy
   (`tools.config`) is used instead; `checkov:skip` comments in the files still count. `CatalogToolsRealTest` installs the three from the catalog; it has run on
   Windows.
-- **Not done:** the review of a first publisher for the keyring (a publisher is not made up); the scripts of provenance in CI; other output formats than
+- **Not done:** the review of a first publisher for the keyring (a publisher is not made up); other output formats than
   SARIF, Nabu's own, Semgrep, Trivy and Hadolint.
 
 ## Security of Nabu Secure itself

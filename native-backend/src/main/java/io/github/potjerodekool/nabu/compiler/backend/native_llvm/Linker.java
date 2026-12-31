@@ -232,6 +232,11 @@ public class Linker {
             if (!"true".equalsIgnoreCase(System.getProperty("nabu.link.pie"))) {
                 cmd.add("-no-pie");
             }
+            // Full RELRO: every address of a library is filled in at start and the table is then read-only, so that it cannot be overwritten.
+            // -Dnabu.link.bindNow=false binds lazily again.
+            if (!"false".equalsIgnoreCase(System.getProperty("nabu.link.bindNow", "true"))) {
+                cmd.add("-Wl,-z,relro,-z,now");
+            }
             // libgcc (the unwinder) inside the executable: a slim container then needs no libgcc_s.so.1
             if (!"false".equalsIgnoreCase(System.getProperty("nabu.link.staticLibgcc", "true"))) {
                 cmd.add("-static-libgcc");

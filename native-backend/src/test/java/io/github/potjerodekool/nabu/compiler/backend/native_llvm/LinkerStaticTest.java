@@ -62,4 +62,26 @@ class LinkerStaticTest {
 
         assertFalse(command.contains("-static"), command.toString());
     }
+
+    @Test
+    void linuxBindsEveryAddressAtStartUnlessSwitchedOff() throws Exception {
+        final var saved = System.getProperty("nabu.link.bindNow");
+        try {
+            System.clearProperty("nabu.link.bindNow");
+            assertTrue(linuxCommand().contains("-Wl,-z,relro,-z,now"), linuxCommand().toString());
+            System.setProperty("nabu.link.bindNow", "false");
+            assertFalse(linuxCommand().contains("-Wl,-z,relro,-z,now"), linuxCommand().toString());
+        } finally {
+            if (saved == null) {
+                System.clearProperty("nabu.link.bindNow");
+            } else {
+                System.setProperty("nabu.link.bindNow", saved);
+            }
+        }
+    }
+
+    private static List<String> linuxCommand() throws Exception {
+        return Linker.buildCommand(List.of(Path.of("a.o")), Path.of("a"), "x86_64-pc-linux-gnu",
+                CompileOptions.GcStrategy.BOEHM, List.of(Path.of("rt.o")));
+    }
 }

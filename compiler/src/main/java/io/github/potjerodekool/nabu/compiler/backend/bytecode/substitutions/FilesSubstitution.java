@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.backend.bytecode.substitutions;
 
+import io.github.potjerodekool.nabu.compiler.backend.bytecode.runtime.FileCopySupport;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.File;
@@ -19,9 +20,9 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
 import io.github.potjerodekool.nabu.compiler.backend.bytecode.runtime.ListDirectoryStream;
@@ -197,6 +198,9 @@ public final class FilesSubstitution {
         }
         final File file = dir.toFile();
         if (!file.isDirectory()) {
+            if (file.exists()) {
+                throw new NotDirectoryException(dir.toString());
+            }
             throw new NoSuchFileException(dir.toString());
         }
         final List<Path> entries = new ArrayList<Path>();
@@ -216,6 +220,9 @@ public final class FilesSubstitution {
         }
         final File file = dir.toFile();
         if (!file.isDirectory()) {
+            if (file.exists()) {
+                throw new NotDirectoryException(dir.toString());
+            }
             throw new NoSuchFileException(dir.toString());
         }
         final List<Path> entries = new ArrayList<Path>();
@@ -235,6 +242,9 @@ public final class FilesSubstitution {
         }
         final File file = dir.toFile();
         if (!file.isDirectory()) {
+            if (file.exists()) {
+                throw new NotDirectoryException(dir.toString());
+            }
             throw new NoSuchFileException(dir.toString());
         }
         final List<Path> entries = new ArrayList<Path>();
@@ -524,6 +534,9 @@ public final class FilesSubstitution {
         if (file.exists()) {
             throw new FileAlreadyExistsException(path.toString());
         }
+        if (!file.getAbsoluteFile().getParentFile().isDirectory()) {
+            throw new NoSuchFileException(path.toString());
+        }
         if (!file.createNewFile()) {
             throw new IOException(path.toString());
         }
@@ -579,54 +592,11 @@ public final class FilesSubstitution {
 
     // ---- copying and moving
 
-    private static boolean replaceExisting(final CopyOption[] options) {
-        for (final CopyOption option : options) {
-            if (option == StandardCopyOption.REPLACE_EXISTING) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     public static Path copy(final Path source, final Path target, final CopyOption... options) throws IOException {
-        final File to = target.toFile();
-        if (to.exists() && !replaceExisting(options)) {
-            throw new FileAlreadyExistsException(target.toString());
-        }
-        final InputStream in = newInputStream(source);
-        try {
-            final OutputStream out = new FileOutputStream(to);
-            try {
-                // not transferTo: FileInputStream would use a FileChannel
-                final byte[] buffer = new byte[8192];
-                int n;
-                while ((n = in.read(buffer)) > 0) {
-                    out.write(buffer, 0, n);
-                }
-            } finally {
-                out.close();
-            }
-        } finally {
-            in.close();
-        }
-        return target;
+        return FileCopySupport.copy(source, target, options);
     }
 
     public static Path move(final Path source, final Path target, final CopyOption... options) throws IOException {
-        final File from = source.toFile();
-        final File to = target.toFile();
-        if (!from.exists()) {
-            throw new NoSuchFileException(source.toString());
-        }
-        if (to.exists()) {
-            if (!replaceExisting(options)) {
-                throw new FileAlreadyExistsException(target.toString());
-            }
-            to.delete();
-        }
-        if (!from.renameTo(to)) {
-            throw new IOException(source.toString());
-        }
-        return target;
+        return FileCopySupport.move(source, target, options);
     }
 }

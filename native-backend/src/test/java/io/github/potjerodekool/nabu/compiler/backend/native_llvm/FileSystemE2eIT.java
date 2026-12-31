@@ -73,6 +73,22 @@ class FileSystemE2eIT {
                         } catch (java.io.FileNotFoundException e) {
                             System.out.println("fnf " + (e.getMessage() != null));
                         }
+                        // replacing what is there, which Files.copy and Files.move only do when asked
+                        java.nio.file.Path from = java.nio.file.Path.of("from.txt");
+                        java.nio.file.Path to = java.nio.file.Path.of("to.txt");
+                        java.nio.file.Files.writeString(from, "new");
+                        java.nio.file.Files.writeString(to, "old");
+                        try {
+                            java.nio.file.Files.copy(from, to);
+                        } catch (java.nio.file.FileAlreadyExistsException e) {
+                            System.out.println("exists");
+                        }
+                        java.nio.file.Files.copy(from, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        System.out.println("copy " + java.nio.file.Files.readString(to));
+                        java.nio.file.Files.writeString(to, "old");
+                        java.nio.file.Files.move(from, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        System.out.println("move " + java.nio.file.Files.readString(to) + " "
+                                + java.nio.file.Files.exists(from));
                     }
                 }
                 """, StandardCharsets.UTF_8);
@@ -118,7 +134,7 @@ class FileSystemE2eIT {
         String output = new String(Files.readAllBytes(log), StandardCharsets.UTF_8).replace("\r\n", "\n");
         int exit = proc.exitValue();
         assertEquals("false true true\ntrue true 10\nhello file\ntrue true\nopened 1500\ntrue false [b.txt]\nb.txt true true true false\n"
-                + "fnf true\n", output, "exit=" + exit);
+                + "fnf true\nexists\ncopy new\nmove new false\n", output, "exit=" + exit);
         assertEquals(0, exit, output);
     }
 }

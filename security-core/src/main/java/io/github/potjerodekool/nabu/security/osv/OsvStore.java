@@ -34,6 +34,8 @@ public final class OsvStore {
 
     private final Path directory;
     private final Ecosystem ecosystem;
+    /** The source that {@link #importOsv} replaces. */
+    private final String source;
 
     public OsvStore(final Path directory) {
         this(directory, Ecosystem.MAVEN);
@@ -46,6 +48,40 @@ public final class OsvStore {
     public OsvStore(final Path directory, final Ecosystem ecosystem) {
         this.directory = ecosystem == Ecosystem.MAVEN ? directory : directory.resolve(ecosystem.id());
         this.ecosystem = ecosystem;
+        this.source = ecosystem.source();
+    }
+
+    private OsvStore(final OsvStore other, final String source) {
+        this.directory = other.directory;
+        this.ecosystem = other.ecosystem;
+        this.source = source;
+    }
+
+    /**
+     * The store of an extra source of advisories in the OSV format (a vendor, or the organization itself), kept next to the data of OSV: an
+     * import replaces only that source, and every source is matched.
+     */
+    public OsvStore extra(final String name) {
+        if (!name.matches("[a-z0-9][a-z0-9._-]{0,39}")) {
+            throw new IllegalStateException("the name of a source is 1 to 40 of a-z, 0-9, '.', '_' and '-', not " + name);
+        }
+        return new OsvStore(this, ecosystem.source() + "+" + name);
+    }
+
+    /** Takes an extra source out again; @return false if there is none of that name. */
+    public boolean remove() {
+        final var state = state();
+        final var kept = state.sources().stream().filter(s -> !s.name().equals(source)).toList();
+        if (kept.size() == state.sources().size()) {
+            return false;
+        }
+        try {
+            writeState(new DatabaseState(kept));
+            Files.deleteIfExists(directory.resolve("advisories-" + source + ".jsonl"));
+        } catch (final IOException e) {
+            throw new IllegalStateException("cannot remove " + source + ": " + e.getMessage(), e);
+        }
+        return true;
     }
 
     public Path directory() {
@@ -64,8 +100,8 @@ public final class OsvStore {
         final int[] skipped = {0};
         try {
             Files.createDirectories(directory);
-            final var data = directory.resolve("advisories-" + ecosystem.source() + ".jsonl");
-            final var temporary = directory.resolve("advisories-" + ecosystem.source() + ".jsonl.tmp");
+            final var data = directory.resolve("advisories-" + source + ".jsonl");
+            final var temporary = directory.resolve("advisories-" + source + ".jsonl.tmp");
             // one record at a time: the archive of npm does not fit in memory as objects
             try (BufferedWriter writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
                 if (Files.isDirectory(input)) {
@@ -87,10 +123,15 @@ public final class OsvStore {
                     accept(Files.readString(input, StandardCharsets.UTF_8), input.toString(), writer, imported, skipped);
                 }
             }
+            // the data of OSV is never empty; an extra source without anything of this ecosystem is a wrong file or a wrong --ecosystem
+            if (imported[0] == 0 && !source.equals(ecosystem.source())) {
+                Files.delete(temporary);
+                throw new IllegalStateException("there is no advisory with a package of " + ecosystem.id() + " in " + origin + ": nothing was changed");
+            }
             final long size = Files.isDirectory(input) ? -1 : Files.size(input);
             Files.move(temporary, data, StandardCopyOption.REPLACE_EXISTING);
-            final var kept = new ArrayList<DatabaseState.Source>(state().sources().stream().filter(s -> !s.name().equals(ecosystem.source())).toList());
-            kept.add(new DatabaseState.Source(ecosystem.source(), origin, now, imported[0], skipped[0], archiveSha256, size));
+            final var kept = new ArrayList<DatabaseState.Source>(state().sources().stream().filter(s -> !s.name().equals(source)).toList());
+            kept.add(new DatabaseState.Source(source, origin, now, imported[0], skipped[0], archiveSha256, size));
             final var state = new DatabaseState(kept);
             writeState(state);
             return state;
@@ -118,7 +159,7 @@ public final class OsvStore {
             throws IOException {
         final Advisory advisory;
         try {
-            advisory = OsvParser.parse(ecosystem.source(), ecosystem, json);
+            advisory = OsvParser.parse(source, ecosystem, json);
         } catch (final IllegalArgumentException e) {
             throw new IllegalStateException(where + ": " + e.getMessage(), e);
         }

@@ -67,9 +67,10 @@ public enum Ecosystem {
         return null;
     }
 
+    /** Also of an extra source, which is named after that of its ecosystem: {@code osv+acme}. */
     static Ecosystem ofSource(final String source) {
         for (final var e : values()) {
-            if (e.source.equals(source)) {
+            if (source.equals(e.source) || source.startsWith(e.source + "+")) {
                 return e;
             }
         }

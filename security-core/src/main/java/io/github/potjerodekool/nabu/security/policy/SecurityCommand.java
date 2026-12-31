@@ -292,6 +292,8 @@ public final class SecurityCommand {
                                                        which OpenPGP key may sign what a group publishes: keys are fetched by their full fingerprint, nothing
                                                        is trusted until pinned in nabu.lock (--accept); only fetch and refresh use the network (nabu security deps keys for more)
                   status [--project <dir>]             the result of the last gate
+                  update --source <name> (--from <zip|dir|file> | --url <https url>) [--ecosystem <e>] | --remove-source <name>
+                                     advisories of a vendor or your own (OSV format), next to the data of OSV
                   update [--ecosystem maven|npm|crates.io|pypi|go]... [--from <zip|dir|file>] [--url <https url>] [--sha256 <hex>] [--data <dir>]
                                                        fetches the OSV data of Maven (uses the network, and not with --from; so does tools install)
                   scan [module] [--project <dir>] [--data <dir>] [--native] [--format json|sarif] [--output <file>]

@@ -1063,7 +1063,7 @@ BIND(int64_t, jcl_java_lang_System_nanoTime, "java.lang.System_nanoTime", (void)
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
 }
-BIND(void, jcl_java_lang_System_exit, "java.lang.System_exit", (int32_t code)) { fflush(NULL); jcl_exiting = 1; exit(code); }
+BIND(void, jcl_java_lang_System_exit, "java.lang.System_exit", (int32_t code)) { fflush(NULL); jcl_exiting = 1; nabu_set_exit_status(code); exit(code); }
 /* ProcessHandleImpl (ProcessHandle.current().pid(), Spring Boot's ApplicationPid): the process of this program. The
  * start time is not known: 0. */
 BIND(void, jcl_ProcessHandleImpl_initNative, "java.lang.ProcessHandleImpl_initNative", (void)) { }
@@ -6357,8 +6357,9 @@ static void jcl_await_threads(void) {
 /* The main method returned (the main()-bridge of the backend calls this): wait for the threads that are not daemons
  * here, before exit. The exit handler (jcl_await_threads through atexit) stays for the other ways out, such as an
  * exception that ends main. */
-void nabu_main_returned(void) {
+void nabu_main_returned(int32_t status) {
     if (nabu_threads_active) jcl_await_threads();
+    nabu_set_exit_status(status);
 }
 
 /* The stack trace of another thread, asked cooperatively: the thread that wants it sets a request and wakes the

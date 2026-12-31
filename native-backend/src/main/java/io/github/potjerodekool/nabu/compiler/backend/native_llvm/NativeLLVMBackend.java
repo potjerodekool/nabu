@@ -325,12 +325,12 @@ public class NativeLLVMBackend implements Backend {
             IRValue.Temp result = new IRValue.Temp("main.result", IRType.I32);
             entryBlock.add(new IRInstruction.Call(CallKind.STATIC, IRType.I32,
                     paramTypes, result, entry.name, args, SourceLocation.UNKNOWN));
-            entryBlock.add(mainReturned());
+            entryBlock.add(mainReturned(result));
             entryBlock.add(new IRInstruction.Return(result, SourceLocation.UNKNOWN));
         } else {
             entryBlock.add(new IRInstruction.Call(CallKind.STATIC, IRType.VOID,
                     paramTypes, null, entry.name, args, SourceLocation.UNKNOWN));
-            entryBlock.add(mainReturned());
+            entryBlock.add(mainReturned(IRValue.ofI32(0)));
             entryBlock.add(new IRInstruction.Return(IRValue.ofI32(0), SourceLocation.UNKNOWN));
         }
         bridge.addBlock(entryBlock);
@@ -342,10 +342,12 @@ public class NativeLLVMBackend implements Backend {
      * threads that are not daemons. That happens before {@code exit}, not in an exit handler: the C library holds its
      * exit lock while the handlers run, and a thread that then calls {@code exit} (System.exit) or {@code atexit}
      * (the first double formatted by printf does) would wait for it forever.
+     *
+     * @param status the exit code that {@code main} is going to return
      */
-    private static IRInstruction mainReturned() {
-        return new IRInstruction.Call(CallKind.STATIC, IRType.VOID, List.of(), null, "nabu_main_returned",
-                List.of(), SourceLocation.UNKNOWN);
+    private static IRInstruction mainReturned(final IRValue status) {
+        return new IRInstruction.Call(CallKind.STATIC, IRType.VOID, List.of(IRType.I32), null, "nabu_main_returned",
+                List.of(status), SourceLocation.UNKNOWN);
     }
 
     /**

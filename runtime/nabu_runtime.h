@@ -99,7 +99,9 @@ char *nabu_concat(const char *a, const char *b);
  * @return Een nieuw String[] (lengte argc - 1, of 0 als argc <= 1)
  */
 void *nabu_args_from_argv(int32_t argc, char **argv);
-void nabu_main_returned(void);
+void nabu_main_returned(int32_t status);
+/* The exit code that the process is about to end with: said right before exit(), or before main returns. */
+void nabu_set_exit_status(int32_t status);
 
 /**
  * Zet een geheel getal om naar zijn decimale stringrepresentatie, zoals Java's

@@ -50,6 +50,13 @@ class ThreadsE2eIT {
         assertEquals(expected("forkJoinPoolAndParallelStream"), output("forkJoinPoolAndParallelStream"));
     }
 
+    /** The exit code comes through while a daemon thread still waits: on Windows the process was aborted then. */
+    @Test
+    void systemExitWithADaemonThreadThatStillWaits() throws Exception {
+        assertEquals(expected("systemExitWithADaemonThreadThatStillWaits"),
+                output("systemExitWithADaemonThreadThatStillWaits", java.util.Map.of("NABU_CONTINUATIONS", "0"), 3));
+    }
+
     @Test
     void timerRunsTask() throws Exception {
         assertEquals(expected("timerRunsTask"), output("timerRunsTask"));

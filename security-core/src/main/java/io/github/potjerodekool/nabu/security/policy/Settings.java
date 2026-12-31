@@ -22,7 +22,7 @@ final class Settings {
     /** The version of the format that this code reads and writes. */
     static final int FORMAT = 1;
 
-    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, TOOLS, REVOCATIONS, KEY_FINGERPRINTS, FINGERPRINT, HTTPS_URL, CONFIG_FILE, CREDENTIAL, SIGNATURE_MODE, TEXT, HARDENING }
+    enum Kind { FORMAT, BOOLEAN, PROFILE, SEVERITIES, DAYS, ROLES, NAMES, TOOLS, REVOCATIONS, KEY_FINGERPRINTS, FINGERPRINT, HTTPS_URL, CONFIG_FILE, CREDENTIAL, SIGNATURE_MODE, TEXT, HARDENING, AUTO_REMEDIATION }
 
     record Setting(String key, Kind kind, Object defaultValue) {
     }
@@ -72,6 +72,7 @@ final class Settings {
         add("gates.release.require-hardening", Kind.HARDENING, Set.of());
         add("dependencies.allowed-repositories", Kind.NAMES, Set.of());
         add("dependencies.require-signature", Kind.SIGNATURE_MODE, SignatureMode.OFF);
+        add("remediation.auto", Kind.AUTO_REMEDIATION, "none");
         add("dependencies.keyring", Kind.CONFIG_FILE, null);
         add("dependencies.key-max-age-days", Kind.DAYS, 30);
         add("dependencies.revoked-keys", Kind.KEY_FINGERPRINTS, Set.of());
@@ -228,6 +229,13 @@ final class Settings {
                 problem.add("must be an https address (http only to localhost), not " + show(raw));
                 return null;
             }
+            case AUTO_REMEDIATION -> {
+                if ("none".equals(raw) || "patch".equals(raw)) {
+                    return raw;
+                }
+                problem.add("must be \"none\" or \"patch\"");
+                return null;
+            }
             case SIGNATURE_MODE -> {
                 final var mode = raw instanceof String s ? SignatureMode.parse(s) : null;
                 if (mode == null) {
@@ -272,6 +280,7 @@ final class Settings {
             case BOOLEAN -> !((Boolean) floor) || (Boolean) candidate;
             case PROFILE -> ((Profile) candidate).compareTo((Profile) floor) >= 0;
             case SIGNATURE_MODE -> ((SignatureMode) candidate).compareTo((SignatureMode) floor) >= 0;
+            case AUTO_REMEDIATION -> candidate.equals("none") || floor.equals("patch");
             case SEVERITIES -> ((Set<Severity>) candidate).containsAll((Set<Severity>) floor);
             case DAYS -> (Integer) candidate <= (Integer) floor;
             case TOOLS, REVOCATIONS, KEY_FINGERPRINTS, HARDENING -> ((Set<String>) candidate).containsAll((Set<String>) floor);

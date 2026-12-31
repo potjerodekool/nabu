@@ -189,6 +189,17 @@ public final class BuildGate {
         if (exploited != null) {
             findings.replaceAll(exploited::mark); // those of the tools too
         }
+        if (phase == GatePhase.BUILD) {
+            // the build that follows nabu security fix: what was there before and is left does not block it
+            final var baseline = FixBaseline.of(projectDirectory);
+            findings.removeIf(f -> {
+                final boolean left = f.status() != FindingStatus.EXCEPTED && baseline.contains(f.fingerprint());
+                if (left) {
+                    warnings.add("left as it was, does not block the build of nabu security fix: " + f.title());
+                }
+                return left;
+            });
+        }
         var judgement = GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes, failures, warnings);
         final var report = new SecurityReport("nabu", toolVersion, now, judgement.findings(), List.of(judgement.gate()),
                 new ArrayList<>(incomplete), data);

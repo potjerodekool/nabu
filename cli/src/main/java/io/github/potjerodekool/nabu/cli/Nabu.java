@@ -45,7 +45,8 @@ public final class Nabu {
             case "self-update" -> selfUpdate(rest);
             case "native-image" -> nativeImage(rest);
             case "build", "test", "run", "native", "clean", "deps", "check", "reproduce", "plugins" -> System.getProperty("java.home") == null ? noJdk() : invokeBuild(args);
-            case "security" -> !rest.isEmpty() && rest.get(0).equals("analyze") ? analyze(rest.subList(1, rest.size())) : invokeSecurity(rest);
+            case "security" -> !rest.isEmpty() && rest.get(0).equals("analyze") ? analyze(rest.subList(1, rest.size()))
+                    : rest.size() > 1 && rest.get(0).equals("fix") && rest.contains("--apply") ? applyFix(rest) : invokeSecurity(rest);
             default -> {
                 err.println("nabu: unknown command: " + args.get(0));
                 err.println(usage());
@@ -199,6 +200,36 @@ public final class Nabu {
         }
         final int built = invokeBuild(analyze.build());
         return built != 0 ? built : invokeSecurity(analyze.gate());
+    }
+
+    /** What {@code nabu security fix} returns when there is nothing to apply. */
+    private static final int NOTHING_TO_APPLY = 3;
+
+    /**
+     * {@code nabu security fix --apply}: the new versions are written, then the project is built and its tests are run. With {@code --auto} a
+     * failure puts back what was there; without it the change stays, for the person who asked for it to look at.
+     */
+    private int applyFix(final List<String> args) {
+        if (System.getProperty("java.home") == null) {
+            return noJdk();
+        }
+        final int applied = invokeSecurity(args);
+        if (applied != 0) {
+            return applied == NOTHING_TO_APPLY ? 0 : applied;
+        }
+        final int at = args.indexOf("--project");
+        final Path project = at >= 0 && at + 1 < args.size() ? Path.of(args.get(at + 1)) : Path.of("");
+        // --update: the versions changed, so nabu.lock has to be resolved and written again
+        final int tested = invokeBuild(List.of("test", "--update", "--project", project.resolve("project.toml").toString()));
+        invokeSecurity(List.of("fix", "--done", "--project", project.toAbsolutePath().toString()));
+        if (tested == 0) {
+            out.println("nabu security fix: the build and the tests pass with the new versions");
+        } else if (args.contains("--auto")) {
+            invokeSecurity(List.of("fix", "--restore", "--project", project.toAbsolutePath().toString()));
+        } else {
+            err.println("nabu security fix: the build or the tests fail; the change is left as it is (nabu security fix --restore puts it back)");
+        }
+        return tested;
     }
 
     /** The commands that build a project: {@code BuildCommand.run(List, PrintStream, PrintStream)}, the first argument is the command. */

@@ -110,6 +110,11 @@ public final class EffectivePolicy {
         return (Set<String>) get("gates.release.require-hardening");
     }
 
+    /** What {@code nabu security fix --apply --auto} may change: {@code "none"} or {@code "patch"}. */
+    public String remediationAuto() {
+        return (String) get("remediation.auto");
+    }
+
     public boolean requireReproducible() {
         return (Boolean) get("gates.release.require-reproducible");
     }

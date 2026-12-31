@@ -272,11 +272,13 @@ public final class SecurityCommand {
                                                        which OpenPGP key may sign what a group publishes: keys are fetched by their full fingerprint, nothing
                                                        is trusted until pinned in nabu.lock (--accept); only fetch and refresh use the network (nabu security deps keys for more)
                   status [--project <dir>]             the result of the last gate
-                  update [--from <zip|dir|file>] [--url <https url>] [--sha256 <hex>] [--data <dir>]
+                  update [--ecosystem maven|npm|crates.io]... [--from <zip|dir|file>] [--url <https url>] [--sha256 <hex>] [--data <dir>]
                                                        fetches the OSV data of Maven (uses the network, and not with --from; so does tools install)
                   scan [module] [--project <dir>] [--data <dir>] [--native] [--format json|sarif] [--output <file>]
                                                        matches the components of the lock against the data, offline; says if the data is
                                                        missing or too old (then the result is INCOMPLETE, not a pass)
+                  scan --sbom <file> | --lock <package-lock.json|Cargo.lock> [--data <dir>] [--format json|sarif] [--output <file>]
+                                                       the same for a stored SBOM or a lock file, without a Nabu project
                   sbom [module] [--project <dir>] [--native] [--format cyclonedx|spdx] [--output <file>]
                                                        the CycloneDX SBOM of a module, made from nabu.lock; --native adds what is linked
                                                        into an executable (also when module.toml has [native]); SOURCE_DATE_EPOCH sets the time

@@ -33,9 +33,19 @@ public final class OsvStore {
     private static final int FORMAT = 1;
 
     private final Path directory;
+    private final Ecosystem ecosystem;
 
     public OsvStore(final Path directory) {
-        this.directory = directory;
+        this(directory, Ecosystem.MAVEN);
+    }
+
+    /**
+     * The data of one ecosystem. That of Maven is in the directory itself; another one has a directory of its own in it, so that a build,
+     * which needs Maven only, neither reads it nor counts its age.
+     */
+    public OsvStore(final Path directory, final Ecosystem ecosystem) {
+        this.directory = ecosystem == Ecosystem.MAVEN ? directory : directory.resolve(ecosystem.id());
+        this.ecosystem = ecosystem;
     }
 
     public Path directory() {
@@ -50,41 +60,37 @@ public final class OsvStore {
      * @param archiveSha256 the checksum of {@code input}, or "" if there is none
      */
     public DatabaseState importOsv(final Path input, final String origin, final String archiveSha256, final Instant now) {
-        final var advisories = new ArrayList<Advisory>();
-        int[] skipped = {0};
+        final int[] imported = {0};
+        final int[] skipped = {0};
         try {
-            if (Files.isDirectory(input)) {
-                try (var files = Files.walk(input)) {
-                    for (final var file : files.filter(f -> f.toString().endsWith(".json")).sorted().toList()) {
-                        accept(Files.readString(file, StandardCharsets.UTF_8), file.toString(), advisories, skipped);
-                    }
-                }
-            } else if (input.getFileName().toString().endsWith(".zip")) {
-                try (var zip = new ZipInputStream(Files.newInputStream(input))) {
-                    ZipEntry entry;
-                    while ((entry = zip.getNextEntry()) != null) {
-                        if (!entry.isDirectory() && entry.getName().endsWith(".json")) {
-                            accept(new String(readLimited(zip, entry.getName()), StandardCharsets.UTF_8), entry.getName(), advisories, skipped);
+            Files.createDirectories(directory);
+            final var data = directory.resolve("advisories-" + ecosystem.source() + ".jsonl");
+            final var temporary = directory.resolve("advisories-" + ecosystem.source() + ".jsonl.tmp");
+            // one record at a time: the archive of npm does not fit in memory as objects
+            try (BufferedWriter writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
+                if (Files.isDirectory(input)) {
+                    try (var files = Files.walk(input)) {
+                        for (final var file : files.filter(f -> f.toString().endsWith(".json")).sorted().toList()) {
+                            accept(Files.readString(file, StandardCharsets.UTF_8), file.toString(), writer, imported, skipped);
                         }
                     }
+                } else if (input.getFileName().toString().endsWith(".zip")) {
+                    try (var zip = new ZipInputStream(Files.newInputStream(input))) {
+                        ZipEntry entry;
+                        while ((entry = zip.getNextEntry()) != null) {
+                            if (!entry.isDirectory() && entry.getName().endsWith(".json")) {
+                                accept(new String(readLimited(zip, entry.getName()), StandardCharsets.UTF_8), entry.getName(), writer, imported, skipped);
+                            }
+                        }
+                    }
+                } else {
+                    accept(Files.readString(input, StandardCharsets.UTF_8), input.toString(), writer, imported, skipped);
                 }
-            } else {
-                accept(Files.readString(input, StandardCharsets.UTF_8), input.toString(), advisories, skipped);
             }
             final long size = Files.isDirectory(input) ? -1 : Files.size(input);
-            Files.createDirectories(directory);
-            final var data = directory.resolve("advisories-" + SOURCE + ".jsonl");
-            final var temporary = directory.resolve("advisories-" + SOURCE + ".jsonl.tmp");
-            try (BufferedWriter writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
-                for (final var advisory : advisories) {
-                    // a raw line break is only ever structure in the output of Json (inside a string it is written as \n)
-                    writer.write(Json.write(toJson(advisory)).replaceAll("\\n\\s*", ""));
-                    writer.newLine();
-                }
-            }
             Files.move(temporary, data, StandardCopyOption.REPLACE_EXISTING);
-            final var kept = new ArrayList<DatabaseState.Source>(state().sources().stream().filter(s -> !s.name().equals(SOURCE)).toList());
-            kept.add(new DatabaseState.Source(SOURCE, origin, now, advisories.size(), skipped[0], archiveSha256, size));
+            final var kept = new ArrayList<DatabaseState.Source>(state().sources().stream().filter(s -> !s.name().equals(ecosystem.source())).toList());
+            kept.add(new DatabaseState.Source(ecosystem.source(), origin, now, imported[0], skipped[0], archiveSha256, size));
             final var state = new DatabaseState(kept);
             writeState(state);
             return state;
@@ -108,18 +114,22 @@ public final class OsvStore {
         return out.toByteArray();
     }
 
-    private static void accept(final String json, final String where, final List<Advisory> advisories, final int[] skipped) {
+    private void accept(final String json, final String where, final BufferedWriter writer, final int[] imported, final int[] skipped)
+            throws IOException {
         final Advisory advisory;
         try {
-            advisory = OsvParser.parse(SOURCE, json);
+            advisory = OsvParser.parse(ecosystem.source(), ecosystem, json);
         } catch (final IllegalArgumentException e) {
             throw new IllegalStateException(where + ": " + e.getMessage(), e);
         }
         if (advisory == null) {
             skipped[0]++;
-        } else {
-            advisories.add(advisory);
+            return;
         }
+        // a raw line break is only ever structure in the output of Json (inside a string it is written as \n)
+        writer.write(Json.write(toJson(advisory)).replaceAll("\\n\\s*", ""));
+        writer.newLine();
+        imported[0]++;
     }
 
     /** The state, or an empty one if there is no database. A state that cannot be read is an error, not an empty database. */
@@ -172,14 +182,23 @@ public final class OsvStore {
 
     /** Reads the database; the state first, so that a database without a state is not used. */
     public Database load() {
+        return load(name -> true);
+    }
+
+    /** As {@link #load()}, keeping only the advisories of a package that is wanted: the data of npm is large. */
+    public Database load(final java.util.function.Predicate<String> wanted) {
         final var state = state();
         final var advisories = new ArrayList<Advisory>();
         for (final var source : state.sources()) {
             final var file = directory.resolve("advisories-" + source.name() + ".jsonl");
-            try {
-                for (final var line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+            try (var reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+                String line;
+                while ((line = reader.readLine()) != null) {
                     if (!line.isBlank()) {
-                        advisories.add(fromJson(JsonReader.object(JsonReader.parse(line))));
+                        final var advisory = fromJson(JsonReader.object(JsonReader.parse(line)));
+                        if (advisory.affected().stream().anyMatch(a -> wanted.test(a.name()))) {
+                            advisories.add(advisory);
+                        }
                     }
                 }
             } catch (final IOException | RuntimeException e) {

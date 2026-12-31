@@ -22,6 +22,7 @@ nabu security update                    # fetch the OSV data of Maven (the only 
 nabu security update --kev              # also the CISA list of actively exploited vulnerabilities
 nabu security scan                      # match the components against that data, offline
 nabu security scan --sbom release.json  # a stored SBOM, without the project
+nabu security scan --lock Cargo.lock    # or package-lock.json, of another build tool
 nabu security vex                       # CycloneDX VEX from the statements in nabu.vex.toml
 nabu security sign app.jar --cosign ~/keys/cosign.key   # app.jar.sigstore.json, checked with cosign verify-blob; nothing is published
 nabu security analyze                   # build, then run the whole build gate: for a commit and CI
@@ -128,6 +129,9 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
     <li><code>nabu security audit verify</code>: every gate run, used exception, tool install and signature is in a hash-chained log in <code>~/.nabu/security/audit.jsonl</code>; this checks the chain.</li>
     <li><code>nabu security sbom [--native]</code>: the CycloneDX SBOM of a module from <code>nabu.lock</code>; <code>--native</code> adds what is linked into an executable, <code>--format spdx</code> writes SPDX 2.3 instead.</li>
     <li><code>nabu security update</code> and <code>scan</code>: the OSV data of Maven is fetched once and the scan is offline. Data that is missing or older than <code>max-age-days</code> makes the result incomplete.</li>
+    <li>Lock files of other build tools: <code>nabu security scan --lock</code> reads <code>package-lock.json</code> (and <code>npm-shrinkwrap.json</code>) and <code>Cargo.lock</code>,
+        without running npm or Cargo. Fetch their data first: <code>nabu security update --ecosystem npm --ecosystem crates.io</code> (the data of npm is large, about 260 MB
+        on disk); after that a plain <code>update</code> refreshes it too. A package from git, a file or another registry makes the result incomplete. It reports findings; it is not a gate.</li>
     <li>Actively exploited vulnerabilities: after <code>update --kev</code>, a finding in the CISA KEV catalog is marked, and <code>block-exploited = true</code> under
         <code>[security.gates.&lt;phase&gt;]</code> blocks on it whatever its severity. A vulnerability that is not on the list may be exploited too.</li>
     <li>Keep the SBOM of a release with the released files and sign it; <code>nabu security scan --sbom</code> checks it later against the data of that day.</li>

@@ -22,9 +22,16 @@ public final class Matcher {
 
     /** @return null if the version is not affected */
     public static Match match(final Advisory advisory, final String packageName, final String version) {
-        final Version v;
+        return match(Ecosystem.MAVEN, advisory, packageName, version);
+    }
+
+    /** As {@link #match(Advisory, String, String)}, with the order of versions of the ecosystem: SemVer for npm and Cargo. */
+    public static Match match(final Ecosystem ecosystem, final Advisory advisory, final String packageName, final String version) {
+        final java.util.Comparator<String> order = ecosystem == Ecosystem.MAVEN ? (a, b) -> sortKey(a).compareTo(sortKey(b)) : SemVer::compare;
         try {
-            v = Version.parse(version);
+            if (ecosystem == Ecosystem.MAVEN) {
+                Version.parse(version);
+            }
         } catch (final IllegalArgumentException e) {
             return null;
         }
@@ -38,9 +45,9 @@ public final class Matcher {
                 affected = true;
             }
             for (final var range : a.ranges()) {
-                if (inRange(range, v)) {
+                if (inRange(range, version, order)) {
                     affected = true;
-                    final var fix = firstFixedAbove(range, v);
+                    final var fix = firstFixedAbove(range, version, order);
                     if (fix != null && !fixed.contains(fix)) {
                         fixed.add(fix);
                     }
@@ -50,30 +57,30 @@ public final class Matcher {
         return affected ? new Match(advisory, fixed) : null;
     }
 
-    static boolean inRange(final Advisory.Range range, final Version v) {
+    static boolean inRange(final Advisory.Range range, final String v, final Comparator<String> order) {
         final var events = new ArrayList<Advisory.Event>();
         for (final var e : range.events()) {
             if (!e.kind().equals("limit")) {
                 events.add(e);
             }
         }
-        events.sort(Comparator.comparing((Advisory.Event e) -> sortKey(e.version())).thenComparing(e -> rank(e.kind())));
+        events.sort(Comparator.comparing(Advisory.Event::version, order).thenComparing(e -> rank(e.kind())));
         boolean affected = false;
         for (final var e : events) {
-            final var at = sortKey(e.version());
+            final var at = e.version();
             switch (e.kind()) {
                 case "introduced" -> {
-                    if (v.compareTo(at) >= 0) {
+                    if (order.compare(v, at) >= 0) {
                         affected = true;
                     }
                 }
                 case "fixed" -> {
-                    if (v.compareTo(at) >= 0) {
+                    if (order.compare(v, at) >= 0) {
                         affected = false;
                     }
                 }
                 case "last_affected" -> {
-                    if (v.compareTo(at) > 0) {
+                    if (order.compare(v, at) > 0) {
                         affected = false;
                     }
                 }
@@ -84,17 +91,14 @@ public final class Matcher {
         return affected;
     }
 
-    private static String firstFixedAbove(final Advisory.Range range, final Version v) {
+    private static String firstFixedAbove(final Advisory.Range range, final String v, final Comparator<String> order) {
         String best = null;
-        Version bestVersion = null;
         for (final var e : range.events()) {
             if (!e.kind().equals("fixed")) {
                 continue;
             }
-            final var at = sortKey(e.version());
-            if (at.compareTo(v) > 0 && (bestVersion == null || at.compareTo(bestVersion) < 0)) {
+            if (order.compare(e.version(), v) > 0 && (best == null || order.compare(e.version(), best) < 0)) {
                 best = e.version();
-                bestVersion = at;
             }
         }
         return best;

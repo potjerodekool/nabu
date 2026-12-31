@@ -22,6 +22,11 @@ public final class OsvParser {
 
     /** @return the advisory, or null if no package of it is a Maven package; @throws IllegalArgumentException if the text is not an OSV record */
     public static Advisory parse(final String source, final String json) {
+        return parse(source, Ecosystem.MAVEN, json);
+    }
+
+    /** As {@link #parse(String, String)}, for the packages of another ecosystem. */
+    public static Advisory parse(final String source, final Ecosystem ecosystem, final String json) {
         final Map<String, Object> root;
         try {
             if (!(JsonReader.parse(json) instanceof Map<?, ?>)) {
@@ -39,7 +44,7 @@ public final class OsvParser {
         for (final var a : list(root.get("affected"))) {
             final var map = map(a);
             final var pkg = map(map.get("package"));
-            if (!"Maven".equals(string(pkg.get("ecosystem"))) || string(pkg.get("name")) == null) {
+            if (!ecosystem.id().equals(string(pkg.get("ecosystem"))) || string(pkg.get("name")) == null) {
                 continue;
             }
             final var versions = new ArrayList<String>();
@@ -98,6 +103,11 @@ public final class OsvParser {
             final var text = string(map(root.get("database_specific")).get("severity"));
             severity = fromText(text);
             basis = severity == null ? null : "database_specific " + text;
+        }
+        // a record of the OpenSSF about a package that is malicious has no severity, and is as bad as it gets
+        if (severity == null && id.startsWith("MAL-")) {
+            severity = Severity.CRITICAL;
+            basis = "malicious package";
         }
         return new Advisory(source, id, aliases, orEmpty(string(root.get("summary"))), orEmpty(string(root.get("details"))), severity, basis,
                 orEmpty(string(root.get("modified"))), affected, references, sha256(json));

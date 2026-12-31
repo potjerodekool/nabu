@@ -110,6 +110,18 @@ analyses. Two linear searches stood out and are gone: the suffix index of the gl
 lookups that all missed) and the search for the block of an instruction in constant propagation. Two runs each on
 Windows: 131 s became 128 s and the peak memory fell by about 0.7 GB; the executable is byte for byte the same.
 
+Safepoint polls, measured on the petstore on Windows (one run each, two code generation threads). Each poll reads
+`nabu_safepoint_request` through a `.refptr` on MinGW:
+
+| variant | build | executable | requests per second |
+|---|---|---|---|
+| as it is | 564 s | 190 MB | 1456 / 1232 / 1067 |
+| no polls at all (upper bound, a thread that only computes cannot give its stack) | 542 s | 187 MB | 1643 / 1303 / 1154 |
+| the flag read directly (hidden visibility) | 569 s | 189 MB | 1545 / 1236 / 1051 |
+
+Not worth changing for build speed: the upper bound is 4%, and reading the flag directly gives nothing that stands out
+from the noise. Allocations were not tried: every `new` needs its call into the collector.
+
 ### Phase 3: optimized chunks (built, off by default)
 
 `-Dnabu.llvm.chunkOptimized=true` generates an optimized build in chunks, the way `--opt NONE` already does: each

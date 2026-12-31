@@ -137,6 +137,9 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
         <code>requirements.txt</code> without a hash on every line. The standard library of Go is not checked. The scan reports; to block CI on it, run the gate:
         <code>nabu security gate build --lock Cargo.lock</code> (give <code>--lock</code> once per file). It judges by the same policy, exceptions (scope <code>project</code>) and audit log as
         for a Nabu project, exit code 1 when it blocks; without any policy the defaults apply. An incomplete result blocks a mandatory gate, so a <code>pom.xml</code> always does.</li>
+    <li>Advisories of a vendor, or your own: <code>nabu security update --source acme --url https://...</code> (or <code>--from</code> a file, directory or zip), in the
+        <a href="https://ossf.github.io/osv-schema/">OSV format</a>. They are kept beside the data of OSV and matched with it, a plain <code>update</code> downloads them again, and
+        they count for the age of the data. <code>--remove-source acme</code> takes them out.</li>
     <li>Actively exploited vulnerabilities: after <code>update --kev</code>, a finding in the CISA KEV catalog is marked, and <code>block-exploited = true</code> under
         <code>[security.gates.&lt;phase&gt;]</code> blocks on it whatever its severity. A vulnerability that is not on the list may be exploited too.</li>
     <li>Keep the SBOM of a release with the released files and sign it; <code>nabu security scan --sbom</code> checks it later against the data of that day.</li>

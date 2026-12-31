@@ -278,7 +278,10 @@ Reachability, when it comes, only orders findings: no path found never means saf
   a version (the native parts without a version of #226). A database that cannot be read is an error, never an empty database.
 - **Deviation from the issue: no SQLite.** It needs a native library for every platform Nabu runs on, and a scan reads and indexes the
   data in memory anyway; so the database is plain files, private to `OsvStore`, which can be replaced later.
-- **Not done:** vendor advisories, and the NVD in the built-in matching (the OSV Maven data has the GitHub advisories; the NVD is matched by Dependency-Check, a tool of the catalog); online lookup (off, nothing is sent); an incremental update (the archive is
+- **Extra sources (built):** `update --source <name>` keeps the advisories of a vendor or of the organization, in the OSV format, beside the OSV
+  data of an ecosystem; each is replaced on its own, a plain `update` downloads those with an https address again, and the oldest source sets the
+  age of the data (so a source that is not refreshed makes a gate INCOMPLETE). Other formats (CSAF) are not read.
+- **Not done:** the NVD in the built-in matching (the OSV Maven data has the GitHub advisories; the NVD is matched by Dependency-Check, a tool of the catalog); online lookup (off, nothing is sent); an incremental update (the archive is
   downloaded in full each time, about the size of the OSV Maven bucket); SEMVER ranges are compared in the order of Maven, which is
   the same for the versions that semantic versioning allows; reachability; a signature on the archive (OSV publishes none: the checksum is of what was received, not proof of origin; #229).
 - **A stored SBOM (#383, built).** `nabu security scan --sbom <file>` matches a CycloneDX JSON SBOM, of Nabu or of another tool such as Syft, without

@@ -68,6 +68,7 @@ final class Settings {
         add("gates.release.require-signature", Kind.BOOLEAN, false);
         add("gates.release.require-provenance", Kind.BOOLEAN, false);
         add("gates.release.require-reproducible", Kind.BOOLEAN, false);
+        add("gates.release.require-reproducible-native", Kind.BOOLEAN, false);
         add("gates.release.require-hardening", Kind.HARDENING, Set.of());
         add("dependencies.allowed-repositories", Kind.NAMES, Set.of());
         add("dependencies.require-signature", Kind.SIGNATURE_MODE, SignatureMode.OFF);

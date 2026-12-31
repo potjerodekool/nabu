@@ -114,6 +114,11 @@ public final class EffectivePolicy {
         return (Boolean) get("gates.release.require-reproducible");
     }
 
+    /** True if the release gate needs a result of {@code nabu reproduce --native} that says a native executable is reproducible. */
+    public boolean requireReproducibleNative() {
+        return (Boolean) get("gates.release.require-reproducible-native");
+    }
+
     /** The prefixes of the repository urls that may be used; empty if every repository may. */
     @SuppressWarnings("unchecked")
     public Set<String> allowedRepositories() {

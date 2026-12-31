@@ -420,6 +420,39 @@ public final class BuildGate {
                 }
             }
         }
+        if (policy.requireReproducibleNative()) {
+            nativeReproducibility(projectDirectory, names, incomplete, notes, failures);
+        }
+    }
+
+    /**
+     * {@code gates.release.require-reproducible-native}: every native executable needs a result of {@code nabu reproduce --native} for exactly
+     * its bytes. A module without an executable is a library; if no module has one, there is nothing that the requirement was checked on.
+     */
+    private static void nativeReproducibility(final Path projectDirectory, final List<String> names, final java.util.Set<String> incomplete,
+                                              final List<String> notes, final List<String> failures) {
+        int found = 0;
+        for (final var name : names) {
+            final var jar = jarOf(projectDirectory, name);
+            if (jar == null) {
+                continue; // said above: the jar of the module could not be located
+            }
+            // the jar and the executable are both in target/nabu of the module, the executable one directory further
+            final var executable = Provenance.nativeExecutable(jar.getParent().getParent().getParent(), name);
+            if (executable == null) {
+                continue;
+            }
+            found++;
+            final var result = Reproducibility.ofNative(projectDirectory, name, executable);
+            if (result.status() == Reproducibility.Status.REPRODUCIBLE) {
+                notes.add(name + ": " + result.message());
+            } else {
+                failures.add(name + ": " + result.message() + " (gates.release.require-reproducible-native is on; nabu reproduce --native " + name + ")");
+            }
+        }
+        if (found == 0) {
+            incomplete.add("gates.release.require-reproducible-native is set and there is no native executable to check (nabu native)");
+        }
     }
 
     /** What is wrong with the configuration that the policy gives a tool (pin, signature), or null. A configuration that does not exist is said by the analysis itself. */

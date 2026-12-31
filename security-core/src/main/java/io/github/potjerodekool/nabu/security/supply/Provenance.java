@@ -120,7 +120,7 @@ public final class Provenance {
         }
         root.put("materials", materials);
         root.put("reproducible", Reproducibility.of(project, module.name(), jar).message());
-        final var executable = executable(module.directory(), module.name());
+        final var executable = nativeExecutable(module.directory(), module.name());
         if (executable != null) {
             final var nativeExecutable = new LinkedHashMap<String, Object>();
             nativeExecutable.put("path", project.relativize(executable.toAbsolutePath().normalize()).toString().replace('\\', '/'));
@@ -165,7 +165,7 @@ public final class Provenance {
     }
 
     /** The native executable of the module, if {@code nabu native} has made one. */
-    private static Path executable(final Path moduleDirectory, final String module) {
+    public static Path nativeExecutable(final Path moduleDirectory, final String module) {
         final var directory = moduleDirectory.resolve("target/nabu/native");
         final var windows = directory.resolve(module + ".exe");
         final var other = directory.resolve(module);

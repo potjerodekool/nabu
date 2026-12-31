@@ -1,6 +1,6 @@
 # Proposal: verifying the PGP signatures of dependencies (part 1 of #289)
 
-Status: proposal; step 1 is built (#292, #293) and the decisions at the end are taken; step 2 is not built. Written 2026-12-24 from the code of `nabu build` and `docs/security-design.md`. The facts about Maven Central,
+Status: built (step 1 in #292 and #293; step 2 as described under "As built" in `docs/security-design.md`). The text below is the proposal as it was written and is not kept up to date. Written 2026-12-24 from the code of `nabu build` and `docs/security-design.md`. The facts about Maven Central,
 GnuPG, Sequoia and Gradle below are from memory and **not checked for this document**; check them before a decision rests on them.
 
 ## What the build does today

@@ -221,6 +221,7 @@ public final class Nabu {
         final Path project = at >= 0 && at + 1 < args.size() ? Path.of(args.get(at + 1)) : Path.of("");
         // --update: the versions changed, so nabu.lock has to be resolved and written again
         final int tested = invokeBuild(List.of("test", "--update", "--project", project.resolve("project.toml").toString()));
+        invokeSecurity(List.of("fix", "--done", "--project", project.toAbsolutePath().toString()));
         if (tested == 0) {
             out.println("nabu security fix: the build and the tests pass with the new versions");
         } else if (args.contains("--auto")) {

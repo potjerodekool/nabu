@@ -845,7 +845,9 @@ what is deliberately left out. The first slice (#223 to #227) did not need any o
   from `nabu.lock` and the local OSV data: the lowest version that an advisory names as fixed and that no other advisory affects. A
   version is changed in `[dependencies]` of a module or in a `[dependency-management]` table; ranges, versions of a BOM, transitive
   dependencies and what the build itself uses are listed to be done by hand. `--apply` writes patch and minor versions, a major one only
-  with `--major`; then `nabu test --update` runs, which resolves and writes `nabu.lock` again (a version range elsewhere can move with it) and includes the build gate. `--apply --auto` is for CI: patch versions only, only where
+  with `--major`; then `nabu test --update` runs, which resolves and writes `nabu.lock` again (a version range elsewhere can move with it) and includes the build gate. That build does not block on the vulnerabilities
+  that were there before in artifacts that are not changed (otherwise no patch could be tested while another one is left; it warns about
+  each). This is held in memory for that one process; an ordinary build and the release gate block on them as before. `--apply --auto` is for CI: patch versions only, only where
   `remediation.auto = "patch"`, and the files and `nabu.lock` are put back if the build or a test fails. `--restore` puts back by hand.
 
 ### Policy language

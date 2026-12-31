@@ -1,10 +1,14 @@
 package io.github.potjerodekool.nabu.security.remediation;
 
+import io.github.potjerodekool.nabu.security.gate.FixBaseline;
+import io.github.potjerodekool.nabu.security.osv.Database;
 import io.github.potjerodekool.nabu.security.osv.OsvStore;
 import io.github.potjerodekool.nabu.security.osv.VulnerabilityCommand;
+import io.github.potjerodekool.nabu.security.osv.VulnerabilityScan;
 import io.github.potjerodekool.nabu.security.policy.PolicyException;
 import io.github.potjerodekool.nabu.security.policy.PolicyFiles;
 import io.github.potjerodekool.nabu.security.sbom.SbomException;
+import io.github.potjerodekool.nabu.security.sbom.SbomGenerator;
 
 import java.io.IOException;
 import java.io.PrintStream;
@@ -12,10 +16,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * {@code nabu security fix [--plan | --apply [--major | --auto]] [--project <dir>] [--module <name>] [--data <dir>]}: the plan of
@@ -46,6 +54,7 @@ public final class FixCommand {
         boolean major = false;
         boolean auto = false;
         boolean restore = false;
+        boolean done = false;
         for (int i = 0; i < args.size(); i++) {
             final var arg = args.get(i);
             switch (arg) {
@@ -54,6 +63,7 @@ public final class FixCommand {
                 case "--major" -> major = true;
                 case "--auto" -> auto = true;
                 case "--restore" -> restore = true;
+                case "--done" -> done = true;
                 case "--project", "--module", "--data" -> {
                     if (i + 1 == args.size()) {
                         err.println(USAGE);
@@ -80,7 +90,13 @@ public final class FixCommand {
             return 2;
         }
         try {
+            if (done) {
+                // the build after --apply is over
+                FixBaseline.clear(project);
+                return 0;
+            }
             if (restore) {
+                FixBaseline.clear(project);
                 return restore(project, out, err);
             }
             final var store = new OsvStore(VulnerabilityCommand.dataDirectory(nabuHome, environment, data));
@@ -88,7 +104,8 @@ public final class FixCommand {
                 err.println("nabu security fix: there is no vulnerability data: run nabu security update");
                 return 1;
             }
-            final var planned = FixPlanner.plan(project, modules.isEmpty() ? null : modules, store.load());
+            final var database = store.load();
+            final var planned = FixPlanner.plan(project, modules.isEmpty() ? null : modules, database);
             print(project, planned, out);
             if (!apply) {
                 return 0;
@@ -112,13 +129,35 @@ public final class FixCommand {
                 out.println("nabu security fix: nothing to apply");
                 return NOTHING_TO_APPLY;
             }
+            // taken before the files change: what is in the artifacts that stay as they are
+            final var left = left(project, database, selected);
             apply(project, selected);
+            FixBaseline.set(project, left);
+            if (!left.isEmpty()) {
+                out.println("nabu security fix: " + left.size() + " vulnerability finding(s) stay; they do not block the build that follows, an ordinary build still does");
+            }
             out.println("nabu security fix: " + selected.size() + " change(s) written, not committed");
             return 0;
         } catch (final PolicyException | SbomException | IllegalStateException | io.github.potjerodekool.tools.ProjectException | IOException e) {
             err.println("nabu security fix: " + e.getMessage());
             return 1;
         }
+    }
+
+    /** The fingerprints of the findings in the artifacts that are not changed, as the build gate would report them. */
+    private static Set<String> left(final Path project, final Database database, final List<FixPlan.Change> changes) {
+        final var changed = changes.stream().map(FixPlan.Change::artifact).collect(Collectors.toSet());
+        final var result = new HashSet<String>();
+        final var now = Instant.now();
+        for (final var module : SbomGenerator.moduleNames(project)) {
+            final var bom = SbomGenerator.generate(project, module, new SbomGenerator.Options("fix", now, false, ""));
+            for (final var finding : VulnerabilityScan.scan(bom, database, Integer.MAX_VALUE, now).result().findings()) {
+                if (changed.stream().noneMatch(artifact -> finding.componentId().startsWith("pkg:maven/" + artifact.replace(':', '/') + "@"))) {
+                    result.add(finding.fingerprint());
+                }
+            }
+        }
+        return result;
     }
 
     private static void print(final Path project, final FixPlan plan, final PrintStream out) {

@@ -78,7 +78,7 @@ class FixCommandTest {
 
     private void advisory(final String id, final String name, final String introduced, final String fixed) throws Exception {
         final var record = Files.createDirectories(dir.resolve("records")).resolve(id + ".json");
-        Files.writeString(record, "{\"id\":\"" + id + "\",\"affected\":[{\"package\":{\"ecosystem\":\"Maven\",\"name\":\"" + name + "\"},\"ranges\":[{\"type\":"
+        Files.writeString(record, "{\"id\":\"" + id + "\",\"database_specific\":{\"severity\":\"HIGH\"},\"affected\":[{\"package\":{\"ecosystem\":\"Maven\",\"name\":\"" + name + "\"},\"ranges\":[{\"type\":"
                 + "\"ECOSYSTEM\",\"events\":[{\"introduced\":\"" + introduced + "\"},{\"fixed\":\"" + fixed + "\"}]}]}]}");
     }
 
@@ -139,6 +139,33 @@ class FixCommandTest {
         assertEquals(0, patch.code(), patch.err());
         assertEquals(MODULE.replace("\"1.0.0\" }", "\"1.0.3\" }"), Files.readString(module));
         assertTrue(Files.readString(project.resolve("project.toml")).contains("\"2.0.0\""), "a minor version is not applied");
+    }
+
+    @Test
+    void theBuildAfterApplyDoesNotBlockOnWhatIsLeftButOnEverythingElse() throws Exception {
+        Files.writeString(project.resolve("project.toml"), PROJECT + "\n[security]\nprofile = \"standard\"\n");
+        final var before = gate();
+        assertEquals(1, before.code(), before.out());
+
+        // the major version of big and the transitive deep stay; direct and managed are changed, and the lock is not written again here
+        assertEquals(0, fix("--apply").code());
+        final var after = gate();
+        assertTrue(after.out().contains("does not block the build of nabu security fix: B-1"), after.out());
+        assertTrue(after.out().contains("does not block the build of nabu security fix: D-1"), after.out());
+        assertTrue(after.out().contains("FAIL: ") && after.out().contains("A-1 in "), "an artifact that was changed and is still old blocks: " + after.out());
+        assertTrue(after.out().contains("M-1 in "), after.out());
+
+        assertEquals(0, fix("--done").code());
+        assertTrue(!gate().out().contains("does not block the build of nabu security fix"));
+    }
+
+    private Out gate() {
+        final var out = new ByteArrayOutputStream();
+        final var err = new ByteArrayOutputStream();
+        final int code = io.github.potjerodekool.nabu.security.gate.GateCommand.run("gate", List.of("build", "--project", project.toString()),
+                new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8), dir.resolve("home"), Map.of(),
+                Instant.parse("2026-12-31T10:00:00Z"), "0.1.0");
+        return new Out(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
     }
 
     @Test

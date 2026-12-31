@@ -14,7 +14,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * {@code nabu security gate build|release [--project <dir>] [--module <name>] [--data <dir>]} runs a gate on its own, and {@code nabu
+ * {@code nabu security gate build|release [--project <dir>] [--module <name>] [--data <dir>]} runs a gate on its own,
+ * {@code nabu security gate build --lock <file>... [--project <dir>] [--data <dir>]} the build gate over lock files of another build tool, and {@code nabu
  * security status [--project <dir>]} shows the result of the last one (the one {@code nabu build} ran, or this command).
  *
  * <p>Exit code: 0 if the gate does not block (PASS, WARN, or a gate that is not mandatory), 1 if it blocks or cannot be run, 2 for the
@@ -45,18 +46,30 @@ public final class GateCommand {
         Path project = Path.of("").toAbsolutePath();
         Path data = null;
         final var modules = new ArrayList<String>();
+        final var locks = new ArrayList<Path>();
         for (int i = 1; i < args.size(); i++) {
             final var arg = args.get(i);
             if (arg.equals("--project") && i + 1 < args.size()) {
                 project = Path.of(args.get(++i)).toAbsolutePath();
             } else if (arg.equals("--data") && i + 1 < args.size()) {
                 data = Path.of(args.get(++i)).toAbsolutePath();
+            } else if (arg.equals("--lock") && i + 1 < args.size()) {
+                locks.add(Path.of(args.get(++i)).toAbsolutePath());
             } else if (arg.equals("--module") && i + 1 < args.size()) {
                 modules.add(args.get(++i));
             } else {
                 err.println("nabu security gate: unknown option " + arg);
                 return 2;
             }
+        }
+        if (!locks.isEmpty()) {
+            if (phase != GatePhase.BUILD || !modules.isEmpty()) {
+                err.println("nabu security gate: --lock is for the build gate, without --module");
+                return 2;
+            }
+            final var result = BuildGate.runForLock(project, locks, nabuHome, environment, data, toolVersion, now);
+            print(out, phase, result.judgement().gate().outcome().name(), result.judgement().gate().reasons(), result.judgement().blocks());
+            return result.blocks() ? 1 : 0;
         }
         if (!java.nio.file.Files.exists(project.resolve("project.toml"))) {
             err.println("nabu security: " + project.resolve("project.toml") + " does not exist (give the directory of the project with --project)");

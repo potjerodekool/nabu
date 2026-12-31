@@ -825,7 +825,10 @@ what is deliberately left out. The first slice (#223 to #227) did not need any o
   `requirements.txt` with a requirement without `--hash` (hash mode is what makes pip require the whole tree); a `go.mod` before Go 1.17.
   A `replace` in `go.mod` is followed. Records about malicious packages (`MAL-`) without a severity count as critical. A vulnerability that two
   databases describe is listed once for each. Not checked: the Go standard library (`go.mod` names a minimum version, not the one used).
-  Not yet: a gate over a lock file.
+  **The gate over lock files** (`gate build --lock`, repeatable) is the build gate with the vulnerability check only: same policy layers,
+  exceptions (scope `project`), exploited catalog, data age, report and audit log. Signatures, repositories, external tools and the release
+  checks are about a Nabu project and are said to be left out. Unlike for a Nabu project, the gate also runs without any policy, with the
+  defaults: it was asked for, and passing without having looked would be worse.
 - **Left out:** running `npm`, `mvn` or `gradle`; an inventory of C/C++ sources.
 
 ### Policy distribution (needed by the policy work, which is done in its first form)

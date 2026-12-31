@@ -207,6 +207,40 @@ class LockFileScanTest {
         assertTrue(loose.err().contains("0 findings, INCOMPLETE") && loose.err().contains("other.txt") && loose.err().contains("flask"), loose.err());
     }
 
+    private Out gate(final String... args) {
+        final var out = new ByteArrayOutputStream();
+        final var err = new ByteArrayOutputStream();
+        final var all = new java.util.ArrayList<>(List.of("build", "--project", dir.resolve("app").toString(), "--data",
+                dir.resolve("home").resolve("security").resolve("osv").toString()));
+        all.addAll(List.of(args));
+        final int code = io.github.potjerodekool.nabu.security.gate.GateCommand.run("gate", all, new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(err, true, StandardCharsets.UTF_8), dir.resolve("home"), Map.of(), Instant.parse("2026-12-31T10:00:00Z"), "0.1.0");
+        return new Out(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void theBuildGateOverLockFiles() throws IOException {
+        Files.createDirectories(dir.resolve("app"));
+        final var cargo = Files.writeString(dir.resolve("Cargo.lock"), "[[package]]\nname = \"smallvec\"\nversion = \"1.6.0\"\n"
+                + "source = \"registry+https://github.com/rust-lang/crates.io-index\"\n").toString();
+        final var npm = Files.writeString(dir.resolve("package-lock.json"),
+                "{\"lockfileVersion\": 3, \"packages\": {\"node_modules/evil\": {\"version\": \"1.0.0\"}}}").toString();
+        // no policy: the defaults apply, and a critical finding blocks
+        final var blocked = gate("--lock", cargo, "--lock", npm);
+        assertEquals(1, blocked.code(), blocked.out() + blocked.err());
+        assertTrue(blocked.out().contains("MAL-1") && blocked.out().contains("there is no security policy"), blocked.out());
+        final var report = Files.readString(dir.resolve("app").resolve("target/nabu/security/last-gate.json"));
+        assertTrue(report.contains("package-lock.json:") && report.contains("Cargo.lock:"), report);
+
+        // a finding of medium severity passes, an incomplete file does not
+        assertEquals(0, gate("--lock", cargo).code(), gate("--lock", cargo).out());
+        final var pom = Files.writeString(dir.resolve("pom.xml"), "<project><dependencies/></project>").toString();
+        final var incomplete = gate("--lock", pom);
+        assertEquals(1, incomplete.code(), incomplete.out());
+        assertTrue(incomplete.out().contains("INCOMPLETE"), incomplete.out());
+        assertTrue(Files.readString(dir.resolve("home/security/audit.jsonl")).contains("\"gate\""));
+    }
+
     @Test
     void theOrderOfPython() {
         final var ascending = List.of("0", "1.0.dev1", "1.0a1", "1.0b2.post1.dev1", "1.0b2.post1", "1.0rc1", "1.0", "1.0+local", "1.0.post1", "1.1.dev1", "1!0.1");

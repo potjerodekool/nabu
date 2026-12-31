@@ -133,7 +133,9 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
         <code>pom.xml</code>, <code>go.mod</code>, <code>poetry.lock</code>, <code>uv.lock</code> and <code>requirements*.txt</code>, without running those tools. Fetch the data first, for example
         <code>nabu security update --ecosystem npm --ecosystem pypi</code> (<code>maven</code>, <code>npm</code>, <code>crates.io</code>, <code>pypi</code>, <code>go</code>; the data of npm is large, about 260 MB on disk); after that a plain
         <code>update</code> refreshes it too. The result is incomplete for a package from git, a file or another registry, for a <code>pom.xml</code> (only what it declares), and for a
-        <code>requirements.txt</code> without a hash on every line. The standard library of Go is not checked. It reports findings; it is not a gate.</li>
+        <code>requirements.txt</code> without a hash on every line. The standard library of Go is not checked. The scan reports; to block CI on it, run the gate:
+        <code>nabu security gate build --lock Cargo.lock</code> (give <code>--lock</code> once per file). It judges by the same policy, exceptions (scope <code>project</code>) and audit log as
+        for a Nabu project, exit code 1 when it blocks; without any policy the defaults apply. An incomplete result blocks a mandatory gate, so a <code>pom.xml</code> always does.</li>
     <li>Actively exploited vulnerabilities: after <code>update --kev</code>, a finding in the CISA KEV catalog is marked, and <code>block-exploited = true</code> under
         <code>[security.gates.&lt;phase&gt;]</code> blocks on it whatever its severity. A vulnerability that is not on the list may be exploited too.</li>
     <li>Keep the SBOM of a release with the released files and sign it; <code>nabu security scan --sbom</code> checks it later against the data of that day.</li>

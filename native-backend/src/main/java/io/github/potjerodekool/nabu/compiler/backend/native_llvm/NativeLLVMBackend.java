@@ -85,9 +85,15 @@ public class NativeLLVMBackend implements Backend {
      * petstore, 35000 modules) code generation takes 100 times as long, so it is only on for a small one, and not without optimization (--opt NONE: a hello world of 1659 modules took
      * 205 s in the code generator with it, 2.7 s without; the code is slow anyway).
      * x86 only (an unknown option makes LLVM exit the process); -Dnabu.alignBranches=true|false overrides.
+     *
+     * <p>Every target: LLVM's PostRA machine sinking is off. It moves a register copy that follows a call that can throw
+     * into the landing pad of that call when only the landing pad still lists the register as live, and there it
+     * overwrites the exception that the unwinder put in that register (rax on x86-64): the catch then read a value of
+     * the normal path as its exception and the program crashed. Seen with LLVM 22 at -O1 and higher.
      */
-    private static void alignBranches(final int moduleCount, final boolean optimized) {
+    private static void codegenOptions(final int moduleCount, final boolean optimized) {
         final List<String> options = new ArrayList<>();
+        options.add("-disable-postra-machine-sink");
         final String arch = System.getProperty("os.arch", "");
         if (arch.equals("amd64") || arch.equals("x86_64")) {
             final String prop = System.getProperty("nabu.alignBranches");
@@ -98,9 +104,6 @@ public class NativeLLVMBackend implements Backend {
         final String profile = pgoProfile();
         if (profile != null) {
             options.add("-pgo-test-profile-file=" + profile);
-        }
-        if (options.isEmpty()) {
-            return;
         }
         final org.bytedeco.javacpp.PointerPointer<BytePointer> argv =
                 new org.bytedeco.javacpp.PointerPointer<>(options.size() + 1);
@@ -436,7 +439,7 @@ public class NativeLLVMBackend implements Backend {
                                        String triple,
                                        boolean partitioned) throws CompileException {
         BuildDiagnostics.reset();
-        alignBranches(modules.size(), opts.optLevel() != CompileOptions.OptLevel.NONE);
+        codegenOptions(modules.size(), opts.optLevel() != CompileOptions.OptLevel.NONE);
         LLVMContextRef ctx     = LLVMContextCreate();
         // The names of instructions, arguments and blocks are only for reading the .ll: for a large program they
         // are gigabytes (a string per value, 200000 functions). -Dnabu.llvm.discardNames=true|false overrides.

@@ -2,7 +2,8 @@ name: Container engines
 
 # Runs ContainerRealEngineTest (the container runtime of Nabu Secure against a real engine) with the engines that are not at hand on a development machine:
 # rootless Docker on Linux, and Podman on macOS and on Windows (#437). The image is Alpine, named by the digest of its linux/amd64 manifest.
-# The test of the real Semgrep in the container is not run here: it needs an installation of Semgrep and an image with glibc.
+# The test of the real Semgrep in the container needs the Linux installation of Semgrep, so it runs with the engine on Linux only; its image has
+# glibc and ca-certificates.
 on:
   pull_request:
     branches: [ main ]
@@ -91,6 +92,28 @@ jobs:
           "$ENGINE" version
           "$ENGINE" info
           "$ENGINE" pull "$IMAGE"
+
+      - name: Install the real Semgrep, and pull an image for it
+        if: runner.os == 'Linux'
+        env:
+          GLIBC_IMAGE: docker.io/library/buildpack-deps@sha256:b1d39bf198981718c83dfda02769a2c6797a98179373bf66f1483602551ae201
+        run: |
+          mvn -B -q test -pl security-api,security-core -am \
+            -Dtest='SemgrepTest' -Dsurefire.failIfNoSpecifiedTests=false \
+            -Dnabu.semgrep.real=true -Dnabu.semgrep.home="$RUNNER_TEMP/semgrep-home"
+          docker pull "$GLIBC_IMAGE"
+          echo "SEMGREP=$(ls -d "$RUNNER_TEMP"/semgrep-home/tools/semgrep/*/linux-x86_64)" >> "$GITHUB_ENV"
+          echo "GLIBC_IMAGE=$GLIBC_IMAGE" >> "$GITHUB_ENV"
+
+      - name: Run the test with the real Semgrep in the container
+        if: runner.os == 'Linux'
+        run: |
+          mvn -B test -pl security-api,security-core -am \
+            -Dtest='ContainerRealEngineTest#theRealSemgrepRunsInTheContainerAndItsOutputIsRead' -Dsurefire.failIfNoSpecifiedTests=false \
+            -Dnabu.container.engine=${{ matrix.engine }} -Dnabu.container.image="$GLIBC_IMAGE" -Dnabu.container.semgrep="$SEMGREP"
+          report=$(ls security-core/target/surefire-reports/*ContainerRealEngineTest.txt)
+          cat "$report"
+          grep -q "Tests run: 1, Failures: 0, Errors: 0, Skipped: 0" "$report"
 
       - name: Run the test
         run: >

@@ -124,7 +124,7 @@ public final class SbomReader {
                 matchable = true;
             }
         }
-        // npm and Cargo, as other tools write them: pkg:npm/%40scope/name@1.0.0
+        // npm, Cargo, Python and Go, as other tools write them: pkg:npm/%40scope/name@1.0.0
         final var other = io.github.potjerodekool.nabu.security.osv.Ecosystem.ofPurl(purl);
         if (!matchable && other != null && other != io.github.potjerodekool.nabu.security.osv.Ecosystem.MAVEN) {
             var coordinates = purl.substring(purl.indexOf('/') + 1).split("[?#]", 2)[0];
@@ -136,7 +136,7 @@ public final class SbomReader {
                 matchable = true;
             }
         }
-        final String incomplete = matchable || workspace ? null : "not a package with a version of Maven, npm or crates.io";
+        final String incomplete = matchable || workspace ? null : "not a package with a version of Maven, npm, crates.io, PyPI or Go";
         return new Component(type, purl != null ? purl : text(c, "bom-ref", name), group, name, version, matchable ? purl : null, null, null,
                 null, incomplete, properties);
     }

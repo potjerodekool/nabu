@@ -71,7 +71,7 @@ public final class OsvParser {
                 }
                 ranges.add(new Advisory.Range(type, events));
             }
-            affected.add(new Advisory.Affected(string(pkg.get("name")), versions, ranges));
+            affected.add(new Advisory.Affected(ecosystem.normalize(string(pkg.get("name"))), versions, ranges));
         }
         if (affected.isEmpty()) {
             return null;

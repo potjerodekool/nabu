@@ -25,9 +25,13 @@ public final class Matcher {
         return match(Ecosystem.MAVEN, advisory, packageName, version);
     }
 
-    /** As {@link #match(Advisory, String, String)}, with the order of versions of the ecosystem: SemVer for npm and Cargo. */
+    /** As {@link #match(Advisory, String, String)}, with the order of versions of the ecosystem: PEP 440 for PyPI, SemVer for the others. */
     public static Match match(final Ecosystem ecosystem, final Advisory advisory, final String packageName, final String version) {
-        final java.util.Comparator<String> order = ecosystem == Ecosystem.MAVEN ? (a, b) -> sortKey(a).compareTo(sortKey(b)) : SemVer::compare;
+        final java.util.Comparator<String> order = switch (ecosystem) {
+            case MAVEN -> (a, b) -> sortKey(a).compareTo(sortKey(b));
+            case PYPI -> Pep440::compare;
+            default -> SemVer::compare;
+        };
         try {
             if (ecosystem == Ecosystem.MAVEN) {
                 Version.parse(version);

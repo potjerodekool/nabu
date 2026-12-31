@@ -5,7 +5,9 @@ public enum Ecosystem {
 
     MAVEN("Maven", "osv", "pkg:maven/"),
     NPM("npm", "osv-npm", "pkg:npm/"),
-    CARGO("crates.io", "osv-crates.io", "pkg:cargo/");
+    CARGO("crates.io", "osv-crates.io", "pkg:cargo/"),
+    PYPI("PyPI", "osv-pypi", "pkg:pypi/"),
+    GO("Go", "osv-go", "pkg:golang/");
 
     private final String id;
     private final String source;
@@ -15,6 +17,15 @@ public enum Ecosystem {
         this.id = id;
         this.source = source;
         this.purlPrefix = purlPrefix;
+    }
+
+    public String purlPrefix() {
+        return purlPrefix;
+    }
+
+    /** The name of a package as it is compared: PyPI does not tell {@code Django_x}, {@code django.x} and {@code django-x} apart. */
+    public String normalize(final String name) {
+        return this == PYPI ? name.toLowerCase(java.util.Locale.ROOT).replaceAll("[-_.]+", "-") : name;
     }
 
     /** The name in OSV records and in the address of the archive. */
@@ -46,7 +57,7 @@ public enum Ecosystem {
         return null;
     }
 
-    /** The ecosystem of the given name ({@code maven}, {@code npm}, {@code crates.io}), or null. */
+    /** The ecosystem of the given name ({@code maven}, {@code npm}, {@code crates.io}, {@code pypi}, {@code go}), or null. */
     public static Ecosystem of(final String name) {
         for (final var e : values()) {
             if (e.id.equalsIgnoreCase(name)) {

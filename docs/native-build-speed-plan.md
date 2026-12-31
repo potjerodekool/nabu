@@ -149,6 +149,13 @@ generation was not faster (89 s against 85 s). Linux was not tried. Getting near
 own: no failing branch at all, a table from the faulting address to the message, and a signal or exception handler per
 platform.
 
+Allocations, measured on the petstore on Windows (one run). The executable has about 146,000 calls of `GC_malloc`, each
+about 23 bytes of code with the size, the call and the store of the type information. One function per class
+(`nabu_alloc$Class`, so that a site is a single call) was built and passed the smoke test, and was not adopted: `.text`
+shrank by 0.2 MB only, the executable **grew** by 1.9 MB (23,785 functions with their symbols), and the processor time of
+code generation (901 s against 953 s) is within the spread between runs. The extra functions also made the compiler run
+three partitions at a time instead of four, which made the build slower (551 s against 387 s).
+
 ### Phase 3: optimized chunks (built, off by default)
 
 `-Dnabu.llvm.chunkOptimized=true` generates an optimized build in chunks, the way `--opt NONE` already does: each

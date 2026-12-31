@@ -192,4 +192,97 @@ class RuntimeCallsTest {
             return node;
         }
     }
+
+    @Test
+    void aSuperCallOfAnotherMethodOfThreadIsRedirected() {
+        final var call = (MethodInsnNode) rewritten("test/Worker", new MethodInsnNode(Opcodes.INVOKESPECIAL, THREAD,
+                "getState", "()Ljava/lang/Thread$State;", false)).getFirst();
+
+        assertEquals(THREAD_SUPPORT, call.owner);
+    }
+
+    @Test
+    void theFieldsOfAVirtualThreadAreAskedForToo() {
+        final String virtual = "java/lang/VirtualThread";
+        final var result = rewritten("test/Main",
+                new FieldInsnNode(Opcodes.GETFIELD, virtual, "interruptLock", "Ljava/lang/Object;"),
+                new FieldInsnNode(Opcodes.GETFIELD, virtual, "nioBlocker", "Lsun/nio/ch/Interruptible;"),
+                new FieldInsnNode(Opcodes.GETFIELD, THREAD, "nioBlocker", "Lsun/nio/ch/Interruptible;"),
+                new FieldInsnNode(Opcodes.GETFIELD, THREAD, "inheritableThreadLocals", "Ljava/lang/Object;"));
+
+        assertEquals("interruptLock", ((MethodInsnNode) result.get(0)).name);
+        assertEquals("nioBlocker()Lsun/nio/ch/Interruptible;", signature(result.get(1)));
+        assertEquals("nioBlocker()Lsun/nio/ch/Interruptible;", signature(result.get(2)));
+        assertEquals("inheritableThreadLocals()Ljava/lang/Object;", signature(result.get(3)));
+    }
+
+    @Test
+    void otherFieldsAreLeftAlone() {
+        final var instructions = new AbstractInsnNode[]{
+                new FieldInsnNode(Opcodes.GETFIELD, "test/Main", "interruptLock", "Ljava/lang/Object;"),
+                new FieldInsnNode(Opcodes.GETFIELD, "test/Main", "nioBlocker", "Ljava/lang/Object;"),
+                new FieldInsnNode(Opcodes.GETFIELD, "test/Main", "threadLocals", "Ljava/lang/Object;"),
+                new FieldInsnNode(Opcodes.PUTFIELD, THREAD, "interruptLock", "Ljava/lang/Object;"),
+                new FieldInsnNode(Opcodes.PUTFIELD, THREAD, "nioBlocker", "Ljava/lang/Object;"),
+                new FieldInsnNode(Opcodes.GETFIELD, THREAD, "name", "Ljava/lang/String;")};
+
+        assertEquals(Arrays.asList(instructions), rewritten("test/Main", instructions));
+    }
+
+    @Test
+    void theStackGrowsForTheStaticBlockedOn() {
+        final var classNode = new ClassNode();
+        classNode.name = "test/Main";
+        final var method = new MethodNode(Opcodes.ACC_PUBLIC, "test", "()V", null, null);
+        method.instructions.add(new MethodInsnNode(Opcodes.INVOKESTATIC, THREAD, "blockedOn",
+                "(Ljava/lang/Object;)V", false));
+        method.maxStack = 1;
+        classNode.methods.add(method);
+
+        RuntimeCalls.rewrite(classNode);
+
+        assertEquals(2, method.maxStack);
+    }
+
+    @Test
+    void everyRedirectIsTakenInSourceCodeWithArgumentsOfItsKinds() {
+        final var left = new ArrayList<String>();
+        for (final var redirect : RuntimeCalls.REDIRECTS) {
+            final var types = new ArrayList<IRType>();
+            for (final var type : org.objectweb.asm.Type.getArgumentTypes(redirect.desc())) {
+                types.add(switch (type.getSort()) {
+                    case org.objectweb.asm.Type.LONG -> IRType.I64;
+                    case org.objectweb.asm.Type.INT -> IRType.I32;
+                    case org.objectweb.asm.Type.BOOLEAN -> IRType.BOOL;
+                    default -> new IRType.Ptr(IRType.I8, type.getDescriptor());
+                });
+            }
+            final var arguments = new ArrayList<IRValue>();
+            if (!redirect.isStatic()) {
+                arguments.add(new IRValue.Temp("receiver", new IRType.Ptr(IRType.I8, "L" + redirect.owner() + ";")));
+            }
+            types.forEach(type -> arguments.add(new IRValue.Temp("a" + arguments.size(), type)));
+            final var builder = new IRBuilder("test/Main");
+            builder.beginFunction("Main_run", IRType.VOID, arguments, 0L);
+            builder.emitCall(redirect.isStatic() ? CallKind.STATIC : CallKind.VIRTUAL,
+                    redirect.owner().replace('/', '.') + "_" + redirect.name(), IRType.VOID, types, arguments);
+            builder.emitReturn(null);
+            builder.endFunction();
+            if (!RuntimeCalls.rewrite(builder.build())) {
+                left.add(redirect.owner() + "." + redirect.name() + redirect.desc());
+            }
+        }
+        assertEquals(List.of(), left);
+    }
+
+    @Test
+    void aSourceModuleWithoutSuchCallsIsNotChanged() {
+        final var builder = new IRBuilder("test/Main");
+        builder.beginFunction("Main_run", IRType.VOID, List.of(), 0L);
+        builder.emitCall(CallKind.STATIC, "test.Main_other", IRType.VOID, List.of(), List.of());
+        builder.emitReturn(null);
+        builder.endFunction();
+
+        org.junit.jupiter.api.Assertions.assertFalse(RuntimeCalls.rewrite(builder.build()));
+    }
 }

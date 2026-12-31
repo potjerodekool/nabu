@@ -206,4 +206,78 @@ class JavaSubstitutionsTest {
             return node;
         }
     }
+
+    @org.junit.jupiter.api.Test
+    void beforeJdk25Striped64TakesTheProbeOfThreadLocalRandom() {
+        final var striped = striped64(true, true);
+
+        JavaSubstitutions.apply(striped);
+
+        // the class initializer stops after the last VarHandle that is made
+        org.junit.jupiter.api.Assertions.assertEquals(
+                java.util.List.of("CELLSBUSY", "RETURN"), shape(striped, "<clinit>"));
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of("getProbe", "RETURN"),
+                shape(striped, "getProbe"));
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of("ILOAD", "advanceProbe", "RETURN"),
+                shape(striped, "advanceProbe"));
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of("RETURN"), shape(striped, "other"));
+    }
+
+    @org.junit.jupiter.api.Test
+    void striped64OfJdk25IsLeftAlone() {
+        final var striped = striped64(false, true);
+
+        JavaSubstitutions.apply(striped);
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+                java.util.List.of("CELLSBUSY", "THREAD_PROBE", "RETURN"), shape(striped, "<clinit>"));
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of("RETURN"), shape(striped, "getProbe"));
+    }
+
+    @org.junit.jupiter.api.Test
+    void aStriped64ThatLooksDifferentIsNotPatched() {
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> JavaSubstitutions.apply(striped64(true, false)));
+    }
+
+    private static org.objectweb.asm.tree.ClassNode striped64(final boolean probeField, final boolean cellsBusy) {
+        final int opcode = org.objectweb.asm.Opcodes.PUTSTATIC;
+        final var owner = "java/util/concurrent/atomic/Striped64";
+        final var node = new org.objectweb.asm.tree.ClassNode();
+        node.name = owner;
+        if (probeField) {
+            node.fields.add(new org.objectweb.asm.tree.FieldNode(0, "THREAD_PROBE", "I", null, null));
+        }
+        for (final String name : new String[]{"<clinit>", "getProbe", "advanceProbe", "other"}) {
+            final var method = new org.objectweb.asm.tree.MethodNode(0, name, "()V", null, null);
+            if (name.equals("<clinit>")) {
+                if (cellsBusy) {
+                    method.instructions.add(new org.objectweb.asm.tree.FieldInsnNode(opcode, owner, "CELLSBUSY", "I"));
+                }
+                method.instructions.add(new org.objectweb.asm.tree.FieldInsnNode(opcode, owner, "THREAD_PROBE", "I"));
+            }
+            method.instructions.add(new org.objectweb.asm.tree.InsnNode(org.objectweb.asm.Opcodes.RETURN));
+            node.methods.add(method);
+        }
+        return node;
+    }
+
+    /** The fields and calls a method names, and its returns. */
+    private static java.util.List<String> shape(final org.objectweb.asm.tree.ClassNode node, final String name) {
+        final var method = node.methods.stream().filter(m -> m.name.equals(name)).findFirst().orElseThrow();
+        final var shape = new java.util.ArrayList<String>();
+        for (final var instruction : method.instructions) {
+            if (instruction instanceof org.objectweb.asm.tree.FieldInsnNode field) {
+                shape.add(field.name);
+            } else if (instruction instanceof org.objectweb.asm.tree.MethodInsnNode call) {
+                shape.add(call.name);
+            } else if (instruction.getOpcode() == org.objectweb.asm.Opcodes.ILOAD) {
+                shape.add("ILOAD");
+            } else if (instruction.getOpcode() == org.objectweb.asm.Opcodes.RETURN
+                    || instruction.getOpcode() == org.objectweb.asm.Opcodes.IRETURN) {
+                shape.add("RETURN");
+            }
+        }
+        return shape;
+    }
 }

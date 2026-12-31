@@ -81,4 +81,10 @@ class CallTargetsTest {
                                            final List<IRValue> arguments) {
         return new IRInstruction.Call(kind, IRType.VOID, types, null, function, arguments, null);
     }
+
+    @Test
+    void theShortestThreadConstructorOfAVirtualThread() {
+        assertEquals("vt", CallTargets.threadInitSuffix(List.of(OBJECT, IRType.I32, IRType.BOOL)));
+        assertEquals("2", CallTargets.threadInitSuffix(List.of(IRType.I32, IRType.BOOL)));
+    }
 }

@@ -20,6 +20,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -197,6 +198,9 @@ public final class FilesSubstitution {
         }
         final File file = dir.toFile();
         if (!file.isDirectory()) {
+            if (file.exists()) {
+                throw new NotDirectoryException(dir.toString());
+            }
             throw new NoSuchFileException(dir.toString());
         }
         final List<Path> entries = new ArrayList<Path>();
@@ -216,6 +220,9 @@ public final class FilesSubstitution {
         }
         final File file = dir.toFile();
         if (!file.isDirectory()) {
+            if (file.exists()) {
+                throw new NotDirectoryException(dir.toString());
+            }
             throw new NoSuchFileException(dir.toString());
         }
         final List<Path> entries = new ArrayList<Path>();
@@ -235,6 +242,9 @@ public final class FilesSubstitution {
         }
         final File file = dir.toFile();
         if (!file.isDirectory()) {
+            if (file.exists()) {
+                throw new NotDirectoryException(dir.toString());
+            }
             throw new NoSuchFileException(dir.toString());
         }
         final List<Path> entries = new ArrayList<Path>();

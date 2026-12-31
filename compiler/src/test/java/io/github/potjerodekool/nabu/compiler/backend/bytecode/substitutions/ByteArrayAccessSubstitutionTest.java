@@ -81,4 +81,27 @@ class ByteArrayAccessSubstitutionTest {
         ByteArrayAccessSubstitution.b2lBig128(bytes(ByteOrder.BIG_ENDIAN, true, 16), 3, block);
         assertArrayEquals(LONGS, block);
     }
+
+    @Test
+    void longsFarIntoAnArray() {
+        // an offset larger than the number of bytes: the end of the loop depends on it
+        final int offset = 40;
+        final long[] values = {LONGS[0], LONGS[1]};
+        for (final ByteOrder order : new ByteOrder[]{ByteOrder.BIG_ENDIAN, ByteOrder.LITTLE_ENDIAN}) {
+            final var buffer = ByteBuffer.allocate(offset + 16).order(order);
+            buffer.position(offset);
+            buffer.putLong(values[0]).putLong(values[1]);
+            final byte[] actual = new byte[offset + 16];
+            final long[] back = new long[2];
+            if (order == ByteOrder.BIG_ENDIAN) {
+                ByteArrayAccessSubstitution.l2bBig(values, 0, actual, offset, 16);
+                ByteArrayAccessSubstitution.b2lBig(buffer.array(), offset, back, 0, 16);
+            } else {
+                ByteArrayAccessSubstitution.l2bLittle(values, 0, actual, offset, 16);
+                ByteArrayAccessSubstitution.b2lLittle(buffer.array(), offset, back, 0, 16);
+            }
+            assertArrayEquals(buffer.array(), actual, order.toString());
+            assertArrayEquals(values, back, order.toString());
+        }
+    }
 }

@@ -831,6 +831,8 @@ what is deliberately left out. The first slice (#223 to #227) did not need any o
   exceptions (scope `project`), exploited catalog, data age, report and audit log. Signatures, repositories, external tools and the release
   checks are about a Nabu project and are said to be left out. Unlike for a Nabu project, the gate also runs without any policy, with the
   defaults: it was asked for, and passing without having looked would be worse.
+  **Checked against the real tools** by `LockFileRealToolsTest` (`lock-files.yml`, weekly and when the readers change): npm, Cargo, Go,
+  Poetry, uv, pip-compile and Gradle write their own file and Syft an SBOM.
 - **Left out:** running `npm`, `mvn` or `gradle`; an inventory of C/C++ sources.
 
 ### Policy distribution (needed by the policy work, which is done in its first form)

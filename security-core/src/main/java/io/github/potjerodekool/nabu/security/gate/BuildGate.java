@@ -1,5 +1,8 @@
 package io.github.potjerodekool.nabu.security.gate;
 
+import io.github.potjerodekool.nabu.security.supply.SignatureCheck;
+import io.github.potjerodekool.nabu.security.policy.PolicyLayer;
+import io.github.potjerodekool.nabu.security.audit.AuditLog;
 import io.github.potjerodekool.nabu.security.AnalysisContext;
 import io.github.potjerodekool.nabu.security.FindingStatus;
 import io.github.potjerodekool.nabu.security.GatePhase;
@@ -127,7 +130,7 @@ public final class BuildGate {
         final var names = modules != null ? modules : SbomGenerator.moduleNames(projectDirectory);
         allowedRepositories(projectDirectory, names, policy, failures);
         final var warnings = new ArrayList<String>();
-        SignatureGate.run(projectDirectory, nabuHome.resolve("repository"), nabuHome, policy, now, failures, incomplete, warnings, notes, data);
+        final var exceptedSignatures = SignatureGate.run(projectDirectory, nabuHome.resolve("repository"), nabuHome, policy, now, failures, incomplete, warnings, notes, data);
         final var toolFingerprints = new java.util.HashSet<String>();
         // an ordinary build runs no tool: with gates.build.full the whole gate runs once the classes are there
         final var leftOut = ordinaryBuild ? namedTools(policy) : List.<String>of();
@@ -186,7 +189,7 @@ public final class BuildGate {
         if (exploited != null) {
             findings.replaceAll(exploited::mark); // those of the tools too
         }
-        final var judgement = GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes, failures, warnings);
+        var judgement = GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes, failures, warnings);
         final var report = new SecurityReport("nabu", toolVersion, now, judgement.findings(), List.of(judgement.gate()),
                 new ArrayList<>(incomplete), data);
         try {
@@ -195,9 +198,58 @@ public final class BuildGate {
             Files.writeString(file, JsonReport.write(report));
         } catch (final IOException e) {
             incomplete.add("the result could not be written to " + LAST_RESULT + ": " + e.getMessage());
-            return new Result(true, GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes, failures, warnings), report, policy);
+            judgement = GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes, failures, warnings);
+        }
+        try {
+            audit(projectDirectory, nabuHome, layers, policy, judgement, data, exceptedSignatures, now);
+        } catch (final IOException | RuntimeException e) {
+            incomplete.add("the run could not be written to the audit log: " + e.getMessage());
+            judgement = GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes, failures, warnings);
         }
         return new Result(true, judgement, report, policy);
+    }
+
+    /** The policy files that changed, the gate run itself and every exception that it used, in the audit log. */
+    private static void audit(final Path projectDirectory, final Path nabuHome, final List<PolicyLayer> layers, final EffectivePolicy policy,
+                              final GateEngine.Judgement judgement, final Map<String, String> data,
+                              final List<SignatureCheck.Entry> exceptedSignatures, final Instant now) throws IOException {
+        final var log = new AuditLog(nabuHome);
+        final var events = new ArrayList<>(log.changedFiles(layers.stream().map(PolicyLayer::file).toList()));
+        final var project = projectDirectory.toAbsolutePath().normalize().toString();
+
+        final var gate = new LinkedHashMap<String, Object>();
+        gate.put("project", project);
+        gate.put("phase", judgement.gate().phase().name().toLowerCase(java.util.Locale.ROOT));
+        gate.put("outcome", judgement.gate().outcome().name());
+        gate.put("blocks", judgement.blocks());
+        // without where each setting comes from: moving a line of a file does not change the policy
+        gate.put("policy", AuditLog.sha256(policy.describe().replaceAll("(?m) +# .*$", "")));
+        gate.put("data", data);
+        events.add(new AuditLog.Event("gate", gate));
+
+        for (final var finding : judgement.findings()) {
+            if (finding.status() != FindingStatus.EXCEPTED) {
+                continue;
+            }
+            final var used = new LinkedHashMap<String, Object>();
+            used.put("project", project);
+            used.put("finding", finding.id());
+            used.put("fingerprint", finding.fingerprint());
+            policy.exemptions().stream().map(EffectivePolicy.SourcedExemption::exemption)
+                    .filter(e -> e.fingerprint().equals(finding.fingerprint())).findFirst().ifPresent(e -> {
+                        used.put("owner", e.owner());
+                        used.put("expires", e.expires().toString());
+                    });
+            events.add(new AuditLog.Event("exception", used));
+        }
+        for (final var entry : exceptedSignatures) {
+            final var used = new LinkedHashMap<String, Object>();
+            used.put("project", project);
+            used.put("artifact", entry.purl());
+            used.put("expires", String.valueOf(entry.until()));
+            events.add(new AuditLog.Event("signature-exception", used));
+        }
+        log.append(now, events);
     }
 
     /** The analyses that have their tools here. */

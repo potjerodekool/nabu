@@ -356,6 +356,9 @@ class ToolsTest {
         assertEquals(0, update.code(), update.err());
         assertTrue(update.out().contains("updated fake 1.0 -> 1.10"), update.out());
         assertEquals("1.10", store().find("fake").version(), "1.10 is higher than 1.0 and not lower than 1.9");
+        final var audit = Files.readAllLines(new io.github.potjerodekool.nabu.security.audit.AuditLog(dir.resolve("home")).file());
+        assertEquals(2, audit.size(), audit.toString());
+        assertTrue(audit.get(0).contains("\"tool-install\"") && audit.get(1).contains("\"tool-update\""), audit.toString());
         assertTrue(command("update", "--catalog", second.toString(), "--key", key2).out().contains("fake 1.10 is the latest"));
 
         assertEquals(0, command("uninstall", "fake").code());

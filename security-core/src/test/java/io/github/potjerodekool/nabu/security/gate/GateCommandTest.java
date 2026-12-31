@@ -56,6 +56,19 @@ class GateCommandTest {
     }
 
     @Test
+    void aGateRunAndItsPolicyFileAreInTheAuditLog() throws Exception {
+        final var project = project("[security]\nprofile = \"standard\"\n");
+        data();
+        run("gate", "build", "--project", project.toString());
+        run("gate", "build", "--project", project.toString());
+        final var log = new io.github.potjerodekool.nabu.security.audit.AuditLog(dir.resolve("home"));
+        final var lines = Files.readAllLines(log.file());
+        assertEquals(1, lines.stream().filter(l -> l.contains("\"policy-file\"")).count(), lines.toString());
+        assertEquals(2, lines.stream().filter(l -> l.contains("\"gate\"") && l.contains("\"FAIL\"")).count(), lines.toString());
+        assertEquals(java.util.List.of(), log.verify().problems());
+    }
+
+    @Test
     void aProjectWithoutAPolicyIsNotChecked() throws Exception {
         final var result = run("gate", "build", "--project", project("").toString());
         assertEquals(0, result.code());

@@ -72,6 +72,9 @@ public final class SecurityCommand {
             err.println(usage());
             return 2;
         }
+        if (!args.isEmpty() && args.get(0).equals("audit")) {
+            return io.github.potjerodekool.nabu.security.audit.AuditCommand.run(args.subList(1, args.size()), out, err, nabuHome);
+        }
         if (!args.isEmpty() && args.get(0).equals("sbom")) {
             return sbom(args.subList(1, args.size()), out, err, nabuHome, environment);
         }
@@ -236,6 +239,7 @@ public final class SecurityCommand {
                                                        builds, then runs the whole build gate, the external tools too: for a commit and CI
                   gate build|release [--project <dir>] [--module <name>] [--data <dir>]
                                                        runs a gate on its own; exit code 1 if it blocks (nabu build does this itself)
+                  audit verify         checks the chain of the audit log (~/.nabu/security/audit.jsonl)
                   vex [module] [--project <dir>] [--statements <file>] [--output <file>]
                                                        CycloneDX VEX from nabu.vex.toml (sign it with: nabu security sign <file>)
                   keygen --private <file | keychain:NAME> --public <file>

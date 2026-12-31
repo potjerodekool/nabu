@@ -100,6 +100,7 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
 
 <h2>SBOM, vulnerabilities and provenance</h2>
 <ul>
+    <li><code>nabu security audit verify</code>: every gate run, used exception, tool install and signature is in a hash-chained log in <code>~/.nabu/security/audit.jsonl</code>; this checks the chain.</li>
     <li><code>nabu security sbom [--native]</code>: the CycloneDX SBOM of a module from <code>nabu.lock</code>; <code>--native</code> adds what is linked into an executable, <code>--format spdx</code> writes SPDX 2.3 instead.</li>
     <li><code>nabu security update</code> and <code>scan</code>: the OSV data of Maven is fetched once and the scan is offline. Data that is missing or older than <code>max-age-days</code> makes the result incomplete.</li>
     <li>Actively exploited vulnerabilities: after <code>update --kev</code>, a finding in the CISA KEV catalog is marked, and <code>block-exploited = true</code> under

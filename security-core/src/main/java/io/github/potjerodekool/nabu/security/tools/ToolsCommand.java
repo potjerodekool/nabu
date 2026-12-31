@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.security.tools;
 
+import io.github.potjerodekool.nabu.security.audit.AuditLog;
 import io.github.potjerodekool.nabu.security.AnalysisContext;
 import io.github.potjerodekool.nabu.security.GatePhase;
 import io.github.potjerodekool.nabu.security.osv.Fetcher;
@@ -10,6 +11,7 @@ import io.github.potjerodekool.nabu.security.policy.PolicyFiles;
 import io.github.potjerodekool.nabu.security.supply.KeyFiles;
 import io.github.potjerodekool.nabu.security.supply.SupplyException;
 
+import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -185,8 +187,8 @@ public final class ToolsCommand {
             return switch (sub) {
                 case "list" -> list(catalog, installed, store, ToolPins.read(project), out);
                 case "search" -> search(catalog, positional.get(0), installed, out);
-                case "install" -> install(catalog, origins, positional.get(0), version, accept, store, fetcher, runtime, platform, now, ToolPins.read(project), out, err);
-                default -> update(catalog, origins, positional.isEmpty() ? null : positional.get(0), store, fetcher, runtime, platform, now, ToolPins.read(project), out, err);
+                case "install" -> install(catalog, origins, positional.get(0), version, accept, store, fetcher, runtime, platform, now, ToolPins.read(project), new AuditLog(nabuHome), out, err);
+                default -> update(catalog, origins, positional.isEmpty() ? null : positional.get(0), store, fetcher, runtime, platform, now, ToolPins.read(project), new AuditLog(nabuHome), out, err);
             };
         } catch (final ToolException | PolicyException | SupplyException e) {
             err.println("nabu security: " + e.getMessage());
@@ -478,7 +480,7 @@ public final class ToolsCommand {
     }
 
     private static int install(final Catalog catalog, final Map<String, String> origins, final String id, final String version, final String accept, final ToolStore store, final Fetcher fetcher,
-                               final ToolRuntime runtime, final String platform, final Instant now, final ToolPins pins, final PrintStream out, final PrintStream err) {
+                               final ToolRuntime runtime, final String platform, final Instant now, final ToolPins pins, final AuditLog audit, final PrintStream out, final PrintStream err) {
         final var tool = catalog.find(id);
         if (tool == null) {
             err.println("nabu security: " + id + " is not in the catalog");
@@ -498,13 +500,32 @@ public final class ToolsCommand {
             out.println("nabu security: note: " + ToolPins.FILE + " pins " + id + " " + pins.version(id) + "; the gates will not run " + installed.version()
                     + " until you run nabu security tools pin " + id);
         }
+        record(audit, now, "tool-install", installed, null, err);
         out.println("nabu security: installed " + installed.id() + " " + installed.version() + " (" + installed.trust().lower() + ", sha256 " + installed.sha256() + ")"
                 + (installed.healthChecked() ? ", health check passed" : ", health check NOT run: the tool is not verified and the " + runtime.name() + " runtime does not isolate"));
         return 0;
     }
 
+    /** An install or update in the audit log. The tool is in place by then: if it cannot be written, that is said and the command goes on. */
+    private static void record(final AuditLog audit, final Instant now, final String kind, final ToolStore.Installed tool, final String from, final PrintStream err) {
+        final var details = new LinkedHashMap<String, Object>();
+        details.put("tool", tool.id());
+        if (from != null) {
+            details.put("from", from);
+        }
+        details.put("version", tool.version());
+        details.put("platform", tool.platform());
+        details.put("sha256", tool.sha256());
+        details.put("trust", tool.trust().lower());
+        try {
+            audit.append(now, List.of(new AuditLog.Event(kind, details)));
+        } catch (final IOException e) {
+            err.println("nabu security: warning: not written to the audit log: " + e.getMessage());
+        }
+    }
+
     private static int update(final Catalog catalog, final Map<String, String> origins, final String only, final ToolStore store, final Fetcher fetcher, final ToolRuntime runtime,
-                              final String platform, final Instant now, final ToolPins pins, final PrintStream out, final PrintStream err) {
+                              final String platform, final Instant now, final ToolPins pins, final AuditLog audit, final PrintStream out, final PrintStream err) {
         int failed = 0;
         int updated = 0;
         for (final var i : store.installed()) {
@@ -532,7 +553,8 @@ public final class ToolsCommand {
             final var bundleSha = tool.version(latest).bundleSha256(platform);
             try {
                 // consent was given for the bytes of the version in use; a new version of a tool that is not verified is another artifact
-                new Installer(store, fetcher, runtime, platform).install(tool, latest, tool.trust() == Trust.UNVERIFIED ? null : bundleSha, origins.getOrDefault(tool.id(), catalogKey(catalog)), now);
+                final var newer = new Installer(store, fetcher, runtime, platform).install(tool, latest, tool.trust() == Trust.UNVERIFIED ? null : bundleSha, origins.getOrDefault(tool.id(), catalogKey(catalog)), now);
+                record(audit, now, "tool-update", newer, i.version(), err);
                 out.println("nabu security: updated " + i.id() + " " + i.version() + " -> " + latest);
                 updated++;
             } catch (final ToolException e) {

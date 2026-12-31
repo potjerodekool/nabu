@@ -1,8 +1,10 @@
 package io.github.potjerodekool.nabu.security.supply;
 
+import io.github.potjerodekool.nabu.security.audit.AuditLog;
 import io.github.potjerodekool.nabu.security.policy.PolicyException;
 import io.github.potjerodekool.nabu.security.policy.PolicyFiles;
 
+import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -167,12 +169,14 @@ public final class SupplyCommand {
                     && PolicyFiles.load(project, nabuHome, environment).toolsRequirePinned();
             final var bundle = io.github.potjerodekool.nabu.security.tools.CosignSigner.sign(file, cosignKey, cosignPassword, project, nabuHome,
                     requirePinned, environment);
+            record(nabuHome, now, file, "cosign", err);
             out.println("nabu security: signed " + file.getFileName() + " with cosign, nothing published: " + bundle);
             out.println("nabu security: check with: cosign verify-blob --key <public key> --bundle " + bundle.getFileName()
                     + " --rekor-threshold=0 " + file.getFileName());
         }
         if (pair != null) {
             final var signature = Signatures.sign(file, pair, now);
+            record(nabuHome, now, file, KeyFiles.keyId(pair.publicKey()), err);
             out.println("nabu security: signed " + file.getFileName() + " with key " + KeyFiles.keyId(pair.publicKey()) + ": " + signature);
             if (pkcs11 != null) {
                 // Nabu did not make this key, so this is where its public key is learned
@@ -180,6 +184,19 @@ public final class SupplyCommand {
             }
         }
         return 0;
+    }
+
+    /** A signature that was made, in the audit log: the name and hash of the file and the key, never the file or the private key. */
+    private static void record(final Path nabuHome, final Instant now, final Path file, final String key, final PrintStream err) {
+        final var details = new java.util.LinkedHashMap<String, Object>();
+        details.put("file", file.getFileName().toString());
+        try {
+            details.put("sha256", Signatures.sha256(file));
+            details.put("key", key);
+            new AuditLog(nabuHome).append(now, List.of(new AuditLog.Event("signature", details)));
+        } catch (final IOException e) {
+            err.println("nabu security: warning: not written to the audit log: " + e.getMessage());
+        }
     }
 
     private static int verify(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome,

@@ -2373,3 +2373,50 @@ sha256 = "6fa340344fa433ff46c2985dab1010e8bc739f9395c983594a5240095e92abc8"
 size = 485755
 kind = "add-on"
 into = "spotbugs-4.10.5/plugin"
+
+[[tool]]
+id = "checksec"
+name = "checksec"
+description = "Reads how ELF executables are hardened (PIE, RELRO, non-executable stack, stack canary, RPATH). The release gate runs it on the native executables when the policy names properties in gates.release.require-hardening. It reads ELF only. \"Canary found\" says that some function is protected, not all."
+category = "configuration"
+license = "BSD-3-Clause"
+trust = "official"
+network = false
+offline = true
+output = "stdout"
+output-format = "checksec-json"
+command = ["listfile", "{executables-file}", "--output", "json"]
+ok-exit-codes = [0]
+health-check = ["--version"]
+timeout-seconds = 600
+
+# digest: the checksums file of the release has SHA-512, the catalog pins SHA-256, so the digest that GitHub shows for the asset is compared.
+[tool.provenance]
+method = "digest"
+
+[[tool.version]]
+version = "3.2.0"
+
+[[tool.version.artifact]]
+platform = "linux-x86_64"
+url = "https://github.com/slimm609/checksec/releases/download/3.2.0/checksec_3.2.0_linux_amd64.tar.gz"
+sha256 = "921afb5e348b9fbca99cc201bbe5f779199a61efb8f7c91b266c4b1a8eec8185"
+size = 1811466
+kind = "tar.gz"
+executable = "checksec"
+
+[[tool.version.artifact]]
+platform = "linux-aarch64"
+url = "https://github.com/slimm609/checksec/releases/download/3.2.0/checksec_3.2.0_linux_arm64.tar.gz"
+sha256 = "18d395eb0f9829fcf5e448384de409ee24e4137aea1727be531d8eb96fdc41fd"
+size = 1660047
+kind = "tar.gz"
+executable = "checksec"
+
+[[tool.version.artifact]]
+platform = "macos-aarch64"
+url = "https://github.com/slimm609/checksec/releases/download/3.2.0/checksec_3.2.0_darwin_arm64.tar.gz"
+sha256 = "02316a61550bc86e797b2c9138333ad1691f5e022a278d1f75da2a0287b3241b"
+size = 1535736
+kind = "tar.gz"
+executable = "checksec"

@@ -16,7 +16,7 @@ public final class OutputFormats {
     /** The format of a tool that reports no findings (Syft, Cosign): it is installed, checked and pinned, and no analysis runs it. */
     public static final String NONE = "none";
 
-    public static final List<String> NAMES = List.of("sarif", "nabu-findings", "semgrep-json", "trivy-json", "hadolint-json", NONE);
+    public static final List<String> NAMES = List.of("sarif", "nabu-findings", "semgrep-json", "trivy-json", "hadolint-json", "checksec-json", NONE);
 
     private OutputFormats() {
     }
@@ -67,6 +67,7 @@ public final class OutputFormats {
             case "semgrep-json" -> SemgrepJsonAdapter.parse(text, tool, category, projectRoot);
             case "trivy-json" -> TrivyJsonAdapter.parse(text, tool, category, projectRoot);
             case "hadolint-json" -> HadolintJsonAdapter.parse(text, tool, category, projectRoot);
+            case "checksec-json" -> ChecksecJsonAdapter.parse(text, tool, projectRoot);
             default -> throw new ToolException(tool + ": the output format " + format + " is not one that Nabu reads (" + String.join(", ", NAMES) + ")");
         };
     }

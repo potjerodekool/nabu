@@ -132,7 +132,7 @@ public final class BuildGate {
         // an ordinary build runs no tool: with gates.build.full the whole gate runs once the classes are there
         final var leftOut = ordinaryBuild ? namedTools(policy) : List.<String>of();
         if (!ordinaryBuild) {
-            externalTools(projectDirectory, phase, nabuHome, environment, policy, runtime, now, findings, incomplete, problems, notes, toolFingerprints);
+            externalTools(projectDirectory, phase, nabuHome, environment, policy, runtime, now, findings, incomplete, problems, notes, toolFingerprints, failures);
         } else if (!leftOut.isEmpty() && !policy.buildFull()) {
             notes.add("not run by this build: " + String.join(", ", leftOut)
                     + "; nabu security analyze runs them (gates.build.full = true runs them in every build)");
@@ -215,11 +215,45 @@ public final class BuildGate {
      * that is switched on and names tools runs each of them on the project; <b>a tool that is not installed, that cannot run here or that fails
      * makes the gate INCOMPLETE, never a pass</b>. An analysis that is on and names no tool is only a note: nothing runs, and the report says so.
      */
+    private static final String HARDENING = "hardening";
+
+    /** Judges what checksec said of the native executables against {@code gates.release.require-hardening}. */
+    private static void hardening(final Path projectDirectory, final EffectivePolicy policy, final List<SecurityFinding> results,
+                                  final java.util.Set<String> incomplete, final List<String> failures, final List<String> notes) {
+        final var projectFile = projectDirectory.resolve("project.toml");
+        final var expected = new ArrayList<Path>();
+        if (Files.isRegularFile(projectFile)) {
+            for (final var module : Parser.parseProject(projectFile).modules()) {
+                final var directory = module.directory().resolve("target/nabu/native");
+                final var file = java.util.stream.Stream.of(module.name(), module.name() + ".exe").map(directory::resolve).filter(Files::isRegularFile).findFirst();
+                file.ifPresent(expected::add);
+                if (file.isEmpty() && module.nativeSettings() != io.github.potjerodekool.tools.model.NativeSettings.NONE) {
+                    incomplete.add(module.name() + ": gates.release.require-hardening is set and it has no native executable (nabu native " + module.name() + ")");
+                }
+            }
+        }
+        if (expected.isEmpty()) {
+            incomplete.add("gates.release.require-hardening is set and there is no native executable to check (nabu native)");
+            return;
+        }
+        final var checked = results.stream().filter(f -> f.ruleId().equals("hardening.checked")).count();
+        if (checked != expected.size()) {
+            incomplete.add("the hardening of " + (expected.size() - checked) + " of " + expected.size() + " native executables was not checked");
+        }
+        for (final var finding : results) {
+            if (finding.ruleId().startsWith("hardening.") && policy.requireHardening().contains(finding.ruleId().substring("hardening.".length()))) {
+                failures.add(finding.description() + " (gates.release.require-hardening names " + finding.ruleId().substring("hardening.".length()) + ")");
+            }
+        }
+        notes.add("hardening checked for " + checked + " native executable" + (checked == 1 ? "" : "s") + ": " + String.join(", ", new java.util.TreeSet<>(policy.requireHardening()))
+                + " (an executable that is older than its classes is not noticed)");
+    }
+
     private static void externalTools(final Path projectDirectory, final GatePhase phase, final Path nabuHome, final Map<String, String> environment,
                                       final EffectivePolicy policy,
                                       final ToolRuntime runtime, final Instant now, final List<SecurityFinding> findings,
                                       final java.util.Set<String> incomplete, final List<ExemptionEvaluation.Problem> problems,
-                                      final List<String> notes, final java.util.Set<String> toolFingerprints) {
+                                      final List<String> notes, final java.util.Set<String> toolFingerprints, final List<String> failures) {
         final var store = new ToolStore(nabuHome.resolve("tools"));
         final ToolPins pins;
         try {
@@ -231,11 +265,17 @@ public final class BuildGate {
         final var plugins = new io.github.potjerodekool.nabu.security.tools.SecurityPlugins(projectDirectory, nabuHome, environment);
         final var context = new AnalysisContext(projectDirectory, phase, policy.toolsOffline());
         final var all = new ArrayList<SecurityFinding>();
-        for (final var analysis : TOOL_ANALYSES) {
-            if (!policy.enabled(analysis)) {
+        // the hardening of the executables is a requirement of the release gate, not one of the analyses that can be switched on and off
+        final var hardening = phase == GatePhase.RELEASE && !policy.requireHardening().isEmpty();
+        final var analyses = new ArrayList<>(TOOL_ANALYSES);
+        if (hardening) {
+            analyses.add(HARDENING);
+        }
+        for (final var analysis : analyses) {
+            if (!analysis.equals(HARDENING) && !policy.enabled(analysis)) {
                 continue;
             }
-            final var tools = new java.util.TreeSet<>(policy.toolsFor(analysis));
+            final var tools = new java.util.TreeSet<>(analysis.equals(HARDENING) ? java.util.Set.of("checksec") : policy.toolsFor(analysis));
             if (tools.isEmpty()) {
                 if (analysis.equals("dependency-scan")) {
                     continue; // the gate has its own check of nabu.lock; a tool is an addition, and not having one is not worth a note
@@ -292,6 +332,10 @@ public final class BuildGate {
                 notes.add(id + " (" + analysis + "): " + result.findings().size() + " finding" + (result.findings().size() == 1 ? "" : "s")
                         + (result.isComplete() ? "" : ", incomplete"));
             }
+        }
+        if (hardening) {
+            hardening(projectDirectory, policy, all, incomplete, failures, notes);
+            all.removeIf(f -> f.ruleId().startsWith("hardening."));
         }
         if (all.isEmpty()) {
             return;

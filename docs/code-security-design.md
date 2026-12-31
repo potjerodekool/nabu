@@ -127,6 +127,10 @@ and stack protectors. It reports what **is**; it does not change how Nabu links.
 
 What current executables have has not been measured; that is the first thing this step does.
 
+**Built on 2026-12-30 (#448)** with `checksec` from the catalog instead of a reader of its own, for ELF only. Measured on a small program (Linux
+x86-64): NX yes, PIE no, RELRO partial, a canary in 214 of 13225 functions, no CFI, symbols kept. Start time, median of 200: 18.4 ms as it is, 18.4 ms
+with `LD_BIND_NOW` (what full RELRO costs), 19.5 ms as a PIE (13.5 MB instead of 11.8 MB).
+
 ## Left out of phase 4
 
 - **Clang analyses and sanitizers:** a Nabu project compiles no C or C++ of its own. For projects that do, they are tools for the catalog.

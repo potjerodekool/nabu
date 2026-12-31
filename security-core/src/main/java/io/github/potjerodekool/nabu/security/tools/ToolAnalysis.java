@@ -170,7 +170,17 @@ public final class ToolAnalysis implements AnalysisProvider {
                     return AnalysisResult.complete(List.of());
                 }
             }
+            final var executables = tool.command().contains(ProjectClasses.EXECUTABLES) ? ProjectClasses.executables(context.projectRoot(), id) : null;
+            if (executables != null && executables.isEmpty()) {
+                return AnalysisResult.complete(List.of());
+            }
             for (final var a : tool.command()) {
+                if (a.equals(ProjectClasses.EXECUTABLES)) {
+                    final var file = outDir.resolve("executables.txt");
+                    Files.write(file, executables.stream().map(java.nio.file.Path::toString).toList());
+                    arguments.add(file.toString());
+                    continue;
+                }
                 if (a.equals(ProjectClasses.CLASSES)) {
                     classes.directories().forEach(f -> arguments.add(f.toString()));
                     continue;

@@ -85,12 +85,19 @@ jobs:
           echo "SPOTBUGS=$spotbugs/spotbugs-4.10.5.tgz" >> "$GITHUB_ENV"
           echo "FINDSECBUGS=$spotbugs/findsecbugs-plugin-1.14.0.jar" >> "$GITHUB_ENV"
 
+      - name: Download checksec, and check it against the catalog
+        if: runner.os == 'Linux'
+        run: |
+          arch=$([ "$RUNNER_ARCH" = ARM64 ] && echo arm64 || echo amd64)
+          checksec=$(python .github/scripts/fetch-catalog-artifact.py checksec 3.2.0 "$RUNNER_TEMP/checksec-$arch")
+          echo "CHECKSEC=$checksec" >> "$GITHUB_ENV"
+
       - name: Run the tests of the tools
         run: >
           mvn -B test -pl security-api,security-core -am
-          -Dtest='GitleaksTest,OsvScannerTest,FindSecBugsTest' -Dsurefire.failIfNoSpecifiedTests=false
+          -Dtest='GitleaksTest,OsvScannerTest,FindSecBugsTest,ChecksecTest' -Dsurefire.failIfNoSpecifiedTests=false
           -Dnabu.gitleaks.archive="$GITLEAKS" -Dnabu.osvscanner.binary="$OSV"
-          -Dnabu.spotbugs.archive="$SPOTBUGS" -Dnabu.findsecbugs.plugin="$FINDSECBUGS"
+          -Dnabu.spotbugs.archive="$SPOTBUGS" -Dnabu.findsecbugs.plugin="$FINDSECBUGS" -Dnabu.checksec.archive="${CHECKSEC:-}"
 
       - name: Check that the tests ran and were not skipped
         run: |
@@ -99,6 +106,12 @@ jobs:
             cat "$report"
             if grep -q "Skipped: [1-9]" "$report"; then echo "::error::$t skipped tests"; exit 1; fi
           done
+          # checksec reads ELF executables: its test with the real tool runs on Linux
+          if [ "$RUNNER_OS" = Linux ]; then
+            report=$(ls security-core/target/surefire-reports/*ChecksecTest.txt)
+            cat "$report"
+            if grep -q "Skipped: [1-9]" "$report"; then echo "::error::ChecksecTest skipped tests"; exit 1; fi
+          fi
 
       - name: Save the Maven cache
         if: always()

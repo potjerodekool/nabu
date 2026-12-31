@@ -61,8 +61,15 @@ jobs:
 
       - name: Start Podman (macOS)
         if: runner.os == 'macOS'
+        env:
+          PODMAN_SHA256: a564e3ebb73dba10ae581781a02c3eec1b0c52bcd22b87051e9a3e68a65de308
         run: |
-          brew install podman
+          # Homebrew has no Podman for Intel any more, and Podman 6 has no installer for it: the last 5.8, checked against the hash of its release
+          curl -fsSLo "$RUNNER_TEMP/podman.pkg" https://github.com/containers/podman/releases/download/v5.8.11/podman-installer-macos-amd64.pkg
+          echo "$PODMAN_SHA256  $RUNNER_TEMP/podman.pkg" | shasum -a 256 -c
+          sudo installer -pkg "$RUNNER_TEMP/podman.pkg" -target /
+          export PATH="/opt/podman/bin:$PATH"
+          echo /opt/podman/bin >> "$GITHUB_PATH"
           podman machine init
           podman machine start
 

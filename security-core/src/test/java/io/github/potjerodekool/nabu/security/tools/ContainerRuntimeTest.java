@@ -108,12 +108,24 @@ class ContainerRuntimeTest {
     void aRunThatTakesTooLongIsStoppedByAskingTheEngineToKillTheContainer() throws Exception {
         Assumptions.assumeFalse(WINDOWS, "the stand-in for the engine is a shell script");
         final var log = dir.resolve("log.txt");
-        final var engine = fakeEngine("if [ \"$1\" = kill ]; then echo \"kill $2\" >> " + log + "; exit 0; fi\nexec sleep 30");
+        final var engine = fakeEngine("if [ \"$1\" = info ]; then exit 0; fi\nif [ \"$1\" = kill ]; then echo \"kill $2\" >> " + log + "; exit 0; fi\nexec sleep 30");
         final var slow = new ToolRuntime.RunRequest(request(false, List.of()).executable(), List.of(), List.of(), 1, 1000, dir.resolve("install/tool/1.0/linux-x86_64"), null, false);
         final var result = new ContainerRuntime(engine.toString(), IMAGE, Map.of("PATH", System.getenv("PATH"))).run(slow);
         assertTrue(result.timedOut());
         assertEquals(-1, result.exitCode());
         assertTrue(Files.readString(log).startsWith("kill nabu-tool-"), "the container was killed by name");
+    }
+
+    @Test
+    void inRootlessDockerTheToolRunsAsTheUserThatStartedTheEngine() throws Exception {
+        Assumptions.assumeFalse(WINDOWS, "the stand-in for the engine is a shell script, and Windows does not tell the owner of a directory");
+        final var rootless = fakeEngine("echo '[name=seccomp,profile=builtin name=rootless name=cgroupns]'");
+        final var command = new ContainerRuntime(rootless.toString(), IMAGE, Map.of("PATH", System.getenv("PATH"))).command(request(false, List.of()), "n");
+        assertEquals("0:0", command.get(command.indexOf("--user") + 1), "user 0 of the container is the user of a rootless engine");
+
+        final var rootful = fakeEngine("echo '[name=apparmor name=seccomp,profile=builtin]'");
+        final var other = new ContainerRuntime(rootful.toString(), IMAGE, Map.of("PATH", System.getenv("PATH"))).command(request(false, List.of()), "n");
+        assertEquals(Files.getAttribute(dir.resolve("out"), "unix:uid") + ":" + Files.getAttribute(dir.resolve("out"), "unix:gid"), other.get(other.indexOf("--user") + 1));
     }
 
     @Test

@@ -136,7 +136,8 @@ public final class BuildGate {
         // an ordinary build runs no tool: with gates.build.full the whole gate runs once the classes are there
         final var leftOut = ordinaryBuild ? namedTools(policy) : List.<String>of();
         if (!ordinaryBuild) {
-            externalTools(projectDirectory, phase, nabuHome, environment, policy, runtime, now, findings, incomplete, problems, notes, toolFingerprints, failures);
+            externalTools(projectDirectory, projectDirectory, TOOL_ANALYSES, phase, nabuHome, environment, policy, runtime, now, findings, incomplete, problems, notes,
+                    toolFingerprints, failures);
         } else if (!leftOut.isEmpty() && !policy.buildFull()) {
             notes.add("not run by this build: " + String.join(", ", leftOut)
                     + "; nabu security analyze runs them (gates.build.full = true runs them in every build)");
@@ -377,7 +378,8 @@ public final class BuildGate {
                 + " (an executable that is older than its classes is not noticed)");
     }
 
-    private static void externalTools(final Path projectDirectory, final GatePhase phase, final Path nabuHome, final Map<String, String> environment,
+    /** @param target what the tools look at; @param lists the {@code tools.*} lists whose tools run */
+    static void externalTools(final Path projectDirectory, final Path target, final List<String> lists, final GatePhase phase, final Path nabuHome, final Map<String, String> environment,
                                       final EffectivePolicy policy,
                                       final ToolRuntime runtime, final Instant now, final List<SecurityFinding> findings,
                                       final java.util.Set<String> incomplete, final List<ExemptionEvaluation.Problem> problems,
@@ -391,16 +393,17 @@ public final class BuildGate {
             return;
         }
         final var plugins = new io.github.potjerodekool.nabu.security.tools.SecurityPlugins(projectDirectory, nabuHome, environment);
-        final var context = new AnalysisContext(projectDirectory, phase, policy.toolsOffline());
+        final var context = new AnalysisContext(target, phase, policy.toolsOffline());
         final var all = new ArrayList<SecurityFinding>();
         // the hardening of the executables is a requirement of the release gate, not one of the analyses that can be switched on and off
         final var hardening = phase == GatePhase.RELEASE && !policy.requireHardening().isEmpty();
-        final var analyses = new ArrayList<>(TOOL_ANALYSES);
+        final var analyses = new ArrayList<>(lists);
         if (hardening) {
             analyses.add(HARDENING);
         }
         for (final var analysis : analyses) {
-            if (!analysis.equals(HARDENING) && !policy.enabled(analysis)) {
+            // the tools for the manifests have no switch of their own: naming them is switching them on
+            if (!analysis.equals(HARDENING) && !analysis.equals("manifests") && !policy.enabled(analysis)) {
                 continue;
             }
             final var tools = new java.util.TreeSet<>(analysis.equals(HARDENING) ? java.util.Set.of("checksec") : policy.toolsFor(analysis));
@@ -409,7 +412,7 @@ public final class BuildGate {
                     continue; // the gate has its own check of nabu.lock; a tool is an addition, and not having one is not worth a note
                 }
                 // said at the gates that count for a release, not at every build of a project that never named a tool
-                if (phase == GatePhase.RELEASE || phase == GatePhase.DEPLOYMENT) {
+                if (!analysis.equals("manifests") && (phase == GatePhase.RELEASE || phase == GatePhase.DEPLOYMENT)) {
                     notes.add("analysis." + analysis + " is on, but tools." + analysis + " names no tool: nothing was run for it");
                 }
                 continue;

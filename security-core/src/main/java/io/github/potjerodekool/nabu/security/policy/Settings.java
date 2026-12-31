@@ -57,6 +57,7 @@ final class Settings {
         add("tools.secrets", Kind.TOOLS, Set.of());
         add("tools.dependency-scan", Kind.TOOLS, Set.of());
         add("tools.license-scan", Kind.TOOLS, Set.of());
+        add("tools.manifests", Kind.TOOLS, Set.of());
         add("tools.offline", Kind.BOOLEAN, true);
         add("tools.resolve-transitive", Kind.BOOLEAN, true);
         add("tools.require-pinned", Kind.BOOLEAN, false);
@@ -67,6 +68,7 @@ final class Settings {
         add("gates.deployment.require-signature", Kind.BOOLEAN, true);
         add("gates.deployment.require-sbom", Kind.BOOLEAN, true);
         add("gates.deployment.require-provenance", Kind.BOOLEAN, false);
+        add("gates.deployment.require-image-digest", Kind.BOOLEAN, true);
         add("gates.release.require-sbom", Kind.BOOLEAN, true);
         add("gates.release.require-signature", Kind.BOOLEAN, false);
         add("gates.release.require-provenance", Kind.BOOLEAN, false);

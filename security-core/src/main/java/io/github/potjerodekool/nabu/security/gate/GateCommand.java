@@ -16,7 +16,7 @@ import java.util.Map;
 /**
  * {@code nabu security gate build|release [--project <dir>] [--module <name>] [--data <dir>]} runs a gate on its own,
  * {@code nabu security gate build --lock <file>... [--project <dir>] [--data <dir>]} the build gate over lock files of another build tool,
- * {@code nabu security gate deployment --artifacts <dir>} the deployment gate over the files that are rolled out, and {@code nabu
+ * {@code nabu security gate deployment [--artifacts <dir>] [--manifests <dir>]} the deployment gate over the files and Kubernetes manifests that are rolled out, and {@code nabu
  * security status [--project <dir>]} shows the result of the last one (the one {@code nabu build} ran, or this command).
  *
  * <p>Exit code: 0 if the gate does not block (PASS, WARN, or a gate that is not mandatory), 1 if it blocks or cannot be run, 2 for the
@@ -45,6 +45,7 @@ public final class GateCommand {
         }
         final var phase = GatePhase.valueOf(args.get(0).toUpperCase(java.util.Locale.ROOT));
         Path artifacts = null;
+        Path manifests = null;
         Path project = Path.of("").toAbsolutePath();
         Path data = null;
         final var modules = new ArrayList<String>();
@@ -57,6 +58,8 @@ public final class GateCommand {
                 data = Path.of(args.get(++i)).toAbsolutePath();
             } else if (arg.equals("--artifacts") && i + 1 < args.size()) {
                 artifacts = Path.of(args.get(++i)).toAbsolutePath();
+            } else if (arg.equals("--manifests") && i + 1 < args.size()) {
+                manifests = Path.of(args.get(++i)).toAbsolutePath();
             } else if (arg.equals("--lock") && i + 1 < args.size()) {
                 locks.add(Path.of(args.get(++i)).toAbsolutePath());
             } else if (arg.equals("--module") && i + 1 < args.size()) {
@@ -66,12 +69,12 @@ public final class GateCommand {
                 return 2;
             }
         }
-        if (phase == GatePhase.DEPLOYMENT || artifacts != null) {
-            if (phase != GatePhase.DEPLOYMENT || artifacts == null || !modules.isEmpty() || !locks.isEmpty()) {
-                err.println("nabu security gate: deployment --artifacts <dir>, without --module and --lock");
+        if (phase == GatePhase.DEPLOYMENT || artifacts != null || manifests != null) {
+            if (phase != GatePhase.DEPLOYMENT || artifacts == null && manifests == null || !modules.isEmpty() || !locks.isEmpty()) {
+                err.println("nabu security gate: deployment --artifacts <dir> and/or --manifests <dir>, without --module and --lock");
                 return 2;
             }
-            final var result = DeploymentGate.run(project, artifacts, nabuHome, environment, data, toolVersion, now);
+            final var result = DeploymentGate.run(project, artifacts, manifests, nabuHome, environment, data, toolVersion, now);
             print(out, phase, result.judgement().gate().outcome().name(), result.judgement().gate().reasons(), result.judgement().blocks());
             return result.blocks() ? 1 : 0;
         }

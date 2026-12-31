@@ -92,6 +92,20 @@ require-provenance = false   # the default
 <p>Exit code 1 when it blocks. The policy is that of <code>--project</code> (or the current directory), the organization and you; without any the defaults apply, and then nothing is accepted,
 as no key is trusted. Only Nabu signatures are read (not those of Cosign), and the environment that is deployed to is not looked at.</p>
 
+<h3>Kubernetes manifests</h3>
+
+<p><code>nabu security gate deployment --manifests k8s/</code> (with or without <code>--artifacts</code>) checks the manifests that are applied. Every image of a container, wherever a pod is described, must be named by its
+digest (<code>name@sha256:...</code>), as a tag can be moved after the release was checked. Configuration mistakes are found by the tools that the policy names, which run on the manifests:</p>
+<pre>
+[security.tools]
+manifests = ["trivy"]        # or "checkov"; install them first: nabu security tools install trivy
+
+[security.gates.deployment]
+require-image-digest = true  # the default
+</pre>
+<p>A Helm chart or another template has to be rendered first (<code>helm template ... &gt; k8s/app.yaml</code>); a file that cannot be read makes the result incomplete, and so do manifests without any image.
+The images themselves are not checked, not their signatures and not what is in them, and the cluster is not looked at: an admission controller such as Kyverno does that.</p>
+
 <h2>The organization policy in CI</h2>
 
 <p><code>NABU_SECURITY_POLICY</code> is the <b>path</b> of a file; CI puts the file there. Keep it outside the repositories that it rules, for example in a policy repository that the workflow checks out, so that a change is reviewed and has a history:</p>

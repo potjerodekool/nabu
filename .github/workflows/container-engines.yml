@@ -1,0 +1,113 @@
+name: Container engines
+
+# Runs ContainerRealEngineTest (the container runtime of Nabu Secure against a real engine) with the engines that are not at hand on a development machine:
+# rootless Docker on Linux, and Podman on macOS and on Windows (#437). The image is Alpine, named by the digest of its linux/amd64 manifest.
+# The test of the real Semgrep in the container is not run here: it needs an installation of Semgrep and an image with glibc.
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'security-core/src/**/security/tools/Container*.java'
+      - '.github/workflows/container-engines.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: rootless Docker on Linux, os: ubuntu-24.04, engine: docker }
+          # Intel: a Podman machine is a virtual machine, and the arm64 runners cannot start one inside theirs
+          - { name: Podman on macOS, os: macos-15-intel, engine: podman }
+          - { name: Podman on Windows, os: windows-2025, engine: podman }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      IMAGE: docker.io/library/alpine@sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup Java
+        uses: ./.github/actions/setup-java
+
+      - name: Maven cache
+        id: mavencache
+        uses: ./.github/actions/maven-cache
+
+      - name: Start rootless Docker
+        if: runner.os == 'Linux'
+        run: |
+          sudo systemctl stop docker.service docker.socket
+          sudo apt-get update
+          sudo apt-get install -y uidmap slirp4netns
+          # Ubuntu 24.04 lets AppArmor refuse the user namespaces of rootlesskit; the runner is thrown away afterwards
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          sudo loginctl enable-linger "$USER"
+          curl -fsSL https://get.docker.com/rootless | FORCE_ROOTLESS_INSTALL=1 sh
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+          echo "DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock" >> "$GITHUB_ENV"
+
+      - name: Start Podman (macOS)
+        if: runner.os == 'macOS'
+        env:
+          PODMAN_SHA256: a564e3ebb73dba10ae581781a02c3eec1b0c52bcd22b87051e9a3e68a65de308
+        run: |
+          # Homebrew has no Podman for Intel any more, and Podman 6 has no installer for it: the last 5.8, checked against the hash of its release
+          curl -fsSLo "$RUNNER_TEMP/podman.pkg" https://github.com/containers/podman/releases/download/v5.8.11/podman-installer-macos-amd64.pkg
+          echo "$PODMAN_SHA256  $RUNNER_TEMP/podman.pkg" | shasum -a 256 -c
+          sudo installer -pkg "$RUNNER_TEMP/podman.pkg" -target /
+          export PATH="/opt/podman/bin:$PATH"
+          echo /opt/podman/bin >> "$GITHUB_PATH"
+          podman machine init
+          podman machine start
+
+      - name: Start Podman (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          if ! command -v podman >/dev/null 2>&1; then
+            choco install podman-cli -y
+            echo "C:/Program Files/RedHat/Podman" >> "$GITHUB_PATH"
+            export PATH="$PATH:/c/Program Files/RedHat/Podman"
+          fi
+          podman machine init
+          podman machine start
+
+      - name: The engine and the image
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          "$ENGINE" version
+          "$ENGINE" info
+          "$ENGINE" pull "$IMAGE"
+
+      - name: Run the test
+        run: >
+          mvn -B test -pl security-api,security-core -am
+          -Dtest='ContainerRealEngineTest' -Dsurefire.failIfNoSpecifiedTests=false
+          -Dnabu.container.engine=${{ matrix.engine }} -Dnabu.container.image="$IMAGE"
+
+      # one test of the class is for Semgrep and is skipped here
+      - name: Check that the other tests ran and were not skipped
+        run: |
+          report=$(ls security-core/target/surefire-reports/*ContainerRealEngineTest.txt)
+          cat "$report"
+          grep -q "Tests run: 4, Failures: 0, Errors: 0, Skipped: 1" "$report"
+
+      - name: Save the Maven cache
+        if: always()
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.mavencache.outputs.key }}
+          hit: ${{ steps.mavencache.outputs.hit }}

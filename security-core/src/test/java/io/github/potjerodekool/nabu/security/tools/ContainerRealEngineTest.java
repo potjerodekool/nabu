@@ -64,7 +64,7 @@ class ContainerRealEngineTest {
         final var out = result.stdout();
         assertTrue(out.contains("input: the input"), out);
         assertTrue(out.contains("home: /work"), out);
-        assertFalse(out.contains("whoami-uid: 0"), "the tool does not run as root: " + out);
+        assertEquals(runtime.isRootlessDocker(), out.contains("whoami-uid: 0"), "the tool does not run as root, except in rootless Docker, where that is the user that started the engine: " + out);
         assertTrue(out.contains("secret: none"), "a variable of the host that the definition does not name does not reach the tool: " + out);
         assertTrue(out.contains("tool-readonly") && out.contains("input-readonly") && out.contains("root-readonly"), out);
         assertTrue(out.contains("work-writable"), "the work directory is in memory and writable: " + out);

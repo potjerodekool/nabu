@@ -16,7 +16,8 @@ import java.util.regex.Pattern;
  * Runs a tool in a container of {@code docker} or {@code podman}, so that it is <b>isolated</b> ({@link #isolates()}): a tool that is not verified may be started here.
  * What the container gets: no network (only a tool whose definition says it needs one gets the default network), a read-only root file system, no capabilities, no new
  * privileges, a limit on processes and memory, the install directory read-only as {@code /tool}, every path that the arguments name read-only as {@code /in/<n>}, the one writable
- * directory of the run (where {@code {output}} is) as {@code /out}, a small work directory and {@code /tmp} that are gone with the container, a user that is not root, and only the environment variables the
+ * directory of the run (where {@code {output}} is) as {@code /out}, a small work directory and {@code /tmp} that are gone with the container, a user that is not root on the machine (in rootless Docker that is
+ * user 0 of the container, see below), and only the environment variables the
  * definition names (passed <b>by name</b>, never as a value on a command line).
  *
  * <p><b>The image is named by digest</b> ({@code name@sha256:...}, in {@code NABU_TOOLS_IMAGE}): a tag can be moved, so Nabu refuses one. It is only a base for the tool (a Linux
@@ -31,6 +32,7 @@ public final class ContainerRuntime implements ToolRuntime {
     private final String engine;
     private final String image;
     private final Map<String, String> environment;
+    private Boolean rootlessDocker;
 
     /** @param engine {@code docker} or {@code podman}, or the path of such a program */
     public ContainerRuntime(final String engine, final String image, final Map<String, String> environment) {
@@ -107,8 +109,9 @@ public final class ContainerRuntime implements ToolRuntime {
             }
         }
         final var uid = ownerOf(writable);
-        // never root in the container: the owner of the writable directory where the file system tells, otherwise nobody (65534)
-        command.addAll(List.of("--user", uid != null ? uid : "65534:65534"));
+        // never root on the machine: the owner of the writable directory where the file system tells, otherwise nobody (65534). Rootless Docker maps the user that started it to 0 in the
+        // container, and every other number to one that owns nothing of the tool or the output, so there the tool runs as 0: the user that started the engine, without capabilities
+        command.addAll(List.of("--user", uid == null ? "65534:65534" : isRootlessDocker() ? "0:0" : uid));
         if (uid != null && isPodman()) {
             // rootless Podman maps the user that starts it to root in the container; with keep-id that user keeps its own number, so that files it owns (the tool, the output directory) are its own there too
             command.add("--userns=keep-id");
@@ -123,6 +126,51 @@ public final class ContainerRuntime implements ToolRuntime {
     private boolean isPodman() {
         final var name = Path.of(engine).getFileName().toString().toLowerCase(java.util.Locale.ROOT);
         return name.equals("podman") || name.equals("podman.exe");
+    }
+
+    /** Whether the engine is a Docker that runs without root; asked once. An engine that does not answer is not taken for one. */
+    boolean isRootlessDocker() {
+        if (rootlessDocker == null) {
+            rootlessDocker = false;
+            if (!isPodman()) {
+                try {
+                    final var builder = new ProcessBuilder(engine, "info", "--format", "{{.SecurityOptions}}").redirectError(ProcessBuilder.Redirect.DISCARD);
+                    builder.environment().clear();
+                    builder.environment().putAll(clientEnvironment(List.of()));
+                    final var process = builder.start();
+                    final var output = new LocalProcessRuntime.Capture(process.getInputStream(), 65536);
+                    output.start();
+                    if (process.waitFor(30, TimeUnit.SECONDS)) {
+                        output.finish();
+                        rootlessDocker = process.exitValue() == 0 && output.text().contains("name=rootless");
+                    } else {
+                        process.destroyForcibly();
+                    }
+                } catch (final IOException e) {
+                    // no engine: the run says so
+                } catch (final InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+        return rootlessDocker;
+    }
+
+    /** The environment of the engine's program: what it needs to find its engine (on Windows Podman keeps that in the application data), and the variables that are passed on by name. */
+    private Map<String, String> clientEnvironment(final List<String> passEnvironment) {
+        final var kept = new HashMap<String, String>();
+        for (final var name : List.of("PATH", "SystemRoot", "SYSTEMROOT", "ComSpec", "COMSPEC", "PATHEXT", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_RUNTIME_DIR",
+                "DOCKER_HOST", "CONTAINER_HOST")) {
+            if (environment.get(name) != null) {
+                kept.put(name, environment.get(name));
+            }
+        }
+        for (final var name : passEnvironment) {
+            if (environment.get(name) != null) {
+                kept.put(name, environment.get(name));
+            }
+        }
+        return kept;
     }
 
     /** The user and group of the writable directory (so that the tool can write there as the same user), where the file system tells; otherwise none. */
@@ -145,20 +193,8 @@ public final class ContainerRuntime implements ToolRuntime {
         final var command = command(request, containerName);
         final var builder = new ProcessBuilder(command).redirectInput(ProcessBuilder.Redirect.from(new java.io.File(
                 System.getProperty("os.name", "").toLowerCase().contains("windows") ? "NUL" : "/dev/null")));
-        final var env = builder.environment();
-        final var kept = new HashMap<String, String>();
-        for (final var name : List.of("PATH", "SystemRoot", "SYSTEMROOT", "ComSpec", "COMSPEC", "PATHEXT", "HOME", "USERPROFILE", "XDG_RUNTIME_DIR", "DOCKER_HOST", "CONTAINER_HOST")) {
-            if (environment.get(name) != null) {
-                kept.put(name, environment.get(name));
-            }
-        }
-        for (final var name : request.passEnvironment()) {
-            if (environment.get(name) != null) {
-                kept.put(name, environment.get(name));
-            }
-        }
-        env.clear();
-        env.putAll(kept);
+        builder.environment().clear();
+        builder.environment().putAll(clientEnvironment(request.passEnvironment()));
         final Process process;
         try {
             process = builder.start();

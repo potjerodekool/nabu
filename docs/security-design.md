@@ -820,6 +820,9 @@ what is deliberately left out. The first slice (#223 to #227) did not need any o
 
 ### Policy distribution (needed by the policy work, which is done in its first form)
 
+- **Not built, for now** (2026-12-31): `policy sync`. CI can put the file in place itself (the recipe is on the security page of the
+  site), and fetching it would not stop who can take the step out of a workflow. It becomes useful for developer machines without
+  configuration management, when someone asks for it.
 - **Decision:** Nabu reads **a file**: `NABU_SECURITY_POLICY` or `~/.nabu/org-policy.toml` (as built in #224). How it gets there is
   the organization's own tooling (a Git checkout, configuration management, a mounted share). A next step, when asked for, is
   `nabu security policy sync <https url> --sha256 <hex>` or a signed file: the policy is signed with the key of #229 and

@@ -54,6 +54,19 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y gcc libgc-dev unzip
 
+    - name: Install native toolchain (Windows)
+      if: runner.os == 'Windows'
+      id: msys2
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: UCRT64
+        update: false
+        install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gc
+
+    - name: Put the MinGW tools on the PATH (Windows)
+      if: runner.os == 'Windows'
+      run: echo "${{ steps.msys2.outputs.msys2-location }}/ucrt64/bin" >> "$GITHUB_PATH"
+
     - name: Run the native tests
       timeout-minutes: 180
       env:

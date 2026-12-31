@@ -841,6 +841,12 @@ what is deliberately left out. The first slice (#223 to #227) did not need any o
   tests pass); a major update is never applied without a person.
 - **Left out:** fixes of source code; updates of transitive dependencies that the module does not declare (the plan says which
   declared dependency pulls it in).
+- **As built** (package `security/remediation` of `security-core`, not a module of its own: there is one user of it). The plan is made
+  from `nabu.lock` and the local OSV data: the lowest version that an advisory names as fixed and that no other advisory affects. A
+  version is changed in `[dependencies]` of a module or in a `[dependency-management]` table; ranges, versions of a BOM, transitive
+  dependencies and what the build itself uses are listed to be done by hand. `--apply` writes patch and minor versions, a major one only
+  with `--major`; then `nabu test --update` runs, which resolves and writes `nabu.lock` again (a version range elsewhere can move with it) and includes the build gate. `--apply --auto` is for CI: patch versions only, only where
+  `remediation.auto = "patch"`, and the files and `nabu.lock` are put back if the build or a test fails. `--restore` puts back by hand.
 
 ### Policy language
 

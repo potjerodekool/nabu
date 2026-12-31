@@ -135,7 +135,7 @@ public final class PolicyParser {
     private static boolean isTableKey(final String key) {
         return key.equals("analysis") || key.equals("gates") || key.equals("vulnerability-data") || key.equals("exception-policy")
                 || key.equals("dependencies") || key.equals("signing") || key.equals("tools") || key.equals("tools.config")
-                || key.equals("credentials") || (key.startsWith("gates.") && key.indexOf('.', 6) < 0);
+                || key.equals("credentials") || key.equals("remediation") || (key.startsWith("gates.") && key.indexOf('.', 6) < 0);
     }
 
     private static void readExemptions(final Path file, final Object raw, final Map<String, Integer> lines,

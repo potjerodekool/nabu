@@ -124,7 +124,19 @@ public final class SbomReader {
                 matchable = true;
             }
         }
-        final String incomplete = matchable || workspace ? null : "not a Maven package with a version";
+        // npm and Cargo, as other tools write them: pkg:npm/%40scope/name@1.0.0
+        final var other = io.github.potjerodekool.nabu.security.osv.Ecosystem.ofPurl(purl);
+        if (!matchable && other != null && other != io.github.potjerodekool.nabu.security.osv.Ecosystem.MAVEN) {
+            var coordinates = purl.substring(purl.indexOf('/') + 1).split("[?#]", 2)[0];
+            final int at = coordinates.lastIndexOf('@');
+            if (at > 0) {
+                group = null;
+                name = URLDecoder.decode(coordinates.substring(0, at).replace("+", "%2B"), StandardCharsets.UTF_8);
+                version = URLDecoder.decode(coordinates.substring(at + 1).replace("+", "%2B"), StandardCharsets.UTF_8);
+                matchable = true;
+            }
+        }
+        final String incomplete = matchable || workspace ? null : "not a package with a version of Maven, npm or crates.io";
         return new Component(type, purl != null ? purl : text(c, "bom-ref", name), group, name, version, matchable ? purl : null, null, null,
                 null, incomplete, properties);
     }

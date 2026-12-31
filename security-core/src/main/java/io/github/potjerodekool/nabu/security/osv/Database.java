@@ -17,7 +17,7 @@ public final class Database {
         for (final var advisory : advisories) {
             count++;
             for (final var affected : advisory.affected()) {
-                final var list = byPackage.computeIfAbsent(affected.name(), k -> new ArrayList<>());
+                final var list = byPackage.computeIfAbsent(key(Ecosystem.ofSource(advisory.source()), affected.name()), k -> new ArrayList<>());
                 if (!list.contains(advisory)) {
                     list.add(advisory);
                 }
@@ -33,7 +33,21 @@ public final class Database {
         return count;
     }
 
+    /** The advisories of a Maven package. */
     public List<Advisory> forPackage(final String name) {
-        return byPackage.getOrDefault(name, List.of());
+        return forPackage(Ecosystem.MAVEN, name);
+    }
+
+    public List<Advisory> forPackage(final Ecosystem ecosystem, final String name) {
+        return byPackage.getOrDefault(key(ecosystem, name), List.of());
+    }
+
+    /** Whether the data of this ecosystem is part of this database. */
+    public boolean has(final Ecosystem ecosystem) {
+        return state.sources().stream().anyMatch(s -> Ecosystem.ofSource(s.name()) == ecosystem);
+    }
+
+    private static String key(final Ecosystem ecosystem, final String name) {
+        return ecosystem.name() + " " + name;
     }
 }

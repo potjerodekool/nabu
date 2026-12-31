@@ -51,7 +51,8 @@ public record DatabaseState(List<Source> sources) {
             return map;
         }
         for (final var s : sources) {
-            map.put("vulnerability-data." + s.name(), s.records() + " advisories with a Maven package (" + s.skipped() + " other records left out), from "
+            final var kind = Ecosystem.ofSource(s.name()).aPackage();
+            map.put("vulnerability-data." + s.name(), s.records() + " advisories with " + kind + " (" + s.skipped() + " other records left out), from "
                     + s.url() + ", fetched " + s.fetchedAt() + ", archive sha256 " + (s.archiveSha256().isEmpty() ? "unknown" : s.archiveSha256()));
         }
         map.put("vulnerability-data.age-days", Long.toString(ageDays(now)));

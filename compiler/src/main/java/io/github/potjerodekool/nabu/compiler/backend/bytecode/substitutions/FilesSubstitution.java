@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.compiler.backend.bytecode.substitutions;
 
+import io.github.potjerodekool.nabu.compiler.backend.bytecode.runtime.CopyOptionSupport;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.File;
@@ -21,7 +22,6 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
 import io.github.potjerodekool.nabu.compiler.backend.bytecode.runtime.ListDirectoryStream;
@@ -579,18 +579,9 @@ public final class FilesSubstitution {
 
     // ---- copying and moving
 
-    private static boolean replaceExisting(final CopyOption[] options) {
-        for (final CopyOption option : options) {
-            if (option == StandardCopyOption.REPLACE_EXISTING) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     public static Path copy(final Path source, final Path target, final CopyOption... options) throws IOException {
         final File to = target.toFile();
-        if (to.exists() && !replaceExisting(options)) {
+        if (to.exists() && !CopyOptionSupport.replaceExisting(options)) {
             throw new FileAlreadyExistsException(target.toString());
         }
         final InputStream in = newInputStream(source);
@@ -619,7 +610,7 @@ public final class FilesSubstitution {
             throw new NoSuchFileException(source.toString());
         }
         if (to.exists()) {
-            if (!replaceExisting(options)) {
+            if (!CopyOptionSupport.replaceExisting(options)) {
                 throw new FileAlreadyExistsException(target.toString());
             }
             to.delete();

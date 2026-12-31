@@ -54,7 +54,7 @@ final class RuntimeCalls {
     static final String ENV_SUPPORT = RUNTIME_PACKAGE + "EnvSupport";
 
     /** {@code explicitDesc}: the descriptor of the target when it differs from the call's (a JDK-internal parameter type). */
-    private record Redirect(String owner, String name, String desc, boolean isStatic,
+    record Redirect(String owner, String name, String desc, boolean isStatic,
                             String targetClass, String target, String explicitDesc) {
 
         Redirect(final String owner, final String name, final String desc, final boolean isStatic,
@@ -76,7 +76,7 @@ final class RuntimeCalls {
         }
     }
 
-    private static final List<Redirect> REDIRECTS = List.of(
+    static final List<Redirect> REDIRECTS = List.of(
             new Redirect("java/lang/Class", "getResourceAsStream",
                     "(Ljava/lang/String;)Ljava/io/InputStream;", false, RESOURCE_SUPPORT, "classResourceAsStream"),
             new Redirect("java/lang/Class", "getResource",

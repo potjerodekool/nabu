@@ -32,7 +32,7 @@ import java.util.Set;
 public final class JavaSubstitutions {
 
     /** JDK class (internal name) → substitution class. */
-    private static final Map<String, Class<?>> SUBSTITUTIONS = Map.ofEntries(
+    static final Map<String, Class<?>> SUBSTITUTIONS = Map.ofEntries(
             Map.entry("jdk/internal/util/ByteArray", ByteArraySubstitution.class),
             Map.entry("jdk/internal/util/ByteArrayLittleEndian", ByteArrayLittleEndianSubstitution.class),
             Map.entry("sun/security/provider/ByteArrayAccess", ByteArrayAccessSubstitution.class),
@@ -61,7 +61,7 @@ public final class JavaSubstitutions {
             Map.entry("java/lang/ThreadBuilders$BoundVirtualThread", BoundVirtualThreadSubstitution.class));
 
     /** JDK classes whose constructors are substituted as well (same descriptor). */
-    private static final Set<String> SUBSTITUTED_CONSTRUCTORS = Set.of("java/lang/ThreadGroup");
+    static final Set<String> SUBSTITUTED_CONSTRUCTORS = Set.of("java/lang/ThreadGroup");
 
     /** JDK classes whose {@code <clinit>} is emptied. */
     private static final Set<String> EMPTY_CLINIT = Set.of(

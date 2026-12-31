@@ -383,7 +383,7 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   that has an executable says its path, its hash and what that result says about it (another executable than the checked one is "not checked"). The native backend writes what it built an
   executable with to `<module>.build.json` next to it: target, optimization level, debug information, collector, `SOURCE_DATE_EPOCH`, the `nabu.*` properties that
   change the result (of a path only the file name) and the versions of the JDK (with its vendor), LLVM, the compiler, the linker and the headers of libgc. The provenance takes it over as
-  `nativeExecutable.build` when the hash in it is that of the executable, else it says "unknown". It is what the build said of itself: nothing checks it. The release gate keeps to the jar.
+  `nativeExecutable.build` when the hash in it is that of the executable, else it says "unknown". It is what the build said of itself: nothing checks it. The release gate looks at it with `require-reproducible-native` (see "Second step" below).
 - **Release gate** (`nabu security gate release`): with `gates.release.require-sbom` the SBOM is written, and with `gates.release.
   require-provenance` the provenance (a signed file is never rewritten by the gate: it would not be the one that was signed). With
   `gates.release.require-signature` the jar, the SBOM and the provenance each need a VALID signature of a trusted key; anything else
@@ -463,7 +463,7 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
 - **The key command (#289, part 2c).** `nabu security deps keys list | fetch <fingerprint> [--keyserver <https url>] [--from <file>] | pin <group> <fingerprint> [--accept <fingerprint>] |
   unpin <group> | refresh`. Keys are kept in `~/.nabu/keys/<fingerprint>.asc` (the module `security-pgp` reads them), only if the answer holds a key with exactly the fingerprint asked and
   that key has a self-signature that verifies; a pin is written to `nabu.lock` only with `--accept` and the full fingerprint again. Only `fetch` and `refresh` use the network.
-- **Not done:** keyless Sigstore and a KMS for the signatures of a user (see below); the result of `reproduce --native` in the release gate (it is in the provenance).
+- **Not done:** keyless Sigstore and a KMS for the signatures of a user (see below).
 - **A key on a hardware token (#289, part 4).** `nabu security sign <file> --pkcs11 <provider configuration> --alias <name> --pin <env:NAME |
   keychain:NAME>` signs through the SunPKCS11 provider of the JDK. The provider of JDK 25 (and of 27) has **no Ed25519**, so such a key is ECDSA on
   P-256: the signature file says `"algorithm": "ECDSA-P256"` and the public key is `ecdsa-p256:<base64>`, which `signing.trusted-keys`, `verify --key`

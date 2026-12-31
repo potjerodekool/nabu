@@ -26,6 +26,9 @@ public class SparseConditionalConstantPropagation {
     private final Map<String, List<IRInstruction>> uses = new HashMap<>(); // value name -> using instrs
     private final Deque<String> cfgWl = new ArrayDeque<>();
     private final Deque<String> ssaWl = new ArrayDeque<>();
+    /** The block of each instruction and label: looked up for every use, a search of the blocks is quadratic. */
+    private final Map<IRInstruction, IRBasicBlock> owners = new IdentityHashMap<>();
+    private final Map<String, IRBasicBlock> blocksByLabel = new HashMap<>();
 
     public SparseConditionalConstantPropagation(IRFunction function) {
         this.function = function;
@@ -34,7 +37,9 @@ public class SparseConditionalConstantPropagation {
         }
         // uses
         for (final var b : function.blocks()) {
+            blocksByLabel.putIfAbsent(b.label(), b);
             for (final var instr : b.instructions()) {
+                owners.put(instr, b);
                 for (final var name : usedNames(instr)) {
                     uses.computeIfAbsent(name, k -> new ArrayList<>()).add(instr);
                 }
@@ -295,15 +300,11 @@ public class SparseConditionalConstantPropagation {
     }
 
     private IRBasicBlock findBlock(String label) {
-        for (final var b : function.blocks()) if (b.label().equals(label)) return b;
-        return null;
+        return blocksByLabel.get(label);
     }
 
     private IRBasicBlock blockOf(IRInstruction instr) {
-        for (final var b : function.blocks()) {
-            if (b.instructions().contains(instr)) return b;
-        }
-        return null;
+        return owners.get(instr);
     }
 
     private String valueName(IRValue v) {

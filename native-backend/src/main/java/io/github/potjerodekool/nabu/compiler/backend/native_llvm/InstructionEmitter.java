@@ -3874,30 +3874,11 @@ private void emitThrow(IRInstruction.Throw throwInst) {
 
 
     /**
-     * A global whose key ends with {@code $name}, {@code .name} or {@code _name}. An index instead of a scan of
-     * every global per name (seconds for a large program); a global added after the index was made is found by the
-     * scan, which only a name that is not in the index pays for.
+     * A global whose key ends with {@code $name}, {@code .name} or {@code _name}: a scan of every global. A large
+     * program asks this a few dozen times (names of classes outside the compilation, which are then declared), so an
+     * index of every suffix of every key costs much more than it saves.
      */
     private LLVMValueRef globalBySuffix(final String name) {
-        if (shared.suffixIndex == null) {
-            final Map<String, LLVMValueRef> index = new HashMap<>();
-            for (var entry : globalValueMap.entrySet()) {
-                final String key = entry.getKey();
-                for (int p = 0; p < key.length(); p++) {
-                    final char c = key.charAt(p);
-                    if (c == '$' || c == '.' || c == '_') {
-                        index.putIfAbsent(key.substring(p + 1), entry.getValue());
-                    }
-                }
-            }
-            shared.suffixIndex = index;
-            shared.suffixIndexSize = globalValueMap.size();
-        }
-        final LLVMValueRef found = shared.suffixIndex.get(name);
-        if (found != null || globalValueMap.size() == shared.suffixIndexSize) {
-            return found;
-        }
-        // The same scan without a string per key (three concatenations per key took 7 s of a build of the petstore).
         final int length = name.length();
         for (var entry : globalValueMap.entrySet()) {
             final String key = entry.getKey();

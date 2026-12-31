@@ -69,6 +69,30 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
     <b>Credentials</b> are never written in a file: a setting is a reference (<code>env:NAME</code> or <code>keychain:NAME</code>), and a literal secret is refused.
 </p>
 
+<h2>The organization policy in CI</h2>
+
+<p><code>NABU_SECURITY_POLICY</code> is the <b>path</b> of a file; CI puts the file there. Keep it outside the repositories that it rules, for example in a policy repository that the workflow checks out, so that a change is reviewed and has a history:</p>
+
+<pre>
+- uses: actions/checkout@v5
+  with:
+    repository: your-organization/security-policy   # needs a token if it is private
+    path: .security-policy
+- run: echo "NABU_SECURITY_POLICY=$GITHUB_WORKSPACE/.security-policy/org-policy.toml" &gt;&gt; "$GITHUB_ENV"
+</pre>
+
+<p>A small policy also fits in an organization variable:</p>
+
+<pre>
+- env:
+    POLICY: ${{ vars.NABU_ORG_POLICY }}
+  run: |
+    printf '%s\n' "$POLICY" &gt; "$RUNNER_TEMP/org-policy.toml"
+    echo "NABU_SECURITY_POLICY=$RUNNER_TEMP/org-policy.toml" &gt;&gt; "$GITHUB_ENV"
+</pre>
+
+<p>A file that is named and not there, or that is empty (a variable that does not exist), stops Nabu with an error. But who may change the workflow of a repository can take these steps out: where that matters, enforce them from outside the repository, for example with a workflow that the organization requires.</p>
+
 <h2>Tools and output readers from a plugin</h2>
 <p>A plugin of <code>[plugins]</code> in <code>project.toml</code> can bring Nabu Secure a tool, a reader for the output of a tool, or both:</p>
 <ul>

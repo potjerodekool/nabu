@@ -48,7 +48,7 @@ The second line of each pair also installs the native backend. The scripts downl
 
 ### Verifying a release with Cosign
 
-A release made after `v0.1.0-rc7` also has `SHA256SUMS.sigstore.json`, a signature that the release workflow of Nabu made without a key of its own. With [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/), in the directory with the downloaded files:
+A release made after `v0.1.0-rc8` also has `SHA256SUMS.sigstore.json`, a signature that the release workflow of Nabu made without a key of its own. With [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/), in the directory with the downloaded files:
 
 ```
 cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "https://github.com/potjerodekool/nabu/.github/workflows/release.yml@refs/tags/v<version>" --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS

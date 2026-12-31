@@ -1,6 +1,6 @@
 # Cache between native builds: design
 
-Status: proposal. Nothing is built. Part of #432.
+Status: **not to be built in this form** (step 1 below, 2026-12-31). Part of #432.
 
 ## Goal
 
@@ -26,6 +26,22 @@ time.
 **Not measured:** a change that adds a method, a class or a dependency. That can move the boundaries between chunks and
 renumber types, and then far fewer chunks stay the same. An estimate of 100 s saved on the optimized build is only an
 estimate until the first step below has run.
+
+## Step 1: real changes
+
+The petstore, recompiled from a copy of its sources with Maven and Spring AOT, built with
+`-Dnabu.llvm.chunkOptimized=true`; 14 object files, each build about 290 s:
+
+| change | identical object files |
+|---|---|
+| none (recompiled, the control) | 13 of 14 |
+| a new method with an endpoint in a controller | 5 of 14 |
+| a new controller class | 0 of 14 |
+| a patch version of a library (jackson-databind) | 0 of 14 |
+
+With the chunks as they are, a cache would save little or nothing after these changes. Why a new class or library
+changes every chunk has not been looked into; moved boundaries and renumbered types are the likely causes, and both
+would have to be solved (step 2) before a cache is worth having. One change of each kind was tried.
 
 ## Design
 

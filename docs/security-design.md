@@ -759,8 +759,8 @@ asked for with a system property of its own) and a job in `security-tools.yml`.
   `.hadolint.yaml` of the project, in which a project can ignore any rule. `check_provenance.py` now covers it (its `checksums.sha256`): 20 artifacts, 0 problems. `HadolintTest`
   (`-Dnabu.hadolint.real=true`, `-Dnabu.hadolint.home=<dir>`) installs the real Windows executable from the catalog and runs it: DL3006, DL3018, DL3007 and DL3002 are read by the adapter
   from the real output (`level` warning is MEDIUM), only the files that match are given to it (`notes.txt` is not), the installation is unchanged afterwards, and a project with no
-  Dockerfile is complete with nothing found and Hadolint is not started. **Tried only on Windows;** the Linux and macOS executables have their hashes checked against the publisher, but
-  were not run, and Hadolint is not in the CI workflow.
+  Dockerfile is complete with nothing found and Hadolint is not started. It was first tried only on Windows; the `hadolint` job of
+  `security-tools.yml` now runs it on Linux (x86-64 and arm64), macOS and Windows (not for a pull request).
 - **Syft, Cosign and Checkov.** Syft 1.58.0 and Cosign 3.1.7 report no findings: their entries have `output-format = "none"` and an empty command, so they are
   installed, checked and pinned, and a gate that names one is INCOMPLETE. Checkov 3.4.18 is a Python package like Semgrep (`python_bundle.py`; its releases
   on GitHub have no binaries any more) and writes SARIF, to a file only when two outputs are asked for. It is started from a line of Python: it names files

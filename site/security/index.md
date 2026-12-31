@@ -71,6 +71,27 @@ block-on = ["CRITICAL", "HIGH", "MEDIUM"]
     <b>Credentials</b> are never written in a file: a setting is a reference (<code>env:NAME</code> or <code>keychain:NAME</code>), and a literal secret is refused.
 </p>
 
+<h2>The deployment gate</h2>
+
+<p>Where the files are rolled out, without the project: <code>nabu security gate deployment --artifacts release/</code>. The directory holds the files and what the release left with them:
+the SBOM of each module (<code>&lt;module&gt;.cdx.json</code>), the provenance (<code>&lt;module&gt;.provenance.json</code>) and the signatures (<code>&lt;file&gt;.nabu-sig</code>, also of the SBOM and provenance).</p>
+<ul>
+    <li>Every file has a signature of a key in <code>signing.trusted-keys</code> of the policy. A link in the directory is refused.</li>
+    <li>Every file to roll out is described by an SBOM, which is matched against the vulnerability data of that moment.</li>
+    <li>A file that a provenance names has the hash that it says; <code>require-provenance</code> asks for one for every file.</li>
+</ul>
+<pre>
+[security.signing]
+trusted-keys = ["ed25519:..."]
+
+[security.gates.deployment]
+require-signature = true     # the default
+require-sbom = true          # the default
+require-provenance = false   # the default
+</pre>
+<p>Exit code 1 when it blocks. The policy is that of <code>--project</code> (or the current directory), the organization and you; without any the defaults apply, and then nothing is accepted,
+as no key is trusted. Only Nabu signatures are read (not those of Cosign), and the environment that is deployed to is not looked at.</p>
+
 <h2>The organization policy in CI</h2>
 
 <p><code>NABU_SECURITY_POLICY</code> is the <b>path</b> of a file; CI puts the file there. Keep it outside the repositories that it rules, for example in a policy repository that the workflow checks out, so that a change is reviewed and has a history:</p>

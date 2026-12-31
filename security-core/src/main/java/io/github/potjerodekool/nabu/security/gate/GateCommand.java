@@ -15,7 +15,8 @@ import java.util.Map;
 
 /**
  * {@code nabu security gate build|release [--project <dir>] [--module <name>] [--data <dir>]} runs a gate on its own,
- * {@code nabu security gate build --lock <file>... [--project <dir>] [--data <dir>]} the build gate over lock files of another build tool, and {@code nabu
+ * {@code nabu security gate build --lock <file>... [--project <dir>] [--data <dir>]} the build gate over lock files of another build tool,
+ * {@code nabu security gate deployment --artifacts <dir>} the deployment gate over the files that are rolled out, and {@code nabu
  * security status [--project <dir>]} shows the result of the last one (the one {@code nabu build} ran, or this command).
  *
  * <p>Exit code: 0 if the gate does not block (PASS, WARN, or a gate that is not mandatory), 1 if it blocks or cannot be run, 2 for the
@@ -38,11 +39,12 @@ public final class GateCommand {
 
     private static int gate(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome,
                             final Map<String, String> environment, final Instant now, final String toolVersion) {
-        if (args.isEmpty() || !(args.get(0).equals("build") || args.get(0).equals("release"))) {
-            err.println("nabu security gate: build or release (development and deployment have no checks yet)");
+        if (args.isEmpty() || !List.of("build", "release", "deployment").contains(args.get(0))) {
+            err.println("nabu security gate: build, release or deployment (development has no checks yet)");
             return 2;
         }
-        final var phase = args.get(0).equals("build") ? GatePhase.BUILD : GatePhase.RELEASE;
+        final var phase = GatePhase.valueOf(args.get(0).toUpperCase(java.util.Locale.ROOT));
+        Path artifacts = null;
         Path project = Path.of("").toAbsolutePath();
         Path data = null;
         final var modules = new ArrayList<String>();
@@ -53,6 +55,8 @@ public final class GateCommand {
                 project = Path.of(args.get(++i)).toAbsolutePath();
             } else if (arg.equals("--data") && i + 1 < args.size()) {
                 data = Path.of(args.get(++i)).toAbsolutePath();
+            } else if (arg.equals("--artifacts") && i + 1 < args.size()) {
+                artifacts = Path.of(args.get(++i)).toAbsolutePath();
             } else if (arg.equals("--lock") && i + 1 < args.size()) {
                 locks.add(Path.of(args.get(++i)).toAbsolutePath());
             } else if (arg.equals("--module") && i + 1 < args.size()) {
@@ -61,6 +65,15 @@ public final class GateCommand {
                 err.println("nabu security gate: unknown option " + arg);
                 return 2;
             }
+        }
+        if (phase == GatePhase.DEPLOYMENT || artifacts != null) {
+            if (phase != GatePhase.DEPLOYMENT || artifacts == null || !modules.isEmpty() || !locks.isEmpty()) {
+                err.println("nabu security gate: deployment --artifacts <dir>, without --module and --lock");
+                return 2;
+            }
+            final var result = DeploymentGate.run(project, artifacts, nabuHome, environment, data, toolVersion, now);
+            print(out, phase, result.judgement().gate().outcome().name(), result.judgement().gate().reasons(), result.judgement().blocks());
+            return result.blocks() ? 1 : 0;
         }
         if (!locks.isEmpty()) {
             if (phase != GatePhase.BUILD || !modules.isEmpty()) {

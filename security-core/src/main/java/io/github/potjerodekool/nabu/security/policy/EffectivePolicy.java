@@ -91,6 +91,11 @@ public final class EffectivePolicy {
         return (Boolean) get("gates." + phase.name().toLowerCase(Locale.ROOT) + ".block-exploited");
     }
 
+    /** {@code gates.deployment.require-<what>}: signature, sbom or provenance. */
+    public boolean requireDeployment(final String what) {
+        return (Boolean) get("gates.deployment.require-" + what);
+    }
+
     public boolean requireSbom() {
         return (Boolean) get("gates.release.require-sbom");
     }

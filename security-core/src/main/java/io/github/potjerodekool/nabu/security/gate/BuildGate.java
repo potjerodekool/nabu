@@ -260,7 +260,7 @@ public final class BuildGate {
     }
 
     /** The judgement, the report in {@code target/nabu/security/last-gate.json} and the entry in the audit log. */
-    private static Result conclude(final Path projectDirectory, final Path nabuHome, final List<PolicyLayer> layers, final EffectivePolicy policy,
+    static Result conclude(final Path projectDirectory, final Path nabuHome, final List<PolicyLayer> layers, final EffectivePolicy policy,
                                    final GatePhase phase, final List<SecurityFinding> findings, final java.util.Set<String> incomplete,
                                    final List<ExemptionEvaluation.Problem> problems, final List<String> notes, final List<String> failures,
                                    final List<String> warnings, final Map<String, String> data,
@@ -735,7 +735,7 @@ public final class BuildGate {
     }
 
     /** The catalog, or null. If the policy blocks on it, a missing or old catalog makes the gate INCOMPLETE. */
-    private static KevStore.Catalog exploitedCatalog(final Path directory, final GatePhase phase, final EffectivePolicy policy, final Instant now,
+    static KevStore.Catalog exploitedCatalog(final Path directory, final GatePhase phase, final EffectivePolicy policy, final Instant now,
                                                      final java.util.Set<String> incomplete, final java.util.Map<String, String> data) {
         final boolean needed = policy.blockExploited(phase);
         final var setting = "gates." + phase.name().toLowerCase(java.util.Locale.ROOT) + ".block-exploited";
@@ -760,12 +760,12 @@ public final class BuildGate {
         return catalog;
     }
 
-    private static Bom withoutNative(final Bom bom) {
+    static Bom withoutNative(final Bom bom) {
         return new Bom(bom.subject(), bom.components().stream().filter(c -> !c.properties().containsKey("nabu:linked-into")).toList(),
                 bom.dependsOn(), bom.toolName(), bom.toolVersion(), bom.timestamp(), bom.properties(), bom.graph());
     }
 
-    private static SecurityFinding prefixed(final SecurityFinding f, final String module, final boolean several) {
+    static SecurityFinding prefixed(final SecurityFinding f, final String module, final boolean several) {
         if (!several) {
             return f;
         }

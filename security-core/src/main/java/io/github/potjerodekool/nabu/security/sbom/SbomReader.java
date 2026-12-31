@@ -103,8 +103,8 @@ public final class SbomReader {
         var workspace = false;
         if (c.get("properties") instanceof List<?> list) {
             for (final var p : list) {
-                if (p instanceof Map<?, ?> m && "nabu:scope".equals(m.get("name"))) {
-                    properties.put("nabu:scope", String.valueOf(m.get("value")));
+                if (p instanceof Map<?, ?> m && ("nabu:scope".equals(m.get("name")) || "nabu:linked-into".equals(m.get("name")))) {
+                    properties.put((String) m.get("name"), String.valueOf(m.get("value")));
                 }
                 workspace |= p instanceof Map<?, ?> m && "nabu:origin".equals(m.get("name")) && "workspace".equals(m.get("value"));
             }

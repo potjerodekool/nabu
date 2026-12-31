@@ -19,6 +19,7 @@ import io.github.potjerodekool.nabu.security.policy.PolicyResolver;
 import io.github.potjerodekool.nabu.security.report.JsonReport;
 import io.github.potjerodekool.nabu.security.sbom.Bom;
 import io.github.potjerodekool.nabu.security.sbom.CycloneDx;
+import io.github.potjerodekool.nabu.security.sbom.LockFileReader;
 import io.github.potjerodekool.nabu.security.sbom.SbomGenerator;
 import io.github.potjerodekool.nabu.security.supply.Provenance;
 import io.github.potjerodekool.nabu.security.supply.Reproducibility;
@@ -200,6 +201,70 @@ public final class BuildGate {
                 return left;
             });
         }
+        return conclude(projectDirectory, nabuHome, layers, policy, phase, findings, incomplete, problems, notes, failures, warnings,
+                data, exceptedSignatures, toolVersion, now);
+    }
+
+    /**
+     * The build gate over the lock files of another build tool ({@code nabu security gate build --lock}): the vulnerability check, the exceptions
+     * (with the scope {@code project}), the judgement, the report and the audit log, as for a Nabu project. What needs a Nabu project (signatures,
+     * repositories, external tools, the release checks) is left out and said so. <b>Without a security policy the defaults apply</b>: the gate was
+     * asked for, and passing without having looked would be worse.
+     */
+    public static Result runForLock(final Path projectDirectory, final List<Path> lockFiles, final Path nabuHome, final Map<String, String> environment,
+                                    final Path dataOverride, final String toolVersion, final Instant now) {
+        final var layers = PolicyFiles.layers(projectDirectory, nabuHome, environment);
+        final var policy = PolicyResolver.resolve(layers);
+        final var findings = new ArrayList<SecurityFinding>();
+        final var incomplete = new LinkedHashSet<String>();
+        final var notes = new ArrayList<String>();
+        final var data = new LinkedHashMap<String, String>();
+        final var problems = new ArrayList<ExemptionEvaluation.Problem>();
+        if (layers.isEmpty()) {
+            notes.add("there is no security policy: the defaults apply");
+        }
+        notes.add("only the vulnerabilities of the lock files are checked: signatures, repositories, external tools and the release checks are about a Nabu project");
+
+        final var directory = VulnerabilityCommand.dataDirectory(nabuHome, environment, dataOverride);
+        final var exploited = exploitedCatalog(directory, GatePhase.BUILD, policy, now, incomplete, data);
+        if (policy.enabled("dependency-scan")) {
+            for (final var file : lockFiles) {
+                final var locked = LockFileReader.read(file);
+                final var name = file.getFileName().toString();
+                final var outcome = VulnerabilityScan.scan(locked.bom(), VulnerabilityCommand.database(directory, locked.bom()), exploited,
+                        policy.maxVulnerabilityDataAgeDays(), now);
+                data.putAll(outcome.data());
+                data.put("lock-file." + name, file.toAbsolutePath().normalize().toString());
+                incomplete.addAll(outcome.result().incomplete());
+                incomplete.addAll(locked.incomplete());
+                if (locked.bom().components().isEmpty()) {
+                    incomplete.add(name + " lists no packages");
+                }
+                for (final var finding : outcome.result().findings()) {
+                    findings.add(prefixed(finding, name, lockFiles.size() > 1));
+                }
+            }
+            // all files together, so that an exception is unused only if none of them has the finding
+            final var evaluation = ExemptionEvaluation.evaluate(policy, findings, "project", now.atZone(ZoneOffset.UTC).toLocalDate());
+            findings.clear();
+            findings.addAll(evaluation.findings());
+            problems.addAll(evaluation.problems());
+        } else {
+            notes.add("the vulnerability check is switched off: analysis.dependency-scan is false (" + policy.origin("analysis.dependency-scan") + ")");
+        }
+        if (exploited != null) {
+            findings.replaceAll(exploited::mark);
+        }
+        return conclude(projectDirectory, nabuHome, layers, policy, GatePhase.BUILD, findings, incomplete, problems, notes, List.of(), List.of(),
+                data, List.of(), toolVersion, now);
+    }
+
+    /** The judgement, the report in {@code target/nabu/security/last-gate.json} and the entry in the audit log. */
+    private static Result conclude(final Path projectDirectory, final Path nabuHome, final List<PolicyLayer> layers, final EffectivePolicy policy,
+                                   final GatePhase phase, final List<SecurityFinding> findings, final java.util.Set<String> incomplete,
+                                   final List<ExemptionEvaluation.Problem> problems, final List<String> notes, final List<String> failures,
+                                   final List<String> warnings, final Map<String, String> data,
+                                   final List<SignatureCheck.Entry> exceptedSignatures, final String toolVersion, final Instant now) {
         var judgement = GateEngine.judge(policy, phase, findings, new ArrayList<>(incomplete), problems, notes, failures, warnings);
         final var report = new SecurityReport("nabu", toolVersion, now, judgement.findings(), List.of(judgement.gate()),
                 new ArrayList<>(incomplete), data);

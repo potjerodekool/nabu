@@ -6,6 +6,8 @@ survives names a hole in the tests, or code nothing needs.
 
     python scripts/mutate.py                 all faults
     python scripts/mutate.py --only calls    the faults of one area (calls, rewrites, substitutions)
+    python scripts/mutate.py --only rewrites --it ThreadsE2eIT
+                                             what an integration test notices
     python scripts/mutate.py --check         only see that every fault still applies (no tests)
 
 It needs the dependencies in the local Maven repository (run scripts/check.sh once) and takes a few minutes per area.
@@ -25,6 +27,11 @@ CALL_TARGETS = BACKEND + "CallTargets.java"
 RUNTIME_CALLS = BYTECODE + "RuntimeCalls.java"
 SUBSTITUTIONS = BYTECODE + "substitutions/JavaSubstitutions.java"
 ENUM = BYTECODE + "substitutions/EnumSubstitution.java"
+FILES = BYTECODE + "substitutions/FilesSubstitution.java"
+FILE_COPY = BYTECODE + "runtime/FileCopySupport.java"
+ATOMIC_INTS = BYTECODE + "substitutions/AtomicIntegerArraySubstitution.java"
+BIG_INTEGER = BYTECODE + "substitutions/BigIntegerSubstitution.java"
+BYTE_ACCESS = BYTECODE + "substitutions/ByteArrayAccessSubstitution.java"
 
 # area -> Maven arguments that run its tests
 AREAS = {
@@ -112,6 +119,46 @@ FAULTS = [
      'constant.name().equals(name)', 'constant.toString().equals(name)'),
     ("substitutions", ENUM, 'Enum.valueOf of null is an unknown constant',
      'if (name == null) {', 'if (false) {'),
+
+    ("substitutions", FILE_COPY, 'a file moved or copied onto itself is removed first',
+     'if (isSameFile(source, to)) {\n            return target;\n        }\n        removeTarget(target, to, options);\n        if (Files',
+     'removeTarget(target, to, options);\n        if (Files'),
+    ("substitutions", FILE_COPY, 'what exists is replaced without being asked',
+     'if (!replace) {',
+     'if (false) {'),
+    ("substitutions", FILE_COPY, 'a directory with entries at the target is not told apart',
+     'to.isDirectory() ? new DirectoryNotEmptyException',
+     'to.isFile() ? new DirectoryNotEmptyException'),
+    ("substitutions", FILE_COPY, 'a directory cannot be copied',
+     'if (Files.isDirectory(source)) {',
+     'if (false) {'),
+    ("substitutions", FILES, 'a deleted directory with entries is reported as another failure',
+     'if (file.isDirectory()) {\n                throw new DirectoryNotEmptyException',
+     'if (file.isFile()) {\n                throw new DirectoryNotEmptyException'),
+    ("substitutions", FILES, 'appending overwrites',
+     'return new FileOutputStream(file, append);',
+     'return new FileOutputStream(file);'),
+    ("substitutions", FILES, 'CREATE_NEW takes a file that is there',
+     'if (createNew && file.exists()) {',
+     'if (false) {'),
+    ("substitutions", ATOMIC_INTS, 'getAndAdd returns the new value',
+     'array[i] = (int) (old + delta);\n            return old;',
+     'array[i] = (int) (old + delta);\n            return array[i];'),
+    ("substitutions", ATOMIC_INTS, 'compareAndSet sets whatever is there',
+     'if (array[i] == expectedValue) {\n                array[i] = newValue;\n                return true;',
+     'if (true) {\n                array[i] = newValue;\n                return true;'),
+    ("substitutions", BIG_INTEGER, 'the middle term of a product is wrong',
+     '.subtract(high).subtract(low);',
+     '.subtract(high);'),
+    ("substitutions", BIG_INTEGER, 'the sign of a product is lost',
+     'return sign < 0 ? product.negate() : product;',
+     'return product;'),
+    ("substitutions", BYTE_ACCESS, 'a big-endian int is read the other way round',
+     '((in[inOfs] & 0xff) << 24) | ((in[inOfs + 1] & 0xff) << 16)',
+     '((in[inOfs] & 0xff) << 16) | ((in[inOfs + 1] & 0xff) << 24)'),
+    ("substitutions", BYTE_ACCESS, 'a long is written one byte short',
+     'for (int i = 7; i >= 0; i--) {\n                out[outOfs++]',
+     'for (int i = 7; i > 0; i--) {\n                out[outOfs++]'),
 ]
 
 
@@ -139,12 +186,17 @@ def copy_project(target):
             shutil.copy2(source, target / name)
 
 
-def run_tests(tree, area, log):
+def run_tests(tree, area, log, integration=None):
     mvn = shutil.which("mvn")
     if mvn is None:
         sys.exit("mvn is not on the PATH")
-    command = [mvn, "-o", "-B", "-q", "test", "-Dmaven.javadoc.skip=true", "-DskipITs",
-               "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false", *AREAS[area]]
+    command = [mvn, "-o", "-B", "-q", "-Dmaven.javadoc.skip=true",
+               "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false"]
+    if integration:
+        command += ["verify", "-pl", "native-backend", "-am", "-Dtest=NoSuchTest", f"-Dit.test={integration}",
+                    "-Dfailsafe.failIfNoSpecifiedTests=false"]
+    else:
+        command += ["test", "-DskipITs", *AREAS[area]]
     with open(log, "wb") as out:
         return subprocess.run(command, cwd=tree, stdout=out, stderr=subprocess.STDOUT).returncode
 
@@ -152,9 +204,12 @@ def run_tests(tree, area, log):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--only", choices=sorted(AREAS), help="the faults of one area")
+    parser.add_argument("--fault", help="only the faults whose description contains this text")
+    parser.add_argument("--it", metavar="TESTS", help="let these integration tests of the native backend judge, "
+                        "instead of the unit tests (FileSystemE2eIT,ThreadsE2eIT); minutes per fault")
     parser.add_argument("--check", action="store_true", help="only see that every fault applies")
     arguments = parser.parse_args()
-    faults = [f for f in FAULTS if arguments.only in (None, f[0])]
+    faults = [f for f in FAULTS if arguments.only in (None, f[0]) and (arguments.fault or "") in f[2]]
 
     stale = [f for f in faults if applies(ROOT, f) is None]
     for f in stale:
@@ -169,7 +224,7 @@ def main():
         log = pathlib.Path(directory) / "mvn.log"
         copy_project(tree)
         for area in sorted({f[0] for f in faults}):
-            if run_tests(tree, area, log) != 0:
+            if run_tests(tree, area, log, arguments.it) != 0:
                 print(read(log)[-4000:])
                 print(f"the tests of '{area}' fail without any fault")
                 return 2
@@ -181,7 +236,7 @@ def main():
             original = path.read_bytes()
             path.write_bytes(applies(tree, fault).encode("utf-8"))
             try:
-                failed = run_tests(tree, fault[0], log) != 0
+                failed = run_tests(tree, fault[0], log, arguments.it) != 0
                 compiled = "COMPILATION ERROR" not in read(log)
             finally:
                 path.write_bytes(original)

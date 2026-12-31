@@ -46,6 +46,16 @@ class VexTest {
     }
 
     @Test
+    void aStoredSbomOfAnotherToolIsUsedWithoutItsQualifiers() throws Exception {
+        final var sbom = Files.writeString(dir.resolve("bom.json"), "{\"bomFormat\": \"CycloneDX\", \"components\": [{\"type\": \"library\", "
+                + "\"name\": \"guava\", \"purl\": \"" + GUAVA + "?type=jar\"}]}");
+        final var document = Vex.write(SbomReader.read(sbom), Vex.read(file(statement(GUAVA, "fixed", ""))), NOW,
+                java.util.Map.of("nabu:vex.sbom", "bom.json"));
+        assertEquals(1, document.statements());
+        assertTrue(document.json().contains(GUAVA + "?type=jar") && document.json().contains("nabu:vex.sbom"), document.json());
+    }
+
+    @Test
     void withoutAStatementNothingIsSaid() throws Exception {
         final var document = Vex.write(bom(), java.util.List.of(), NOW);
         assertEquals(0, document.statements());

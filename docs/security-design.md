@@ -295,7 +295,9 @@ Reachability, when it comes, only orders findings: no path found never means saf
 - **VEX (#385, built).** `nabu security vex` writes CycloneDX 1.5 VEX from the statements of the maintainer in `nabu.vex.toml` (status `not_affected`,
   `affected`, `fixed` or `under_investigation`; `not_affected` needs a justification; owner and date are required). A statement names one version by its
   package URL; one for a version that is not used is left out and said. **Accepted exceptions of the policy are not exported**: accepting a risk says nothing
-  about whether the product is affected. The file is signed like any other (`nabu security sign`). Not done: a VEX for a stored SBOM.
+  about whether the product is affected. The file is signed like any other (`nabu security sign`). **For a stored SBOM**, `vex --sbom <file>` takes the components from it
+  instead of from the project (the statements still come from the project or `--statements`); its signature is checked as `scan --sbom`
+  does, the document names the file and its SHA-256, and package URLs are compared without their qualifiers.
 
 ## Tools and runtimes (issue #228, not in the first slice)
 

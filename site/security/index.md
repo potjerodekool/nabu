@@ -24,6 +24,7 @@ nabu security scan                      # match the components against that data
 nabu security scan --sbom release.json  # a stored SBOM, without the project
 nabu security scan --lock Cargo.lock    # a lock file of another build tool
 nabu security vex                       # CycloneDX VEX from the statements in nabu.vex.toml
+nabu security vex --sbom release.json   # the same for a stored SBOM
 nabu security sign app.jar --cosign ~/keys/cosign.key   # app.jar.sigstore.json, checked with cosign verify-blob; nothing is published
 nabu security analyze                   # build, then run the whole build gate: for a commit and CI
 nabu security gate build                # run the build gate on its own, without building

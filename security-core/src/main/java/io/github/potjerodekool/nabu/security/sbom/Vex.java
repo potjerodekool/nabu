@@ -121,13 +121,25 @@ public final class Vex {
         throw new SbomException(where + key + " is needed");
     }
 
+    /** A package URL without its qualifiers: other tools write {@code ?type=jar} and the like, which a statement does not need to repeat. */
+    private static String plain(final String purl) {
+        return purl.split("[?#]", 2)[0];
+    }
+
     /** The VEX document for the components of this SBOM. */
     public static Document write(final Bom bom, final List<Statement> statements, final Instant timestamp) {
-        final var known = bom.components().stream().map(Component::bomRef).collect(java.util.stream.Collectors.toSet());
+        return write(bom, statements, timestamp, Map.of());
+    }
+
+    /** @param about properties of the metadata, to say which file the document is about */
+    public static Document write(final Bom bom, final List<Statement> statements, final Instant timestamp, final Map<String, String> about) {
+        final var known = new LinkedHashMap<String, String>();
+        bom.components().forEach(c -> known.putIfAbsent(plain(c.bomRef()), c.bomRef()));
         final var unused = new ArrayList<Statement>();
         final var vulnerabilities = new ArrayList<Object>();
         for (final var s : statements) {
-            if (!known.contains(s.component())) {
+            final var ref = known.get(plain(s.component()));
+            if (ref == null) {
                 unused.add(s);
                 continue;
             }
@@ -142,7 +154,7 @@ public final class Vex {
             final var v = new LinkedHashMap<String, Object>();
             v.put("id", s.vulnerability());
             v.put("analysis", analysis);
-            v.put("affects", List.of(Map.of("ref", s.component())));
+            v.put("affects", List.of(Map.of("ref", ref)));
             v.put("properties", List.of(property("nabu:vex.owner", s.owner()), property("nabu:vex.date", s.date().toString())));
             vulnerabilities.add(v);
         }
@@ -156,8 +168,11 @@ public final class Vex {
         final var metadata = new LinkedHashMap<String, Object>();
         metadata.put("timestamp", timestamp.toString());
         metadata.put("component", subject);
+        if (!about.isEmpty()) {
+            metadata.put("properties", about.entrySet().stream().map(e -> property(e.getKey(), e.getValue())).toList());
+        }
 
-        final var affected = statements.stream().filter(s -> known.contains(s.component())).map(Statement::component).distinct().toList();
+        final var affected = statements.stream().map(s -> known.get(plain(s.component()))).filter(java.util.Objects::nonNull).distinct().toList();
         final var components = new ArrayList<Object>();
         for (final var c : bom.components()) {
             if (affected.contains(c.bomRef())) {

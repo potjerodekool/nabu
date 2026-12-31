@@ -255,6 +255,34 @@ class GateCommandTest {
     }
 
     @Test
+    void whenAReproducibleNativeExecutableIsRequiredTheReleaseGateNeedsAResultForThisExecutable() throws Exception {
+        final var project = signedRelease("require-reproducible-native = true\n");
+        final var none = run("gate", "release", "--project", project.toString());
+        assertEquals(1, none.code(), none.out());
+        assertTrue(none.out().contains("there is no native executable to check"), none.out());
+
+        final var executable = Files.createDirectories(project.resolve("core/target/nabu/native")).resolve("com.example.core");
+        Files.writeString(executable, "executable bytes");
+        final var unchecked = run("gate", "release", "--project", project.toString());
+        assertEquals(1, unchecked.code(), unchecked.out());
+        assertTrue(unchecked.out().contains("nabu reproduce --native has not been run for com.example.core"), unchecked.out());
+
+        io.github.potjerodekool.nabu.security.supply.Reproducibility.writeNative(project, "com.example.core", executable, false, List.of("the bytes differ"), "java 21", NOW);
+        final var bad = run("gate", "release", "--project", project.toString());
+        assertEquals(1, bad.code(), bad.out());
+        assertTrue(bad.out().contains("NOT reproducible") && bad.out().contains("the bytes differ"), bad.out());
+
+        io.github.potjerodekool.nabu.security.supply.Reproducibility.writeNative(project, "com.example.core", executable, true, List.of(), "java 21", NOW);
+        final var good = run("gate", "release", "--project", project.toString());
+        assertEquals(0, good.code(), good.out());
+
+        Files.writeString(executable, "a changed executable");
+        final var stale = run("gate", "release", "--project", project.toString());
+        assertEquals(1, stale.code(), stale.out());
+        assertTrue(stale.out().contains("is for another executable"), stale.out());
+    }
+
+    @Test
     void aSignatureOfAKeyThatIsNotTrustedFailsTheReleaseGate() throws Exception {
         final var keys = Files.createDirectories(dir.resolve("keys"));
         io.github.potjerodekool.nabu.security.supply.KeyFiles.generate(keys.resolve("k.key"), keys.resolve("k.pub"), dir.resolve("project"));

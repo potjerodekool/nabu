@@ -123,6 +123,11 @@ public final class OsvStore {
                     accept(Files.readString(input, StandardCharsets.UTF_8), input.toString(), writer, imported, skipped);
                 }
             }
+            // the data of OSV is never empty; an extra source without anything of this ecosystem is a wrong file or a wrong --ecosystem
+            if (imported[0] == 0 && !source.equals(ecosystem.source())) {
+                Files.delete(temporary);
+                throw new IllegalStateException("there is no advisory with a package of " + ecosystem.id() + " in " + origin + ": nothing was changed");
+            }
             final long size = Files.isDirectory(input) ? -1 : Files.size(input);
             Files.move(temporary, data, StandardCopyOption.REPLACE_EXISTING);
             final var kept = new ArrayList<DatabaseState.Source>(state().sources().stream().filter(s -> !s.name().equals(source)).toList());

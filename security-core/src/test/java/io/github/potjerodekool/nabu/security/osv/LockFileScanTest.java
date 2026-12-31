@@ -261,6 +261,22 @@ class LockFileScanTest {
         assertEquals(1, run("update", "--ecosystem", "crates.io", "--remove-source", "acme").code());
         assertEquals(1, run("update", "--source", "../x", "--from", own.toString()).code());
         assertEquals(2, run("update", "--source", "acme").code());
+
+        // an address that does not say what it is: the content does
+        final Fetcher fetcher = (uri, target, sha) -> {
+            Files.createDirectories(target.getParent());
+            Files.writeString(target, record("ACME-2", "crates.io", "smallvec", "0", "1.7.0"));
+            return "00";
+        };
+        final var out = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+        assertEquals(0, VulnerabilityCommand.run("update", List.of("--ecosystem", "crates.io", "--source", "web", "--url", "https://example.com/advisories"),
+                out, out, dir.resolve("home"), Map.of(), fetcher, Instant.parse("2026-12-31T10:00:00Z"), "0.1.0"));
+        assertTrue(run("scan", "--lock", lock).out().contains("ACME-2 in"));
+        // nothing for this ecosystem is refused, and what was there stays
+        final var other = run("update", "--ecosystem", "crates.io", "--source", "web", "--from",
+                Files.writeString(dir.resolve("other.json"), record("X-1", "npm", "x", "0", "1.0.0")).toString());
+        assertEquals(1, other.code(), other.out() + other.err());
+        assertTrue(run("scan", "--lock", lock).out().contains("ACME-2 in"));
     }
 
     @Test

@@ -105,6 +105,11 @@ function with its symbol and unwind data costs more than it saves at its call si
 implicit null checks (let the access fault and turn the fault into the exception), a large change to code generation
 and the runtime on every platform.
 
+Front half, profiled on the petstore (`--opt NONE`, single module): most of its time is spread over maps and the
+analyses. Two linear searches stood out and are gone: the suffix index of the globals (millions of strings, for 58
+lookups that all missed) and the search for the block of an instruction in constant propagation. Two runs each on
+Windows: 131 s became 128 s and the peak memory fell by about 0.7 GB; the executable is byte for byte the same.
+
 ### Phase 3: optimized chunks (built, off by default)
 
 `-Dnabu.llvm.chunkOptimized=true` generates an optimized build in chunks, the way `--opt NONE` already does: each

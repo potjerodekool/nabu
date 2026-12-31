@@ -83,11 +83,6 @@ final class ModuleEmitState {
     /** The global that keeps the Class object of a class literal, by class name (see emitClassLiteral). */
     Map<String, LLVMValueRef> classLiteralSlots = new java.util.HashMap<>();
 
-    /** The globals by every suffix that follows a '$', '.' or '_' of their key; built when a scan is first needed. */
-    Map<String, LLVMValueRef> suffixIndex;
-
-    int suffixIndexSize;
-
     /** Interne klassenaam -> de eenmalige initialisatie-functie, of null als er niets te doen is. */
     Map<String, LLVMValueRef> classInitFns = new HashMap<>();
 

@@ -137,7 +137,7 @@ so the columns do not compare the platforms:
 
 On Linux x86-64 (GitHub's `ubuntu-latest`, 4 processors and 16 GB, the `Petstore` workflow) the same build took
 944 s, of which 808 s for optimizing and object code: the workflow asks for 2 partitions and a 10 GB heap, and the
-compiler then ran only **one partition at a time**. The executable is 222 MB. A build in WSL on the Windows machine brought WSL down.
+compiler, which picks the number by the memory of the machine, ran only **one partition at a time**. The executable is 222 MB. A build in WSL on the Windows machine brought WSL down.
 Built with JDK 27 the petstore does not start on macOS
 (`jdk.internal.misc.Unsafe_knownObjectFieldOffset0` has no implementation).
 

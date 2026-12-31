@@ -181,7 +181,8 @@ nabu security tools update | uninstall &lt;id&gt; | catalog
 </ul>
 <p>
     <b>Trust.</b> The signature of the catalog sets the most trust a tool can have: <i>official</i> (the release key of Nabu), <i>verified</i> (a publisher in the keyring with a review) or <i>unverified</i>.
-    An unverified tool is installed only with <code>--accept-unverified &lt;sha256&gt;</code> and is started only in a runtime that isolates it. The keyring of community publishers is empty for now.
+    An unverified tool is installed only with <code>--accept-unverified &lt;sha256&gt;</code> and is started only in a runtime that isolates it. The keyring of community publishers is empty for now;
+    <a href="https://github.com/potjerodekool/nabu/blob/main/docs/publisher-review.md">how a publisher is reviewed</a>.
 </p>
 <p>
     <b>The output of a tool is untrusted.</b> It is read by an adapter for its format (<code>sarif</code>, <code>nabu-findings</code>, <code>semgrep-json</code>, <code>trivy-json</code>, <code>hadolint-json</code>): texts are

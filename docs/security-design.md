@@ -645,7 +645,7 @@ asked for with a system property of its own) and a job in `security-tools.yml`.
   pull request that names the review of #230: repository, build, permissions, license) plus `tools.publisher-keys` of a policy (NAMES: a lower layer may only narrow it). A revoked key
   counts for neither list, and a changed or unsigned catalog is unverified as before. A VERIFIED tool installs without `--accept-unverified`, is health checked, can be pinned and **runs in the local runtime**
   (only UNVERIFIED needs isolation). `nabu security tools keyring` shows which keys count for what (official, publishers, revoked), and `list` says when a catalog counts as verified at most.
-  **Not done:** the review process itself and a first publisher. The revocation list inside a catalog is built (next point).
+  The review process is in `docs/publisher-review.md`. **Not done:** a first publisher. The revocation list inside a catalog is built (next point).
 - **The list of revoked tools in a catalog.** A catalog can have `issued = "<time>"` (the release stamps it into the file it signs) and `[[revoked]]` entries (`id`, optional `version` and
   `sha256`, `reason`, `date`; strict like the rest). `Revocations` (`revocations.json` in the store of the tools) keeps the last list of every signing key, **only from a signed catalog**
   (a catalog that is not signed has no say, and `list` says that its revocations are not used), and **never an older one in place of a newer one** (reading an old copy of the catalog does not

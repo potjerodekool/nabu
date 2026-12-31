@@ -243,6 +243,6 @@ require-hardening = ["relro", "nx"]    # pie, relro (full), nx, canary, no-rpath
 <h2>Not done</h2>
 <ul>
     <li>A first reviewed publisher in the keyring.</li>
-    <li>The real Semgrep has not been run with rootless Docker, or with Podman on macOS or Windows, and Podman has not been tried on a Mac with Apple silicon.</li>
+    <li>The real Semgrep has not been run with Podman on macOS or Windows, and Podman has not been tried on a Mac with Apple silicon.</li>
     <li>The tools that were added most recently (Semgrep, Trivy, Hadolint), the check of every installed file and the container runtime reach users with the first Nabu release after them.</li>
 </ul>

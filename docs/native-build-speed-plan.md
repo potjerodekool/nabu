@@ -122,6 +122,25 @@ Safepoint polls, measured on the petstore on Windows (one run each, two code gen
 Not worth changing for build speed: the upper bound is 4%, and reading the flag directly gives nothing that stands out
 from the noise. Allocations were not tried: every `new` needs its call into the collector.
 
+The petstore with `main` on two machines (2026-12-31, default settings, JDK 25, one run each). The machines differ,
+so the columns do not compare the platforms:
+
+| step, seconds | Windows 11 x86_64 | macOS arm64 (Mac mini, 32 GB) |
+|---|---|---|
+| closure and lowering of class files | 20 | 6 |
+| IR optimizer | 13 | 5 |
+| LLVM IR | 59 | 25 |
+| optimize and object code | 287 (4 partitions) | 85 (3 partitions) |
+| total | 387 | 125 |
+| peak memory | 18.1 GB | 19.4 GB |
+| executable | 190 MB | 200 MB |
+
+On Linux x86-64 (GitHub's `ubuntu-latest`, 4 processors and 16 GB, the `Petstore` workflow) the same build took
+944 s, of which 808 s for optimizing and object code: the workflow asks for 2 partitions and a 10 GB heap, and the
+compiler, which picks the number by the memory of the machine, ran only **one partition at a time**. The executable is 222 MB. A build in WSL on the Windows machine brought WSL down.
+Built with JDK 27 the petstore does not start on macOS
+(`jdk.internal.misc.Unsafe_knownObjectFieldOffset0` has no implementation).
+
 ### Phase 3: optimized chunks (built, off by default)
 
 `-Dnabu.llvm.chunkOptimized=true` generates an optimized build in chunks, the way `--opt NONE` already does: each

@@ -82,7 +82,7 @@ public final class SecurityCommand {
             return sbom(args.subList(1, args.size()), out, err, nabuHome, environment);
         }
         if (!args.isEmpty() && args.get(0).equals("vex")) {
-            return vex(args.subList(1, args.size()), out, err);
+            return vex(args.subList(1, args.size()), out, err, nabuHome, environment);
         }
         if (args.isEmpty() || args.get(0).equals("--help") || args.get(0).equals("-h") || args.get(0).equals("help")) {
             out.println(usage());
@@ -161,16 +161,20 @@ public final class SecurityCommand {
         }
     }
 
-    /** {@code nabu security vex [module] [--project <dir>] [--statements <file>] [--output <file>]}. */
-    private static int vex(final List<String> args, final PrintStream out, final PrintStream err) {
+    /** {@code nabu security vex [module | --sbom <file>] [--project <dir>] [--statements <file>] [--output <file>]}. */
+    private static int vex(final List<String> args, final PrintStream out, final PrintStream err, final Path nabuHome,
+                           final Map<String, String> environment) {
         Path project = Path.of("").toAbsolutePath();
         Path statements = null;
         Path output = null;
         String module = null;
+        Path sbom = null;
         for (int i = 0; i < args.size(); i++) {
             final var arg = args.get(i);
             if (arg.equals("--project") && i + 1 < args.size()) {
                 project = Path.of(args.get(++i)).toAbsolutePath();
+            } else if (arg.equals("--sbom") && i + 1 < args.size()) {
+                sbom = Path.of(args.get(++i)).toAbsolutePath();
             } else if (arg.equals("--statements") && i + 1 < args.size()) {
                 statements = Path.of(args.get(++i)).toAbsolutePath();
             } else if (arg.equals("--output") && i + 1 < args.size()) {
@@ -182,15 +186,30 @@ public final class SecurityCommand {
                 return 2;
             }
         }
+        if (sbom != null && module != null) {
+            err.println("nabu security: with --sbom the stored SBOM says what is used: give no module");
+            return 2;
+        }
         final var file = statements != null ? statements : project.resolve(io.github.potjerodekool.nabu.security.sbom.Vex.FILE);
         try {
-            final var bom = io.github.potjerodekool.nabu.security.sbom.SbomGenerator.generate(project, module,
-                    new io.github.potjerodekool.nabu.security.sbom.SbomGenerator.Options(nabuVersion(), timestamp(System.getenv()), false, ""));
+            final var about = new java.util.LinkedHashMap<String, String>();
+            final io.github.potjerodekool.nabu.security.sbom.Bom bom;
+            if (sbom == null) {
+                bom = io.github.potjerodekool.nabu.security.sbom.SbomGenerator.generate(project, module,
+                        new io.github.potjerodekool.nabu.security.sbom.SbomGenerator.Options(nabuVersion(), timestamp(System.getenv()), false, ""));
+            } else {
+                bom = io.github.potjerodekool.nabu.security.sbom.SbomReader.read(sbom);
+                final var signature = io.github.potjerodekool.nabu.security.osv.VulnerabilityCommand.signatureOf(sbom,
+                        PolicyFiles.load(project, nabuHome, environment));
+                about.put("nabu:vex.sbom", sbom.getFileName() + ", sha256 " + io.github.potjerodekool.nabu.security.audit.AuditLog.sha256(java.nio.file.Files.readString(sbom)));
+                about.put("nabu:vex.sbom.signature", signature);
+            }
+            // the date of the document: that of the SBOM of the project, but now for a stored one, which is older than what is said about it
             final var document = io.github.potjerodekool.nabu.security.sbom.Vex.write(bom, io.github.potjerodekool.nabu.security.sbom.Vex.read(file),
-                    bom.timestamp());
+                    sbom == null ? bom.timestamp() : timestamp(System.getenv()), about);
             for (final var unused : document.unused()) {
                 err.println("nabu security: not exported: the statement about " + unused.vulnerability() + " is for " + unused.component()
-                        + ", which this module does not use");
+                        + ", which " + (sbom == null ? "this module does not use" : "the SBOM does not have"));
             }
             if (output == null) {
                 out.print(document.json());
@@ -200,7 +219,7 @@ public final class SecurityCommand {
                 out.println("nabu security: wrote " + output + " (" + document.statements() + " statements)");
             }
             return 0;
-        } catch (final io.github.potjerodekool.nabu.security.sbom.SbomException e) {
+        } catch (final io.github.potjerodekool.nabu.security.sbom.SbomException | PolicyException e) {
             err.println("nabu security: " + e.getMessage());
             return 1;
         } catch (final java.io.IOException e) {
@@ -246,7 +265,7 @@ public final class SecurityCommand {
                   fix [--plan | --apply [--major | --auto]] [--project <dir>] [--module <name>] [--data <dir>]
                                        the lowest versions that are not vulnerable; --apply writes them, builds and tests
                   audit verify         checks the chain of the audit log (~/.nabu/security/audit.jsonl)
-                  vex [module] [--project <dir>] [--statements <file>] [--output <file>]
+                  vex [module | --sbom <file>] [--project <dir>] [--statements <file>] [--output <file>]
                                                        CycloneDX VEX from nabu.vex.toml (sign it with: nabu security sign <file>)
                   keygen --private <file | keychain:NAME> --public <file>
                                        a new Ed25519 key pair (the private key outside the project, or in the keychain of the system)

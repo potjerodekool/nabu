@@ -277,7 +277,7 @@ Reachability, when it comes, only orders findings: no path found never means saf
   a version (the native parts without a version of #226). A database that cannot be read is an error, never an empty database.
 - **Deviation from the issue: no SQLite.** It needs a native library for every platform Nabu runs on, and a scan reads and indexes the
   data in memory anyway; so the database is plain files, private to `OsvStore`, which can be replaced later.
-- **Not done:** NVD, GitHub and vendor advisories; online lookup (off, nothing is sent); an incremental update (the archive is
+- **Not done:** vendor advisories, and the NVD in the built-in matching (the OSV Maven data has the GitHub advisories; the NVD is matched by Dependency-Check, a tool of the catalog); online lookup (off, nothing is sent); an incremental update (the archive is
   downloaded in full each time, about the size of the OSV Maven bucket); SEMVER ranges are compared in the order of Maven, which is
   the same for the versions that semantic versioning allows; reachability; a signature on the archive (OSV publishes none: the checksum is of what was received, not proof of origin; #229).
 - **A stored SBOM (#383, built).** `nabu security scan --sbom <file>` matches a CycloneDX JSON SBOM, of Nabu or of another tool such as Syft, without
@@ -463,11 +463,8 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
 - **The key command (#289, part 2c).** `nabu security deps keys list | fetch <fingerprint> [--keyserver <https url>] [--from <file>] | pin <group> <fingerprint> [--accept <fingerprint>] |
   unpin <group> | refresh`. Keys are kept in `~/.nabu/keys/<fingerprint>.asc` (the module `security-pgp` reads them), only if the answer holds a key with exactly the fingerprint asked and
   that key has a self-signature that verifies; a pin is written to `nabu.lock` only with `--accept` and the full fingerprint again. Only `fetch` and `refresh` use the network.
-- **Not done:** verification of repository signatures (`.asc`, PGP; proposal in `docs/pgp-verification-proposal.md`, issue #289). A
-  checksum file is already required (a missing one is an error, `allowMissingChecksum` is not set by anything), but it comes from the same
-  repository as the file, so it does not protect against a repository that serves a bad file on the first resolve; only a signature of the
-  publisher does. Also not done: keyless Sigstore and a KMS (see above); the result of `reproduce --native` in the provenance or the release gate; recording the parameters of a native build (toolchain versions, partitions) beyond
-  `SOURCE_DATE_EPOCH`.
+- **Not done:** keyless Sigstore and a KMS for the signatures of a user (see below); the result of `reproduce --native` in the provenance or the release gate; recording the parameters of a native build (toolchain
+  versions, partitions) beyond `SOURCE_DATE_EPOCH`.
 - **A key on a hardware token (#289, part 4).** `nabu security sign <file> --pkcs11 <provider configuration> --alias <name> --pin <env:NAME |
   keychain:NAME>` signs through the SunPKCS11 provider of the JDK. The provider of JDK 25 (and of 27) has **no Ed25519**, so such a key is ECDSA on
   P-256: the signature file says `"algorithm": "ECDSA-P256"` and the public key is `ecdsa-p256:<base64>`, which `signing.trusted-keys`, `verify --key`
@@ -477,7 +474,7 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
   (`keytool` or the tool of the vendor does that).
 - **Keyless signing and Sigstore (#289, part 4): not built, on purpose.** Signing with Cosign and a key of your own is built (#388). Keyless signing
   needs an identity provider and writes the identity (often an e-mail address or a CI workflow) into a public log; that does not fit a build on a
-  developer machine or without network. Signing the releases of Nabu keyless is not built either.
+  developer machine or without network. The releases of Nabu are signed keyless (#458): a CI workflow makes them, and that workflow is the identity that the signature records.
 - **Algorithm.** Ed25519 was chosen because the JDK has it. A hook of the tooling pointed at an announcement (2 December 2026) that
   names ML-DSA-87 for signatures; the JDK of this build has no ML-DSA, and the format names its algorithm (`"algorithm": "Ed25519"`),
   so another one can be added without breaking the files that exist.
@@ -521,7 +518,7 @@ asked for with a system property of its own) and a job in `security-tools.yml`.
   The update is refused for a tool that is not verified (it would get a key and the network), for a revoked tool and for one whose installation changed. Only a successful update (exit code 0)
   writes the date (`tools-data/<id>.updated`); a run on data that does not exist, or is older than `data-max-age-days`, is **INCOMPLETE** and the tool is not started. Uninstalling a tool leaves
   its data (it is large; remove `tools-data/<id>` by hand). In a container the data directory is mounted read-only for a run (as any path in the arguments) and read-write for the update
-  (as the writable directory): not tried against a real engine. Tested with a stand-in tool; no catalog entry uses it yet.
+  (as the writable directory). A writable directory was tried against real engines (see below); an update of data in a container was not.
 - **Where the catalog is signed.** With the key of #229 (`nabu security sign catalog.toml`); the catalog has the trust it declares only if its
   signature is valid for a trusted key, otherwise **every tool in it is unverified**, whatever it says. The official catalog is meant to
   be published with the Nabu releases and signed with the release key (decision of #230); that publishing is not built.
@@ -680,7 +677,7 @@ asked for with a system property of its own) and a job in `security-tools.yml`.
   (`network = false`, metrics off, no version check). `LocalProcessRuntime` now also sets `USERPROFILE` (a Python on Windows cannot find a home directory without it). The installer puts the last lines of
   the standard error of a failed health check in its message. **`SemgrepTest`** installs the real thing from the signed catalog (about 250 MB from GitHub and PyPI; only with `-Dnabu.semgrep.real=true`,
   and `-Dnabu.semgrep.home=<dir>` keeps the install and the downloads) and checks the hashes, the health check, one finding of a rule on `eval`, and the incomplete run without rules. **Run on Windows and on Linux x86-64
-  (WSL, Ubuntu 25.10, glibc 2.43) so far**; Linux arm64 and macOS have entries made by the same script and are not tried, and the test is not in CI. The first Linux run found that the
+  (WSL, Ubuntu 25.10, glibc 2.43) at first**; the job `semgrep` of `security-tools.yml` now runs it on all four platforms by hand and every Monday. The first Linux run found that the
   site-packages of a Python differs per platform (`python/lib/python3.13/site-packages` against `python/Lib/site-packages`): the main artifact now says it (`site-packages`) and a wheel says `into = "{site-packages}"`.
 - **The hash of the whole installation.** When a tool is installed, `TreeHash` makes a manifest of every file under its directory (type, size, SHA-256, path, sorted; links and other files
   are in it as what they are and are never followed) before anything is run in it; the SHA-256 of that text is `treeSha256` in `installed.json` and the manifest is kept next to the
@@ -698,7 +695,7 @@ asked for with a system property of its own) and a job in `security-tools.yml`.
   named by digest** (`name@sha256:...`): a tag is refused. It is only a base: the tool comes from the install directory, which has been checked against its hashes, so a tool built for another
   operating system than the container's (a Windows program) does not start there. A run that takes too long is stopped by asking the engine to kill the container by name. `RunRequest` now
   carries the install directory, the writable directory and whether the tool needs the network. **Tested with a stand-in for the engine** (command line, mounts, environment, exit code, time limit,
-  an engine that is not there); **not run against a real engine and image yet.** The sandbox is as good as the engine and the image: a container is not a virtual machine.
+  an engine that is not there) and against real engines (see "The container runtime against a real engine"). The sandbox is as good as the engine and the image: a container is not a virtual machine.
 - **A review you can look up.** A line of `community-keyring.txt` is `<name> <ed25519:key> <review>`, where the review is the https address of the pull request that names what was reviewed
   (source, build, permissions, license). A line without one is **not an entry** (`Keyring.parse`), and `nabu security tools keyring` shows the review next to each publisher. The list is still
   empty: no publisher has been reviewed, and one is not made up for the sake of the list.
@@ -713,7 +710,7 @@ asked for with a system property of its own) and a job in `security-tools.yml`.
 - **The hashes of the catalog against the publisher.** `security-catalog/tools/check_provenance.py` compares the SHA-256 of every artifact that comes from a release of Gitleaks, OSV-Scanner or
   python-build-standalone with the checksums file that the publisher put in the same release (`gitleaks_<v>_checksums.txt`, `osv-scanner_SHA256SUMS`, `SHA256SUMS`); a hash that differs, a
   file that is not listed and a checksums file that cannot be read are errors. This finds a catalog that pins other bytes than the release has, not a release that was compromised by its
-  publisher (the checksums file is next to the files): signatures or attestations of the publisher are a next step. Wheels are not checked (their hashes come from PyPI). The script is tested with
+  publisher (the checksums file is next to the files): for that, see "Provenance of the publishers" below. Wheels are not checked (their hashes come from PyPI). The script is tested with
   checksums files that the test writes (`test_check_provenance.py`); the job `catalog-scripts` runs its tests on a pull request, and the script itself on a run by hand and every Monday.
 - **Trivy as the fourth real tool.** `trivy` 0.77.0 is in the catalog for the four platforms (secrets and misconfigurations: `trivy fs --scanners secret,misconfig`, with `--offline-scan`, without which it asks remote Maven repositories about a `pom.xml`, and `--skip-check-update` so that
   it fetches nothing; its vulnerability scan needs a database from the network and is left to OSV-Scanner). `TrivyTest` (with `-Dnabu.trivy.real=true`) installs it from the catalog and runs it on

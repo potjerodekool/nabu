@@ -15,6 +15,7 @@ The Maven plugin, the daemon and the other modules were not reviewed separately.
 |---|---|---|
 | ANTLR 4 runtime | 4.13.2 | BSD-3-Clause |
 | ASM (core, tree, analysis, util) | 9.8 | BSD-3-Clause |
+| SnakeYAML (`org.yaml:snakeyaml`) | 2.5 | Apache-2.0 |
 
 The licenses are those that the POM of each artifact declares.
 

@@ -110,6 +110,60 @@ class DeploymentGateTest {
         assertTrue(result.text().contains("its SHA-256 differs"), result.text());
     }
 
+    private Out manifests(final String content) throws Exception {
+        final var k8s = Files.createDirectories(dir.resolve("k8s"));
+        Files.writeString(k8s.resolve("app.yaml"), content);
+        final var bytes = new ByteArrayOutputStream();
+        final var stream = new PrintStream(bytes, true, StandardCharsets.UTF_8);
+        final int code = GateCommand.run("gate", List.of("deployment", "--manifests", k8s.toString(), "--project", dir.resolve("project").toString()),
+                stream, stream, dir.resolve("home"), Map.of(), NOW, "0.1.0");
+        return new Out(code, bytes.toString(StandardCharsets.UTF_8));
+    }
+
+    private static final String DIGEST = "@sha256:" + "a".repeat(64);
+
+    @Test
+    void everyImageOfTheManifestsIsPinned() throws Exception {
+        final var pinned = """
+                apiVersion: batch/v1
+                kind: CronJob
+                spec:
+                  jobTemplate:
+                    spec:
+                      template:
+                        spec:
+                          initContainers: [{name: i, image: "busybox%1$s"}]
+                          containers: [{name: a, image: "registry.example.com:5000/app:1.0%1$s"}]
+                ---
+                apiVersion: v1
+                kind: Service
+                """.formatted(DIGEST);
+        final var passes = manifests(pinned);
+        assertEquals(0, passes.code(), passes.text());
+        assertTrue(passes.text().contains("2 images in the manifests"), passes.text());
+
+        final var tag = manifests("{\"kind\": \"List\", \"items\": [{\"spec\": {\"containers\": [{\"image\": \"nginx:latest\"}, {\"name\": \"none\"}]}}]}");
+        assertEquals(1, tag.code(), tag.text());
+        assertTrue(tag.text().contains("nginx:latest is not pinned") && tag.text().contains("a container has no image"), tag.text());
+
+        policy("[security.gates.deployment]\nrequire-image-digest = false\n");
+        assertEquals(0, manifests("spec:\n  containers:\n    - image: nginx:latest\n").code());
+    }
+
+    @Test
+    void whatCannotBeReadOrRunIsNotAPass() throws Exception {
+        final var template = manifests("spec:\n  containers:\n    - image: {{ .Values.image }}\n");
+        assertEquals(1, template.code(), template.text());
+        assertTrue(template.text().contains("INCOMPLETE") && template.text().contains("render a template first"), template.text());
+        assertTrue(manifests("kind: Service\n").text().contains("no container image is named"));
+        assertTrue(manifests("x: !!java.net.URL [\"http://example.com\"]\n").text().contains("INCOMPLETE"));
+
+        policy("[security.tools]\nmanifests = [\"trivy\"]\n");
+        final var missing = manifests("spec:\n  containers:\n    - image: app" + DIGEST + "\n");
+        assertEquals(1, missing.code(), missing.text());
+        assertTrue(missing.text().contains("trivy is not installed"), missing.text());
+    }
+
     @Test
     void withoutATrustedKeyNothingIsAccepted() throws Exception {
         Files.writeString(dir.resolve("project").resolve("project.toml"), "[security]\n");

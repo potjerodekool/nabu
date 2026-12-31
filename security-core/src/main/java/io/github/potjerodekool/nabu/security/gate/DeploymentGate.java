@@ -13,6 +13,7 @@ import io.github.potjerodekool.nabu.security.sbom.Bom;
 import io.github.potjerodekool.nabu.security.sbom.SbomException;
 import io.github.potjerodekool.nabu.security.sbom.SbomReader;
 import io.github.potjerodekool.nabu.security.supply.Signatures;
+import io.github.potjerodekool.nabu.security.tools.ToolRuntimes;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -21,6 +22,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -36,6 +38,8 @@ import java.util.Map;
  * <li>Every file to roll out is described by an SBOM in the directory ({@code gates.deployment.require-sbom}), which is matched against the
  * vulnerability data of <em>now</em>, not of the day of the release.</li>
  * <li>Every file that a provenance names has the hash that it says ({@code gates.deployment.require-provenance} also wants one for each).</li>
+ * <li>With {@code --manifests}: every image of the Kubernetes manifests is named by its digest ({@code require-image-digest}), and the tools of
+ * {@code tools.manifests} (such as Trivy or Checkov) run on them.</li>
  * </ul>
  *
  * The policy is that of {@code --project} (or the current directory), the organization and the developer; without any, the defaults apply. The
@@ -49,10 +53,12 @@ public final class DeploymentGate {
     private DeploymentGate() {
     }
 
-    public static BuildGate.Result run(final Path projectDirectory, final Path artifacts, final Path nabuHome, final Map<String, String> environment,
-                                       final Path dataOverride, final String toolVersion, final Instant now) {
-        if (!Files.isDirectory(artifacts)) {
-            throw new IllegalStateException(artifacts + " is not a directory");
+    public static BuildGate.Result run(final Path projectDirectory, final Path artifacts, final Path manifests, final Path nabuHome,
+                                       final Map<String, String> environment, final Path dataOverride, final String toolVersion, final Instant now) {
+        for (final var directory : new Path[]{artifacts, manifests}) {
+            if (directory != null && !Files.isDirectory(directory)) {
+                throw new IllegalStateException(directory + " is not a directory");
+            }
         }
         final var layers = PolicyFiles.layers(projectDirectory, nabuHome, environment);
         final var policy = PolicyResolver.resolve(layers);
@@ -67,6 +73,31 @@ public final class DeploymentGate {
         }
         notes.add("the environment that is deployed to is not checked, only the files");
 
+        if (artifacts == null) {
+            notes.add("no --artifacts: no signature, SBOM or provenance of files was checked");
+        } else {
+            artifacts(artifacts, policy, nabuHome, environment, dataOverride, now, findings, incomplete, failures, notes, data, problems);
+        }
+        if (manifests != null) {
+            final boolean digest = policy.requireDeployment("image-digest");
+            final int images = Manifests.images(manifests, digest, failures, incomplete);
+            notes.add(images + " image" + (images == 1 ? "" : "s") + " in the manifests" + (digest ? ""
+                    : ", digests not required: gates.deployment.require-image-digest is false (" + policy.origin("gates.deployment.require-image-digest") + ")"));
+            notes.add("the images themselves are not checked: not their signatures and not what is in them");
+            BuildGate.externalTools(projectDirectory, manifests, List.of("manifests"), GatePhase.DEPLOYMENT, nabuHome, environment, policy,
+                    ToolRuntimes.fromEnvironment(environment), now, findings, incomplete, problems, notes, new HashSet<>(), failures);
+        } else if (!policy.toolsFor("manifests").isEmpty()) {
+            notes.add("tools.manifests names tools, but there is no --manifests: they were not run");
+        }
+
+        return BuildGate.conclude(projectDirectory, nabuHome, layers, policy, GatePhase.DEPLOYMENT, findings, incomplete, problems, notes, failures,
+                List.of(), data, List.of(), toolVersion, now);
+    }
+
+    private static void artifacts(final Path artifacts, final EffectivePolicy policy, final Path nabuHome, final Map<String, String> environment,
+                                  final Path dataOverride, final Instant now, final List<SecurityFinding> findings,
+                                  final java.util.Set<String> incomplete, final List<String> failures, final List<String> notes,
+                                  final Map<String, String> data, final List<ExemptionEvaluation.Problem> problems) {
         final var files = files(artifacts, failures);
         final var released = new ArrayList<Path>();
         final var sboms = new LinkedHashMap<String, Path>();
@@ -100,9 +131,6 @@ public final class DeploymentGate {
             }
         }
         provenance(provenances, released, policy, failures, incomplete);
-
-        return BuildGate.conclude(projectDirectory, nabuHome, layers, policy, GatePhase.DEPLOYMENT, findings, incomplete, problems, notes, failures,
-                List.of(), data, List.of(), toolVersion, now);
     }
 
     /** The regular files of the directory and below it, without the signatures; a link is not followed and is not accepted. */

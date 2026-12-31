@@ -200,7 +200,11 @@ others are named, not built.
   signatures of every file (`gates.deployment.require-signature`, default true), an SBOM that describes every file and is matched against
   today's data (`require-sbom`, true), and the hashes of the provenance (`require-provenance`, false). The defaults are strict: without a
   trusted key nothing is accepted. As the release gate, it leaves out the parts linked into a native executable and says so. **Not done:**
-  the environment that is deployed to (container, Kubernetes), and signatures of Cosign.
+  the environment that is deployed to, and signatures of Cosign.
+  **Kubernetes manifests** (`--manifests <dir>`): every container image is pinned to a digest (`require-image-digest`, default true) and the
+  tools of `tools.manifests` (Trivy, Checkov; the analysis itself is theirs) run on the manifests, not the tools for source. An admission
+  controller is not built: Kyverno and the policy controller of Sigstore do that. **Not done:** the signatures and contents of the images, and
+  rendering templates.
 - **Native parts.** The build gate leaves out the parts of a native executable that are not in the lock and says so; the check of an
   executable belongs to the release gate.
 - **Not done:** the cache of analyses (every build matches again; it is a lookup in memory, not an analysis that costs time); the

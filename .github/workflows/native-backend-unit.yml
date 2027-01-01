@@ -1,7 +1,8 @@
 name: Native Backend Unit Tests
 
 # The unit tests of the native backend (the integration tests, which build executables, are the manual "Native Backend Tests"),
-# and the one integration test that is fast enough for every pull request: random programs, the JVM against the executable.
+# and the integration tests that are fast enough for every pull request: random programs, the JVM against the executable and
+# against the bytecode interpreter with its JIT.
 on:
   pull_request:
     paths:
@@ -79,11 +80,16 @@ jobs:
         sudo apt-get update
         sudo apt-get install -y gcc libgc-dev unzip
 
-    - name: Compare random programs on the JVM and as native executables
+    - name: Build the JIT of the interpreter
+      run: cargo build --release --manifest-path runtime/jit/Cargo.toml
+
+    - name: Compare random programs on the JVM, as native executables and in the interpreter
+      env:
+        NABU_JIT_LIB: ${{ github.workspace }}/runtime/jit/target/release/libnabu_jit.so
       timeout-minutes: 30
       run: >
         mvn -B verify -pl native-image -am
         -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
-        -Dit.test=RandomProgramsIT -Dfailsafe.failIfNoSpecifiedTests=false -Dmaven.javadoc.skip=true
+        -Dit.test=RandomProgramsIT,RandomProgramsInterpreterIT -Dnabu.random.interpreter=true -Dfailsafe.failIfNoSpecifiedTests=false -Dmaven.javadoc.skip=true
         -Djavacpp.platform=linux-x86_64
 

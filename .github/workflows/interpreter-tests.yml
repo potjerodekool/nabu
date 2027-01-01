@@ -30,19 +30,10 @@ jobs:
           NABU_WIN_JIT: '1'
         run: bash runtime/run-interp-win-vthreads.sh
 
-  # random programs (RandomPrograms) in the interpreter, with and without its JIT: the same values as on the JVM
-  random-programs-interpreter:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            javacpp: linux-x86_64
-            jit: libnabu_jit.so
-          - os: macos-latest
-            javacpp: macosx-arm64
-            jit: libnabu_jit.dylib
-    runs-on: ${{ matrix.os }}
+  # random programs (RandomPrograms) in the interpreter, with and without its JIT: the same values as on the JVM.
+  # Linux runs them in "Native Backend Unit Tests"; here macOS, whose JIT library has another name.
+  random-programs-macos:
+    runs-on: macos-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
@@ -53,28 +44,23 @@ jobs:
       - name: Maven cache
         uses: ./.github/actions/maven-cache
 
-      - name: libgc (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y gcc libgc-dev unzip
-
-      - name: libgc (macOS)
-        if: runner.os == 'macOS'
+      - name: libgc
         run: brew list --versions bdw-gc pkgconf >/dev/null || brew install bdw-gc pkg-config
 
       - name: Method JIT
         run: |
-          (cd runtime/jit && cargo build --release -q)
-          test -f "runtime/jit/target/release/${{ matrix.jit }}"
+          cargo build --release -q --manifest-path runtime/jit/Cargo.toml
+          test -f runtime/jit/target/release/libnabu_jit.dylib
 
       - name: Compare random programs on the JVM and in the interpreter
         timeout-minutes: 45
         env:
-          NABU_JIT_LIB: ${{ github.workspace }}/runtime/jit/target/release/${{ matrix.jit }}
+          NABU_JIT_LIB: ${{ github.workspace }}/runtime/jit/target/release/libnabu_jit.dylib
         run: >
           mvn -B verify -pl native-image -am
           -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
           -Dit.test=RandomProgramsInterpreterIT -Dfailsafe.failIfNoSpecifiedTests=false -Dmaven.javadoc.skip=true
-          -Dnabu.random.interpreter=true -Djavacpp.platform=${{ matrix.javacpp }}
+          -Dnabu.random.interpreter=true -Djavacpp.platform=macosx-arm64
 
   interpreter:
     strategy:

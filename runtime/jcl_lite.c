@@ -7810,85 +7810,80 @@ static const char *jcl_proxy_settings(const char *url, char *out, size_t size) {
     return out;
 }
 #elif defined(__APPLE__)
-/* CFNetworkCopySystemProxySettings, loaded at run time so that no program links the frameworks. */
+/* CFNetwork chooses the proxies for an address (as the JDK lets it), loaded at run time so that no program links the
+ * frameworks. */
 static struct {
-    void *(*copy)(void);
-    const void *(*get)(const void *, const void *);
+    const void *(*settings)(void);
+    const void *(*proxies)(const void *, const void *);
     const void *(*string)(const void *, const char *, uint32_t);
+    const void *(*url)(const void *, const void *, const void *);
     unsigned char (*text)(const void *, char *, long, uint32_t);
     unsigned char (*number)(const void *, long, void *);
     long (*count)(const void *);
     const void *(*at)(const void *, long);
-    unsigned long (*type_of)(const void *);
-    unsigned long (*string_type)(void);
-    unsigned long (*number_type)(void);
+    const void *(*get)(const void *, const void *);
+    unsigned char (*equal)(const void *, const void *);
     void (*release)(const void *);
+    const void *type_key, *host_key, *port_key, *http, *https, *socks;
 } jcl_cf;
+static const void *jcl_cf_constant(void *lib, const char *name) {
+    const void **symbol = (const void **)dlsym(lib, name);
+    return symbol == NULL ? NULL : *symbol;
+}
 static int jcl_proxy_supported(void) {
     void *cf = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", RTLD_LAZY);
     void *net = dlopen("/System/Library/Frameworks/CFNetwork.framework/CFNetwork", RTLD_LAZY);
     if (cf == NULL || net == NULL) return 0;
-    *(void **)&jcl_cf.copy = dlsym(net, "CFNetworkCopySystemProxySettings");
-    *(void **)&jcl_cf.get = dlsym(cf, "CFDictionaryGetValue");
+    *(void **)&jcl_cf.settings = dlsym(net, "CFNetworkCopySystemProxySettings");
+    *(void **)&jcl_cf.proxies = dlsym(net, "CFNetworkCopyProxiesForURL");
     *(void **)&jcl_cf.string = dlsym(cf, "CFStringCreateWithCString");
+    *(void **)&jcl_cf.url = dlsym(cf, "CFURLCreateWithString");
     *(void **)&jcl_cf.text = dlsym(cf, "CFStringGetCString");
     *(void **)&jcl_cf.number = dlsym(cf, "CFNumberGetValue");
     *(void **)&jcl_cf.count = dlsym(cf, "CFArrayGetCount");
     *(void **)&jcl_cf.at = dlsym(cf, "CFArrayGetValueAtIndex");
-    *(void **)&jcl_cf.type_of = dlsym(cf, "CFGetTypeID");
-    *(void **)&jcl_cf.string_type = dlsym(cf, "CFStringGetTypeID");
-    *(void **)&jcl_cf.number_type = dlsym(cf, "CFNumberGetTypeID");
+    *(void **)&jcl_cf.get = dlsym(cf, "CFDictionaryGetValue");
+    *(void **)&jcl_cf.equal = dlsym(cf, "CFEqual");
     *(void **)&jcl_cf.release = dlsym(cf, "CFRelease");
-    return jcl_cf.copy != NULL && jcl_cf.get != NULL && jcl_cf.string != NULL && jcl_cf.release != NULL;
+    jcl_cf.type_key = jcl_cf_constant(net, "kCFProxyTypeKey");
+    jcl_cf.host_key = jcl_cf_constant(net, "kCFProxyHostNameKey");
+    jcl_cf.port_key = jcl_cf_constant(net, "kCFProxyPortNumberKey");
+    jcl_cf.http = jcl_cf_constant(net, "kCFProxyTypeHTTP");
+    jcl_cf.https = jcl_cf_constant(net, "kCFProxyTypeHTTPS");
+    jcl_cf.socks = jcl_cf_constant(net, "kCFProxyTypeSOCKS");
+    return jcl_cf.settings != NULL && jcl_cf.proxies != NULL && jcl_cf.url != NULL && jcl_cf.release != NULL
+        && jcl_cf.type_key != NULL && jcl_cf.host_key != NULL && jcl_cf.port_key != NULL;
 }
 #define JCL_CF_UTF8 0x08000100u
-/* A string, or a number as text; nothing for another type. */
-static int jcl_cf_value(const void *value, char *out, size_t size) {
-    if (value == NULL) return 0;
-    if (jcl_cf.type_of(value) == jcl_cf.string_type()) return jcl_cf.text(value, out, (long)size, JCL_CF_UTF8);
-    if (jcl_cf.type_of(value) == jcl_cf.number_type()) {
-        int number = 0;
-        if (!jcl_cf.number(value, 9 /* kCFNumberIntType */, &number)) return 0;
-        snprintf(out, size, "%d", number);
-        return 1;
-    }
-    return 0;
-}
-static const void *jcl_cf_get(const void *settings, const char *key) {
-    const void *name = jcl_cf.string(NULL, key, JCL_CF_UTF8);
-    if (name == NULL) return NULL;
-    const void *value = jcl_cf.get(settings, name);
-    jcl_cf.release(name);
-    return value;
-}
-static void jcl_proxy_append(char *out, size_t size, const char *a, const char *b) {
-    size_t used = strlen(out);
-    snprintf(out + used, size - used, "%s%s", a, b);
-}
-static const char *jcl_proxy_settings(const char *url, char *out, size_t size) {
-    (void)url;
+static const char *jcl_proxy_settings(const char *address, char *out, size_t size) {
     if (!jcl_proxy_supported()) return NULL;
-    const void *settings = jcl_cf.copy();
-    if (settings == NULL) return NULL;
-    static const char *keys[] = { "HTTPEnable", "HTTPProxy", "HTTPPort", "HTTPSEnable", "HTTPSProxy", "HTTPSPort",
-        "FTPEnable", "FTPProxy", "FTPPort", "SOCKSEnable", "SOCKSProxy", "SOCKSPort", "ExcludeSimpleHostnames" };
-    char value[512];
-    snprintf(out, size, "mac");
-    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
-        if (!jcl_cf_value(jcl_cf_get(settings, keys[i]), value, sizeof value)) continue;
-        jcl_proxy_append(out, size, "\n", keys[i]);
-        jcl_proxy_append(out, size, "=", value);
-    }
-    const void *exceptions = jcl_cf_get(settings, "ExceptionsList");
-    if (exceptions != NULL) {
-        jcl_proxy_append(out, size, "\n", "ExceptionsList=");
-        long count = jcl_cf.count(exceptions);
-        for (long i = 0; i < count; i++) {
-            if (jcl_cf_value(jcl_cf.at(exceptions, i), value, sizeof value)) jcl_proxy_append(out, size, value, ";");
+    const void *text = jcl_cf.string(NULL, address, JCL_CF_UTF8);
+    const void *url = text == NULL ? NULL : jcl_cf.url(NULL, text, NULL);
+    const void *settings = url == NULL ? NULL : jcl_cf.settings();
+    const void *proxies = settings == NULL ? NULL : jcl_cf.proxies(url, settings);
+    if (proxies != NULL) {
+        size_t used = (size_t)snprintf(out, size, "uris");
+        long count = jcl_cf.count(proxies);
+        for (long i = 0; i < count && used < size; i++) {
+            const void *proxy = jcl_cf.at(proxies, i);
+            const void *type = jcl_cf.get(proxy, jcl_cf.type_key);
+            if (type == NULL) continue;
+            const char *scheme = jcl_cf.equal(type, jcl_cf.socks) ? "socks"
+                : jcl_cf.equal(type, jcl_cf.http) || jcl_cf.equal(type, jcl_cf.https) ? "http" : NULL;
+            const void *host = jcl_cf.get(proxy, jcl_cf.host_key);
+            const void *port = jcl_cf.get(proxy, jcl_cf.port_key);
+            char name[1024];
+            int number = 0;
+            if (scheme == NULL || host == NULL || port == NULL || !jcl_cf.text(host, name, sizeof name, JCL_CF_UTF8)
+                || !jcl_cf.number(port, 9 /* kCFNumberIntType */, &number)) continue;
+            used += (size_t)snprintf(out + used, size - used, "\n%s://%s:%d", scheme, name, number);
         }
     }
-    jcl_cf.release(settings);
-    return out;
+    if (proxies != NULL) jcl_cf.release(proxies);
+    if (settings != NULL) jcl_cf.release(settings);
+    if (url != NULL) jcl_cf.release(url);
+    if (text != NULL) jcl_cf.release(text);
+    return proxies == NULL ? NULL : out;
 }
 #else
 /* GLib's proxy resolver (the settings of GNOME, as the JDK reads them), loaded when it is there. */

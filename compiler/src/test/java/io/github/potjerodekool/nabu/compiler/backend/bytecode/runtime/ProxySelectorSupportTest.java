@@ -16,13 +16,15 @@ class ProxySelectorSupportTest {
 
     @Test
     void oneProxyOfWindowsServesEveryProtocolExceptForTheHostsThatBypassIt() {
-        final String settings = "windows\nproxy.example:3128\n*.internal.example;<local>";
+        final String settings = "windows\nproxy.example:3128\n*.internal.example;build <local>";
 
         assertEquals("[HTTP @ proxy.example:3128]", choose(settings, "http", "example.com"));
         assertEquals("[HTTP @ proxy.example:3128]", choose(settings, "https", "example.com"));
         assertEquals("[SOCKS @ proxy.example:3128]", choose(settings, "socks", "example.com"));
-        assertEquals("direct", choose(settings, "http", "Build.Internal.example"));
+        assertEquals("direct", choose(settings, "http", "builder.example.com"));
         assertEquals("direct", choose(settings, "http", "intranet"));
+        // as the JDK: * is no wildcard
+        assertEquals("[HTTP @ proxy.example:3128]", choose(settings, "http", "a.internal.example"));
     }
 
     @Test
@@ -37,19 +39,7 @@ class ProxySelectorSupportTest {
     }
 
     @Test
-    void theProxiesOfMacOsAreThoseThatAreEnabled() {
-        final String settings = "mac\nHTTPEnable=1\nHTTPProxy=web\nHTTPPort=8080\nHTTPSEnable=0\nHTTPSProxy=off"
-                + "\nSOCKSEnable=1\nSOCKSProxy=tunnel\nExceptionsList=*.local;169.254/16\nExcludeSimpleHostnames=1";
-
-        assertEquals("[HTTP @ web:8080]", choose(settings, "http", "example.com"));
-        assertEquals("direct", choose(settings, "https", "example.com"));
-        assertEquals("[SOCKS @ tunnel:1080]", choose(settings, "socks", "example.com"));
-        assertEquals("direct", choose(settings, "http", "printer.local"));
-        assertEquals("direct", choose(settings, "http", "printer"));
-    }
-
-    @Test
-    void theProxiesOfGLibComeAsUris() {
+    void theProxiesOfMacOsAndLinuxComeAsUris() {
         assertEquals("[HTTP @ web:8080, SOCKS @ tunnel:1080]",
                 choose("uris\nhttp://user@web:8080\nsocks5://tunnel\ndirect://", "http", "example.com"));
         assertEquals("direct", choose("uris\ndirect://", "http", "example.com"));

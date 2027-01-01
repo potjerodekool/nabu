@@ -63,7 +63,7 @@ The executable contains only what the build can reach from `main`. Three things 
 
 ## System proxies
 
-With `java.net.useSystemProxies=true`, set before the first use of `ProxySelector`, the executable reads the proxies of the system: the Internet settings of the user on Windows, those of CFNetwork on macOS, and GLib's proxy resolver (the settings of GNOME) on Linux, when it is installed. A proxy auto-configuration script, and automatic discovery, are not evaluated on Windows and macOS: only the proxies that are set there are used.
+With `java.net.useSystemProxies=true`, set before the first use of `ProxySelector`, the executable reads the proxies of the system: the Internet settings of the user on Windows (bypass entries are matched as the JDK does: as the start of the host name, without wildcards), what CFNetwork chooses on macOS, and GLib's proxy resolver (the settings of GNOME) on Linux, when it is installed. A proxy auto-configuration script, and automatic discovery, are not evaluated on Windows and macOS: only the proxies that are set there are used.
 
 ## Not there yet
 

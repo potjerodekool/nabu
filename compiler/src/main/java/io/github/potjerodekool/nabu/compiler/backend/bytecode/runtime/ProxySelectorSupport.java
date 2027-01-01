@@ -14,9 +14,9 @@ import java.util.Locale;
  * <p>What the runtime answers starts with the kind of system:
  * <ul>
  *   <li>{@code windows}, then the proxy setting ({@code host:port}, or {@code http=host:port;https=...}) and the hosts
- *       that bypass it, each on a line of its own;</li>
- *   <li>{@code mac}, then the settings as {@code key=value} lines with the names of CFNetwork;</li>
- *   <li>{@code uris}, then the proxies for the address asked, as GLib gives them ({@code http://host:port}).</li>
+ *       that bypass it, each on a line of its own. They are read as the JDK reads them;</li>
+ *   <li>{@code uris}, then the proxies for the address asked ({@code http://host:port}), which CFNetwork on macOS and
+ *       GLib on Linux choose themselves.</li>
  * </ul>
  * A proxy auto-configuration script is not evaluated.
  */
@@ -44,11 +44,8 @@ public final class ProxySelectorSupport {
     static Proxy[] choose(final String settings, final String protocol, final String host) {
         final List<String> lines = split(settings, '\n');
         final List<Proxy> proxies = new ArrayList<>();
-        final String kind = lines.get(0);
-        if ("windows".equals(kind)) {
+        if ("windows".equals(lines.get(0))) {
             windows(line(lines, 1), line(lines, 2), protocol, host, proxies);
-        } else if ("mac".equals(kind)) {
-            mac(lines, protocol, host, proxies);
         } else {
             for (int i = 1; i < lines.size(); i++) {
                 uri(lines.get(i), proxies);
@@ -57,12 +54,17 @@ public final class ProxySelectorSupport {
         return proxies.isEmpty() ? null : proxies.toArray(new Proxy[0]);
     }
 
+    /**
+     * As {@code DefaultProxySelector.c} of the JDK for Windows does it, so that an executable chooses what the JVM
+     * chooses: a host bypasses the proxy when it starts with an entry of the list (case counts, and {@code *} is a
+     * character like any other), or has no dot while the list has {@code <local>}.
+     */
     private static void windows(final String setting, final String bypass, final String protocol, final String host,
                                 final List<Proxy> proxies) {
         final List<String> excluded = split(bypass.replace(' ', ';'), ';');
         for (int i = 0; i < excluded.size(); i++) {
-            final String pattern = excluded.get(i);
-            if (pattern.equalsIgnoreCase("<local>") ? host.indexOf('.') < 0 : matches(pattern, host)) {
+            final String entry = excluded.get(i);
+            if (host.startsWith(entry) || (host.indexOf('.') < 0 && "<local>".startsWith(entry))) {
                 return;
             }
         }
@@ -72,39 +74,13 @@ public final class ProxySelectorSupport {
             final int equals = entry.indexOf('=');
             if (equals < 0) {
                 add(proxies, protocol, entry);
-                return;
-            }
-            if (entry.substring(0, equals).equalsIgnoreCase(protocol)) {
+            } else if (entry.substring(0, equals).equals(protocol)) {
                 add(proxies, protocol, entry.substring(equals + 1));
-                return;
             }
         }
     }
 
-    private static void mac(final List<String> lines, final String protocol, final String host,
-                            final List<Proxy> proxies) {
-        if (host.indexOf('.') < 0 && "1".equals(value(lines, "ExcludeSimpleHostnames"))) {
-            return;
-        }
-        final String exceptions = value(lines, "ExceptionsList");
-        if (exceptions != null) {
-            final List<String> excluded = split(exceptions, ';');
-            for (int i = 0; i < excluded.size(); i++) {
-                if (matches(excluded.get(i), host)) {
-                    return;
-                }
-            }
-        }
-        final String prefix = protocol.toUpperCase(Locale.ROOT);
-        final String name = value(lines, new StringBuilder(prefix).append("Proxy").toString());
-        if (name == null || !"1".equals(value(lines, new StringBuilder(prefix).append("Enable").toString()))) {
-            return;
-        }
-        final String port = value(lines, new StringBuilder(prefix).append("Port").toString());
-        add(proxies, protocol, port == null ? name : new StringBuilder(name).append(':').append(port).toString());
-    }
-
-    /** One proxy of GLib, {@code scheme://[user@]host:port}; {@code direct://} adds none. */
+    /** One proxy as a URI, {@code scheme://[user@]host:port}; {@code direct://} adds none. */
     private static void uri(final String uri, final List<Proxy> proxies) {
         final int scheme = uri.indexOf("://");
         if (scheme < 0 || uri.startsWith("direct")) {
@@ -153,45 +129,6 @@ public final class ProxySelectorSupport {
             number = number * 10 + c - '0';
         }
         return number > 65535 ? 0 : number;
-    }
-
-    /** Whether the host matches a pattern in which {@code *} stands for any text; case does not matter. */
-    private static boolean matches(final String pattern, final String host) {
-        final String wanted = pattern.toLowerCase(Locale.ROOT);
-        final String name = host.toLowerCase(Locale.ROOT);
-        int p = 0;
-        int n = 0;
-        int star = -1;
-        int resume = 0;
-        while (n < name.length()) {
-            if (p < wanted.length() && wanted.charAt(p) == '*') {
-                star = p++;
-                resume = n;
-            } else if (p < wanted.length() && wanted.charAt(p) == name.charAt(n)) {
-                p++;
-                n++;
-            } else if (star >= 0) {
-                p = star + 1;
-                n = ++resume;
-            } else {
-                return false;
-            }
-        }
-        while (p < wanted.length() && wanted.charAt(p) == '*') {
-            p++;
-        }
-        return p == wanted.length();
-    }
-
-    private static String value(final List<String> lines, final String key) {
-        for (int i = 1; i < lines.size(); i++) {
-            final String line = lines.get(i);
-            final int equals = line.indexOf('=');
-            if (equals == key.length() && line.startsWith(key)) {
-                return line.substring(equals + 1);
-            }
-        }
-        return null;
     }
 
     private static String line(final List<String> lines, final int index) {

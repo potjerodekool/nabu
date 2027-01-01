@@ -133,7 +133,8 @@ class NativeImageCommandIT {
                     public static void main(String[] args) {
                         System.setProperty("java.net.useSystemProxies", "true");
                         String[] addresses = {"http://example.com/", "https://example.com/", "socket://example.com:80",
-                                "http://build.internal.example/", "http://localhost/"};
+                                "http://build.internal.example/", "http://localhost/", "http://direct.example.com/",
+                                "http://intranet/"};
                         for (String address : addresses) {
                             System.out.println(address + " " + ProxySelector.getDefault().select(URI.create(address)));
                         }
@@ -170,7 +171,7 @@ class NativeImageCommandIT {
         System.out.println("system proxies of " + os + ":\n" + jvm);
         assertEquals(jvm, executable);
         if (throwAway) {
-            assertTrue(jvm.contains("proxy.example:3128"), jvm);
+            assertTrue(jvm.contains("HTTP @ proxy.example"), jvm);
         }
     }
 
@@ -180,14 +181,15 @@ class NativeImageCommandIT {
             final String key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
             output(Map.of(), "reg", "add", key, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "1", "/f");
             output(Map.of(), "reg", "add", key, "/v", "ProxyServer", "/d", "proxy.example:3128", "/f");
-            output(Map.of(), "reg", "add", key, "/v", "ProxyOverride", "/d", "*.internal.example;<local>", "/f");
+            output(Map.of(), "reg", "add", key, "/v", "ProxyOverride", "/d", "*.internal.example;direct.;<local>", "/f");
             return;
         }
         for (final String service : output(Map.of(), "networksetup", "-listallnetworkservices").lines().skip(1).toList()) {
             final String name = service.startsWith("*") ? service.substring(1) : service;
             output(Map.of(), "sudo", "-n", "networksetup", "-setwebproxy", name, "proxy.example", "3128");
             output(Map.of(), "sudo", "-n", "networksetup", "-setsecurewebproxy", name, "proxy.example", "3128");
-            output(Map.of(), "sudo", "-n", "networksetup", "-setproxybypassdomains", name, "*.internal.example", "localhost");
+            output(Map.of(), "sudo", "-n", "networksetup", "-setproxybypassdomains", name, "*.internal.example", "localhost",
+                    "direct.example.com");
         }
     }
 

@@ -186,28 +186,18 @@ final class RandomPrograms {
     private int statement;
     private int loops;
     private int bindings;
-    private final boolean boxIdentity;
 
-    private RandomPrograms(final Random random, final boolean boxIdentity) {
+    private RandomPrograms(final Random random) {
         this.random = random;
-        this.boxIdentity = boxIdentity;
     }
 
     /** The sources of {@code count} programs and the main class, by file name. */
     static Map<String, String> generate(final long seed, final int count) {
-        return generate(seed, count, true);
-    }
-
-    /**
-     * The same programs; without {@code boxIdentity} they do not ask whether two boxes of one value are one object, which
-     * has no answer in the bytecode interpreter: an {@code Integer} is its value there.
-     */
-    static Map<String, String> generate(final long seed, final int count, final boolean boxIdentity) {
         final var sources = new LinkedHashMap<String, String>();
         final var numbers = new ArrayList<Integer>();
         for (int i = 0; i < count; i++) {
             // a seed of its own per program: the program with a number is the same whatever the count is
-            sources.put(file(i), new RandomPrograms(new Random(seed * 1_000_003L + i), boxIdentity).program(i));
+            sources.put(file(i), new RandomPrograms(new Random(seed * 1_000_003L + i)).program(i));
             numbers.add(i);
         }
         sources.put("app/Main.java", main(numbers));
@@ -529,8 +519,8 @@ final class RandomPrograms {
             case 16 -> {
                 final var box = "b" + (bindings++);
                 line(in, "Integer " + box + " = " + expression(Type.INT, 2) + ";");
-                final var identity = boxIdentity ? "(" + box + " == Integer.valueOf(" + box + ".intValue()) ? 1 : 0) + " : "";
-                line(in, "Main.fold(" + (statement++) + ", " + identity + box + ".hashCode() * 2);");
+                line(in, "Main.fold(" + (statement++) + ", (" + box + " == Integer.valueOf(" + box + ".intValue()) ? 1 : 0) + " + box
+                        + ".hashCode() * 2);");
             }
             default -> {
                 line(in, "Object[] objects = " + pick("new Object[2]", "new String[2]", "new Base[2]", "new Shape[2]") + ";");

@@ -22,8 +22,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 /**
  * The random programs ({@link RandomPrograms}) in the bytecode interpreter of {@code runtime/}, and with its JIT when
  * {@code NABU_JIT_LIB} names the library, must say what they say on the JVM. It is asked for with
- * {@code -Dnabu.random.interpreter=true}. The programs leave out the identity of boxes, which the interpreter does not have.
- * {@code -Dseed}, {@code -Dprograms} and {@code -Dnabu.random.reduce} are those of {@link RandomProgramsIT}. Linux and macOS, with a C compiler as {@code cc}.
+ * {@code -Dnabu.random.interpreter=true}, as the CI does. {@code -Dseed}, {@code -Dprograms} and
+ * {@code -Dnabu.random.reduce} are those of {@link RandomProgramsIT}. Linux and macOS, with a C compiler as {@code cc}.
  */
 @EnabledOnOs({OS.LINUX, OS.MAC})
 @EnabledIfSystemProperty(named = "nabu.random.interpreter", matches = "true")
@@ -41,7 +41,7 @@ class RandomProgramsInterpreterIT {
     void theInterpreterComputesWhatTheJvmComputes() throws Exception {
         final long seed = Long.getLong("seed", 1);
         final int count = Integer.getInteger("programs", 40);
-        final var sources = RandomPrograms.generate(seed, count, false);
+        final var sources = RandomPrograms.generate(seed, count);
         final Path classes = RandomProgramsIT.compile(sources, temp.resolve("all"));
         buildInterpreter();
         extractJdk();

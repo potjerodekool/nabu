@@ -297,13 +297,26 @@ void nabu_interp_register_field(const char *class_name, const char *field_name, 
 #define NABU_BOX_BYTE 0x5A5D000000000000ULL
 #define NABU_BOX_SHORT 0x5A5E000000000000ULL
 static inline void *nabu_box_byte(int v) { return (void *)(uintptr_t)(NABU_BOX_BYTE | (unsigned)(int8_t)v); }
-static inline void *nabu_box_short(int v) { return (void *)(uintptr_t)(NABU_BOX_SHORT | (unsigned)(int16_t)v); }
+/* A Short outside -128..127 and a Character above 127 are not cached by the JVM: each boxing gives another one, so that == is false.
+ * Such a box has a number of its own in the bits 32..47; the value stays where it is. */
+uint64_t nabu_interp_box_serial(void);
+static inline void *nabu_box_short(int v) {
+    int16_t s = (int16_t)v;
+    return (void *)(uintptr_t)(NABU_BOX_SHORT | (unsigned)s | (s >= -128 && s <= 127 ? 0 : nabu_interp_box_serial()));
+}
 static inline void *nabu_box_zero(int kind) { return (void *)(uintptr_t)(NABU_BOX_ZERO | (unsigned)kind); }
 static inline void *nabu_box_bool(int v) { return (void *)(uintptr_t)(NABU_BOX_BOOL | (v ? 1u : 0u)); }
-static inline void *nabu_box_char(int v) { return (void *)(uintptr_t)(NABU_BOX_CHAR | (unsigned)(v & 0xffff)); }
+static inline void *nabu_box_char(int v) {
+    unsigned c = (unsigned)(v & 0xffff);
+    return (void *)(uintptr_t)(NABU_BOX_CHAR | c | (c <= 127 ? 0 : nabu_interp_box_serial()));
+}
 static inline int nabu_box_kind(void *p) {   /* 1 Boolean, 2 Character, 3 zero, 4 Byte, 5 Short, 0 not a tagged box */
     uintptr_t t = (uintptr_t)p >> 48;
     return t == 0x5A5A ? 1 : t == 0x5A5B ? 2 : t == 0x5A5C ? 3 : t == 0x5A5D ? 4 : t == 0x5A5E ? 5 : 0;
+}
+/* Whether two tagged boxes are of the same class and value (equals, whatever their identity). */
+static inline int nabu_box_same(void *a, void *b) {
+    return nabu_box_kind(a) != 0 && nabu_box_kind(a) == nabu_box_kind(b) && (uint32_t)(uintptr_t)a == (uint32_t)(uintptr_t)b;
 }
 /* The raw value of a possibly boxed primitive. */
 static inline void *nabu_unbox(void *p) { int k = nabu_box_kind(p); int32_t v; if (k == 0 && nabu_interp_heap_int(p, &v)) return (void *)(intptr_t)v; return k == 3 ? NULL : k >= 4 ? (void *)(intptr_t)(int)(uint32_t)((uintptr_t)p & 0xffffffffu) : k ? (void *)(uintptr_t)((uintptr_t)p & 0xffffffffu) : p; }

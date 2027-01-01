@@ -285,6 +285,10 @@ if command -v cargo >/dev/null 2>&1; then
   done
   unset NABU_JIT_LIB NABU_JIT_THRESHOLD
 fi
+# casts and array stores of values that are no object of the interpreter, against java
+out_j=$(cd "$O" && java -cp classes CastStoreTest 2>&1)
+out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/CastStoreTest.class" CastStoreTest 2>&1)
+if [ "$out_n" == "$out_j" ]; then echo "PASS CastStoreTest against java"; else echo "FAIL CastStoreTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
 check WideParamsTest '3.75|115|1.5'
 # the JVM as the oracle: a broad mix of JDK APIs (collections, streams, text, BigDecimal, java.time, records, pattern switch)
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/OracleMixTest.class" OracleMixTest 2>&1)

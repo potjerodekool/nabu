@@ -1625,6 +1625,14 @@ WORLD_FN(const char *, nabu_interp_intern, (const char *s), (s)) {
     intern_tab[k] = strdup(s); intern_n++;
     return intern_tab[k];
 }
+/* Is this the object of a literal (or of intern())? Reading an unknown pointer as a string ends at the first zero byte. */
+static int interp_is_interned(const char *p) {
+    int found = 0;
+    nabu_world_lock();
+    if (intern_cap != 0) for (size_t k = intern_hash(p) & (intern_cap - 1); !found && intern_tab[k] != NULL; k = (k + 1) & (intern_cap - 1)) found = intern_tab[k] == p;
+    nabu_world_unlock();
+    return found;
+}
 /* The constant of an ldc that is a String or a Class (as the interpreter makes them), NULL for anything else. */
 static void *jit_ldc_ref(void *cpv, int idx) {
     nabu_cp *cp = (nabu_cp *)cpv;
@@ -2217,6 +2225,22 @@ static const char *interp_cast_source(void *obj) {
     if (nabu_is_known_string(obj)) return "java/lang/String";
     return NULL;
 }
+/* The class of a value that is no object of the interpreter, once it is known to be no tagged box: a raw number is an Integer and any
+ * other pointer without a type is a plain C string. NULL for the rest. An array without a type id looks like a string too, so this is
+ * only for asking about classes that neither is an instance of. */
+static int interp_is_interned(const char *p);
+static const char *interp_unboxed_class(void *obj) {
+    uintptr_t u = (uintptr_t)obj;
+    if (u < 0x100000000ull || u >= 0xffffffff80000000ull) return "java/lang/Integer";
+    if (u < NABU_PTR_LIMIT && !nabu_is_proxy(obj) && nabu_as_closure(obj) == NULL && nabu_interp_array_desc(obj) == NULL && interp_type_name(obj) == NULL) return "java/lang/String";
+    return NULL;
+}
+/* Is a String or an Integer, whose classes need not be loaded, an instance of `to`? */
+static int interp_unboxed_fits(const char *from, const char *to) {
+    if (strcmp(to, from) == 0 || strcmp(to, "java/lang/Object") == 0 || strcmp(to, "java/lang/Comparable") == 0 || strcmp(to, "java/io/Serializable") == 0
+            || strcmp(to, "java/lang/constant/Constable") == 0 || strcmp(to, "java/lang/constant/ConstantDesc") == 0) return 1;
+    return strcmp(from, "java/lang/String") == 0 ? strcmp(to, "java/lang/CharSequence") == 0 : strcmp(to, "java/lang/Number") == 0;
+}
 static const char *interp_cce_module(const char *c, char *buf, size_t n) {
     int jdk = c[0] == '[' || strncmp(c, "java/", 5) == 0 || strncmp(c, "javax/", 6) == 0 || strncmp(c, "jdk/", 4) == 0 || strncmp(c, "sun/", 4) == 0;
     snprintf(buf, n, "%s", jdk ? "module java.base of loader 'bootstrap'" : "unnamed module of loader 'app'");
@@ -2269,7 +2293,7 @@ int interp_instanceof(void *obj, const char *cname) {
 /* aastore into an array of a class: a value that is not an instance of the component class is an ArrayStoreException (pending after the
  * call returns 1). Only values whose class is known are checked: a raw boxed number could be an Integer, Long, Short or Byte, and
  * a C string is told from other pointers only by the checks of instanceof. */
-static int interp_array_store_bad(void *arr, void *val) {
+static int interp_array_store_bad(void *arr, void *val, int program) {
     const char *ad = nabu_interp_array_desc(arr);
     if (ad == NULL || ad[1] != 'L') return 0;
     char cn[256]; snprintf(cn, sizeof cn, "%s", ad + 2);
@@ -2277,14 +2301,22 @@ static int interp_array_store_bad(void *arr, void *val) {
     if (strcmp(cn, "java/lang/Object") == 0) return 0;
     const char *vt = NULL;
     int bk = nabu_box_kind(val);
-    if (bk == 1) vt = "java/lang/Boolean";
+    const char *ad_val = program && bk == 0 ? nabu_interp_array_desc(val) : NULL;
+    const char *plain = program && bk == 0 && ad_val == NULL ? interp_unboxed_class(val) : program && bk == 3 ? "java/lang/Integer" : NULL;
+    if (ad_val != NULL) {
+        if (interp_instanceof(val, cn)) return 0;
+        vt = ad_val;
+    } else if (plain != NULL) {
+        if (interp_unboxed_fits(plain, cn)) return 0;
+        vt = plain;
+    } else if (bk == 1) vt = "java/lang/Boolean";
     else if (bk == 2) vt = "java/lang/Character";
     else if (bk == 4) vt = "java/lang/Byte";
     else if (bk == 5) vt = "java/lang/Short";
     else if (bk == 3 || ((uintptr_t)val < 0x100000000ull)) vt = (strncmp(cn, "java/", 5) == 0 && strcmp(cn, "java/lang/String") != 0) ? NULL : "java/lang/Integer";   /* a raw number: only a class that is no box can tell */
     else vt = interp_type_name(val);
     if (vt == NULL || nabu_as_closure(val) != NULL) return 0;
-    if (class_is_a(vt, cn, 0)) return 0;
+    if (ad_val == NULL && plain == NULL && class_is_a(vt, cn, 0)) return 0;
     void *exc = nabu_interp_new_object("java/lang/ArrayStoreException");
     if (exc == NULL) return 0;
     int fi = nabu_interp_field_index("java/lang/Throwable", "detailMessage");
@@ -4101,7 +4133,7 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
                 int idx = (int)(intptr_t)pop(f);
                 void *arr = pop(f);
                 INTERP_ARRAY_CHECK(arr, idx)
-                if (arr != NULL && val != NULL && interp_array_store_bad(arr, val)) {
+                if (arr != NULL && val != NULL && interp_array_store_bad(arr, val, strict_nulls(m))) {
                     if (interp_jmp_active) longjmp(interp_jmp_buf, 1);
                     running = 0; break;
                 }
@@ -5299,7 +5331,14 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
                 if (obj != NULL && interp_cast_check()) {
                     const char *cname = (m->const_pool != NULL && idx > 0 && idx < m->const_pool->count) ? nabu_cp_class_name(m->const_pool, idx) : NULL;
                     const char *vt = cname != NULL && cname[0] != '[' ? interp_cast_source(obj) : NULL;
-                    if (vt == NULL && cname != NULL && cname[0] != '[' && (uintptr_t)obj < 0x100000000ull && strcmp(cname, "java/lang/String") == 0) vt = "java/lang/Integer";   /* a raw number cast to String */
+                    if (cname != NULL && cname[0] == '[' && strict_nulls(m)) {   /* a cast to an array: of a value whose class is certain */
+                        const char *from = interp_cast_source(obj);
+                        if (from == NULL && ((uintptr_t)obj < 0x100000000ull || (uintptr_t)obj >= 0xffffffff80000000ull)) from = "java/lang/Integer";
+                        if (from == NULL && (uintptr_t)obj < NABU_PTR_LIMIT && !nabu_is_proxy(obj) && nabu_as_closure(obj) == NULL && interp_is_interned((const char *)obj)) from = "java/lang/String";
+                        if (from != NULL && !interp_instanceof(obj, cname)) { interp_throw_cce(from, cname); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }
+                    }
+                    if (vt == NULL && cname != NULL && cname[0] != '[' && strict_nulls(m) && !is_jdk_class(cname) && nabu_box_kind(obj) == 0) vt = interp_unboxed_class(obj);
+                    if (vt == NULL && cname != NULL && cname[0] != '[' && ((uintptr_t)obj < 0x100000000ull || (uintptr_t)obj >= 0xffffffff80000000ull) && strcmp(cname, "java/lang/String") == 0) vt = "java/lang/Integer";   /* a raw number cast to String */
                     if (vt == NULL && cname != NULL && strict_nulls(m) && interp_is_box_class(cname) && (uintptr_t)obj >= 0x100000000ull && (uintptr_t)obj < NABU_PTR_LIMIT /* not a negative raw number */ && !nabu_is_proxy(obj) && nabu_as_closure(obj) == NULL
                             && interp_type_name(obj) == NULL && nabu_box_kind(obj) == 0) vt = "java/lang/String";   /* a plain C string */
                     if (vt != NULL && vt[0] == '[' && !interp_instanceof(obj, cname)) { interp_throw_cce(vt, cname); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; }

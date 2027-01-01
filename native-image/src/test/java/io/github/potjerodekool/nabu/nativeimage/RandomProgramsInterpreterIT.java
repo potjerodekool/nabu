@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 /**
  * The random programs ({@link RandomPrograms}) in the bytecode interpreter of {@code runtime/}, and with its JIT when
  * {@code NABU_JIT_LIB} names the library, must say what they say on the JVM. It is asked for with
- * {@code -Dnabu.random.interpreter=true}: the interpreter does not do all of this yet. {@code -Dseed}, {@code -Dprograms} and
+ * {@code -Dnabu.random.interpreter=true}, as the CI does. {@code -Dseed}, {@code -Dprograms} and
  * {@code -Dnabu.random.reduce} are those of {@link RandomProgramsIT}. Linux and macOS, with a C compiler as {@code cc}.
  */
 @EnabledOnOs({OS.LINUX, OS.MAC})

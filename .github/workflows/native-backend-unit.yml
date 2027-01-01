@@ -93,9 +93,9 @@ jobs:
         -Dit.test=RandomProgramsIT,RandomProgramsInterpreterIT -Dnabu.random.interpreter=true -Dfailsafe.failIfNoSpecifiedTests=false -Dmaven.javadoc.skip=true
         -Djavacpp.platform=linux-x86_64
 
-  # The system proxies of an executable against those that java reads. NativeImageCommandIT is not in CI otherwise; the
-  # test sets a proxy in the settings of Windows and macOS, which is why it only does so on a runner of GitHub.
-  system-proxies:
+  # NativeImageCommandIT: the command builds executables that behave as the JVM does. Its proxy tests set a proxy in the
+  # settings of Windows and macOS, which they only do on a runner of GitHub.
+  native-image-command:
     strategy:
       fail-fast: false
       matrix:
@@ -147,11 +147,11 @@ jobs:
       shell: bash
       run: echo "${{ steps.msys2.outputs.msys2-location }}/ucrt64/bin" >> "$GITHUB_PATH"
 
-    - name: Compare the proxies of an executable with those of java
-      timeout-minutes: 30
+    - name: Run the tests of nabu-native-image
+      timeout-minutes: 45
       shell: bash
       run: >
         mvn -B verify -pl native-image -am
         -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
-        "-Dit.test=NativeImageCommandIT#theSystemProxies*+theDefaultProxySelector*" -Dfailsafe.failIfNoSpecifiedTests=false -Dmaven.javadoc.skip=true
+        -Dit.test=NativeImageCommandIT -Dfailsafe.failIfNoSpecifiedTests=false -Dmaven.javadoc.skip=true
         -Djavacpp.platform=${{ matrix.javacpp }}

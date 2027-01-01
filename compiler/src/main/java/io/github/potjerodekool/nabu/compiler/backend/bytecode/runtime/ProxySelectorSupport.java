@@ -18,7 +18,7 @@ import java.util.Locale;
  *   <li>{@code uris}, then the proxies for the address asked ({@code http://host:port}), which CFNetwork on macOS and
  *       GLib on Linux choose themselves.</li>
  * </ul>
- * A proxy auto-configuration script is not evaluated.
+ * A proxy auto-configuration script is evaluated by the system: WinHTTP on Windows, CFNetwork on macOS, GLib on Linux.
  */
 public final class ProxySelectorSupport {
 

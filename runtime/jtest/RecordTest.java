@@ -28,5 +28,11 @@ public class RecordTest {
         System.out.println(describe(new Sq(3)) + "|" + describe(new Ci(4)));
         Object o = p;
         if (o instanceof Point q) System.out.println(q.x() + q.y());
+
+        // equals with what is not a record: these have no type name of their own in the interpreter
+        for (Object other : new Object[] {"text", null, 1, 100000, 5L, 1.5, true, 'c', new int[1], new Object(), new Sq(1)}) {
+            System.out.print(p.equals(other) + " ");
+        }
+        System.out.println();
     }
 }

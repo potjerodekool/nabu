@@ -3574,7 +3574,11 @@ static void *record_object_method(const char *cls, nabu_bootstrap_method_t *bm, 
         const char *dollar = strrchr(simple, '$'); if (dollar) { simple = dollar + 1; while (*simple >= '0' && *simple <= '9') simple++; }
         tcap = 64 + strlen(simple); text = (char *)malloc(tcap); snprintf(text, tcap, "%s[", simple); tlen = strlen(text);
     }
-    if (!is_to_string && !is_hash && (self == NULL || args[1] == NULL || strcmp(interp_type_name(self), interp_type_name(args[1])) != 0)) same = 0;
+    if (!is_to_string && !is_hash) {
+        /* a String, a boxed value and an array have no type name here: none of them is a record */
+        const char *mine = self != NULL ? interp_type_name(self) : NULL, *other = args[1] != NULL ? interp_type_name(args[1]) : NULL;
+        same = mine != NULL && other != NULL && strcmp(mine, other) == 0;
+    }
     for (int k = 0; k < nfields && self != NULL && same; k++) {
         const char *a = bm->static_args[k + 2];
         if (a == NULL || strncmp(a, "FH:", 3) != 0) continue;

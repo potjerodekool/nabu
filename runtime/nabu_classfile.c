@@ -1508,7 +1508,8 @@ static void *box_by_desc(char d, void *raw) {
     if (d == 'F') { int bits = (int)(intptr_t)raw; float fl; memcpy(&fl, &bits, sizeof fl); return nabu_interp_box_float(fl); }
     if (d == 'D') { int64_t bits = (int64_t)(intptr_t)raw; double dv; memcpy(&dv, &bits, sizeof dv); return nabu_interp_box_double(dv); }
     if (d == 'J') return nabu_interp_box_long((int64_t)(intptr_t)raw);
-    if (d == 'I' || d == 'S' || d == 'B') return raw == NULL ? nabu_box_zero(0) : raw;   /* 0 is the null pointer: a tagged zero */
+    if (d == 'I') return nabu_interp_box_int((int32_t)(intptr_t)raw);
+    if (d == 'S' || d == 'B') return raw == NULL ? nabu_box_zero(0) : raw;   /* 0 is the null pointer: a tagged zero */
     return raw;
 }
 
@@ -1806,7 +1807,7 @@ static void native_osc_invokeReadResolve(nabu_interp_frame_t *frame, void **args
         int v = (int)(intptr_t)((void **)((char *)args[1] + sizeof(nabu_object)))[fi >= 0 ? fi : 0];
         frame->result = strcmp(cls, "java/lang/Boolean") == 0 ? nabu_box_bool(v) : strcmp(cls, "java/lang/Character") == 0 ? nabu_box_char(v)
             : strcmp(cls, "java/lang/Byte") == 0 ? nabu_box_byte(v) : strcmp(cls, "java/lang/Short") == 0 ? nabu_box_short(v)
-            : v != 0 ? (void *)(intptr_t)v : nabu_box_zero(0);
+            : nabu_interp_box_int(v);
         return;
     }
     nabu_method_info_t *mi = nabu_lookup_method_info(osc_field(args[0], "readResolveMethod"));
@@ -3379,7 +3380,7 @@ static int fmt_number(void *v, int64_t *i, double *d) {
     if (nabu_interp_heap_box(v, &k, &bits)) {
         if (k == 'D') { memcpy(d, &bits, sizeof *d); *i = (int64_t)*d; return 'D'; }
         if (k == 'F') { int32_t b = (int32_t)bits; float fl; memcpy(&fl, &b, sizeof fl); *d = fl; *i = (int64_t)fl; return 'D'; }
-        *i = bits; *d = (double)bits; return 'J';
+        *i = bits; *d = (double)bits; return k == 'I' ? 'I' : 'J';
     }
     { int64_t sv = (int64_t)(intptr_t)v; if (sv >= -2147483648LL && sv < 0x100000000LL) { *i = sv; *d = (double)sv; return 'I'; } }   /* negative ints are sign extended */
     return 0;
@@ -3455,6 +3456,7 @@ static void fmt_classify(void *v, farg_t *a) {
     if (nabu_interp_heap_box(v, &k, &bits)) {
         if (k == 'D') { a->kind = 'D'; memcpy(&a->d, &bits, sizeof a->d); a->cls = "java/lang/Double"; }
         else if (k == 'F') { int32_t b = (int32_t)bits; float fl; memcpy(&fl, &b, sizeof fl); a->kind = 'D'; a->d = fl; a->cls = "java/lang/Float"; }
+        else if (k == 'I') { a->kind = 'I'; a->i = bits; a->cls = "java/lang/Integer"; }
         else { a->kind = 'J'; a->i = bits; a->cls = "java/lang/Long"; }
         return;
     }
@@ -7634,7 +7636,7 @@ static void native_string_formatted(nabu_interp_frame_t *frame, void **args, int
 
 static void native_box_int(nabu_interp_frame_t *frame, void **args, int nargs) {
     void *v = (nargs > 0) ? args[0] : NULL;
-    frame->result = v == NULL ? nabu_box_zero(0) : v; frame->has_result = 1;
+    frame->result = nabu_interp_box_int((int32_t)(intptr_t)nabu_unbox(v)); frame->has_result = 1;
 }
 static void native_box_byte(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = nabu_box_byte(nargs > 0 ? (int)(intptr_t)nabu_unbox(args[0]) : 0); frame->has_result = 1; }
 static void native_box_short(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = nabu_box_short(nargs > 0 ? (int)(intptr_t)nabu_unbox(args[0]) : 0); frame->has_result = 1; }
@@ -7687,6 +7689,8 @@ static void native_number_byteValue(nabu_interp_frame_t *frame, void **args, int
 static void native_number_shortValue(nabu_interp_frame_t *frame, void **args, int nargs) { number_xvalue(frame, args, nargs, "shortValue", "()S", 'I'); if (frame->has_result) frame->result = (void *)(intptr_t)(int16_t)(intptr_t)frame->result; }
 static void native_number_doubleValue(nabu_interp_frame_t *frame, void **args, int nargs) { number_xvalue(frame, args, nargs, "doubleValue", "()D", 'D'); }
 UNBOX_NATIVE(native_int_to_int, 'I', 'I')
+static void native_int_to_byte(nabu_interp_frame_t *frame, void **args, int nargs) { unbox_convert(frame, args, nargs, 'I', 'I'); frame->result = (void *)(intptr_t)(int8_t)(intptr_t)frame->result; }
+static void native_int_to_short(nabu_interp_frame_t *frame, void **args, int nargs) { unbox_convert(frame, args, nargs, 'I', 'I'); frame->result = (void *)(intptr_t)(int16_t)(intptr_t)frame->result; }
 UNBOX_NATIVE(native_int_to_long, 'I', 'J')
 UNBOX_NATIVE(native_int_to_float, 'I', 'F')
 UNBOX_NATIVE(native_int_to_double, 'I', 'D')
@@ -8509,7 +8513,7 @@ static void native_array_get(nabu_interp_frame_t *frame, void **args, int nargs)
         case 'B': frame->result = nabu_box_byte(((signed char *)el)[i]); break;
         case 'C': frame->result = nabu_box_char(((unsigned short *)el)[i]); break;
         case 'S': frame->result = nabu_box_short(((short *)el)[i]); break;
-        case 'I': { int v = ((int *)el)[i]; frame->result = v == 0 ? nabu_box_zero(0) : (void *)(intptr_t)v; break; }
+        case 'I': frame->result = nabu_interp_box_int(((int *)el)[i]); break;
         case 'J': frame->result = nabu_interp_box_long(((int64_t *)el)[i]); break;
         case 'F': frame->result = nabu_interp_box_float(((float *)el)[i]); break;
         case 'D': frame->result = nabu_interp_box_double(((double *)el)[i]); break;
@@ -8607,7 +8611,7 @@ static void *annot_decode_value(nabu_cp *cp, const unsigned char **pp, const cha
                 case 'C': return nabu_box_char(ce->int_val);
                 case 'S': return nabu_box_short(ce->int_val);
                 case 'Z': return nabu_box_bool(ce->int_val);
-                case 'I': return ce->int_val == 0 ? nabu_box_zero(0) : (void *)(intptr_t)ce->int_val;
+                case 'I': return nabu_interp_box_int(ce->int_val);
                 case 'J': return nabu_interp_box_long(ce->long_val);
                 case 'F': { float f; uint32_t b = (uint32_t)ce->int_val; memcpy(&f, &b, 4); return nabu_interp_box_float(f); }
                 default: { double d; int64_t b = ce->long_val; memcpy(&d, &b, 8); return nabu_interp_box_double(d); }
@@ -9215,8 +9219,8 @@ static void register_builtins(void) {
     register_native("java/lang/Integer", "longValue", "()J", native_int_to_long);
     register_native("java/lang/Integer", "floatValue", "()F", native_int_to_float);
     register_native("java/lang/Integer", "doubleValue", "()D", native_int_to_double);
-    register_native("java/lang/Integer", "shortValue", "()S", native_int_to_int);
-    register_native("java/lang/Integer", "byteValue", "()B", native_int_to_int);
+    register_native("java/lang/Integer", "shortValue", "()S", native_int_to_short);
+    register_native("java/lang/Integer", "byteValue", "()B", native_int_to_byte);
     register_native("java/lang/Long", "intValue", "()I", native_long_to_int);
     register_native("java/lang/Long", "floatValue", "()F", native_long_to_float);
     register_native("java/lang/Long", "doubleValue", "()D", native_long_to_double);
@@ -10895,7 +10899,7 @@ static void *bridge_to_interp(const nabu_bridge_val *v) {
         case 'J': return nabu_interp_box_long(v->i);
         case 'F': return nabu_interp_box_float((float)v->d);
         case 'D': return nabu_interp_box_double(v->d);
-        default: return v->i == 0 ? nabu_box_zero(0) : (void *)(intptr_t)(int32_t)v->i;
+        default: return nabu_interp_box_int((int32_t)v->i);
     }
 }
 /* The result of a call. res->kind says what the descriptor returns; for an Object-like return (res->boxed) the value is classified. */
@@ -10924,7 +10928,7 @@ static void bridge_from_interp(void *r, nabu_bridge_val *res) {
     char k; int64_t bits;
     if (nabu_interp_heap_box(r, &k, &bits)) {
         res->boxed = 1; res->kind = k;
-        if (k == 'J') res->i = bits;
+        if (k == 'J' || k == 'I') res->i = bits;
         else if (k == 'D') memcpy(&res->d, &bits, sizeof bits);
         else { int b = (int)bits; float f; memcpy(&f, &b, sizeof f); res->d = f; }
         return;

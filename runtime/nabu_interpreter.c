@@ -1891,6 +1891,22 @@ static int invoke_is_object_method(nabu_cp *cp, int idx) {
 
 static void *mh_run(void *h, void **args, int n);
 static int mh_take(void *h, int avail);
+/* A method reference hands a boxed number that is an object to a primitive parameter (Math::max as a BinaryOperator): its value. */
+static void unbox_for_primitive_params(const char *desc, void **args, int n) {
+    const char *p = desc != NULL ? strchr(desc, '(') : NULL;
+    if (p == NULL) return;
+    p++;
+    for (int i = 0; *p != 0 && *p != ')' && i < n; i++) {
+        if (*p == 'L' || *p == '[') {
+            while (*p == '[') p++;
+            if (*p == 'L') while (*p != 0 && *p != ';') p++;
+        } else {
+            char k; int64_t bits;
+            if ((uintptr_t)args[i] >= 0x100000000ull && (uintptr_t)args[i] < NABU_PTR_LIMIT && nabu_interp_heap_box(args[i], &k, &bits)) args[i] = (void *)(intptr_t)bits;
+        }
+        if (*p != 0) p++;
+    }
+}
 static void *call_closure(nabu_closure_t *cl, void **sam_args, int sam_params) {
     if (cl->impl_class != NULL && strcmp(cl->impl_class, "$MH") == 0) {   /* MethodHandleProxies: an interface instance that runs a method handle */
         return mh_run(cl->captured[0], sam_args, mh_take(cl->captured[0], sam_params));
@@ -1918,6 +1934,7 @@ static void *call_closure(nabu_closure_t *cl, void **sam_args, int sam_params) {
         for (int i = 0; i < cl->captured_count; i++) args[i] = cl->captured[i];
         for (int i = 0; i < sam_params; i++) args[cl->captured_count + i] = sam_args[i];
     }
+    unbox_for_primitive_params(cl->impl_desc, args + (is_instance ? 1 : 0), total - (is_instance ? 1 : 0));
     if (strcmp(cl->impl_name, "<init>") == 0) {   /* a constructor reference: a new object, then its <init> */
         void *obj = interp_new_object(cl->impl_class);
         void **a2 = (void **)malloc(sizeof(void *) * (size_t)(total + 1));
@@ -2205,7 +2222,7 @@ int nabu_interp_hash_code(void *v) {
     if (nabu_box_kind(v) >= 4) return (int)(intptr_t)nabu_unbox(v);   /* a Byte or Short hashes as its value */
     if (nabu_box_kind(v)) { char bb[8]; const char *t = nabu_box_text(v, bb); return strcmp(t, "true") == 0 ? 1231 : strcmp(t, "false") == 0 ? 1237 : (int)(intptr_t)v; }
     if ((uintptr_t)v < 0x100000000ull || (uintptr_t)v >= NABU_PTR_LIMIT) return (int)(intptr_t)v;   /* an identity boxed int */
-    { char k; int64_t b; if (nabu_interp_heap_box(v, &k, &b)) return k == 'F' ? (int)b : (int)(b ^ ((uint64_t)b >> 32)); }
+    { char k; int64_t b; if (nabu_interp_heap_box(v, &k, &b)) return k == 'F' || k == 'I' ? (int)b : (int)(b ^ ((uint64_t)b >> 32)); }
     if (nabu_interp_array_desc(v) != NULL) return (int)(((uintptr_t)v >> 4) & 0x7fffffff);   /* an array: its identity */
     const char *rt = interp_type_name(v);
     if (rt != NULL) {
@@ -2650,8 +2667,13 @@ static char invoke_return_kind(nabu_interp_method_t *m, int idx) {
 /* A closure that implements a method returning a reference by an implementation returning a primitive (List::size as a Function):
  * the result is boxed, a 0 as the tagged zero (a raw 0 would be null). */
 static void *closure_box_result(nabu_closure_t *cl, void *r, char site_ret) {
-    if (site_ret != 'L' || cl->impl_desc == NULL) return r;
+    if (cl->impl_desc == NULL || site_ret == 0) return r;
     const char *rp = strrchr(cl->impl_desc, ')');
+    if (site_ret != 'L') {   /* the other way: an Integer that is an object as the primitive the caller asks for */
+        int32_t v;
+        if (site_ret != 'V' && rp != NULL && rp[1] == 'L' && nabu_interp_heap_int(r, &v)) return mh_convert((void *)(intptr_t)v, 'I', site_ret);
+        return r;
+    }
     if (rp == NULL || rp[1] == 'L' || rp[1] == '[' || rp[1] == 'V') return r;
     return mh_convert(r, rp[1], 'L');
 }
@@ -2918,6 +2940,7 @@ static void *mh_convert(void *v, char from, char to) {
         case 'F': { int b = (int)(intptr_t)v; float fv; memcpy(&fv, &b, sizeof fv); return nabu_interp_box_float(fv); }
         case 'D': { int64_t b = (int64_t)(intptr_t)v; double dv; memcpy(&dv, &b, sizeof dv); return nabu_interp_box_double(dv); }
         case 'J': return nabu_interp_box_long((int64_t)(intptr_t)v);
+        case 'I': return nabu_interp_box_int((int32_t)(intptr_t)v);
         default: return v == NULL ? nabu_box_zero(0) : v;
         }
     }
@@ -3383,6 +3406,17 @@ void *nabu_interp_box_heap(const char *cls, int64_t bits) {
 }
 void *nabu_interp_box_double(double v) { int64_t b; memcpy(&b, &v, sizeof b); return nabu_interp_box_heap("java/lang/Double", b); }
 void *nabu_interp_box_float(float v) { int32_t b; memcpy(&b, &v, sizeof b); return nabu_interp_box_heap("java/lang/Float", (int64_t)b); }
+/* An Integer inside the cache of the JVM (-128..127) is its value, so that == is true as it is there; outside it is an object. */
+void *nabu_interp_box_int(int32_t v) {
+    if (v >= -128 && v <= 127) return v == 0 ? nabu_box_zero(0) : (void *)(intptr_t)v;
+    return nabu_interp_box_heap("java/lang/Integer", v);
+}
+int nabu_interp_heap_int(void *p, int32_t *v) {
+    char k; int64_t bits;
+    if ((uintptr_t)p < 0x100000000ull || (uintptr_t)p >= NABU_PTR_LIMIT || !nabu_interp_heap_box(p, &k, &bits) || k != 'I') return 0;
+    *v = (int32_t)bits;
+    return 1;
+}
 void *nabu_interp_box_long(int64_t v) {   /* a Long is always an object of its class: not an Integer (instanceof, getClass), and -128..127 are cached as Long.valueOf does */
     static void *cache[256];
     if (v >= -128 && v <= 127) {
@@ -3392,11 +3426,11 @@ void *nabu_interp_box_long(int64_t v) {   /* a Long is always an object of its c
     }
     return nabu_interp_box_heap("java/lang/Long", v);
 }
-/* A boxed number that is an object: its kind ('D', 'F' or 'J') and bits; 0 when v is not one. */
+/* A boxed number that is an object: its kind ('D', 'F', 'J' or 'I') and bits; 0 when v is not one. */
 int nabu_interp_heap_box(void *v, char *kind, int64_t *bits) {
     const char *rt = interp_type_name(v);
     if (rt == NULL || strncmp(rt, "java/lang/", 10) != 0) return 0;
-    char k = strcmp(rt, "java/lang/Double") == 0 ? 'D' : strcmp(rt, "java/lang/Float") == 0 ? 'F' : strcmp(rt, "java/lang/Long") == 0 ? 'J' : 0;
+    char k = strcmp(rt, "java/lang/Double") == 0 ? 'D' : strcmp(rt, "java/lang/Float") == 0 ? 'F' : strcmp(rt, "java/lang/Long") == 0 ? 'J' : strcmp(rt, "java/lang/Integer") == 0 ? 'I' : 0;
     if (k == 0) return 0;
     int fi = nabu_interp_field_index(rt, "value");
     *kind = k;

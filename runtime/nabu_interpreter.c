@@ -3406,6 +3406,10 @@ void *nabu_interp_box_heap(const char *cls, int64_t bits) {
 }
 void *nabu_interp_box_double(double v) { int64_t b; memcpy(&b, &v, sizeof b); return nabu_interp_box_heap("java/lang/Double", b); }
 void *nabu_interp_box_float(float v) { int32_t b; memcpy(&b, &v, sizeof b); return nabu_interp_box_heap("java/lang/Float", (int64_t)b); }
+uint64_t nabu_interp_box_serial(void) {
+    static uint32_t n;
+    return (uint64_t)(__atomic_add_fetch(&n, 1, __ATOMIC_RELAXED) & 0xffffu) << 32;
+}
 /* An Integer inside the cache of the JVM (-128..127) is its value, so that == is true as it is there; outside it is an object. */
 void *nabu_interp_box_int(int32_t v) {
     if (v >= -128 && v <= 127) return v == 0 ? nabu_box_zero(0) : (void *)(intptr_t)v;

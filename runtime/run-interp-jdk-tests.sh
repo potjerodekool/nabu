@@ -293,7 +293,7 @@ fi
 out_j=$(cd "$O" && java -cp classes CastStoreTest 2>&1)
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/CastStoreTest.class" CastStoreTest 2>&1)
 if [ "$out_n" == "$out_j" ]; then echo "PASS CastStoreTest against java"; else echo "FAIL CastStoreTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
-# boxed Integers inside and outside the cache, against java
+# boxed Integers, Shorts and Characters inside and outside the cache, against java
 out_j=$(cd "$O" && java -cp classes BoxIdentityTest 2>&1)
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/BoxIdentityTest.class" BoxIdentityTest 2>&1)
 if [ "$out_n" == "$out_j" ]; then echo "PASS BoxIdentityTest against java"; else echo "FAIL BoxIdentityTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi

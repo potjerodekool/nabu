@@ -14,7 +14,7 @@ import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
-/** Boxed Integers inside and outside the cache, through the library: the same output as the JVM. */
+/** Boxed Integers, Shorts and Characters inside and outside the cache, through the library: the same output as the JVM. */
 public class BoxIdentityTest {
     static int[] values = {0, 1, -1, 127, -128, 128, -129, 1000, -100000, Integer.MAX_VALUE, Integer.MIN_VALUE};
     static Integer field;
@@ -114,6 +114,33 @@ public class BoxIdentityTest {
         System.out.println(sum.apply(v, v) + " " + max.apply((double) v, 2.5) + " " + got.getAsInt());
     }
 
+    static void narrow(int v) {
+        Short a = (short) v;
+        Short b = (short) v;
+        Character c = (char) v;
+        Character d = (char) v;
+        Short s = same(a);
+        System.out.println(v + " " + (a == b) + " " + (a == s) + " " + a.equals(b) + " " + java.util.Objects.equals(a, b) + " " + a.hashCode() + " " + a
+                + " " + (a + b) + " " + a.compareTo(b) + " " + a.shortValue() + " " + (a.getClass().getSimpleName()));
+        System.out.println((c == d) + " " + c.equals(d) + " " + java.util.Objects.equals(c, d) + " " + c.hashCode() + " " + (int) c.charValue() + " " + c.compareTo(d) + " "
+                + String.valueOf(c).hashCode() + " " + Character.isLetter(c));
+        Comparable<Character> comparable = c;
+        List<Character> letters = new ArrayList<>(List.of((char) (v + 1), c, d));
+        Collections.sort(letters);
+        Boolean yes = v > 0;
+        System.out.println(comparable.compareTo((char) (v + 3)) + " " + Character.compare(c, d) + " " + (letters.get(0) == (char) v) + " " + letters.size()
+                + " " + yes.compareTo(false) + " " + yes.compareTo(yes) + " " + (yes == Boolean.valueOf(v > 0)));
+        Map<Character, Integer> chars = new HashMap<>();
+        chars.merge(c, 1, Integer::sum);
+        chars.merge(d, 1, Integer::sum);
+        List<Short> shorts = new ArrayList<>(List.of(a, b));
+        System.out.println(chars.size() + " " + chars.get((char) v) + " " + shorts.contains((short) v) + " " + new HashSet<>(shorts).size()
+                + " " + new Pair(v, v).equals(new Pair(v, v)) + " " + new Chars(c, a).equals(new Chars(d, b)) + " " + String.format("%c %d %x", c, a, a));
+    }
+
+    record Chars(Character c, Short s) {
+    }
+
     static void reflection(int v) throws Exception {
         Object got = BoxIdentityTest.class.getDeclaredMethod("same", Object.class).invoke(null, v);
         System.out.println(got + " " + got.equals(v));
@@ -136,6 +163,9 @@ public class BoxIdentityTest {
         collections();
         for (int v : values) {
             functions(v);
+        }
+        for (int v : new int[] {0, 65, 127, 128, -128, -129, 200, 1000, 32767, -32768}) {
+            narrow(v);
         }
         widths(1000);
         widths(-3);

@@ -7330,6 +7330,10 @@ static void native_comparable_compareTo(nabu_interp_frame_t *frame, void **args,
         }
         if (!nabu_box_kind(a) && b != NULL && !plain_value(b)) { NATIVE_RET_INT(frame, strcmp((const char *)a, (const char *)b)); return; }   /* Strings */
     }
+    if ((nabu_box_kind(a) == 1 || nabu_box_kind(a) == 2) && nabu_box_kind(a) == nabu_box_kind(b)) {   /* two Characters or two Booleans: as their compareTo */
+        NATIVE_RET_INT(frame, (int)(uint32_t)(uintptr_t)a - (int)(uint32_t)(uintptr_t)b);
+        return;
+    }
     char ba[8], bb[8];
     if ((nabu_box_kind(a) && nabu_box_kind(a) < 4) || (nabu_box_kind(b) && nabu_box_kind(b) < 4)) { const char *x = nabu_box_kind(a) ? nabu_box_text(a, ba) : "", *y = nabu_box_kind(b) ? nabu_box_text(b, bb) : ""; NATIVE_RET_INT(frame, strcmp(x, y)); return; }
     int64_t x = (int64_t)(intptr_t)nabu_unbox(a), y = (int64_t)(intptr_t)nabu_unbox(b);
@@ -7728,6 +7732,7 @@ static int number_of(void *v, char *kind, int64_t *bits) {
 
 static int numbers_equal(void *a, void *b) {
     char ka, kb; int64_t ba, bb;
+    if (nabu_box_same(a, b)) return 1;   /* Characters and Booleans too, which are no numbers */
     if (!number_of(a, &ka, &ba) || !number_of(b, &kb, &bb)) return 0;
     int fa = ka == 'D' || ka == 'F', fb = kb == 'D' || kb == 'F';
     return fa == fb && (!fa || ka == kb) && (fa || (ka == 'J') == (kb == 'J')) && ba == bb;   /* a Long equals only a Long, an Integer only an Integer */
@@ -7744,7 +7749,7 @@ static void native_number_equals(nabu_interp_frame_t *frame, void **args, int na
 }
 static void native_number_hashCode(nabu_interp_frame_t *frame, void **args, int nargs) { NATIVE_RET_INT(frame, nabu_interp_hash_code(nargs > 0 ? args[0] : NULL)); }
 static void native_number_toString(nabu_interp_frame_t *frame, void **args, int nargs) { frame->result = nabu_interp_object_to_string(nargs > 0 ? args[0] : NULL); frame->has_result = 1; }
-static void native_tagged_equals(nabu_interp_frame_t *frame, void **args, int nargs) { NATIVE_RET_INT(frame, nargs > 1 && args[0] == args[1]); }
+static void native_tagged_equals(nabu_interp_frame_t *frame, void **args, int nargs) { NATIVE_RET_INT(frame, nargs > 1 && (args[0] == args[1] || nabu_box_same(args[0], args[1]))); }
 static void native_tagged_hashCode(nabu_interp_frame_t *frame, void **args, int nargs) { NATIVE_RET_INT(frame, nabu_interp_hash_code(nargs > 0 ? args[0] : NULL)); }
 
 /* Comparison of two boxed numbers (Double.compare semantics for the floating point kinds). */
@@ -9158,6 +9163,9 @@ static void register_builtins(void) {
     register_native("java/lang/Byte", "hashCode", "()I", native_number_hashCode);
     register_native("java/lang/Byte", "toString", "()Ljava/lang/String;", native_number_toString);
     register_native("java/lang/Byte", "compareTo", "(Ljava/lang/Byte;)I", native_short_compareTo);
+    /* a Character and a Boolean are no objects either: the bytecode of the JDK would read a field of them. The difference of the values. */
+    register_native("java/lang/Character", "compareTo", "(Ljava/lang/Character;)I", native_short_compareTo);
+    register_native("java/lang/Boolean", "compareTo", "(Ljava/lang/Boolean;)I", native_short_compareTo);
     register_native("java/lang/Double", "equals", "(Ljava/lang/Object;)Z", native_number_equals);
     register_native("java/lang/Double", "hashCode", "()I", native_number_hashCode);
     register_native("java/lang/Double", "toString", "()Ljava/lang/String;", native_number_toString);

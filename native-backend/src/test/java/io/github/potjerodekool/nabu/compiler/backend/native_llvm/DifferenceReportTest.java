@@ -36,4 +36,27 @@ class DifferenceReportTest {
                       -> app.Main.main
                       -> app.Native.read"""), text);
     }
+
+    @Test
+    void listsThePlacesOfOneClassTogetherWithTheCallersOfOne() {
+        ClosureInfo.reset(node -> node.startsWith("app/Native.far")
+                ? List.of(node, "app/Main.run()V", "app/Main.main([Ljava/lang/String;)V")
+                : List.of(node, "app/Main.main([Ljava/lang/String;)V"));
+        ClosureInfo.add("app.Native_far", ClosureInfo.Kind.NATIVE, "app/Native.far()V");
+        ClosureInfo.add("app.Native_near", ClosureInfo.Kind.NATIVE, "app/Native.near()V");
+
+        final var lines = DifferenceReport.lines(DifferenceReport.findings(
+                List.of("app.Native_near", "app.Native_far"),
+                List.of("app.Other_A_FIELD", "app.Other_B_FIELD", "app.Third_field")));
+
+        assertEquals(List.of("app.Native_near", "    from app.Main.main", "      -> app.Native.near", "app.Native_far"),
+                lines.subList(3, 7), lines.toString());
+        assertEquals("# app.Native (2), with the callers of the first", lines.get(2));
+        assertTrue(String.join("\n", lines).contains("""
+                # app.Other (2)
+                app.Other_A_FIELD
+                app.Other_B_FIELD
+
+                app.Third_field"""), lines.toString());
+    }
 }

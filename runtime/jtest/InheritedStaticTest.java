@@ -54,6 +54,59 @@ public class InheritedStaticTest {
         }
     }
 
+    static int mark(String name) {
+        System.out.println(name);
+        return 1;
+    }
+
+    /* Interfaces: with a class, those that declare a default method are initialized too (JLS 12.4.1). */
+    interface Greets {
+        int MARK = mark("Greets");
+
+        default void greet() {
+        }
+    }
+
+    interface Quiet extends Greets {
+        int MARK = mark("Quiet");
+
+        static void one() {
+        }
+
+        private void two() {
+        }
+    }
+
+    interface Waves {
+        int MARK = mark("Waves");
+
+        default void wave() {
+        }
+    }
+
+    interface Plain {
+        int MARK = mark("Plain");
+
+        void plain();
+    }
+
+    static class Greeter extends Base implements Plain, Quiet, Waves {
+        static {
+            System.out.println("Greeter");
+        }
+
+        @Override
+        public void plain() {
+        }
+    }
+
+    interface Nods extends Waves {
+        int MARK = mark("Nods");
+
+        default void nod() {
+        }
+    }
+
     public static void main(String[] args) {
         System.out.println("start");
         System.out.println(Read.made);
@@ -62,6 +115,9 @@ public class InheritedStaticTest {
         System.out.println(Call.TABLE[1]);
         System.out.println(Made.own);
         new Made();
+        System.out.println(Nods.MARK);
+        new Greeter().greet();
+        System.out.println(Quiet.MARK + Plain.MARK);
         System.out.println("end");
     }
 }

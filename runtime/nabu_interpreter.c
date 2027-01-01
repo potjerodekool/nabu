@@ -1154,6 +1154,29 @@ static void clinit_running_remove(const char *cls) {
 static int clinit_is_final(const char *cls) {
     nabu_world_lock(); int r = strset_has(&clinit_done_set, cls) || strset_has(&clinit_never_set, cls); nabu_world_unlock(); return r;
 }
+/* Whether an interface declares an instance method with code: a default method, and as HotSpot counts it, a private one too. */
+static int declares_default_method(const char *itf) {
+    int n = nabu_interp_methods_for_class(itf, NULL, 1 << 20), found = 0;
+    nabu_interp_method_t **ms = n > 0 ? (nabu_interp_method_t **)malloc(sizeof *ms * (size_t)n) : NULL;
+    if (ms == NULL) return 0;
+    n = nabu_interp_methods_for_class(itf, ms, n);
+    for (int i = 0; i < n && !found; i++) found = ms[i]->code != NULL && !(ms[i]->access & 0x0008) && ms[i]->name[0] != '<';
+    free(ms);
+    return found;
+}
+/* With a class, the superinterfaces that declare a default method are initialized, each after its own superinterfaces, in the order
+ * in which they are named (JLS 12.4.2). */
+static void ensure_default_superinterfaces(const char *cls, int depth) {
+    int ic = depth > 40 ? 0 : nabu_get_interface_count(cls);
+    char **ifs = ic > 0 ? nabu_get_interfaces(cls) : NULL;
+    for (int i = 0; ifs != NULL && i < ic; i++) {
+        if (is_jdk_class(ifs[i])) continue;
+        nabu_classfile_load_class(ifs[i]);
+        ensure_default_superinterfaces(ifs[i], depth + 1);
+        if (declares_default_method(ifs[i])) ensure_clinit(ifs[i]);
+    }
+}
+
 static void ensure_clinit(const char *cls) {
     if (cls == NULL) return;
     /* the sets and the list of running initializations are tables: looked at, and the class claimed, with the world lock; the <clinit> runs without it */
@@ -1175,9 +1198,10 @@ static void ensure_clinit(const char *cls) {
     if (tracked) { clinit_running[clinit_running_n].cls = strdup(cls); clinit_running[clinit_running_n].owner = interp_thread_token(); clinit_running_n++; }
     nabu_world_unlock();
     nabu_classfile_load_class(cls);   /* a getstatic can come before any method of the class ran */
-    if (!is_jdk_class(cls)) {   /* its superclass first (JLS 12.4.2) */
+    if (!is_jdk_class(cls) && !nabu_class_is_interface(cls)) {   /* its superclass and interfaces with defaults first (JLS 12.4.2) */
         const char *sup = nabu_class_super_name(cls);
         if (sup != NULL && !is_jdk_class(sup)) ensure_clinit(sup);
+        ensure_default_superinterfaces(cls, 0);
     }
     nabu_interp_method_t *ci = nabu_interp_find_method(cls, "<clinit>", "()V");
     if (ci != NULL) {

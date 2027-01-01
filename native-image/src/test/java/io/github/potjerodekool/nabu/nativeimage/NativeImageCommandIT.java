@@ -83,6 +83,39 @@ class NativeImageCommandIT {
     }
 
     @Test
+    void theDefaultProxySelectorFollowsTheProxyPropertiesAsOnTheJvm() throws Exception {
+        final Path jar = jar("app.Main", Map.of("app/Main.java", """
+                package app;
+
+                import java.net.ProxySelector;
+                import java.net.URI;
+
+                public class Main {
+                    public static void main(String[] args) {
+                        ProxySelector selector = ProxySelector.getDefault();
+                        System.out.println(selector.getClass().getName());
+                        System.out.println(selector.select(URI.create("http://example.com/")));
+                        System.setProperty("http.proxyHost", "proxy.example");
+                        System.setProperty("http.proxyPort", "3128");
+                        System.out.println(selector.select(URI.create("http://example.com/")));
+                        System.out.println(selector.select(URI.create("http://localhost/")));
+                        System.out.println(selector.select(URI.create("http://127.0.0.1/")));
+                    }
+                }
+                """), Map.of());
+
+        final Path exe = build(0, "-d", temp.resolve("bin").toString(), "-jar", jar.toString());
+
+        assertEquals("""
+                sun.net.spi.DefaultProxySelector
+                [DIRECT]
+                [HTTP @ proxy.example/<unresolved>:3128]
+                [DIRECT]
+                [DIRECT]
+                """, run(exe));
+    }
+
+    @Test
     void aClassThatIsNotOnTheClassPathThrowsAsOnTheJvm() throws Exception {
         final Path jar = jar("app.Main", Map.of("app/Main.java", """
                 package app;

@@ -1908,6 +1908,9 @@ static void native_object_toString(nabu_interp_frame_t *frame, void **args, int 
     (void)nargs;
     void *obj = (args != NULL) ? args[0] : NULL;
     if (obj == NULL) { frame->result = (void *)strdup("null"); frame->has_result = 1; return; }
+    /* A tagged box (false, 'a', 0, a Byte or Short) and a Long, Float or Double have the text of their value. */
+    char k; int64_t bits;
+    if (nabu_box_kind(obj) || nabu_interp_heap_box(obj, &k, &bits)) { frame->result = (void *)nabu_interp_object_to_string(obj); frame->has_result = 1; return; }
     /* If it's a small integer, return its string representation. */
     if ((uintptr_t)obj < (1 << 20)) {
         char buf[64];

@@ -64,6 +64,9 @@ if [ "$java_out" == "$wide_out" ]; then echo "PASS WideStackTest"; else echo "FA
 java_out=$(cd "$O" && java -cp classes CoreOpsTest 2>&1)
 core_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/CoreOpsTest.class" CoreOpsTest 2>&1)
 if [ "$java_out" == "$core_out" ]; then echo "PASS CoreOpsTest"; else echo "FAIL CoreOpsTest"; diff <(echo "$java_out") <(echo "$core_out"); fail=1; fi
+java_out=$(cd "$O" && java -cp classes ValueTextTest 2>&1)
+vt_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/ValueTextTest.class" ValueTextTest 2>&1)
+if [ "$java_out" == "$vt_out" ]; then echo "PASS ValueTextTest"; else echo "FAIL ValueTextTest"; diff <(echo "$java_out") <(echo "$vt_out"); fail=1; fi
 java_out=$(cd "$O" && java -cp classes BoxedValuesTest 2>&1)
 bx_out=$(cd "$O" && timeout 60 ./test_run "$O/classes/BoxedValuesTest.class" BoxedValuesTest 2>&1)
 if [ "$java_out" == "$bx_out" ]; then echo "PASS BoxedValuesTest"; else echo "FAIL BoxedValuesTest"; diff <(echo "$java_out") <(echo "$bx_out"); fail=1; fi
@@ -270,7 +273,7 @@ if command -v cargo >/dev/null 2>&1; then
   # almost everything compiled (threshold 2): a <clinit> that runs while the compiler works must not wait for the compiler's lock, and a
   # compiled call of a record's toString names the record
   # (JitClinitCatchTest: compiling a <clinit> must not initialize the classes its code only names, GenericsReflectTest: generic signatures)
-  for t in EnumSwitchTest PatternSwitchTest StreamsTest RecordTest JitClinitCatchTest GenericsReflectTest JitNpeMessageTest JitHiddenStaticTest StackOverflowTest InheritedStaticTest; do
+  for t in EnumSwitchTest PatternSwitchTest StreamsTest RecordTest JitClinitCatchTest GenericsReflectTest JitNpeMessageTest JitHiddenStaticTest StackOverflowTest InheritedStaticTest ValueTextTest; do
     out_jit=$(cd "$O" && NABU_JIT_THRESHOLD=2 timeout 60 ./test_run "$O/classes/$t.class" $t 2>&1)
     out_java=$(cd "$O" && java -cp classes $t 2>&1)
     if [ "$out_jit" == "$out_java" ]; then echo "PASS $t with the JIT"; else echo "FAIL $t with the JIT"; diff <(echo "$out_java") <(echo "$out_jit"); fail=1; fi

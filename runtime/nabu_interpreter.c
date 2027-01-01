@@ -2066,7 +2066,8 @@ static int has_loop(nabu_interp_method_t *m) {
 static int shortest_digits(double v, int is_float, char *digits, int *exp10) {
     char buf[64];
     int prec;
-    for (prec = 1; prec <= 17; prec++) {
+    /* two digits at least, as Java: the smallest double is 4.9E-324, although 5E-324 reads back as the same value */
+    for (prec = 2; prec <= 17; prec++) {
         snprintf(buf, sizeof buf, "%.*e", prec - 1, v);
         if (is_float ? (strtof(buf, NULL) == (float)v) : (strtod(buf, NULL) == v)) break;
     }
@@ -4306,7 +4307,7 @@ static void *invoke_plain_run(nabu_interp_method_t *m, void **args, int nargs) {
             case 0x69: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)(a*b)); break; }
             case 0x6a: { int bb=(int)(intptr_t)pop(f); int aa=(int)(intptr_t)pop(f); float fb,fa; memcpy(&fb,&bb,sizeof(fb)); memcpy(&fa,&aa,sizeof(fa)); float r=fa*fb; int rb; memcpy(&rb,&r,sizeof(rb)); push(f,(void*)(intptr_t)rb); break; }
             case 0x6b: { int64_t bb=(int64_t)(intptr_t)pop(f); int64_t aa=(int64_t)(intptr_t)pop(f); double db,da; memcpy(&db,&bb,sizeof(db)); memcpy(&da,&aa,sizeof(da)); double r=da*db; int64_t rb; memcpy(&rb,&r,sizeof(rb)); push(f,(void*)(intptr_t)rb); break; }
-            case 0x6d: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); push(f,(void*)(intptr_t)(b==0?0:(b==-1?(int64_t)(0ul-(uint64_t)a):a/b))); break; }
+            case 0x6d: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); if (b == 0) { jit_host_throw_arith_i(); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; } push(f,(void*)(intptr_t)(b==-1?(int64_t)(0ul-(uint64_t)a):a/b)); break; }
             case 0x6e: { float b=S2F(pop(f)); float a=S2F(pop(f)); push(f,F2S(a/b)); break; }
             case 0x6f: { double b=S2D(pop(f)); double a=S2D(pop(f)); push(f,D2S(a/b)); break; }
             case 0x71: { int64_t b=(int64_t)(intptr_t)pop(f); int64_t a=(int64_t)(intptr_t)pop(f); if (b == 0) { interp_pending_exc("java/lang/ArithmeticException", "/ by zero"); if (interp_jmp_active) longjmp(interp_jmp_buf, 1); running = 0; break; } push(f,(void*)(intptr_t)(b==-1?0:a%b)); break; }

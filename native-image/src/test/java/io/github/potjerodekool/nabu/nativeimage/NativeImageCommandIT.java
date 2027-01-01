@@ -163,17 +163,26 @@ class NativeImageCommandIT {
             environment.put("GSETTINGS_BACKEND", "keyfile");
             environment.put("XDG_CONFIG_HOME", temp.resolve("config").toString());
             environment.put("XDG_CURRENT_DESKTOP", "GNOME");
-        } else if (throwAway) {
-            setSystemProxy(os);
         }
+        final boolean sets = throwAway && !os.contains("linux");
 
-        final String jvm = output(environment, java, "-cp", jar.toString(), "app.Main");
-        final String executable = output(environment, exe.toString());
+        try {
+            if (sets) {
+                setSystemProxy(os);
+            }
+            final String jvm = output(environment, java, "-cp", jar.toString(), "app.Main");
+            final String executable = output(environment, exe.toString());
 
-        System.out.println("system proxies of " + os + ":\n" + jvm);
-        assertEquals(jvm, executable);
-        if (throwAway) {
-            assertTrue(jvm.contains("HTTP @ proxy.example"), jvm);
+            System.out.println("system proxies of " + os + ":\n" + jvm);
+            assertEquals(jvm, executable);
+            if (throwAway) {
+                assertTrue(jvm.contains("HTTP @ proxy.example"), jvm);
+            }
+        } finally {
+            // the runner sends its log through the proxy of the system: a proxy left behind loses the log
+            if (sets) {
+                removeSystemProxy(os);
+            }
         }
     }
 
@@ -255,7 +264,23 @@ class NativeImageCommandIT {
         }
     }
 
-    /** Only for a machine that is thrown away: the proxy is not taken away again. */
+    private static void removeSystemProxy(final String os) throws Exception {
+        if (os.contains("windows")) {
+            final String key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+            output(Map.of(), "reg", "add", key, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "0", "/f");
+            output(Map.of(), "reg", "delete", key, "/v", "ProxyServer", "/f");
+            output(Map.of(), "reg", "delete", key, "/v", "ProxyOverride", "/f");
+            return;
+        }
+        for (final String service : output(Map.of(), "networksetup", "-listallnetworkservices").lines().skip(1).toList()) {
+            final String name = service.startsWith("*") ? service.substring(1) : service;
+            output(Map.of(), "sudo", "-n", "networksetup", "-setwebproxystate", name, "off");
+            output(Map.of(), "sudo", "-n", "networksetup", "-setsecurewebproxystate", name, "off");
+            output(Map.of(), "sudo", "-n", "networksetup", "-setproxybypassdomains", name, "Empty");
+        }
+    }
+
+    /** Only for a machine that is thrown away: it changes the settings of the system. */
     private void setSystemProxy(final String os) throws Exception {
         if (os.contains("windows")) {
             final String key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";

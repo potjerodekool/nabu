@@ -270,7 +270,7 @@ if command -v cargo >/dev/null 2>&1; then
   # almost everything compiled (threshold 2): a <clinit> that runs while the compiler works must not wait for the compiler's lock, and a
   # compiled call of a record's toString names the record
   # (JitClinitCatchTest: compiling a <clinit> must not initialize the classes its code only names, GenericsReflectTest: generic signatures)
-  for t in EnumSwitchTest PatternSwitchTest StreamsTest RecordTest JitClinitCatchTest GenericsReflectTest JitNpeMessageTest JitHiddenStaticTest StackOverflowTest InheritedStaticTest; do
+  for t in EnumSwitchTest PatternSwitchTest StreamsTest RecordTest JitClinitCatchTest GenericsReflectTest JitNpeMessageTest JitHiddenStaticTest StackOverflowTest InheritedStaticTest ArithmeticTest; do
     out_jit=$(cd "$O" && NABU_JIT_THRESHOLD=2 timeout 60 ./test_run "$O/classes/$t.class" $t 2>&1)
     out_java=$(cd "$O" && java -cp classes $t 2>&1)
     if [ "$out_jit" == "$out_java" ]; then echo "PASS $t with the JIT"; else echo "FAIL $t with the JIT"; diff <(echo "$out_java") <(echo "$out_jit"); fail=1; fi
@@ -289,6 +289,10 @@ fi
 out_j=$(cd "$O" && java -cp classes CastStoreTest 2>&1)
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/CastStoreTest.class" CastStoreTest 2>&1)
 if [ "$out_n" == "$out_j" ]; then echo "PASS CastStoreTest against java"; else echo "FAIL CastStoreTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
+# division by zero and the texts of numbers, against java
+out_j=$(cd "$O" && java -cp classes ArithmeticTest 2>&1)
+out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/ArithmeticTest.class" ArithmeticTest 2>&1)
+if [ "$out_n" == "$out_j" ]; then echo "PASS ArithmeticTest against java"; else echo "FAIL ArithmeticTest against java"; diff <(echo "$out_j") <(echo "$out_n"); fail=1; fi
 # which classes an inherited static member initializes, against java
 out_j=$(cd "$O" && java -cp classes InheritedStaticTest 2>&1)
 out_n=$(cd "$O" && timeout 120 ./test_run "$O/classes/InheritedStaticTest.class" InheritedStaticTest 2>&1)

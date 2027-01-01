@@ -7,8 +7,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 /**
  * Says at build time where the executable will fail or differ from the JVM: each case with a code, the reason, what to
@@ -93,26 +97,64 @@ final class DifferenceReport {
         final List<String> lines = new ArrayList<>();
         for (final Code code : Code.values()) {
             final List<Finding> ofCode = findings.stream().filter(f -> f.code() == code)
-                    .sorted(java.util.Comparator.comparing(Finding::subject)).toList();
+                    .sorted(Comparator.comparing(Finding::subject)).toList();
             if (ofCode.isEmpty()) {
                 continue;
             }
             lines.add("# " + code.id() + " (" + ofCode.size() + ") " + code.description);
             lines.add("# instead: " + code.advice);
-            for (final Finding finding : ofCode) {
-                lines.add(finding.subject());
-                final List<String> path = callers(finding.path());
-                for (int i = 0; i < path.size(); i++) {
-                    if (path.size() > PATH_START + PATH_END && i == PATH_START) {
-                        lines.add("    ... " + (path.size() - PATH_START - PATH_END) + " more");
-                        i = path.size() - PATH_END;
-                    }
-                    lines.add("    " + (i == 0 ? "from " : "  -> ") + path.get(i));
-                }
-            }
-            lines.add("");
+            final Map<String, List<Finding>> ofClass = ofCode.stream()
+                    .collect(Collectors.groupingBy(DifferenceReport::owner, TreeMap::new, Collectors.toList()));
+            ofClass.forEach((owner, members) -> addClass(lines, owner, members));
         }
         return lines;
+    }
+
+    /**
+     * The places of one class below each other, with the callers of one of them: the shortest, as a report that
+     * repeats a path for each method of a class is too long to read. That one comes first.
+     */
+    private static void addClass(final List<String> lines, final String owner, final List<Finding> members) {
+        final Finding shown = members.stream().filter(member -> !member.path().isEmpty())
+                .min(Comparator.comparingInt(member -> callers(member.path()).size()))
+                .orElse(members.getFirst());
+        if (members.size() > 1) {
+            lines.add("# " + owner + " (" + members.size() + ")"
+                    + (shown.path().isEmpty() ? "" : ", with the callers of the first"));
+        }
+        lines.add(shown.subject());
+        addCallers(lines, callers(shown.path()));
+        for (final Finding member : members) {
+            if (member != shown) {
+                lines.add(member.subject());
+            }
+        }
+        // a blank line, so a class with one place does not look like part of the one before
+        lines.add("");
+    }
+
+    private static void addCallers(final List<String> lines, final List<String> path) {
+        for (int i = 0; i < path.size(); i++) {
+            if (path.size() > PATH_START + PATH_END && i == PATH_START) {
+                lines.add("    ... " + (path.size() - PATH_START - PATH_END) + " more");
+                i = path.size() - PATH_END;
+            }
+            lines.add("    " + (i == 0 ? "from " : "  -> ") + path.get(i));
+        }
+    }
+
+    /**
+     * The class of a place. From the method itself when the closure knows it; else from the subject, which is
+     * {@code pkg.Owner_member}: a member may have underscores of its own, so the first one after the package counts.
+     */
+    private static String owner(final Finding finding) {
+        if (!finding.path().isEmpty()) {
+            final String method = readable(finding.path().getLast());
+            return method.substring(0, Math.max(0, method.lastIndexOf('.')));
+        }
+        final String subject = finding.subject();
+        final int member = subject.indexOf('_', subject.lastIndexOf('.') + 1);
+        return member < 0 ? subject : subject.substring(0, member);
     }
 
     /**

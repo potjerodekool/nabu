@@ -103,7 +103,7 @@ you distribute an executable, include that license text and say where the source
 | `NABU-N005` | no implementation, for a reason the build does not know |
 | `NABU-N006` | a static field of a class outside the compiled closure: it keeps its default value |
 
-The report lists what the program *can* reach according to the build, which is more than it does reach: a case deep in the JDK may never happen. The callers that are shown are the first ones the build found, not all of them. An empty report is not a proof that the executable behaves like the JVM.
+The report lists what the program *can* reach according to the build, which is more than it does reach: a case deep in the JDK may never happen. The places of one class stand together, and of those one shows who calls it, the first of the group. The callers that are shown are the first ones the build found, not all of them. An empty report is not a proof that the executable behaves like the JVM.
 
 **Failing the build.** `--fail-on-differences` fails when the report has any place. A small program has a handful; a Spring application has more than a
 thousand, most in libraries that it never reaches, because the callers are a static over-approximation (dispatch goes to every class that could be there).

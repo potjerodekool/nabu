@@ -61,6 +61,10 @@ The executable contains only what the build can reach from `main`. Three things 
 - **ServiceLoader.** The `META-INF/services/<service>` files of the jars on the class path are embedded, and the providers they name are compiled and created through reflection. `ServiceLoader.load(Service.class)` finds them as on a JVM. Providers of the JDK itself (module `provides`) are not listed: the JDK uses its built-in defaults.
 - **Strict mode.** Without `--strict` a method without implementation only stops the program when it is executed. The JDK always has some of these (see `<name>.unresolved.txt`), so `--strict` only looks at the program and its libraries.
 
+## System proxies
+
+With `java.net.useSystemProxies=true`, set before the first use of `ProxySelector`, the executable reads the proxies of the system: the Internet settings of the user on Windows, those of CFNetwork on macOS, and GLib's proxy resolver (the settings of GNOME) on Linux, when it is installed. A proxy auto-configuration script, and automatic discovery, are not evaluated on Windows and macOS: only the proxies that are set there are used.
+
 ## Not there yet
 
 A faster build (the JDK part is compiled again every time), a check of `Class.forName` calls against the configuration, and a distribution that does not need Maven.

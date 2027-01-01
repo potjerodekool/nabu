@@ -46,6 +46,7 @@ public final class JavaSubstitutions {
             Map.entry("java/lang/Throwable", ThrowableSubstitution.class),
             Map.entry("jdk/internal/loader/BootLoader", BootLoaderSubstitution.class),
             Map.entry("java/nio/file/Files", FilesSubstitution.class),
+            Map.entry("sun/net/spi/DefaultProxySelector", DefaultProxySelectorSubstitution.class),
             Map.entry("java/security/Security$SecPropLoader", SecurityPropertiesSubstitution.class),
             Map.entry("java/security/Security", SecurityPropertiesSubstitution.class),
             Map.entry("jdk/internal/event/EventHelper", EventHelperSubstitution.class),

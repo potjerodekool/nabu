@@ -37,6 +37,7 @@ extern char **environ;   /* the headers of macOS declare it only for code that l
 #include <signal.h>
 #include <sys/wait.h>
 #include <sys/ioctl.h>
+#include <dlfcn.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -7778,11 +7779,155 @@ static void jcl_sock_set_blocking(jcl_sock s, int blocking) {
 }
 
 /* ---- java.net.InetAddress and friends: no IPv6, no interface list ---- */
-/* Two more static init() natives that have nothing to do here: there are no system proxies to read, and the key of a
- * file is left empty. Without them a connection through a SOCKS check or a file lock stops the program. */
-BIND(uint8_t, jcl_DefaultProxySelector_init, "sun.net.spi.DefaultProxySelector_init.m", (void)) { return 0; }
-/* Only asked when init says that there are system proxies. */
-BIND(void *, jcl_DefaultProxySelector_getSystemProxies, "sun.net.spi.DefaultProxySelector_getSystemProxies", (void)) { return NULL; }
+/* The proxies of the system (ProxySelectorSupport): only what the system says, as text; Java chooses from it. */
+#define JCL_PROXY "io.github.potjerodekool.nabu.compiler.backend.bytecode.runtime.ProxySelectorSupport_"
+#ifdef _WIN32
+/* The proxy settings of the current user ("Internet Options"), through winhttp.dll so that no program links it. */
+typedef struct { BOOL auto_detect; LPWSTR auto_config_url; LPWSTR proxy; LPWSTR bypass; } jcl_ie_proxy;
+typedef BOOL (WINAPI *jcl_ie_proxy_fn)(jcl_ie_proxy *);
+static jcl_ie_proxy_fn jcl_ie_proxy_lookup(void) {
+    HMODULE lib = LoadLibraryA("winhttp.dll");
+    return lib == NULL ? NULL : (jcl_ie_proxy_fn)(void *)GetProcAddress(lib, "WinHttpGetIEProxyConfigForCurrentUser");
+}
+static int jcl_proxy_supported(void) { return jcl_ie_proxy_lookup() != NULL; }
+static void jcl_proxy_wide(char *out, size_t size, size_t *used, const wchar_t *text) {
+    if (text == NULL || *used + 1 >= size) return;
+    int n = WideCharToMultiByte(CP_UTF8, 0, text, -1, out + *used, (int)(size - *used), NULL, NULL);
+    if (n > 0) *used += (size_t)n - 1;
+}
+static const char *jcl_proxy_settings(const char *url, char *out, size_t size) {
+    (void)url;
+    jcl_ie_proxy_fn lookup = jcl_ie_proxy_lookup();
+    jcl_ie_proxy config = { FALSE, NULL, NULL, NULL };
+    if (lookup == NULL || !lookup(&config)) return NULL;
+    size_t used = (size_t)snprintf(out, size, "windows\n");
+    jcl_proxy_wide(out, size, &used, config.proxy);
+    if (used + 1 < size) { out[used++] = '\n'; out[used] = 0; }
+    jcl_proxy_wide(out, size, &used, config.bypass);
+    if (config.auto_config_url != NULL) GlobalFree(config.auto_config_url);
+    if (config.proxy != NULL) GlobalFree(config.proxy);
+    if (config.bypass != NULL) GlobalFree(config.bypass);
+    return out;
+}
+#elif defined(__APPLE__)
+/* CFNetworkCopySystemProxySettings, loaded at run time so that no program links the frameworks. */
+static struct {
+    void *(*copy)(void);
+    const void *(*get)(const void *, const void *);
+    const void *(*string)(const void *, const char *, uint32_t);
+    unsigned char (*text)(const void *, char *, long, uint32_t);
+    unsigned char (*number)(const void *, long, void *);
+    long (*count)(const void *);
+    const void *(*at)(const void *, long);
+    unsigned long (*type_of)(const void *);
+    unsigned long (*string_type)(void);
+    unsigned long (*number_type)(void);
+    void (*release)(const void *);
+} jcl_cf;
+static int jcl_proxy_supported(void) {
+    void *cf = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", RTLD_LAZY);
+    void *net = dlopen("/System/Library/Frameworks/CFNetwork.framework/CFNetwork", RTLD_LAZY);
+    if (cf == NULL || net == NULL) return 0;
+    *(void **)&jcl_cf.copy = dlsym(net, "CFNetworkCopySystemProxySettings");
+    *(void **)&jcl_cf.get = dlsym(cf, "CFDictionaryGetValue");
+    *(void **)&jcl_cf.string = dlsym(cf, "CFStringCreateWithCString");
+    *(void **)&jcl_cf.text = dlsym(cf, "CFStringGetCString");
+    *(void **)&jcl_cf.number = dlsym(cf, "CFNumberGetValue");
+    *(void **)&jcl_cf.count = dlsym(cf, "CFArrayGetCount");
+    *(void **)&jcl_cf.at = dlsym(cf, "CFArrayGetValueAtIndex");
+    *(void **)&jcl_cf.type_of = dlsym(cf, "CFGetTypeID");
+    *(void **)&jcl_cf.string_type = dlsym(cf, "CFStringGetTypeID");
+    *(void **)&jcl_cf.number_type = dlsym(cf, "CFNumberGetTypeID");
+    *(void **)&jcl_cf.release = dlsym(cf, "CFRelease");
+    return jcl_cf.copy != NULL && jcl_cf.get != NULL && jcl_cf.string != NULL && jcl_cf.release != NULL;
+}
+#define JCL_CF_UTF8 0x08000100u
+/* A string, or a number as text; nothing for another type. */
+static int jcl_cf_value(const void *value, char *out, size_t size) {
+    if (value == NULL) return 0;
+    if (jcl_cf.type_of(value) == jcl_cf.string_type()) return jcl_cf.text(value, out, (long)size, JCL_CF_UTF8);
+    if (jcl_cf.type_of(value) == jcl_cf.number_type()) {
+        int number = 0;
+        if (!jcl_cf.number(value, 9 /* kCFNumberIntType */, &number)) return 0;
+        snprintf(out, size, "%d", number);
+        return 1;
+    }
+    return 0;
+}
+static const void *jcl_cf_get(const void *settings, const char *key) {
+    const void *name = jcl_cf.string(NULL, key, JCL_CF_UTF8);
+    if (name == NULL) return NULL;
+    const void *value = jcl_cf.get(settings, name);
+    jcl_cf.release(name);
+    return value;
+}
+static void jcl_proxy_append(char *out, size_t size, const char *a, const char *b) {
+    size_t used = strlen(out);
+    snprintf(out + used, size - used, "%s%s", a, b);
+}
+static const char *jcl_proxy_settings(const char *url, char *out, size_t size) {
+    (void)url;
+    if (!jcl_proxy_supported()) return NULL;
+    const void *settings = jcl_cf.copy();
+    if (settings == NULL) return NULL;
+    static const char *keys[] = { "HTTPEnable", "HTTPProxy", "HTTPPort", "HTTPSEnable", "HTTPSProxy", "HTTPSPort",
+        "FTPEnable", "FTPProxy", "FTPPort", "SOCKSEnable", "SOCKSProxy", "SOCKSPort", "ExcludeSimpleHostnames" };
+    char value[512];
+    snprintf(out, size, "mac");
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+        if (!jcl_cf_value(jcl_cf_get(settings, keys[i]), value, sizeof value)) continue;
+        jcl_proxy_append(out, size, "\n", keys[i]);
+        jcl_proxy_append(out, size, "=", value);
+    }
+    const void *exceptions = jcl_cf_get(settings, "ExceptionsList");
+    if (exceptions != NULL) {
+        jcl_proxy_append(out, size, "\n", "ExceptionsList=");
+        long count = jcl_cf.count(exceptions);
+        for (long i = 0; i < count; i++) {
+            if (jcl_cf_value(jcl_cf.at(exceptions, i), value, sizeof value)) jcl_proxy_append(out, size, value, ";");
+        }
+    }
+    jcl_cf.release(settings);
+    return out;
+}
+#else
+/* GLib's proxy resolver (the settings of GNOME, as the JDK reads them), loaded when it is there. */
+static void *(*jcl_gio_default)(void);
+static char **(*jcl_gio_lookup)(void *, const char *, void *, void **);
+static void (*jcl_gio_strfreev)(char **);
+static void *jcl_gio_resolver(void) {
+    void *gio = dlopen("libgio-2.0.so.0", RTLD_LAZY);
+    if (gio == NULL) return NULL;
+    *(void **)&jcl_gio_default = dlsym(gio, "g_proxy_resolver_get_default");
+    *(void **)&jcl_gio_lookup = dlsym(gio, "g_proxy_resolver_lookup");
+    *(void **)&jcl_gio_strfreev = dlsym(gio, "g_strfreev");
+    int (*supported)(void *) = NULL;
+    *(void **)&supported = dlsym(gio, "g_proxy_resolver_is_supported");
+    if (jcl_gio_default == NULL || jcl_gio_lookup == NULL || jcl_gio_strfreev == NULL || supported == NULL) return NULL;
+    void *resolver = jcl_gio_default();
+    return resolver != NULL && supported(resolver) ? resolver : NULL;
+}
+static int jcl_proxy_supported(void) { return jcl_gio_resolver() != NULL; }
+static const char *jcl_proxy_settings(const char *url, char *out, size_t size) {
+    void *resolver = jcl_gio_resolver();
+    if (resolver == NULL) return NULL;
+    char **proxies = jcl_gio_lookup(resolver, url, NULL, NULL);
+    if (proxies == NULL) return NULL;
+    size_t used = (size_t)snprintf(out, size, "uris");
+    for (int i = 0; proxies[i] != NULL && used < size; i++) used += (size_t)snprintf(out + used, size - used, "\n%s", proxies[i]);
+    jcl_gio_strfreev(proxies);
+    return out;
+}
+#endif
+BIND(uint8_t, jcl_ProxySelectorSupport_supported0, JCL_PROXY "supported0", (void)) { return (uint8_t)jcl_proxy_supported(); }
+BIND(void *, jcl_ProxySelectorSupport_settings0, JCL_PROXY "settings0", (void *url)) {
+    char out[8192];
+    const char *settings = url == NULL ? NULL : jcl_proxy_settings(nabu_cstr(url), out, sizeof out);
+    return settings == NULL ? NULL : nabu_jstring_new(settings);
+}
+
+/* One more static init() native that has nothing to do here: the key of a file is left empty. Without it a file lock
+ * stops the program. */
 BIND(void, jcl_FileKey_init, "sun.nio.ch.FileKey_init.m", (void *fd, void *info)) { (void)fd; (void)info; }
 BIND(void, jcl_InetAddress_init, "java.net.InetAddress_init.m", (void)) { jcl_net_startup(); }
 BIND(void, jcl_Inet4Address_init, "java.net.Inet4Address_init.m", (void)) { }

@@ -13,6 +13,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -113,6 +114,91 @@ class NativeImageCommandIT {
                 [DIRECT]
                 [DIRECT]
                 """, run(exe));
+    }
+
+    /**
+     * The settings of the system are read, so the proxies are compared with what {@code java} gives on the same machine.
+     * On a runner of GitHub, which is thrown away afterwards, a proxy is set first on Windows and macOS; for GNOME on
+     * Linux the settings come from a file of the test.
+     */
+    @Test
+    void theSystemProxiesAreThoseThatTheJvmReads() throws Exception {
+        final Path jar = jar("app.Main", Map.of("app/Main.java", """
+                package app;
+
+                import java.net.ProxySelector;
+                import java.net.URI;
+
+                public class Main {
+                    public static void main(String[] args) {
+                        System.setProperty("java.net.useSystemProxies", "true");
+                        String[] addresses = {"http://example.com/", "https://example.com/", "socket://example.com:80",
+                                "http://build.internal.example/", "http://localhost/"};
+                        for (String address : addresses) {
+                            System.out.println(address + " " + ProxySelector.getDefault().select(URI.create(address)));
+                        }
+                    }
+                }
+                """), Map.of());
+        final Path exe = build(0, "-d", temp.resolve("bin").toString(), "-jar", jar.toString());
+        final String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        final String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
+        final Map<String, String> environment = new HashMap<>();
+        final boolean throwAway = "github-hosted".equals(System.getenv("RUNNER_ENVIRONMENT"));
+        if (os.contains("linux")) {
+            final Path keyfile = temp.resolve("config/glib-2.0/settings/keyfile");
+            Files.createDirectories(keyfile.getParent());
+            Files.writeString(keyfile, """
+                    [system/proxy]
+                    mode='manual'
+                    ignore-hosts=['localhost', '*.internal.example']
+
+                    [system/proxy/http]
+                    host='proxy.example'
+                    port=3128
+                    """);
+            environment.put("GSETTINGS_BACKEND", "keyfile");
+            environment.put("XDG_CONFIG_HOME", temp.resolve("config").toString());
+            environment.put("XDG_CURRENT_DESKTOP", "GNOME");
+        } else if (throwAway) {
+            setSystemProxy(os);
+        }
+
+        final String jvm = output(environment, java, "-cp", jar.toString(), "app.Main");
+        final String executable = output(environment, exe.toString());
+
+        System.out.println("system proxies of " + os + ":\n" + jvm);
+        assertEquals(jvm, executable);
+        if (throwAway && !os.contains("linux")) {
+            assertTrue(jvm.contains("proxy.example:3128"), jvm);
+        }
+    }
+
+    /** Only for a machine that is thrown away: the proxy is not taken away again. */
+    private void setSystemProxy(final String os) throws Exception {
+        if (os.contains("windows")) {
+            final String key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+            output(Map.of(), "reg", "add", key, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "1", "/f");
+            output(Map.of(), "reg", "add", key, "/v", "ProxyServer", "/d", "proxy.example:3128", "/f");
+            output(Map.of(), "reg", "add", key, "/v", "ProxyOverride", "/d", "*.internal.example;<local>", "/f");
+            return;
+        }
+        for (final String service : output(Map.of(), "networksetup", "-listallnetworkservices").lines().skip(1).toList()) {
+            final String name = service.startsWith("*") ? service.substring(1) : service;
+            output(Map.of(), "sudo", "-n", "networksetup", "-setwebproxy", name, "proxy.example", "3128");
+            output(Map.of(), "sudo", "-n", "networksetup", "-setsecurewebproxy", name, "proxy.example", "3128");
+            output(Map.of(), "sudo", "-n", "networksetup", "-setproxybypassdomains", name, "*.internal.example", "localhost");
+        }
+    }
+
+    private static String output(final Map<String, String> environment, final String... command) throws Exception {
+        final ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
+        builder.environment().putAll(environment);
+        final Process process = builder.start();
+        final String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertTrue(process.waitFor(60, TimeUnit.SECONDS), output);
+        assertEquals(0, process.exitValue(), output);
+        return output.replace("\r\n", "\n");
     }
 
     @Test

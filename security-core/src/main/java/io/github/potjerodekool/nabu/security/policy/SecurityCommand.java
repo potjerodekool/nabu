@@ -275,7 +275,7 @@ public final class SecurityCommand {
                   sign <file> --key <env:NAME | keychain:NAME | key file>
                   sign <file> --pkcs11 <provider configuration> --alias <name> --pin <env:NAME | keychain:NAME>
                                                        the same with an ECDSA P-256 key on a hardware token (PKCS#11)
-                  sign <file> --cosign <env:NAME | key file> [--cosign-password <env:NAME | keychain:NAME>]
+                  sign <file> --cosign <env:NAME | key file | KMS reference> [--cosign-password <env:NAME | keychain:NAME>]
                                                        <file>.sigstore.json by the installed cosign; nothing is published
                                        writes <file>.nabu-sig
                   verify <file> [--sig <file>] [--key <ed25519:... | file>]...

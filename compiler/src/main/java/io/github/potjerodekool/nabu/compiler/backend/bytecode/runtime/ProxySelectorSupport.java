@@ -80,8 +80,15 @@ public final class ProxySelectorSupport {
         }
     }
 
-    /** One proxy as a URI, {@code scheme://[user@]host:port}; {@code direct://} adds none. */
+    /**
+     * One proxy as a URI, {@code scheme://[user@]host:port}; {@code direct://} adds none. {@code none://} is the direct
+     * connection that CFNetwork lists, which the JDK keeps.
+     */
     private static void uri(final String uri, final List<Proxy> proxies) {
+        if (uri.startsWith("none:")) {
+            proxies.add(Proxy.NO_PROXY);
+            return;
+        }
         final int scheme = uri.indexOf("://");
         if (scheme < 0 || uri.startsWith("direct")) {
             return;

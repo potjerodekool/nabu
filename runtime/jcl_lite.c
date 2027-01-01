@@ -7869,7 +7869,7 @@ static struct {
     int32_t (*run_loop)(const void *, double, unsigned char);
     void (*stop_loop)(void *);
     void (*invalidate)(void *);
-    const void *type_key, *host_key, *port_key, *http, *https, *socks, *pac, *pac_key;
+    const void *type_key, *host_key, *port_key, *http, *https, *socks, *pac, *pac_key, *none;
 } jcl_cf;
 static const void *jcl_cf_constant(void *lib, const char *name) {
     const void **symbol = (const void **)dlsym(lib, name);
@@ -7898,6 +7898,7 @@ static int jcl_proxy_supported(void) {
     *(void **)&jcl_cf.stop_loop = dlsym(cf, "CFRunLoopStop");
     *(void **)&jcl_cf.invalidate = dlsym(cf, "CFRunLoopSourceInvalidate");
     jcl_cf.pac = jcl_cf_constant(net, "kCFProxyTypeAutoConfigurationURL");
+    jcl_cf.none = jcl_cf_constant(net, "kCFProxyTypeNone");
     jcl_cf.pac_key = jcl_cf_constant(net, "kCFProxyAutoConfigurationURLKey");
     jcl_cf.type_key = jcl_cf_constant(net, "kCFProxyTypeKey");
     jcl_cf.host_key = jcl_cf_constant(net, "kCFProxyHostNameKey");
@@ -7943,6 +7944,10 @@ static void jcl_cf_add(const void *proxies, const void *url, int scripts, char *
         if (type == NULL) continue;
         if (scripts && jcl_cf.pac != NULL && jcl_cf.equal(type, jcl_cf.pac)) {
             jcl_cf_pac(proxy, url, out, size, used);
+            continue;
+        }
+        if (jcl_cf.none != NULL && jcl_cf.equal(type, jcl_cf.none)) {
+            *used += (size_t)snprintf(out + *used, size - *used, "\nnone://");
             continue;
         }
         const char *scheme = jcl_cf.equal(type, jcl_cf.socks) ? "socks"

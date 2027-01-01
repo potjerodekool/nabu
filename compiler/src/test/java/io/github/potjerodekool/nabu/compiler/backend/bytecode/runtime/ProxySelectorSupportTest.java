@@ -44,4 +44,10 @@ class ProxySelectorSupportTest {
                 choose("uris\nhttp://user@web:8080\nsocks5://tunnel\ndirect://", "http", "example.com"));
         assertEquals("direct", choose("uris\ndirect://", "http", "example.com"));
     }
+
+    @Test
+    void theDirectConnectionThatMacOsListsIsKept() {
+        assertEquals("[HTTP @ proxy.example:3128, DIRECT]",
+                choose("uris\nhttp://proxy.example:3128\nnone://", "http", "example.com"));
+    }
 }

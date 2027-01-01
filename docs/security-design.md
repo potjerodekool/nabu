@@ -478,13 +478,17 @@ revision, builder, tool versions, parameters, dependencies, result); and **repro
 - **The key command (#289, part 2c).** `nabu security deps keys list | fetch <fingerprint> [--keyserver <https url>] [--from <file>] | pin <group> <fingerprint> [--accept <fingerprint>] |
   unpin <group> | refresh`. Keys are kept in `~/.nabu/keys/<fingerprint>.asc` (the module `security-pgp` reads them), only if the answer holds a key with exactly the fingerprint asked and
   that key has a self-signature that verifies; a pin is written to `nabu.lock` only with `--accept` and the full fingerprint again. Only `fetch` and `refresh` use the network.
-- **Not done:** keyless Sigstore and a KMS for the signatures of a user (see below).
+- **A key in a KMS:** `nabu security sign <file> --cosign <awskms|gcpkms|azurekms|hashivault>://...`. The connection is that of Cosign, not one of
+  Nabu; Nabu passes the reference on, with the variables of that service only, and puts the reference in the audit log. The result is a Cosign
+  signature: Nabu's own verification and the deployment gate do not read it. Tried against a Vault in development mode (`security-tools.yml`,
+  Linux), **not against AWS, Google Cloud or Azure**.
+- **Not done:** keyless Sigstore for the signatures of a user (see below).
 - **A key on a hardware token (#289, part 4).** `nabu security sign <file> --pkcs11 <provider configuration> --alias <name> --pin <env:NAME |
   keychain:NAME>` signs through the SunPKCS11 provider of the JDK. The provider of JDK 25 (and of 27) has **no Ed25519**, so such a key is ECDSA on
   P-256: the signature file says `"algorithm": "ECDSA-P256"` and the public key is `ecdsa-p256:<base64>`, which `signing.trusted-keys`, `verify --key`
   and the revocations take as they take `ed25519:` keys. An older Nabu reads such a signature as malformed, which is not valid. The configuration file
   names a library that is loaded into the process, so it is refused in the project or a repository; the PIN is only a reference. Tested against SoftHSM
-  (`pkcs11.yml`), **not with a hardware token**. **Not built:** an external KMS (each has an API and a login of its own), and making keys on the token
+  (`pkcs11.yml`), **not with a hardware token**. **Not built:** making keys on the token
   (`keytool` or the tool of the vendor does that).
 - **Keyless signing and Sigstore (#289, part 4): not built, on purpose.** Signing with Cosign and a key of your own is built (#388). Keyless signing
   needs an identity provider and writes the identity (often an e-mail address or a CI workflow) into a public log; that does not fit a build on a

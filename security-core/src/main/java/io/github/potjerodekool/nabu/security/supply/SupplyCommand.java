@@ -21,7 +21,7 @@ import java.util.Map;
  * keygen     --private &lt;file&gt; --public &lt;file&gt; [--project &lt;dir&gt;]
  * sign       &lt;file&gt; --key &lt;env:NAME | key file&gt; [--project &lt;dir&gt;]
  * sign       &lt;file&gt; --pkcs11 &lt;provider configuration&gt; --alias &lt;name&gt; --pin &lt;env:NAME | keychain:NAME&gt; [--project &lt;dir&gt;]
- * sign       &lt;file&gt; --cosign &lt;env:NAME | key file&gt; [--cosign-password &lt;env:NAME | keychain:NAME&gt;] [--key ...] [--project &lt;dir&gt;]
+ * sign       &lt;file&gt; --cosign &lt;env:NAME | key file | KMS reference&gt; [--cosign-password &lt;env:NAME | keychain:NAME&gt;] [--key ...] [--project &lt;dir&gt;]
  * verify     &lt;file&gt; [--sig &lt;file&gt;] [--key &lt;ed25519:... | public key file&gt;]... [--project &lt;dir&gt;]
  * provenance [module] [--project &lt;dir&gt;]
  * </pre>
@@ -155,7 +155,7 @@ public final class SupplyCommand {
             return 2;
         }
         if (file == null || key == null && cosignKey == null && pkcs11 == null || cosignKey == null && cosignPassword != null) {
-            err.println("nabu security sign: <file> and --key <env:NAME | keychain:NAME | key file>, --pkcs11 <configuration> or --cosign <env:NAME | key file> are required");
+            err.println("nabu security sign: <file> and --key <env:NAME | keychain:NAME | key file>, --pkcs11 <configuration> or --cosign <env:NAME | key file | KMS reference> are required");
             return 2;
         }
         if (!Files.isRegularFile(file)) {
@@ -169,7 +169,9 @@ public final class SupplyCommand {
                     && PolicyFiles.load(project, nabuHome, environment).toolsRequirePinned();
             final var bundle = io.github.potjerodekool.nabu.security.tools.CosignSigner.sign(file, cosignKey, cosignPassword, project, nabuHome,
                     requirePinned, environment);
-            record(nabuHome, now, file, "cosign", err);
+            // which key of a KMS was used is worth knowing and is no secret; a key file or a variable is not named
+            final var kms = io.github.potjerodekool.nabu.security.tools.CosignSigner.KMS.keySet().stream().anyMatch(cosignKey::startsWith);
+            record(nabuHome, now, file, kms ? "cosign " + cosignKey : "cosign", err);
             out.println("nabu security: signed " + file.getFileName() + " with cosign, nothing published: " + bundle);
             out.println("nabu security: check with: cosign verify-blob --key <public key> --bundle " + bundle.getFileName()
                     + " --rekor-threshold=0 " + file.getFileName());

@@ -26,10 +26,25 @@ nabu security scan --lock Cargo.lock    # a lock file of another build tool
 nabu security vex                       # CycloneDX VEX from the statements in nabu.vex.toml
 nabu security vex --sbom release.json   # the same for a stored SBOM
 nabu security sign app.jar --cosign ~/keys/cosign.key   # app.jar.sigstore.json, checked with cosign verify-blob; nothing is published
+nabu security sign app.jar --cosign hashivault://release # the same with a key in a KMS, which never leaves it
 nabu security analyze                   # build, then run the whole build gate: for a commit and CI
 nabu security gate build                # run the build gate on its own, without building
 nabu security status                    # the result of the last gate
 </pre>
+
+<h3>A key in a KMS</h3>
+
+<p><code>--cosign</code> also takes a reference to a key in a key management service that Cosign has built in. The key is made and kept there; Cosign asks the service to sign. Each kind of reference gets its own variables of
+your environment and no others:</p>
+<pre>
+awskms://...      AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, AWS_PROFILE, AWS_REGION, AWS_SHARED_CREDENTIALS_FILE, ...
+gcpkms://...      GOOGLE_APPLICATION_CREDENTIALS
+azurekms://...    AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_FEDERATED_TOKEN_FILE, AZURE_CONFIG_DIR, ...
+hashivault://...  VAULT_ADDR, VAULT_TOKEN, VAULT_NAMESPACE, VAULT_CACERT, ...
+</pre>
+<p>Cosign runs with an empty home directory, so a login that is kept in a file (<code>~/.vault-token</code>, <code>~/.aws</code>, the login of <code>gcloud</code>) is only found when its variable says where it is. Give the one who
+checks the signature the public key (<code>cosign public-key --key &lt;reference&gt;</code>). This makes a Cosign signature: <code>nabu security verify</code> and the deployment gate read Nabu signatures only.
+Tried against a Vault in development mode; not against AWS, Google Cloud or Azure.</p>
 
 <h2>Gates</h2>
 <p>

@@ -228,6 +228,21 @@ jobs:
         id: mavencache
         uses: ./.github/actions/maven-cache
 
+      # a key in a KMS for Cosign: a Vault in development mode, in memory and thrown away with the job. Linux only, as it is a container
+      - name: Start a Vault with a signing key
+        if: runner.os == 'Linux'
+        env:
+          VAULT_IMAGE: hashicorp/vault@sha256:4e33b126a59c0c333b76fb4e894722462659a6bec7c48c9ee8cea56fccfd2569
+        run: |
+          token=$(openssl rand -hex 16)
+          docker run -d --name vault -p 127.0.0.1:8200:8200 -e VAULT_DEV_ROOT_TOKEN_ID="$token" "$VAULT_IMAGE"
+          vault() { docker exec -e VAULT_ADDR=http://127.0.0.1:8200 -e VAULT_TOKEN="$token" vault vault "$@"; }
+          for i in $(seq 30); do vault status >/dev/null 2>&1 && break; sleep 1; done
+          vault secrets enable transit
+          vault write -f transit/keys/nabu type=ecdsa-p256
+          echo "NABU_TEST_VAULT_ADDR=http://127.0.0.1:8200" >> "$GITHUB_ENV"
+          echo "NABU_TEST_VAULT_TOKEN=$token" >> "$GITHUB_ENV"
+
       - name: Install and run the real Syft, Cosign and Checkov from the catalog of the repository
         run: >
           mvn -B test -pl security-api,security-core -am
@@ -238,7 +253,9 @@ jobs:
         run: |
           report=$(ls security-core/target/surefire-reports/*CatalogToolsRealTest.txt)
           cat "$report"
-          if grep -q "Skipped: [1-9]" "$report"; then echo "::error::CatalogToolsRealTest skipped"; exit 1; fi
+          # the key in a Vault is the one test that only Linux can run
+          allowed=$([ "$RUNNER_OS" = Linux ] && echo 0 || echo 1)
+          if ! grep -q "Skipped: $allowed," "$report"; then echo "::error::CatalogToolsRealTest skipped"; exit 1; fi
 
       - name: Save the Maven cache
         if: always()

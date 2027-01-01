@@ -100,6 +100,42 @@ class CatalogToolsRealTest {
         assertTrue(runtime.run(new ToolRuntime.RunRequest(cosign, verify, java.util.List.of(), 60, 65536)).exitCode() != 0);
     }
 
+    /**
+     * A key in the transit engine of a Vault (an ecdsa-p256 key named nabu), which {@code NABU_TEST_VAULT_ADDR} and {@code NABU_TEST_VAULT_TOKEN}
+     * name. The other key management services of Cosign are not tried: they need an account.
+     */
+    @Test
+    void cosignSignsWithAKeyThatStaysInAVault() throws Exception {
+        final var address = System.getenv("NABU_TEST_VAULT_ADDR");
+        Assumptions.assumeTrue(address != null, "set NABU_TEST_VAULT_ADDR to try a key in a Vault");
+        install("cosign");
+        final var environment = new java.util.HashMap<>(System.getenv());
+        environment.put("VAULT_ADDR", address);
+        environment.put("VAULT_TOKEN", System.getenv("NABU_TEST_VAULT_TOKEN"));
+        final var cosign = store.executable(store.find("cosign"));
+        final var runtime = new LocalProcessRuntime(environment);
+        final var project = Files.createDirectories(dir.resolve("project"));
+        final var sbom = Files.writeString(project.resolve("sbom.json"), "{}\n");
+        final var home = store.root().getParent();
+
+        final var bundle = CosignSigner.sign(sbom, "hashivault://nabu", null, project, home, false, environment);
+
+        final var publicKey = runtime.run(new ToolRuntime.RunRequest(cosign, java.util.List.of("public-key", "--key", "hashivault://nabu"),
+                java.util.List.of("VAULT_ADDR", "VAULT_TOKEN"), 60, 65536));
+        assertTrue(publicKey.exitCode() == 0, publicKey.stderr());
+        final var pub = Files.writeString(dir.resolve("vault.pub"), publicKey.stdout());
+        final var good = runtime.run(new ToolRuntime.RunRequest(cosign, java.util.List.of("verify-blob", "--key", pub.toString(), "--bundle",
+                bundle.toString(), "--rekor-threshold=0", sbom.toString()), java.util.List.of(), 60, 65536));
+        assertTrue(good.exitCode() == 0, good.stderr());
+        assertTrue(!Files.readString(bundle).contains("tlogEntries"), "nothing was published");
+
+        environment.put("VAULT_TOKEN", "not-the-token");
+        Files.delete(bundle);
+        org.junit.jupiter.api.Assertions.assertThrows(io.github.potjerodekool.nabu.security.supply.SupplyException.class,
+                () -> CosignSigner.sign(sbom, "hashivault://nabu", null, project, home, false, environment));
+        assertTrue(!Files.exists(bundle));
+    }
+
     private void installsAndIsNotAScanner(final String id) throws Exception {
         install(id);
         final var result = new ToolAnalysis(id, store, new LocalProcessRuntime()).analyze(new AnalysisContext(dir, GatePhase.BUILD, false));

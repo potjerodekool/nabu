@@ -7781,6 +7781,8 @@ static void jcl_sock_set_blocking(jcl_sock s, int blocking) {
 /* Two more static init() natives that have nothing to do here: there are no system proxies to read, and the key of a
  * file is left empty. Without them a connection through a SOCKS check or a file lock stops the program. */
 BIND(uint8_t, jcl_DefaultProxySelector_init, "sun.net.spi.DefaultProxySelector_init.m", (void)) { return 0; }
+/* Only asked when init says that there are system proxies. */
+BIND(void *, jcl_DefaultProxySelector_getSystemProxies, "sun.net.spi.DefaultProxySelector_getSystemProxies", (void)) { return NULL; }
 BIND(void, jcl_FileKey_init, "sun.nio.ch.FileKey_init.m", (void *fd, void *info)) { (void)fd; (void)info; }
 BIND(void, jcl_InetAddress_init, "java.net.InetAddress_init.m", (void)) { jcl_net_startup(); }
 BIND(void, jcl_Inet4Address_init, "java.net.Inet4Address_init.m", (void)) { }

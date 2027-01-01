@@ -183,6 +183,8 @@ public final class BytecodeReachabilityCompiler {
             "java/security/Signature", List.of(
                     "sun/security/rsa/RSASignature$SHA1withRSA", "sun/security/rsa/RSASignature$SHA256withRSA",
                     "sun/security/rsa/RSASignature$SHA384withRSA", "sun/security/rsa/RSASignature$SHA512withRSA"),
+            // ProxySelector.<clinit> makes the default selector with Class.forName; without it getDefault() was null.
+            "java/net/ProxySelector", List.of("sun/net/spi/DefaultProxySelector"),
             // The message texts of javac: resource bundle classes that only a string names.
             "com/sun/tools/javac/util/JavacMessages", List.of(
                     "com/sun/tools/javac/resources/compiler", "com/sun/tools/javac/resources/javac",

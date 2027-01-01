@@ -227,7 +227,11 @@ if [ "$java_out" == "$js_out" ]; then echo "PASS JsrTest"; else echo "FAIL JsrTe
 # the method JIT (runtime/jit, needs cargo): the same output with and without it, and with it for the compiled calls
 if command -v cargo >/dev/null 2>&1; then
   (cd "$R/jit" && cargo build --release -q) || exit 1
-  export NABU_JIT_LIB="$R/jit/target/release/libnabu_jit.so" NABU_JIT_THRESHOLD=5
+  JITLIB="$R/jit/target/release/libnabu_jit.so"
+  [ "$(uname)" == Darwin ] && JITLIB="$R/jit/target/release/libnabu_jit.dylib"
+  # without the library the interpreter just goes on without the JIT, and the tests "with the JIT" would say nothing
+  [ -f "$JITLIB" ] || { echo "FAIL no JIT library $JITLIB"; exit 1; }
+  export NABU_JIT_LIB="$JITLIB" NABU_JIT_THRESHOLD=5
   out_jit=$(cd "$O" && timeout 60 ./test_run "$O/classes/JitTest.class" JitTest 2>&1)
   out_int=$(cd "$O" && NABU_JIT=0 timeout 60 ./test_run "$O/classes/JitTest.class" JitTest 2>&1)
   if [ "$out_jit" == "$out_int" ] && echo "$out_jit" | grep -q 'div0'; then echo "PASS JitTest"; else echo "FAIL JitTest"; echo "--- jit"; echo "$out_jit"; echo "--- interpreted"; echo "$out_int"; fail=1; fi

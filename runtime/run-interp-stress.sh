@@ -22,6 +22,7 @@ if printf '#include <gc.h>\nint main(void) { GC_init(); return 0; }\n' | gcc -x 
   HAVE_GC=1
 fi
 JITLIB="$R/jit/target/release/libnabu_jit.so"
+[ "$(uname)" == Darwin ] && JITLIB="$R/jit/target/release/libnabu_jit.dylib"
 TESTS="${STRESS_TESTS:-ThreadsTest Threads2Test MonitorsTest ForkJoinTest ParallelTest JitThreadsTest StreamsTest ApiConcurrencyTest VirtualThreadsTest ProcessTest}"
 fail=0
 one() {   # one <binary> <test> <tag> <copy> : the output of one run in $W/out.<tag>.<test>.<copy>

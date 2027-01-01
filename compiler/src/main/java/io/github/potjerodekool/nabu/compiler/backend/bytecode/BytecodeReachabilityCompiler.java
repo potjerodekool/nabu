@@ -779,7 +779,10 @@ public final class BytecodeReachabilityCompiler {
             // table (uniName.dat of the JDK modules) through the zip classes. Neither works in a native program (a
             // NullPointerException and an InternalError); without them a program that uses a regex is smaller.
             Map.entry("java/util/regex/Pattern", Set.of("normalize")),
-            Map.entry("java/lang/CharacterName", Set.of("getInstance")));
+            Map.entry("java/lang/CharacterName", Set.of("getInstance")),
+            // JAXB turns a java.awt.Image into XML through AWT, which a native program does not have (and the PNG it writes
+            // needs compression). Any program that has JAXB reaches it, and through it most of AWT.
+            Map.entry("org/glassfish/jaxb/runtime/v2/model/impl/RuntimeBuiltinLeafInfoImpl$10", Set.of("convertToBufferedImage")));
 
     /**
      * Void methods whose body becomes empty. {@code Tripwire.trip} only

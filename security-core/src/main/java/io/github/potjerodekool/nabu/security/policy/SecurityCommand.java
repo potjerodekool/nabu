@@ -260,7 +260,7 @@ public final class SecurityCommand {
                   analyze [--project <dir>] [--module <name>] [--data <dir>] [--offline]
                                                        builds, then runs the whole build gate, the external tools too: for a commit and CI
                   gate build|release [--project <dir>] [--module <name>] [--data <dir>]
-                  gate build --lock <lock file>... [--project <dir>] [--data <dir>]
+                  gate build [--lock <lock file>...] [--sbom <sbom>...] [--project <dir>] [--data <dir>]
                   gate deployment [--artifacts <dir>] [--manifests <dir>] [--project <dir>] [--data <dir>]
                                                        runs a gate on its own; exit code 1 if it blocks (nabu build does this itself)
                   fix [--plan | --apply [--major | --auto]] [--project <dir>] [--module <name>] [--data <dir>]

@@ -22,6 +22,7 @@ nabu security update                    # fetch the OSV data of Maven (the only 
 nabu security update --kev              # also the CISA list of actively exploited vulnerabilities
 nabu security scan                      # match the components against that data, offline
 nabu security scan --sbom release.json  # a stored SBOM, without the project
+nabu security gate build --sbom release.json   # the same, judged by the policy: exit code 1 when it blocks
 nabu security scan --lock Cargo.lock    # a lock file of another build tool
 nabu security vex                       # CycloneDX VEX from the statements in nabu.vex.toml
 nabu security vex --sbom release.json   # the same for a stored SBOM
@@ -192,10 +193,55 @@ The images themselves are not checked, not their signatures and not what is in t
         they count for the age of the data. <code>--remove-source acme</code> takes them out.</li>
     <li>Actively exploited vulnerabilities: after <code>update --kev</code>, a finding in the CISA KEV catalog is marked, and <code>block-exploited = true</code> under
         <code>[security.gates.&lt;phase&gt;]</code> blocks on it whatever its severity. A vulnerability that is not on the list may be exploited too.</li>
-    <li>Keep the SBOM of a release with the released files and sign it; <code>nabu security scan --sbom</code> checks it later against the data of that day.</li>
+    <li>Keep the SBOM of a release with the released files and sign it; <code>nabu security scan --sbom</code> reports on it later against the data of that day, and
+        <code>nabu security gate build --sbom</code> judges it (see <a href="#watching-releases">watching releases</a>).</li>
     <li><code>nabu security provenance</code>: a provenance file for a module; <code>keygen</code>, <code>sign</code> and <code>verify</code> make and check Ed25519 signatures (<code>.nabu-sig</code>).
         The private key stays outside the project; a signing key is read from an environment variable or a key file, never from the policy.</li>
 </ul>
+
+<h2 id="watching-releases">Watching releases</h2>
+
+<p>An advisory can appear after a release. No server is needed to notice: a scheduled job that judges the SBOMs of what was released, and fails when one of them no longer passes. <code>gate build --sbom</code> (once per file) uses the
+same policy, exceptions (scope <code>project</code>) and audit log as the other gates. A signature next to an SBOM (<code>.nabu-sig</code>) that does not verify fails the gate; an SBOM without one is accepted.
+A vulnerability that you accepted goes in an exception of the policy, with its expiry date. This option is in Nabu after <code>0.1.0-rc8</code>.</p>
+
+<pre>
+name: Watch releases
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    env:
+      NABU_VERSION: '...'          # a release that has gate build --sbom
+    steps:
+      - uses: actions/checkout@v5  # project.toml: the policy and the exceptions
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Install Nabu
+        run: |
+          curl -fsSL "https://github.com/potjerodekool/nabu/releases/download/v$NABU_VERSION/install.sh" | sh -s -- --version "$NABU_VERSION" --no-modify-path
+          echo "$HOME/.nabu/bin" &gt;&gt; "$GITHUB_PATH"
+      - name: SBOMs of the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download --pattern '*.cdx.json*' --dir sboms
+      - name: Judge them against the advisories of today
+        run: |
+          nabu security update --kev
+          args=()
+          for file in sboms/*.cdx.json; do args+=(--sbom "$file"); done
+          nabu security gate build "${args[@]}"
+</pre>
+
+<p>This takes the SBOMs that the release has as files (<code>nabu security sbom</code> writes one to <code>target/nabu/security/</code>); without any, the job fails. <code>update</code> fetches the data of Maven; add
+<code>--ecosystem</code> for what else the SBOMs list.</p>
 
 <h2>What an ordinary build checks</h2>
 <p><code>nabu build</code>, <code>test</code>, <code>run</code> and <code>native</code> check the dependencies of <code>nabu.lock</code> and do not run the external tools, so that they stay fast; the

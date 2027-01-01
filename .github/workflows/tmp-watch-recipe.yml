@@ -1,0 +1,42 @@
+name: Try the watch recipe (temporary)
+on:
+  push:
+    branches: [ feature/gate-sbom ]
+permissions:
+  contents: read
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Nabu of this branch, laid out as install.sh does (gate build --sbom is in no release yet)
+        run: |
+          mvn -B -q package -pl cli -am -DskipTests -Dmaven.javadoc.skip=true
+          version=$(ls cli/target/nabu-*.zip | sed 's|.*/nabu-||; s|\.zip$||')
+          mkdir -p "$HOME/.nabu/versions/$version" "$HOME/.nabu/bin"
+          unzip -q cli/target/nabu-*.zip -d "$HOME/.nabu/versions/$version"
+          echo "$version" > "$HOME/.nabu/current"
+          cp "$HOME/.nabu/versions/$version/bin/nabu" "$HOME/.nabu/bin/nabu"
+          chmod +x "$HOME/.nabu/bin/nabu"
+          echo "$HOME/.nabu/bin" >> "$GITHUB_PATH"
+      - name: A vulnerable release fails the recipe
+        run: |
+          mkdir sboms
+          echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"library","group":"org.apache.logging.log4j","name":"log4j-core","version":"2.14.1","purl":"pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1"}]}' > sboms/app.cdx.json
+          if (
+            nabu security update --kev
+            args=()
+            for file in sboms/*.cdx.json; do args+=(--sbom "$file"); done
+            nabu security gate build "${args[@]}"
+          ); then echo "::error::the recipe passed a vulnerable release"; exit 1; fi
+      - name: A fixed release passes it
+        run: |
+          echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"library","group":"org.apache.logging.log4j","name":"log4j-core","version":"2.25.4","purl":"pkg:maven/org.apache.logging.log4j/log4j-core@2.25.4"}]}' > sboms/app.cdx.json
+          nabu security update --kev
+          args=()
+          for file in sboms/*.cdx.json; do args+=(--sbom "$file"); done
+          nabu security gate build "${args[@]}"

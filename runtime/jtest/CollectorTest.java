@@ -38,7 +38,9 @@ public class CollectorTest {
         return sum;
     }
 
-    static WeakReference<Object> weak() { return new WeakReference<>(new byte[1 << 16]); }
+    static void weak(List<WeakReference<Object>> weaks) {
+        for (int i = 0; i < 20; i++) weaks.add(new WeakReference<>(new byte[1 << 16]));
+    }
     static void fill(List<PhantomReference<Object>> phantoms, Map<Object, String> map, ReferenceQueue<Object> queue) {
         for (int i = 0; i < 20; i++) {
             phantoms.add(new PhantomReference<>(new Object(), queue));
@@ -90,7 +92,8 @@ public class CollectorTest {
         System.gc();
         System.out.println(made[49] + " " + made.length + " " + trace[0].getMethodName() + " " + new Throwable().getStackTrace()[0].equals(trace[0]));
 
-        var w = weak();
+        var weaks = new ArrayList<WeakReference<Object>>();
+        weak(weaks);
         var queue = new ReferenceQueue<Object>();
         var phantoms = new ArrayList<PhantomReference<Object>>();
         var weakMap = new WeakHashMap<Object, String>();
@@ -100,7 +103,7 @@ public class CollectorTest {
         weakMap.put(strongKey, "kept");
         for (int i = 0; i < 4; i++) System.gc();
         // a conservative collector may see an old reference on a stack: a few may stay
-        System.out.println("weak cleared " + (w.get() == null));
+        System.out.println("weak cleared " + (weaks.stream().filter(w -> w.get() == null).count() > 15));
         System.out.println("queued " + (queue.remove(2000) != null));
         System.out.println("map expunged " + (weakMap.size() < 5) + " " + weakMap.get(strongKey));
         System.out.println("soft kept " + soft.get()[0]);

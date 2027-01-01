@@ -68,6 +68,42 @@ class GateCommandTest {
         assertEquals(java.util.List.of(), log.verify().problems());
     }
 
+    private Path sbom(final String release, final String version) throws Exception {
+        final var file = Files.createDirectories(dir.resolve("releases").resolve(release)).resolve("app.cdx.json");
+        return Files.writeString(file, "{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.6\",\"components\":[{\"type\":\"library\",\"group\":\"com.google.guava\","
+                + "\"name\":\"guava\",\"version\":\"" + version + "\",\"purl\":\"pkg:maven/com.google.guava/guava@" + version + "\"}]}");
+    }
+
+    @Test
+    void storedSbomsAreJudgedWithoutAProject() throws Exception {
+        data();
+        final var old = sbom("1.0", "32.1.3-jre").toString();
+        final var fixed = sbom("2.0", "33.0.0-jre").toString();
+        final var at = Files.createDirectories(dir.resolve("watch")).toString();
+
+        final var good = run("gate", "build", "--sbom", fixed, "--project", at);
+        assertEquals(0, good.code(), good.out() + good.err());
+
+        final var both = run("gate", "build", "--sbom", old, "--sbom", fixed, "--project", at);
+        assertEquals(1, both.code(), both.out() + both.err());
+        // the two files have the same name, so the finding says which one it is in
+        assertTrue(both.out().contains("GHSA-gate-0001"), both.out());
+        final var report = Files.readString(dir.resolve("watch").resolve(BuildGate.LAST_RESULT));
+        assertTrue(report.contains("1.0/app.cdx.json") && report.contains("2.0/app.cdx.json"), report);
+
+        final var unreadable = Files.writeString(dir.resolve("broken.json"), "not an SBOM").toString();
+        final var broken = run("gate", "build", "--sbom", unreadable, "--sbom", fixed, "--project", at);
+        assertEquals(1, broken.code(), broken.out());
+        assertTrue(broken.out().contains("INCOMPLETE"), broken.out());
+
+        Files.writeString(Path.of(fixed + ".nabu-sig"), "not a signature");
+        final var tampered = run("gate", "build", "--sbom", fixed, "--project", at);
+        assertEquals(1, tampered.code(), tampered.out());
+        assertTrue(tampered.out().contains("does not verify"), tampered.out());
+
+        assertEquals(2, run("gate", "release", "--sbom", fixed).code());
+    }
+
     @Test
     void aProjectWithoutAPolicyIsNotChecked() throws Exception {
         final var result = run("gate", "build", "--project", project("").toString());

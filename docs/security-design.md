@@ -850,6 +850,10 @@ what is deliberately left out. The first slice (#223 to #227) did not need any o
   defaults: it was asked for, and passing without having looked would be worse.
   **Checked against the real tools** by `LockFileRealToolsTest` (`lock-files.yml`, weekly and when the readers change): npm, Cargo, Go,
   Poetry, uv, pip-compile and Gradle write their own file and Syft an SBOM, on Linux, Windows and macOS.
+  **The gate over stored SBOMs** (`gate build --sbom`, repeatable, together with `--lock` or alone) is the same gate over the SBOMs of releases,
+  which is the continuous monitoring of phase 6: a scheduled CI job runs it (the recipe is on the security page of the site), and no server is
+  needed. An SBOM signature that does not verify fails; one that is not there is recorded as "none". Two files with the same name are named by
+  their path. **Not built:** notifications and "only what is new": a failing job is the notification, and an accepted finding is an exception.
 - **Left out:** running `npm`, `mvn` or `gradle`; an inventory of C/C++ sources.
 
 ### Policy distribution (needed by the policy work, which is done in its first form)

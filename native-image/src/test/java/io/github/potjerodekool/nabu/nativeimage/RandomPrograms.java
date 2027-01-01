@@ -1,5 +1,6 @@
 package io.github.potjerodekool.nabu.nativeimage;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -193,24 +194,40 @@ final class RandomPrograms {
     /** The sources of {@code count} programs and the main class, by file name. */
     static Map<String, String> generate(final long seed, final int count) {
         final var sources = new LinkedHashMap<String, String>();
-        final var calls = new StringBuilder();
+        final var numbers = new ArrayList<Integer>();
         for (int i = 0; i < count; i++) {
             // a seed of its own per program: the program with a number is the same whatever the count is
-            sources.put("app/P" + i + ".java", new RandomPrograms(new Random(seed * 1_000_003L + i)).program(i));
-            calls.append("            case ").append(i).append(" -> app.P").append(i).append(".run();\n");
+            sources.put(file(i), new RandomPrograms(new Random(seed * 1_000_003L + i)).program(i));
+            numbers.add(i);
         }
-        sources.put("app/Main.java", "package app;\n\npublic class Main {\n"
+        sources.put("app/Main.java", main(numbers));
+        return sources;
+    }
+
+    /** The name of the source of the program with this number. */
+    static String file(final int number) {
+        return "app/P" + number + ".java";
+    }
+
+    /** The main class for the programs with these numbers. */
+    static String main(final List<Integer> numbers) {
+        final var calls = new StringBuilder();
+        final var all = new StringBuilder();
+        for (final int number : numbers) {
+            calls.append("                case ").append(number).append(" -> app.P").append(number).append(".run();\n");
+            all.append(all.isEmpty() ? "" : ", ").append(number);
+        }
+        return "package app;\n\npublic class Main {\n"
                 + "    static boolean trace;\n    static long hash;\n\n"
                 + "    static void fold(int at, long value) {\n        hash = hash * 1_000_003L + value;\n"
                 + "        if (trace) {\n            System.out.println(at + \" \" + value);\n        }\n    }\n\n"
                 + "    static void run(int program) {\n        hash = 17;\n        try {\n            switch (program) {\n"
-                + calls.toString().replace("            case", "                case")
+                + calls
                 + "                default -> {\n                }\n            }\n"
                 + "        } catch (RuntimeException e) {\n            fold(-1, e.getClass().getName().hashCode());\n        }\n    }\n\n"
                 + "    public static void main(String[] args) {\n"
                 + "        if (args.length > 0) {\n            trace = true;\n            run(Integer.parseInt(args[0]));\n            return;\n        }\n"
-                + "        for (int i = 0; i < " + count + "; i++) {\n            run(i);\n            System.out.println(i + \" \" + hash);\n        }\n    }\n}\n");
-        return sources;
+                + "        for (int i : new int[]{" + all + "}) {\n            run(i);\n            System.out.println(i + \" \" + hash);\n        }\n    }\n}\n";
     }
 
     private String program(final int number) {

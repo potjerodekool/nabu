@@ -169,7 +169,7 @@ class NativeImageCommandIT {
 
         System.out.println("system proxies of " + os + ":\n" + jvm);
         assertEquals(jvm, executable);
-        if (throwAway && !os.contains("linux")) {
+        if (throwAway) {
             assertTrue(jvm.contains("proxy.example:3128"), jvm);
         }
     }

@@ -7,6 +7,8 @@ on:
   pull_request:
     paths:
       - 'runtime/**'
+      - 'native-image/src/test/java/**/RandomProgram*.java'
+      - 'native-image/src/test/java/**/ProgramReducer.java'
       - '.github/workflows/interpreter-tests.yml'
 
 permissions:
@@ -27,6 +29,52 @@ jobs:
         env:
           NABU_WIN_JIT: '1'
         run: bash runtime/run-interp-win-vthreads.sh
+
+  # random programs (RandomPrograms) in the interpreter, with and without its JIT: the same values as on the JVM
+  random-programs-interpreter:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            javacpp: linux-x86_64
+            jit: libnabu_jit.so
+          - os: macos-latest
+            javacpp: macosx-arm64
+            jit: libnabu_jit.dylib
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup Java
+        uses: ./.github/actions/setup-java
+
+      - name: Maven cache
+        uses: ./.github/actions/maven-cache
+
+      - name: libgc (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y gcc libgc-dev unzip
+
+      - name: libgc (macOS)
+        if: runner.os == 'macOS'
+        run: brew list --versions bdw-gc pkgconf >/dev/null || brew install bdw-gc pkg-config
+
+      - name: Method JIT
+        run: |
+          (cd runtime/jit && cargo build --release -q)
+          test -f "runtime/jit/target/release/${{ matrix.jit }}"
+
+      - name: Compare random programs on the JVM and in the interpreter
+        timeout-minutes: 45
+        env:
+          NABU_JIT_LIB: ${{ github.workspace }}/runtime/jit/target/release/${{ matrix.jit }}
+        run: >
+          mvn -B verify -pl native-image -am
+          -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
+          -Dit.test=RandomProgramsInterpreterIT -Dfailsafe.failIfNoSpecifiedTests=false -Dmaven.javadoc.skip=true
+          -Dnabu.random.interpreter=true -Djavacpp.platform=${{ matrix.javacpp }}
 
   interpreter:
     strategy:

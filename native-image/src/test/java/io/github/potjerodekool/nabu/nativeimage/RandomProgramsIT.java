@@ -161,7 +161,7 @@ class RandomProgramsIT {
     }
 
     /** As well as it goes: an executable of every attempt would fill the disk, and what stays goes with the test. */
-    private static void delete(final Path directory) {
+    static void delete(final Path directory) {
         if (Files.exists(directory)) {
             try (var walk = Files.walk(directory)) {
                 walk.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
@@ -242,7 +242,7 @@ class RandomProgramsIT {
     }
 
     /** The directory with the classes. */
-    private static Path compile(final Map<String, String> sources, final Path directory) throws IOException {
+    static Path compile(final Map<String, String> sources, final Path directory) throws IOException {
         final Path classes = Files.createDirectories(directory.resolve("classes"));
         final var javacArgs = new ArrayList<>(List.of("-d", classes.toString()));
         for (final var source : sources.entrySet()) {

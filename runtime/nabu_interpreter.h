@@ -257,6 +257,8 @@ int nabu_interp_hash_code(void *value);
 void *nabu_interp_box_double(double v);
 void *nabu_interp_box_float(float v);
 void *nabu_interp_box_long(int64_t v);
+void *nabu_interp_box_int(int32_t v);
+int nabu_interp_heap_int(void *p, int32_t *v);   /* the value of an Integer that is an object; 0 when p is none */
 void *nabu_reflect_method_object(const char *cls, const char *name, const char *desc);   /* the Method object of a method (a Proxy hands it to its handler) */
 int nabu_interp_heap_box(void *v, char *kind, int64_t *bits);
 char *nabu_interp_number_text(void *v);
@@ -304,7 +306,7 @@ static inline int nabu_box_kind(void *p) {   /* 1 Boolean, 2 Character, 3 zero, 
     return t == 0x5A5A ? 1 : t == 0x5A5B ? 2 : t == 0x5A5C ? 3 : t == 0x5A5D ? 4 : t == 0x5A5E ? 5 : 0;
 }
 /* The raw value of a possibly boxed primitive. */
-static inline void *nabu_unbox(void *p) { int k = nabu_box_kind(p); return k == 3 ? NULL : k >= 4 ? (void *)(intptr_t)(int)(uint32_t)((uintptr_t)p & 0xffffffffu) : k ? (void *)(uintptr_t)((uintptr_t)p & 0xffffffffu) : p; }
+static inline void *nabu_unbox(void *p) { int k = nabu_box_kind(p); int32_t v; if (k == 0 && nabu_interp_heap_int(p, &v)) return (void *)(intptr_t)v; return k == 3 ? NULL : k >= 4 ? (void *)(intptr_t)(int)(uint32_t)((uintptr_t)p & 0xffffffffu) : k ? (void *)(uintptr_t)((uintptr_t)p & 0xffffffffu) : p; }
 /* A char (one UTF-16 unit) as UTF-8 text; buf holds at least 4 bytes. */
 static inline const char *nabu_char_text(unsigned c, char *buf) {
     c &= 0xffff;

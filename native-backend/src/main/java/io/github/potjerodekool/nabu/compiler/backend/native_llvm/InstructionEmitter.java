@@ -1648,6 +1648,18 @@ public class InstructionEmitter {
             return;
         }
 
+        // A direct call of an instance method throws for a null receiver too: a private method, or a method that
+        // no class implements. Only bytecode says for which calls (it then worded the message). Not for a method of
+        // the JDK: the runtime has no object for some things the JVM has one for (a class loader, a module), and
+        // the JDK calls methods on them.
+        if (nullMessage != null && call.callKind() != CallKind.STATIC && !isConstructorCall(call)
+                && !isJdkMember(call.function()) && !call.args().isEmpty() && !isFunctionThis(call.args().get(0))) {
+            final LLVMValueRef receiver = resolveValue(call.args().get(0));
+            if (LLVMGetTypeKind(LLVMTypeOf(receiver)) == LLVMPointerTypeKind) {
+                emitReceiverNullCheck(receiver, call.function(), nullMessage);
+            }
+        }
+
         LLVMValueRef fn = null;
         if (isConstructorCall(call)) {
             // Een constructor die met een methode van dezelfde naam botst, staat
@@ -2677,6 +2689,11 @@ public class InstructionEmitter {
         return "null checks: " + NC_CANDIDATES.get() + " candidates, " + NC_BY_ANALYSIS.get() + " by the analysis, "
                 + NC_BY_BLOCK.get() + " by the block, "
                 + NC_EMITTED.get() + " emitted";
+    }
+
+    private static boolean isJdkMember(final String function) {
+        return function.startsWith("java.") || function.startsWith("javax.") || function.startsWith("jdk.")
+                || function.startsWith("sun.") || function.startsWith("com.sun.");
     }
 
     private void emitReceiverNullCheck(final LLVMValueRef obj, final String callee, final String fallback) {

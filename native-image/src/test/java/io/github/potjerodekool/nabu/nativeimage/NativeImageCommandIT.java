@@ -649,6 +649,40 @@ class NativeImageCommandIT {
     }
 
     @Test
+    void aClassInTheDefaultPackageLinksWithMethodsThatNothingImplements() throws Exception {
+        final Path jar = jar("Main", Map.of("Main.java", """
+                public class Main {
+                    interface Shape { int area(); default int twice() { return 2; } }
+                    static abstract class Base { abstract int size(); }
+                    static final class Only { int v; private int secret() { return 1; } final int fixed() { return 2; } int plain() { return 3; } }
+                    static native void missing();
+                    static Shape shape;
+                    static Base base;
+                    static Only only;
+
+                    static void run(Runnable r) {
+                        try { r.run(); System.out.println("no exception"); }
+                        catch (NullPointerException e) { System.out.println(e.getMessage()); }
+                    }
+
+                    public static void main(String[] args) {
+                        run(() -> shape.area());
+                        run(() -> shape.twice());
+                        run(() -> base.size());
+                        run(() -> only.secret());
+                        run(() -> only.fixed());
+                        run(() -> only.plain());
+                        if (args.length > 0) missing();
+                    }
+                }
+                """), Map.of());
+        final Path exe = build(0, "-d", temp.resolve("bin").toString(), "-jar", jar.toString());
+        final String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+
+        assertEquals(output(Map.of(), java, "-cp", jar.toString(), "Main"), output(Map.of(), exe.toString()));
+    }
+
+    @Test
     void aMethodCalledInitIsNotTheConstructor() throws Exception {
         final Path jar = jar("app.Main", Map.of("app/Main.java", """
                 package app;

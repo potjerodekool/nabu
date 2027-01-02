@@ -74,8 +74,8 @@ maximum age of key data do not apply. An artifact without a signature can be lis
 </unverifiedCompilerPlugins>
 ```
 
-An id of a marketplace needs the address of the marketplace (`NABU_MARKETPLACE_URL`, or `url` in `[marketplace]` of
-`~/.nabu/settings.toml`) and is looked up in every build, so it does not work with `mvn -o`; use coordinates for that. For a plugin
+An id of a marketplace is looked up at `https://potjerodekool.ddns.net/marketplace-api` (another marketplace:
+`NABU_MARKETPLACE_URL`, or `url` in `[marketplace]` of `~/.nabu/settings.toml`) in every build, so it does not work with `mvn -o`; use coordinates for that. For a plugin
 that is a GitHub release the key is named by the id: `<key>the.plugin.id=its Nabu key</key>`.
 
 Plugins work on what the Nabu compiler compiles. With `javac` for the Java sources (the default setup below) that is the Nabu

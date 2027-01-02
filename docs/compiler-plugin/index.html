@@ -48,7 +48,8 @@ from the repositories like dependencies:</p>
 
 <h2>Plugins from a marketplace</h2>
 <p>A key without a colon is an id of a marketplace, which says where the plugin is (a Maven repository or a GitHub release) and which key
-    signs it. The marketplace hosts no plugins. Its address is <code>NABU_MARKETPLACE_URL</code>, or in <code>~/.nabu/settings.toml</code>:</p>
+    signs it. The marketplace hosts no plugins. Nabu asks <code>https://potjerodekool.ddns.net/marketplace-api</code>. For another marketplace, set
+    <code>NABU_MARKETPLACE_URL</code>, or in <code>~/.nabu/settings.toml</code>:</p>
 <pre><code>[marketplace]
 url = "https://marketplace.example"</code></pre>
 <pre><code>nabu plugins search jpa

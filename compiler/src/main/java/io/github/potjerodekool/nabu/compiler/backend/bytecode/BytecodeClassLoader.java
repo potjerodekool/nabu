@@ -5,6 +5,7 @@ import io.github.potjerodekool.nabu.tools.FileObject;
 import io.github.potjerodekool.nabu.tools.StandardLocation;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodNode;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -76,6 +77,33 @@ final class BytecodeClassLoader {
         final var classNode = new ClassNode();
         new ClassReader(bytes).accept(classNode, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
         return classNode;
+    }
+
+    /** The last class read with its debug information: the methods of a class are compiled one after another. */
+    private String debugClassName;
+    private ClassNode debugClass;
+
+    /**
+     * The method with its debug information (the local variable table), which {@link #load} leaves out, or null
+     * when the class or the method is not on the class path.
+     */
+    synchronized MethodNode debugMethod(final String internalName, final String name, final String descriptor) {
+        if (!internalName.equals(debugClassName)) {
+            debugClassName = internalName;
+            debugClass = null;
+            final byte[] bytes = readClassBytes(internalName);
+            if (bytes != null) {
+                debugClass = new ClassNode();
+                new ClassReader(bytes).accept(debugClass, ClassReader.SKIP_FRAMES);
+            }
+        }
+        if (debugClass == null) {
+            return null;
+        }
+        return debugClass.methods.stream()
+                .filter(method -> method.name.equals(name) && method.desc.equals(descriptor))
+                .findFirst()
+                .orElse(null);
     }
 
     private byte[] readClassBytes(final String internalName) {

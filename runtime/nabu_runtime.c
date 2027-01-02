@@ -2761,11 +2761,52 @@ static int nabu_type_assignable(const char *actual, const char *wanted) {
 int nabu_instanceof_array(void *obj, const char *wanted);
 extern const char *nabu_array_type_name(int32_t id);
 
-/* Throws ClassCastException for an object of class `actual` cast to `wanted` (internal names). */
+/* The packages of the JDK and the module and loader of their classes, emitted by the backend. */
+typedef struct nabu_package_module {
+    const char *package;
+    const char *where;
+} nabu_package_module;
+extern const nabu_package_module nabu_package_modules[];
+extern const int32_t nabu_package_module_count;
+
+/* "module java.base of loader 'bootstrap'" for a class (internal name, or the JVM name of an array type, which is
+ * in the module of its elements). A class outside the JDK is in the unnamed module. */
+static const char *nabu_module_of(const char *name) {
+    const int is_array = name[0] == '[';
+    while (*name == '[') name++;
+    if (is_array) {
+        if (*name != 'L') return "module java.base of loader 'bootstrap'";   /* a primitive array */
+        name++;
+    }
+    const char *slash = strrchr(name, '/');
+    if (slash != NULL) {
+        const size_t length = (size_t) (slash - name);
+        for (int32_t i = 0; i < nabu_package_module_count; i++) {
+            const char *package = nabu_package_modules[i].package;
+            if (strncmp(package, name, length) == 0 && package[length] == 0) return nabu_package_modules[i].where;
+        }
+    }
+    return "unnamed module of loader 'app'";
+}
+
+/* Throws ClassCastException for an object of class `actual` cast to `wanted` (internal names), with the message
+ * of the JVM. */
 static void nabu_throw_cce(const char *actual, const char *wanted) {
-    char message[512];
-    snprintf(message, sizeof message, "class %s cannot be cast to class %s", actual, wanted);
-    for (char *p = message; *p; p++) if (*p == '/') *p = '.';
+    char classes[2][512];
+    snprintf(classes[0], sizeof classes[0], "%s", actual);
+    snprintf(classes[1], sizeof classes[1], "%s", wanted);
+    for (int i = 0; i < 2; i++) {
+        for (char *p = classes[i]; *p; p++) if (*p == '/') *p = '.';
+    }
+    const char *from = nabu_module_of(actual), *to = nabu_module_of(wanted);
+    char message[2560];
+    if (strcmp(from, to) == 0) {
+        snprintf(message, sizeof message, "class %s cannot be cast to class %s (%s and %s are in %s)",
+                 classes[0], classes[1], classes[0], classes[1], from);
+    } else {
+        snprintf(message, sizeof message, "class %s cannot be cast to class %s (%s is in %s; %s is in %s)",
+                 classes[0], classes[1], classes[0], from, classes[1], to);
+    }
     void *exception = nabu_new_exception("java/lang/ClassCastException", message);
     if (exception == NULL) {
         exception = calloc(1, sizeof(nabu_object) + 2 * sizeof(void *));

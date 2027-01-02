@@ -2,6 +2,8 @@
 #include "nabu_runtime.h"
 
 const char *const nabu_array_type_names[] = { NULL };
+const struct { const char *package; const char *where; } nabu_package_modules[] = { { "", "" } };
+const int nabu_package_module_count = 0;
 const int32_t nabu_array_type_count = 1;
 
 typedef struct nabu_exception_entry { const char *name; void *type; int64_t size; void (*init)(void *, void *); } nabu_exception_entry;

@@ -489,9 +489,10 @@ public void setReflectionRegistry(
             if (chunker != null && chunker.compiledFunctions().contains(name)) continue;
             final var firstUse = LLVMGetFirstUse(fn);
             if ((firstUse == null || firstUse.isNull()) && (chunker == null || !chunker.usedDeclarations().contains(name))) continue;
-            // Alleen JDK-leden (`pkg.Owner_member`): C-runtime-, libc- en
-            // GC-symbolen hebben geen punt in hun naam.
-            if (name.indexOf('.') < 0 || name.startsWith("llvm.") || runtime.contains(name)) {
+            // Only members of Java classes. A symbol of the C runtime, libc or the GC has no dot in its name, and
+            // neither has a member of a class in the default package: the closure knows that one.
+            if (name.indexOf('.') < 0 && ClosureInfo.find(name) == null
+                    || name.startsWith("llvm.") || runtime.contains(name)) {
                 continue;
             }
             // Weak: a definition in the C runtime (a BIND of jcl_lite.c) replaces the stub when the program is

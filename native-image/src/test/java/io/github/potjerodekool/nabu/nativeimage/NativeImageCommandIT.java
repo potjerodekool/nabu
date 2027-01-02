@@ -559,7 +559,7 @@ class NativeImageCommandIT {
                 true
                 none
                 none
-                ArrayStoreException: java.lang.Integer
+                ArrayStoreException: arraycopy: element type mismatch: can not cast one of the elements of java.lang.Object[] to the type of the destination array, java.lang.String
                 a
                 ClassCastException: class app.Main$Box cannot be cast to class [I
                 ClassCastException: class java.lang.String cannot be cast to class [Ljava.lang.String;

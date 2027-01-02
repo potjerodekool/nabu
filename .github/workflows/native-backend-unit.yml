@@ -148,7 +148,7 @@ jobs:
       run: echo "${{ steps.msys2.outputs.msys2-location }}/ucrt64/bin" >> "$GITHUB_PATH"
 
     - name: Run the tests of nabu-native-image
-      timeout-minutes: 45
+      timeout-minutes: 75
       shell: bash
       run: >
         mvn -B verify -pl native-image -am

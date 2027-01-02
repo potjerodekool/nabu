@@ -549,29 +549,103 @@ class NativeImageCommandIT {
 
         final Path exe = build(0, "-d", temp.resolve("bin").toString(), "-jar", jar.toString());
 
-        assertEquals("""
-                ArrayStoreException: java.lang.Integer
-                none
-                none
-                none
-                ArrayStoreException: [I
-                true
-                true
-                none
-                none
-                ArrayStoreException: arraycopy: element type mismatch: can not cast one of the elements of java.lang.Object[] to the type of the destination array, java.lang.String
-                a
-                ClassCastException: class app.Main$Box cannot be cast to class [I
-                ClassCastException: class java.lang.String cannot be cast to class [Ljava.lang.String;
-                ClassCastException: class [I cannot be cast to class java.lang.String
-                ClassCastException: class java.lang.String cannot be cast to class java.lang.Class
-                NullPointerException: Cannot assign field "f"
-                NullPointerException: Cannot read field "f"
-                NullPointerException: Cannot store to int array
-                NullPointerException: Cannot read the array length
-                NullPointerException: Cannot invoke "String.length()"
-                3 0
-                """, run(exe));
+        final String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+
+        assertEquals(output(Map.of(), java, "-cp", jar.toString(), "app.Main"), output(Map.of(), exe.toString()));
+    }
+
+    @Test
+    void theMessagesOfNullPointerAndClassCastExceptionsAreThoseOfTheJvm() throws Exception {
+        final Path jar = jar("app.Main", Map.of("app/Main.java", """
+                package app;
+
+                import java.util.*;
+
+                public class Main {
+                    static class Node { Node next; int value; String name; int[] data; Node[] kids; long[][] grid;
+                        Node get() { return next; } static Node none() { return null; } void take(String s, int[] a, Object o, long l) {} }
+                    interface Shape { int area(); }
+                    static final class Square implements Shape { public int area() { return 1; } }
+                    static Node shared;
+                    static int[] ints;
+                    static String text;
+                    static Object lock;
+
+                    static void run(Runnable r) {
+                        try { r.run(); System.out.println("no exception"); }
+                        catch (RuntimeException e) { System.out.println(e.getClass().getSimpleName() + ": " + e.getMessage()); }
+                    }
+
+                    static void param(Node n, long skip, Node m) { m.value++; }
+                    static void reassigned(Node n) { n = null; n.value = 1; }
+                    void self() { shared.next.take(null, null, null, 0); }
+
+                    static void cases() {
+                        Node a = new Node();
+                        Node z = null;
+                        run(() -> z.value = 1);
+                        run(() -> System.out.println(a.next.value));
+                        run(() -> a.next.next = null);
+                        run(() -> a.next.next.next = null);
+                        run(() -> System.out.println(a.get().value));
+                        run(() -> System.out.println(Node.none().name.length()));
+                        run(() -> shared.get());
+                        run(() -> System.out.println(ints[0]));
+                        run(() -> ints[1] = 2);
+                        run(() -> System.out.println(ints.length));
+                        run(() -> System.out.println(a.data[3]));
+                        run(() -> System.out.println(a.kids[1].value));
+                        run(() -> { a.kids = new Node[3]; int i = 2; a.kids[i].value = 4; });
+                        run(() -> System.out.println(a.kids[a.value].name));
+                        run(() -> System.out.println(a.kids[a.kids.length - 1].name));
+                        run(() -> System.out.println(a.grid[0][1]));
+                        run(() -> { a.grid = new long[2][]; a.grid[1][0] = 5; });
+                        run(() -> System.out.println(text.charAt(0)));
+                        run(() -> a.take(text.trim(), null, null, 0));
+                        run(() -> { Node n = a.next; n.take("x", new int[0], n, 1L); });
+                        run(() -> { Integer boxed = null; int v = boxed; });
+                        run(() -> { List<String> list = null; list.add("x"); });
+                        run(() -> { Shape s = null; s.area(); });
+                        run(() -> { Object o = null; System.out.println(o.hashCode()); });
+                        run(() -> { Object[] os = null; os[0] = "x"; });
+                        run(() -> { char[] c = null; System.out.println(c[0]); });
+                        run(() -> { byte[] c = null; c[0] = 1; });
+                        run(() -> { double[] c = null; System.out.println(c[0]); });
+                        run(() -> { short[] c = null; c[0] = 1; });
+                        run(() -> { RuntimeException e = null; throw e; });
+                        run(() -> { throw null; });
+                        run(() -> { synchronized (lock) { System.out.println(); } });
+                        run(() -> param(a, 1L, null));
+                        run(() -> reassigned(a));
+                        run(() -> new Main().self());
+                        run(() -> { String s = a.value > 0 ? "a" : null; s.length(); });
+                        run(() -> { String s = (String) null; ((CharSequence) s).length(); });
+                        run(() -> { Map<String, Integer> m = new HashMap<>(); int v = m.get("q"); });
+                        run(() -> System.out.println(a.name.toUpperCase().isEmpty()));
+                        Object o = "text";
+                        run(() -> System.out.println((Integer) o));
+                        run(() -> System.out.println((Node) o));
+                        run(() -> System.out.println((Shape) o));
+                        Object n = new Node();
+                        run(() -> System.out.println((String) n));
+                        run(() -> System.out.println((Shape) n));
+                        run(() -> System.out.println((java.sql.Date) o));
+                        Object arr = new int[1];
+                        run(() -> System.out.println((String) arr));
+                        run(() -> System.out.println((long[]) arr));
+                        Object objs = new Object[1];
+                        run(() -> System.out.println((String[]) objs));
+                        run(() -> System.out.println((Node[]) objs));
+                        run(() -> System.out.println(((Node[]) (Object) new String[0]).length));
+                    }
+
+                    public static void main(String[] args) { System.out.println(new Square().area()); cases(); }
+                }
+                """), Map.of());
+        final Path exe = build(0, "-d", temp.resolve("bin").toString(), "-jar", jar.toString());
+        final String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+
+        assertEquals(output(Map.of(), java, "-cp", jar.toString(), "app.Main"), output(Map.of(), exe.toString()));
     }
 
     @Test

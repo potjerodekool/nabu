@@ -206,6 +206,9 @@ public class InstructionEmitter {
         return intervalResult;
     }
 
+    /** The message for a null check of the instruction being emitted, when the frontend worded one. */
+    private String nullMessage;
+
     public void setCurrentIrBlock(String label) {
         this.currentIrBlockLabel = label;
     }
@@ -215,6 +218,7 @@ public class InstructionEmitter {
     // -------------------------------------------------------
 
     public void emit(IRInstruction instr) {
+        nullMessage = instr.location().nullMessage();
         switch (instr) {
             case IRInstruction.BinaryOp      op -> emitBinaryOp(op);
             case IRInstruction.Alloca         a -> emitAlloca(a);
@@ -1247,6 +1251,9 @@ public class InstructionEmitter {
 
     private void emitMonitorEnter(IRInstruction.MonitorEnter me) {
         LLVMValueRef obj = resolveValue(me.object());
+        if (nullMessage != null) {
+            emitReceiverNullCheck(obj, "monitorenter", nullMessage);
+        }
         LLVMValueRef fn = globalValueMap.get("@nabu_monitorenter");
         if (fn == null)
             throw new IllegalStateException("Runtime helper @nabu_monitorenter not defined");
@@ -2672,7 +2679,8 @@ public class InstructionEmitter {
                 + NC_EMITTED.get() + " emitted";
     }
 
-    private void emitReceiverNullCheck(final LLVMValueRef obj, final String callee, final String message) {
+    private void emitReceiverNullCheck(final LLVMValueRef obj, final String callee, final String fallback) {
+        final String message = nullMessage != null ? nullMessage : fallback;
         if (LLVMIsConstant(obj) != 0 && LLVMIsNull(obj) == 0) {
             return; // niet-null constante, bv. een String-literal
         }
@@ -3550,6 +3558,11 @@ private void emitThrow(IRInstruction.Throw throwInst) {
         LLVMValueRef exValue = throwInst.result() != null
                 ? resolveValue(throwInst.result())
                 : ensureThrowableValue(throwInst.type());
+
+        // throw null throws a NullPointerException
+        if (nullMessage != null && LLVMGetTypeKind(LLVMTypeOf(exValue)) == LLVMPointerTypeKind) {
+            emitReceiverNullCheck(exValue, "athrow", nullMessage);
+        }
 
         PointerPointer<Pointer> args = new PointerPointer<>(1);
         args.put(0, exValue);

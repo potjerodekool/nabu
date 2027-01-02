@@ -22,6 +22,7 @@ import org.objectweb.asm.tree.analysis.BasicInterpreter;
 import org.objectweb.asm.tree.analysis.BasicValue;
 import org.objectweb.asm.tree.analysis.Frame;
 
+import java.util.function.Supplier;
 import java.util.*;
 
 /**
@@ -114,6 +115,15 @@ public final class BytecodeMethodLowering {
     private final List<IRModule> extraModules = new ArrayList<>();
 
     private final LambdaClassNumbers lambdaNumbers;
+
+    /** The messages of the NullPointerExceptions of the instructions that can throw one. */
+    private Map<AbstractInsnNode, String> nullMessages = Map.of();
+    /** This method with its debug information, which has the names of the local variables. */
+    private Supplier<MethodNode> debugMethod = () -> null;
+
+    void setDebugMethod(final Supplier<MethodNode> debugMethod) {
+        this.debugMethod = debugMethod;
+    }
 
     public BytecodeMethodLowering(final IRBuilder builder,
                                   final String ownerQualifiedName,
@@ -250,6 +260,7 @@ public final class BytecodeMethodLowering {
         }
 
         runAnalyzer();
+        nullMessages = NullPointerMessages.of(classNode.name, methodNode, debugMethod);
         preCreateJumpTargetBlocks();
         emitTryCatchRegions();
         emitInstructions();
@@ -376,7 +387,15 @@ public final class BytecodeMethodLowering {
                 continue;
             }
 
-            emitOne(insn, frames[i]);
+            final String nullMessage = nullMessages.get(insn);
+            if (nullMessage == null) {
+                emitOne(insn, frames[i]);
+            } else {
+                final var location = builder.currentLocation();
+                builder.setLocation(location.withNullMessage(nullMessage));
+                emitOne(insn, frames[i]);
+                builder.setLocation(location);
+            }
         }
 
         // A label after the last instruction (the end of a local variable range) gets a block of its own

@@ -261,6 +261,7 @@ public void setReflectionRegistry(
         emitStaticFieldTable(modules);
         emitMainClassName();
         emitExceptionTable(modules);
+        emitPackageModuleTable();
 
         tp = lap(timing, "object model", tp);
         // 3.5 Reflectie-metadata (reflect-config-geregistreerde klassen):
@@ -376,6 +377,56 @@ public void setReflectionRegistry(
             System.err.println("[LLVMModuleEmitter] " + phase + ": " + (now - since) / 1_000_000L + " ms");
         }
         return now;
+    }
+
+    /**
+     * Emits {@code nabu_package_modules} and {@code nabu_package_module_count}: for each package of the JDK
+     * the module and class loader of its classes, as the JVM words them in the message of a ClassCastException.
+     */
+    private void emitPackageModuleTable() {
+        final LLVMTypeRef ptrType = LLVMPointerTypeInContext(ctx, 0);
+        final PointerPointer<Pointer> memberTypes = new PointerPointer<>(2);
+        memberTypes.put(0, ptrType);
+        memberTypes.put(1, ptrType);
+        final LLVMTypeRef entryType = LLVMStructTypeInContext(ctx, memberTypes, 2, 0);
+        final List<LLVMValueRef> entries = new java.util.ArrayList<>();
+        for (final var reference : java.lang.module.ModuleFinder.ofSystem().findAll().stream()
+                .sorted(java.util.Comparator.comparing(module -> module.descriptor().name()))
+                .toList()) {
+            final String module = reference.descriptor().name();
+            final String loader = ModuleLayer.boot().findModule(module)
+                    .map(found -> found.getClassLoader() == null ? "bootstrap" : found.getClassLoader().getName())
+                    .orElse("platform");
+            final LLVMValueRef where = privateString(".module.of." + module,
+                    "module " + module + " of loader '" + loader + "'");
+            for (final String packageName : new java.util.TreeSet<>(reference.descriptor().packages())) {
+                final LLVMValueRef[] fields = {
+                        privateString(".module.package." + entries.size(), packageName.replace('.', '/')),
+                        where};
+                entries.add(LLVMConstNamedStruct(entryType, new PointerPointer<>(fields), fields.length));
+            }
+        }
+        final PointerPointer<Pointer> elems = new PointerPointer<>(Math.max(1, entries.size()));
+        for (int i = 0; i < entries.size(); i++) {
+            elems.put(i, entries.get(i));
+        }
+        final LLVMValueRef table = LLVMAddGlobal(mod, LLVMArrayType(entryType, entries.size()),
+                new BytePointer("nabu_package_modules"));
+        LLVMSetInitializer(table, LLVMConstArray(entryType, elems, entries.size()));
+        LLVMSetGlobalConstant(table, 1);
+        final LLVMValueRef count = LLVMAddGlobal(mod, LLVMInt32TypeInContext(ctx),
+                new BytePointer("nabu_package_module_count"));
+        LLVMSetInitializer(count, LLVMConstInt(LLVMInt32TypeInContext(ctx), entries.size(), 0));
+        LLVMSetGlobalConstant(count, 1);
+    }
+
+    private LLVMValueRef privateString(final String symbol, final String value) {
+        final LLVMValueRef str = LLVMConstStringInContext(ctx, new BytePointer(value), value.length(), 0);
+        final LLVMValueRef global = LLVMAddGlobal(mod, LLVMTypeOf(str), new BytePointer(symbol));
+        LLVMSetLinkage(global, LLVMPrivateLinkage);
+        LLVMSetGlobalConstant(global, 1);
+        LLVMSetInitializer(global, str);
+        return global;
     }
 
     /**

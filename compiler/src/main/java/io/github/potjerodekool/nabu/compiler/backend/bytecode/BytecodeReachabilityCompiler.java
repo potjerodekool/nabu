@@ -2558,6 +2558,7 @@ public final class BytecodeReachabilityCompiler {
         nameDeclaringClasses(methodNode);
         final var lowering = new BytecodeMethodLowering(
                 builder, qualifiedName, classNode, methodNode, typeRefs, methodRefs, lambdaNumbers);
+        lowering.setDebugMethod(() -> classLoader.debugMethod(classNode.name, methodNode.name, methodNode.desc));
         final int functionsBefore = builder.build().functions().size();
         final long loweringStart = System.nanoTime();
         try {

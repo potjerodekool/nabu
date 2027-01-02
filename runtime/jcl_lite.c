@@ -963,14 +963,93 @@ BIND(int32_t, jcl_java_lang_Object_hashCode, "java.lang.Object_hashCode", (void 
 
 
 
+/* The messages of System.arraycopy as the JVM words them. */
+static void jcl_arraycopy_throw_store(const char *message) {
+    nabu_throw(jcl_throw("java/lang/ArrayStoreException", "java/lang/RuntimeException", message));
+}
+/* A JVM type name as Java writes it: "[I" is int[], "Ljava/lang/String;" is java.lang.String. */
+static void jcl_java_type_text(const char *name, char *out, size_t size) {
+    int dimensions = 0;
+    while (*name == '[') { name++; dimensions++; }
+    const char *base = *name == 'I' ? "int" : *name == 'J' ? "long" : *name == 'B' ? "byte" : *name == 'C' ? "char"
+            : *name == 'S' ? "short" : *name == 'Z' ? "boolean" : *name == 'F' ? "float" : *name == 'D' ? "double" : NULL;
+    size_t used;
+    if (base != NULL && name[1] == 0) {
+        used = (size_t)snprintf(out, size, "%s", base);
+    } else {
+        if (*name == 'L') name++;
+        used = (size_t)snprintf(out, size, "%s", name);
+        if (used > 0 && used < size && out[used - 1] == ';') out[--used] = 0;
+        for (char *p = out; *p; p++) if (*p == '/') *p = '.';
+    }
+    for (; dimensions > 0 && used + 3 <= size; dimensions--, used += 2) memcpy(out + used, "[]", 3);
+}
+static int jcl_primitive_array(const char *name) { return name[1] != 'L' && name[1] != '['; }
+/* "int[3]" or "object array[3]", as in the messages about the indexes. */
+static void jcl_arraycopy_array_text(const char *name, int32_t length, char *out, size_t size) {
+    if (jcl_primitive_array(name)) {
+        char element[64];
+        jcl_java_type_text(name + 1, element, sizeof element);
+        snprintf(out, size, "%s[%d]", element, length);
+    } else {
+        snprintf(out, size, "object array[%d]", length);
+    }
+}
+/* Whether both are arrays whose elements can be copied; throws when not. Not for two arrays of one known type. */
+static int jcl_arraycopy_types(void *src, void *dst) {
+    char message[512], text[300];
+    void *both[2] = { src, dst };
+    const char *names[2];
+    for (int i = 0; i < 2; i++) {
+        const char *class_name = nabu_compiled_type_name(both[i]);
+        if (class_name != NULL || nabu_jcl_is_object(both[i])) {
+            if (class_name == NULL) class_name = ((const nabu_type_info *const *)both[i])[0]->name;
+            jcl_java_type_text(class_name, text, sizeof text);
+            snprintf(message, sizeof message, "arraycopy: %s type %s is not an array", i == 0 ? "source" : "destination", text);
+            jcl_arraycopy_throw_store(message);
+            return 0;
+        }
+        names[i] = jcl_arr_type_name(both[i]);
+    }
+    if (names[0] == NULL || names[1] == NULL || strcmp(names[0], names[1]) == 0) return 1;
+    const int from_primitive = jcl_primitive_array(names[0]), to_primitive = jcl_primitive_array(names[1]);
+    if (!from_primitive && !to_primitive) return 1;   /* references: every element is checked */
+    char from[64] = "object array", to[64] = "object array";
+    if (from_primitive) jcl_java_type_text(names[0] + 1, from, sizeof from);
+    if (to_primitive) jcl_java_type_text(names[1] + 1, to, sizeof to);
+    snprintf(message, sizeof message, "arraycopy: type mismatch: can not copy %s[] into %s[]", from, to);
+    jcl_arraycopy_throw_store(message);
+    return 0;
+}
+static void jcl_arraycopy_bounds(void *src, int32_t srcPos, void *dst, int32_t dstPos, int32_t len) {
+    const char *from = jcl_arr_type_name(src), *to = jcl_arr_type_name(dst);
+    char message[256] = "arraycopy", source[96], destination[96];
+    if (from != NULL && to != NULL) {
+        jcl_arraycopy_array_text(from, jcl_arr_len(src), source, sizeof source);
+        jcl_arraycopy_array_text(to, jcl_arr_len(dst), destination, sizeof destination);
+        if (srcPos < 0) snprintf(message, sizeof message, "arraycopy: source index %d out of bounds for %s", srcPos, source);
+        else if (dstPos < 0) snprintf(message, sizeof message, "arraycopy: destination index %d out of bounds for %s", dstPos, destination);
+        else if (len < 0) snprintf(message, sizeof message, "arraycopy: length %d is negative", len);
+        else if ((int64_t)srcPos + len > jcl_arr_len(src))
+            snprintf(message, sizeof message, "arraycopy: last source index %lld out of bounds for %s", (long long)srcPos + len, source);
+        else snprintf(message, sizeof message, "arraycopy: last destination index %lld out of bounds for %s", (long long)dstPos + len, destination);
+    }
+    nabu_throw(jcl_throw("java/lang/ArrayIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException", message));
+}
+
 BIND(void, jcl_java_lang_System_arraycopy, "java.lang.System_arraycopy", (void *src, int32_t srcPos, void *dst, int32_t dstPos, int32_t len)) {
     /* The exceptions were created but never thrown: a bad copy went on. */
     if (src == NULL || dst == NULL) { nabu_throw(jcl_throw("java/lang/NullPointerException", "java/lang/RuntimeException", "arraycopy")); return; }
-    if (len <= 0) return;
-    if (srcPos < 0 || dstPos < 0 || srcPos + len > jcl_arr_len(src) || dstPos + len > jcl_arr_len(dst)) {
-        nabu_throw(jcl_throw("java/lang/ArrayIndexOutOfBoundsException", "java/lang/IndexOutOfBoundsException", "arraycopy"));
+    /* Two arrays of one known type, the usual case, need no look at the types. */
+    const uint32_t word = ((const uint32_t *)src)[1], element = word & 0xff;
+    if (word != ((const uint32_t *)dst)[1] || (word >> 8) == 0 || !(element == 1 || element == 2 || element == 4 || element == 8)) {
+        if (!jcl_arraycopy_types(src, dst)) return;
+    }
+    if (srcPos < 0 || dstPos < 0 || len < 0 || (int64_t)srcPos + len > jcl_arr_len(src) || (int64_t)dstPos + len > jcl_arr_len(dst)) {
+        jcl_arraycopy_bounds(src, srcPos, dst, dstPos, len);
         return;
     }
+    if (len == 0) return;
     /* De elementgrootte van de bron bepaalt de stap: met een vaste 8 schreef
      * een kopie van een byte[] (String/StringBuilder-buffers) tot 8x voorbij
      * het einde van de doel-array, dwars door de heap. */
@@ -985,7 +1064,17 @@ BIND(void, jcl_java_lang_System_arraycopy, "java.lang.System_arraycopy", (void *
                     memmove((char *)dst + 8 + (size_t)dstPos * es, from, (size_t)i * es);
                     NABU_WRITE_BARRIER_RANGE((char *)dst + 8 + (size_t)dstPos * es, (size_t)i * es);
                 }
-                nabu_throw_array_store(wrong);
+                const char *from_type = jcl_arr_type_name(src), *to_type = jcl_arr_type_name(dst);
+                if (from_type != NULL && to_type != NULL) {
+                    char message[700], source[300], destination[300];
+                    jcl_java_type_text(from_type, source, sizeof source);
+                    jcl_java_type_text(to_type + 1, destination, sizeof destination);
+                    snprintf(message, sizeof message, "arraycopy: element type mismatch: can not cast one of the elements of "
+                            "%s to the type of the destination array, %s", source, destination);
+                    jcl_arraycopy_throw_store(message);
+                } else {
+                    nabu_throw_array_store(wrong);
+                }
                 return;
             }
         }
@@ -7168,9 +7257,11 @@ BIND(int, jcl_Class_isInstance, "java.lang.Class_isInstance", (void *self, void 
     if (name[0] == '[') return nabu_instanceof_array(obj, name);
     if (nabu_is_jstring(obj)) {
         return strcmp(name, "java/lang/String") == 0 || strcmp(name, "java/lang/Object") == 0
-                || strcmp(name, "java/lang/CharSequence") == 0;
+                || strcmp(name, "java/lang/CharSequence") == 0 || strcmp(name, "java/lang/Comparable") == 0
+                || strcmp(name, "java/io/Serializable") == 0 || strcmp(name, "java/lang/constant/Constable") == 0
+                || strcmp(name, "java/lang/constant/ConstantDesc") == 0;
     }
-    if (!nabu_jcl_is_object(obj) && jcl_compiled_type_name(obj) == NULL) return 0;
+    /* what has no header is an array or nothing: nabu_instanceof knows both */
     return nabu_instanceof(obj, name);
 }
 BIND(int32_t, jcl_Class_getModifiers, "java.lang.Class_getModifiers", (void *self)) {

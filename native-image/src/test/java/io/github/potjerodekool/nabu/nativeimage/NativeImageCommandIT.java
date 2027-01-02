@@ -1,7 +1,7 @@
 package io.github.potjerodekool.nabu.nativeimage;
 
+import com.sun.net.httpserver.HttpServer;
 import io.github.potjerodekool.nabu.compiler.backend.native_llvm.Linker;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -10,9 +10,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,6 +28,7 @@ import java.util.jar.Manifest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** The command on programs that are only a jar: no source of ours, built by javac. */
 class NativeImageCommandIT {
@@ -113,6 +116,196 @@ class NativeImageCommandIT {
                 [DIRECT]
                 [DIRECT]
                 """, run(exe));
+    }
+
+    /**
+     * The settings of the system are read, so the proxies are compared with what {@code java} gives on the same machine.
+     * On a runner of GitHub, which is thrown away afterwards, a proxy is set first on Windows and macOS; for GNOME on
+     * Linux the settings come from a file of the test.
+     */
+    @Test
+    void theSystemProxiesAreThoseThatTheJvmReads() throws Exception {
+        final Path jar = jar("app.Main", Map.of("app/Main.java", """
+                package app;
+
+                import java.net.ProxySelector;
+                import java.net.URI;
+
+                public class Main {
+                    public static void main(String[] args) {
+                        System.setProperty("java.net.useSystemProxies", "true");
+                        String[] addresses = {"http://example.com/", "https://example.com/", "socket://example.com:80",
+                                "http://build.internal.example/", "http://localhost/", "http://direct.example.com/",
+                                "http://intranet/"};
+                        for (String address : addresses) {
+                            System.out.println(address + " " + ProxySelector.getDefault().select(URI.create(address)));
+                        }
+                    }
+                }
+                """), Map.of());
+        final Path exe = build(0, "-d", temp.resolve("bin").toString(), "-jar", jar.toString());
+        final String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        final String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
+        final Map<String, String> environment = new HashMap<>();
+        final boolean throwAway = "github-hosted".equals(System.getenv("RUNNER_ENVIRONMENT"));
+        if (os.contains("linux")) {
+            final Path keyfile = temp.resolve("config/glib-2.0/settings/keyfile");
+            Files.createDirectories(keyfile.getParent());
+            Files.writeString(keyfile, """
+                    [system/proxy]
+                    mode='manual'
+                    ignore-hosts=['localhost', '*.internal.example']
+
+                    [system/proxy/http]
+                    host='proxy.example'
+                    port=3128
+                    """);
+            environment.put("GSETTINGS_BACKEND", "keyfile");
+            environment.put("XDG_CONFIG_HOME", temp.resolve("config").toString());
+            environment.put("XDG_CURRENT_DESKTOP", "GNOME");
+        }
+        final boolean sets = throwAway && !os.contains("linux");
+
+        try {
+            if (sets) {
+                setSystemProxy(os);
+            }
+            final String jvm = output(environment, java, "-cp", jar.toString(), "app.Main");
+            final String executable = output(environment, exe.toString());
+
+            System.out.println("system proxies of " + os + ":\n" + jvm);
+            assertEquals(jvm, executable);
+            if (throwAway) {
+                assertTrue(jvm.contains("HTTP @ proxy.example"), jvm);
+            }
+        } finally {
+            // the runner sends its log through the proxy of the system: a proxy left behind loses the log
+            if (sets) {
+                removeSystemProxy(os);
+            }
+        }
+    }
+
+    /** A script that says which proxy to use, served by the test; only on a runner of GitHub, as it changes settings. */
+    @Test
+    void theProxiesOfAnAutoConfigurationScriptAreThoseThatTheJvmReads() throws Exception {
+        final String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
+        assumeTrue("github-hosted".equals(System.getenv("RUNNER_ENVIRONMENT")) && !os.contains("linux"));
+        final Path jar = jar("app.Main", Map.of("app/Main.java", """
+                package app;
+
+                import java.net.ProxySelector;
+                import java.net.URI;
+
+                public class Main {
+                    public static void main(String[] args) {
+                        System.setProperty("java.net.useSystemProxies", "true");
+                        String[] addresses = {"http://example.com/", "https://example.com/", "http://direct.example.com/",
+                                "http://build.internal.example/"};
+                        for (String address : addresses) {
+                            System.out.println(address + " " + ProxySelector.getDefault().select(URI.create(address)));
+                        }
+                    }
+                }
+                """), Map.of());
+        final Path exe = build(0, "-d", temp.resolve("bin").toString(), "-jar", jar.toString());
+        final byte[] script = """
+                function FindProxyForURL(url, host) {
+                    if (host == "direct.example.com") return "DIRECT";
+                    if (shExpMatch(host, "*.internal.example")) return "PROXY internal.example:8081";
+                    return "PROXY pac.example:8080";
+                }
+                """.getBytes(StandardCharsets.UTF_8);
+        final HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/proxy.pac", exchange -> {
+            exchange.getResponseHeaders().set("Content-Type", "application/x-ns-proxy-autoconfig");
+            exchange.sendResponseHeaders(200, script.length);
+            exchange.getResponseBody().write(script);
+            exchange.close();
+        });
+        server.start();
+        try {
+            setAutoConfiguration(os, "http://127.0.0.1:" + server.getAddress().getPort() + "/proxy.pac");
+            final String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+
+            final String jvm = output(Map.of(), java, "-cp", jar.toString(), "app.Main");
+            final String executable = output(Map.of(), exe.toString());
+
+            System.out.println("auto-configured proxies of " + os + ":\n" + jvm);
+            assertEquals(jvm, executable);
+            assertTrue(jvm.contains("HTTP @ pac.example"), jvm);
+        } finally {
+            setAutoConfiguration(os, null);
+            server.stop(0);
+        }
+    }
+
+    /** {@code url} null takes the script away again. */
+    private static void setAutoConfiguration(final String os, final String url) throws Exception {
+        if (os.contains("windows")) {
+            final String key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+            if (url != null) {
+                output(Map.of(), "reg", "add", key, "/v", "AutoConfigURL", "/d", url, "/f");
+            } else {
+                output(Map.of(), "reg", "delete", key, "/v", "AutoConfigURL", "/f");
+            }
+            return;
+        }
+        for (final String service : output(Map.of(), "networksetup", "-listallnetworkservices").lines().skip(1).toList()) {
+            final String name = service.startsWith("*") ? service.substring(1) : service;
+            if (url != null) {
+                // a proxy set by hand would stand before the script
+                output(Map.of(), "sudo", "-n", "networksetup", "-setwebproxystate", name, "off");
+                output(Map.of(), "sudo", "-n", "networksetup", "-setsecurewebproxystate", name, "off");
+                output(Map.of(), "sudo", "-n", "networksetup", "-setautoproxyurl", name, url);
+            } else {
+                output(Map.of(), "sudo", "-n", "networksetup", "-setautoproxystate", name, "off");
+            }
+        }
+    }
+
+    private static void removeSystemProxy(final String os) throws Exception {
+        if (os.contains("windows")) {
+            final String key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+            output(Map.of(), "reg", "add", key, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "0", "/f");
+            output(Map.of(), "reg", "delete", key, "/v", "ProxyServer", "/f");
+            output(Map.of(), "reg", "delete", key, "/v", "ProxyOverride", "/f");
+            return;
+        }
+        for (final String service : output(Map.of(), "networksetup", "-listallnetworkservices").lines().skip(1).toList()) {
+            final String name = service.startsWith("*") ? service.substring(1) : service;
+            output(Map.of(), "sudo", "-n", "networksetup", "-setwebproxystate", name, "off");
+            output(Map.of(), "sudo", "-n", "networksetup", "-setsecurewebproxystate", name, "off");
+            output(Map.of(), "sudo", "-n", "networksetup", "-setproxybypassdomains", name, "Empty");
+        }
+    }
+
+    /** Only for a machine that is thrown away: it changes the settings of the system. */
+    private void setSystemProxy(final String os) throws Exception {
+        if (os.contains("windows")) {
+            final String key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+            output(Map.of(), "reg", "add", key, "/v", "ProxyEnable", "/t", "REG_DWORD", "/d", "1", "/f");
+            output(Map.of(), "reg", "add", key, "/v", "ProxyServer", "/d", "proxy.example:3128", "/f");
+            output(Map.of(), "reg", "add", key, "/v", "ProxyOverride", "/d", "*.internal.example;direct.;<local>", "/f");
+            return;
+        }
+        for (final String service : output(Map.of(), "networksetup", "-listallnetworkservices").lines().skip(1).toList()) {
+            final String name = service.startsWith("*") ? service.substring(1) : service;
+            output(Map.of(), "sudo", "-n", "networksetup", "-setwebproxy", name, "proxy.example", "3128");
+            output(Map.of(), "sudo", "-n", "networksetup", "-setsecurewebproxy", name, "proxy.example", "3128");
+            output(Map.of(), "sudo", "-n", "networksetup", "-setproxybypassdomains", name, "*.internal.example", "localhost",
+                    "direct.example.com");
+        }
+    }
+
+    private static String output(final Map<String, String> environment, final String... command) throws Exception {
+        final ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true);
+        builder.environment().putAll(environment);
+        final Process process = builder.start();
+        final String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertTrue(process.waitFor(60, TimeUnit.SECONDS), output);
+        assertEquals(0, process.exitValue(), output);
+        return output.replace("\r\n", "\n");
     }
 
     @Test
@@ -416,7 +609,7 @@ class NativeImageCommandIT {
 
     @Test
     void pgoTrainRunsTheWholeCycleAndTheProgramStillWorks() throws Exception {
-        Assumptions.assumeTrue(NativeImage.findProfdata() != null, "needs llvm-profdata (PATH or NABU_LLVM_PROFDATA)");
+        assumeTrue(NativeImage.findProfdata() != null, "needs llvm-profdata (PATH or NABU_LLVM_PROFDATA)");
         final Path jar = jar("app.Main", Map.of("app/Main.java", """
                 package app;
 
@@ -559,10 +752,10 @@ class NativeImageCommandIT {
     private Path jar(final String mainClass, final Map<String, String> sources, final Map<String, String> resources,
                      final String leftOut) throws IOException {
         final String gcc = Linker.resolveCompiler("gcc");
-        Assumptions.assumeTrue(!gcc.equals("gcc") && Files.isExecutable(Path.of(gcc)),
+        assumeTrue(!gcc.equals("gcc") && Files.isExecutable(Path.of(gcc)),
                 "no gcc: set -Dnabu.gcc=<path> or -Dnabu.toolchain.bin=<dir>");
         final var javac = ToolProvider.getSystemJavaCompiler();
-        Assumptions.assumeTrue(javac != null, "needs a JDK");
+        assumeTrue(javac != null, "needs a JDK");
 
         final Path src = temp.resolve("src");
         final Path classes = Files.createDirectories(temp.resolve("classes"));

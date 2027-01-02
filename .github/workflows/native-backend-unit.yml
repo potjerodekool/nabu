@@ -93,3 +93,65 @@ jobs:
         -Dit.test=RandomProgramsIT,RandomProgramsInterpreterIT -Dnabu.random.interpreter=true -Dfailsafe.failIfNoSpecifiedTests=false -Dmaven.javadoc.skip=true
         -Djavacpp.platform=linux-x86_64
 
+  # NativeImageCommandIT: the command builds executables that behave as the JVM does. Its proxy tests set a proxy in the
+  # settings of Windows and macOS, which they only do on a runner of GitHub.
+  native-image-command:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            javacpp: linux-x86_64
+          - os: macos-latest
+            javacpp: macosx-arm64
+          - os: windows-latest
+            javacpp: windows-x86_64
+    runs-on: ${{ matrix.os }}
+    env:
+      # where Homebrew puts the collector on macOS; nothing is there on the others
+      C_INCLUDE_PATH: /opt/homebrew/include
+      LIBRARY_PATH: /opt/homebrew/lib
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v5
+
+    - name: Setup Java
+      uses: ./.github/actions/setup-java
+
+    - name: Maven cache
+      uses: ./.github/actions/maven-cache
+
+    - name: Install native toolchain (macOS)
+      if: runner.os == 'macOS'
+      run: brew install bdw-gc
+
+    # glib-networking and the schemas: GLib's resolver for the proxy settings of GNOME
+    - name: Install native toolchain (Linux)
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y gcc libgc-dev unzip glib-networking gsettings-desktop-schemas
+
+    - name: Install native toolchain (Windows)
+      if: runner.os == 'Windows'
+      id: msys2
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: UCRT64
+        update: false
+        install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gc
+
+    - name: Put the MinGW tools on the PATH (Windows)
+      if: runner.os == 'Windows'
+      shell: bash
+      run: echo "${{ steps.msys2.outputs.msys2-location }}/ucrt64/bin" >> "$GITHUB_PATH"
+
+    - name: Run the tests of nabu-native-image
+      timeout-minutes: 45
+      shell: bash
+      run: >
+        mvn -B verify -pl native-image -am
+        -Dtest=NoSuchTest -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
+        -Dit.test=NativeImageCommandIT -Dfailsafe.failIfNoSpecifiedTests=false -Dmaven.javadoc.skip=true
+        -Djavacpp.platform=${{ matrix.javacpp }}

@@ -309,6 +309,51 @@ class NativeImageCommandIT {
     }
 
     @Test
+    void arraycopyAndTheTypesOfArraysBehaveAsOnTheJvm() throws Exception {
+        final Path jar = jar("app.Main", Map.of("app/Main.java", """
+                package app;
+
+                import java.io.Serializable;
+
+                public class Main {
+                    static void copy(Object from, int fromIndex, Object to, int toIndex, int length) {
+                        try {
+                            System.arraycopy(from, fromIndex, to, toIndex, length);
+                            System.out.println("copied");
+                        } catch (RuntimeException e) {
+                            System.out.println(e.getClass().getName() + ": " + e.getMessage());
+                        }
+                    }
+
+                    public static void main(String[] args) {
+                        copy(new int[1], 0, new long[1], 0, 1);
+                        copy(new int[1], 0, new Object[1], 0, 0);
+                        copy(new String[1], 0, new int[1], 0, 1);
+                        copy("x", 0, new long[1], 0, 1);
+                        copy(new long[1], 0, new Main(), 0, 1);
+                        copy(new Object[] {"a", 1}, 0, new String[2], 0, 2);
+                        copy(new int[1], -1, new int[1], 0, 1);
+                        copy(new int[1], 0, new int[1], -1, 1);
+                        copy(new String[1], 0, new Object[1], 0, -1);
+                        copy(new int[1], 0, new int[1], 0, 2);
+                        copy(new byte[2], 0, new byte[1], 0, 2);
+                        copy(new int[1], 1, new int[1], 1, 0);
+                        Object[] values = {new int[1], new String[1], "text"};
+                        for (Object value : values) {
+                            System.out.println((value instanceof Serializable) + " " + (value instanceof Cloneable)
+                                    + " " + Serializable.class.isInstance(value) + " " + Cloneable.class.isInstance(value)
+                                    + " " + Comparable.class.isInstance(value));
+                        }
+                    }
+                }
+                """), Map.of());
+        final Path exe = build(0, "-d", temp.resolve("bin").toString(), "-jar", jar.toString());
+        final String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+
+        assertEquals(output(Map.of(), java, "-cp", jar.toString(), "app.Main"), output(Map.of(), exe.toString()));
+    }
+
+    @Test
     void aClassThatIsNotOnTheClassPathThrowsAsOnTheJvm() throws Exception {
         final Path jar = jar("app.Main", Map.of("app/Main.java", """
                 package app;

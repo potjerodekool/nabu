@@ -2686,6 +2686,13 @@ static int nabu_instanceof_walk(void *obj, const char *type_name) {
     return answer;
 }
 
+static const char *nabu_array_type_of(const void *obj);
+
+static int nabu_is_array_supertype(const char *name) {
+    return strcmp(name, "java/lang/Object") == 0 || strcmp(name, "java/lang/Cloneable") == 0
+            || strcmp(name, "java/io/Serializable") == 0;
+}
+
 /* type_name has to stay where it is: the cache knows a name by its address. */
 int nabu_instanceof(void *obj, const char *type_name) {
     if (obj == NULL) {
@@ -2714,7 +2721,8 @@ int nabu_instanceof(void *obj, const char *type_name) {
     }
 
     const int answer = nabu_instanceof_walk(obj, type_name);
-    if (answer < 0) return 0;
+    /* an array has no header: it is an Object, Cloneable and Serializable */
+    if (answer < 0) return nabu_is_array_supertype(type_name) && nabu_array_type_of(obj) != NULL;
     nabu_cache_put(entry, (uintptr_t) header->type | (uintptr_t) answer, (uintptr_t) type_name);
     return answer;
 }
@@ -2780,8 +2788,7 @@ static const char *nabu_array_type_of(const void *obj) {
 /* What has no class name may be an array: it casts to Object, Cloneable and Serializable only. */
 static void *nabu_checkcast_unnamed(void *obj, const char *wanted) {
     const char *array = nabu_array_type_of(obj);
-    if (array == NULL || strcmp(wanted, "java/lang/Object") == 0 || strcmp(wanted, "java/lang/Cloneable") == 0
-            || strcmp(wanted, "java/io/Serializable") == 0) return obj;
+    if (array == NULL || nabu_is_array_supertype(wanted)) return obj;
     nabu_throw_cce(array, wanted);
     return obj;
 }
